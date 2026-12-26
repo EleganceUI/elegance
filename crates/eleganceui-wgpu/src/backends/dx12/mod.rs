@@ -111,6 +111,6 @@ impl Producer for Dx12Producer {
     fn create(&self, config: &Config) -> Result<Box<dyn SharedImage>, Error> {
         let frame = Dx12Frame::new(&self.0, config)?;
 
-        Ok(Box::new(frame))
+        Ok(frame.into_shared_image())
     }
 }

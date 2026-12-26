@@ -3,15 +3,17 @@
 //! producer's fence when there is one, and the release is delivered once the GPU is idle again after
 //! the frame was drawn.
 
-use super::shared::{Refuses, Work, spawn};
+use super::shared::{
+    Refuses, Scopes, Work, check_extent, spawn, srgb_view, texture_descriptor, wgpu_formats,
+};
 use crate::gpu_image::DxgiSharedHandle;
 use elg_render::display::{
     ExternalFrame, ExternalImporter, GpuImageError, GpuImageFormat, ImportRequest, ReleaseStatus,
 };
 use elg_render::gpu::{ExternalBackend, GpuContext, ImportedTexture, Retire};
 use std::ffi::c_void;
-use std::sync::Arc;
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Graphics::Direct3D12::{
@@ -103,6 +105,7 @@ struct Dx12Importer {
     max_dimension: u32,
     generation: u64,
     retirer: Sender<Work>,
+    importing: Mutex<()>,
 }
 
 /// The formats of a frame: the one of the resource (never typeless), and the sRGB one that the renderer
@@ -115,17 +118,16 @@ struct Formats {
 
 impl Formats {
     fn of(format: GpuImageFormat) -> Self {
-        match format {
-            GpuImageFormat::Rgba8 => Self {
-                dxgi: DXGI_FORMAT_R8G8B8A8_UNORM,
-                wgpu: wgpu::TextureFormat::Rgba8Unorm,
-                wgpu_srgb: wgpu::TextureFormat::Rgba8UnormSrgb,
-            },
-            GpuImageFormat::Bgra8 => Self {
-                dxgi: DXGI_FORMAT_B8G8R8A8_UNORM,
-                wgpu: wgpu::TextureFormat::Bgra8Unorm,
-                wgpu_srgb: wgpu::TextureFormat::Bgra8UnormSrgb,
-            },
+        let (wgpu, wgpu_srgb) = wgpu_formats(format);
+        let dxgi = match format {
+            GpuImageFormat::Rgba8 => DXGI_FORMAT_R8G8B8A8_UNORM,
+            GpuImageFormat::Bgra8 => DXGI_FORMAT_B8G8R8A8_UNORM,
+        };
+
+        Self {
+            dxgi,
+            wgpu,
+            wgpu_srgb,
         }
     }
 }
@@ -173,6 +175,7 @@ impl Dx12Importer {
             max_dimension: context.device.limits().max_texture_dimension_2d,
             generation: context.generation(),
             retirer,
+            importing: Mutex::new(()),
         })
     }
 
@@ -244,25 +247,10 @@ impl Dx12Importer {
         &self,
         resource: ID3D12Resource,
         formats: &Formats,
-        width: u32,
-        height: u32,
+        size: wgpu::Extent3d,
     ) -> Result<(wgpu::Texture, wgpu::TextureView), GpuImageError> {
-        let size = wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        };
-        let desc = wgpu::TextureDescriptor {
-            label: Some("gpu image"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: formats.wgpu,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            texture_binding_view_dimension: None,
-            view_formats: &[formats.wgpu_srgb],
-        };
+        let view_formats = [formats.wgpu_srgb];
+        let desc = texture_descriptor(size, formats.wgpu, &view_formats);
 
         // SAFETY: the resource is a 2D texture of one level and one sample, of the size and the format
         // that the arguments say (checked when it was opened).
@@ -278,7 +266,7 @@ impl Dx12Importer {
             )
         };
 
-        let scopes = super::shared::Scopes::push(&self.device);
+        let scopes = Scopes::push(&self.device, &self.importing);
 
         // SAFETY: the texture is of this device and was made as `desc` says. It is in the common state
         // (which wgpu calls the present one), the producer having finished with it or the queue waiting
@@ -291,10 +279,7 @@ impl Dx12Importer {
                 true,
             )
         };
-        let view = texture.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(formats.wgpu_srgb),
-            ..Default::default()
-        });
+        let view = srgb_view(&texture, formats.wgpu_srgb);
 
         scopes.finish()?;
 
@@ -349,16 +334,11 @@ impl ExternalImporter for Dx12Importer {
 
         request.native.validate()?;
 
-        let (width, height) = (request.width, request.height);
-
-        if width == 0 || height == 0 || width > self.max_dimension || height > self.max_dimension {
-            return Err(GpuImageError::InvalidArgument);
-        }
-
+        let size = check_extent(request.width, request.height, self.max_dimension)?;
         let formats = Formats::of(request.format);
-        let resource = self.open_texture(payload, &formats, width, height)?;
+        let resource = self.open_texture(payload, &formats, size.width, size.height)?;
         let fence = self.open_fence(payload)?;
-        let (texture, view) = self.wrap(resource, &formats, width, height)?;
+        let (texture, view) = self.wrap(resource, &formats, size)?;
 
         // The last step that can fail: a frame that is refused leaves the queue as it is.
         self.wait_for_producer(fence)?;

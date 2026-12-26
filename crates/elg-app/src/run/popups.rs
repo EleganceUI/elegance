@@ -125,54 +125,12 @@ impl Run<'_> {
             stale: true,
         };
 
-        let made = self.make_live(&desc, Box::new(content), Some(live));
-        let Ok(index) = made else {
+        if self
+            .open_live_window(&desc, Box::new(content), Some(live), Some(true))
+            .is_err()
+        {
             run_app_code(AppCode::EventHandler, || (request.on_close)());
-
-            return;
-        };
-        let id = self.live[index].id;
-        let added = {
-            let platform = self.platform.as_deref().expect("there");
-
-            platform.window(id).and_then(|window| {
-                // SAFETY: `Run::destroy_popup` removes the popup from the render thread (and
-                // drains any held image) before destroying it, and `Run::teardown` leaks
-                // `platform` if the render thread does not stop.
-                unsafe {
-                    self.backend
-                        .as_mut()
-                        .expect("the backend is there")
-                        .add_window(render_id(id), window, true)
-                        .ok()
-                }
-            })
-        };
-
-        let Some(command) = added else {
-            self.live.remove(index);
-            self.platform().destroy_window(id);
-            run_app_code(AppCode::EventHandler, || (request.on_close)());
-
-            return;
-        };
-
-        self.mailbox.post_command(command);
-
-        set_frame_time(seconds_now());
-
-        // On the screen and unseen, so that the first frame is drawn in a window that is there, and seen once it is.
-        if let Some(window) = self.platform().window(id) {
-            window.show_unseen();
         }
-
-        self.post_frame(index);
-
-        // Shown once its first frame is drawn, so that it does not appear blank.
-        let last = self.live[index].last_frame;
-
-        self.wait_render(last, self.app.first_frame_timeout.get());
-        self.show_window(id);
     }
 
     /// Takes the window of a popup away, as its views asked.
@@ -200,14 +158,6 @@ impl Run<'_> {
             return;
         };
 
-        // If this popup started platform IME on its parent window, stop it before closing.
-        if self.live[index].text_input_active {
-            self.live[index].text_input_active = false;
-            let (target, _) = self.text_input_target(id);
-
-            self.stop_text_input_in(target);
-        }
-
         // Its parent may show it, and has to stop.
         if let Some(popup) = &self.live[index].popup
             && popup.shown_in != ShownIn::Own
@@ -217,34 +167,7 @@ impl Run<'_> {
             self.mark_dirty(parent);
         }
 
-        // Release view mount, reactive state, and presentation callbacks unconditionally so a
-        // `take_down` timeout never leaks them.
-        self.live[index].content = Box::new(Gone);
-
-        flush_effects();
-
-        self.live[index].closed = true;
-        self.live[index].state.open.set(false);
-        self.live[index].state.fullscreen.gone();
-        self.live[index].state.facts.gone();
-        self.live[index]
-            .state
-            .presentation
-            .borrow_mut()
-            .close(&mut self.closed_calls);
-
-        self.perf.remove_window(id.0);
-
-        if !self.take_down(id) {
-            // The render thread may still draw in it: it is left hidden to the end of the run.
-            return;
-        }
-
-        let gone = self.live.remove(index);
-
-        drop(gone);
-
-        self.platform().destroy_window(id);
+        self.teardown_live_window(index, false);
     }
 
     /// The popups that float near a window go when it does: what asked for them is told they are

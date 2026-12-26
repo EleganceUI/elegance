@@ -6,6 +6,7 @@ mod draw;
 mod stats;
 
 use stats::summarize;
+pub(crate) use stats::{FrameSeverity, classify_frame};
 
 use elg_platform::{ProcessUsage, process_usage};
 use elg_render::FrameTimings;
@@ -226,10 +227,22 @@ impl PerfOverlay {
         self.next_refresh = now;
     }
 
-    /// Returns a live performance snapshot for `window` to display in the Inspector's Performance tab.
+    /// Returns a live performance snapshot for `window` to display in the Inspector's Performance tab,
+    /// refreshing process CPU/memory usage first.
     pub fn snapshot(&mut self, window: u32, refresh_hz: f32, now: f64) -> PerfSnapshot {
         self.read_usage(now);
 
+        self.snapshot_read_only(window, refresh_hz, now)
+    }
+
+    /// Computes a performance snapshot for `window` from already-collected history without mutating
+    /// process usage state.
+    pub(super) fn snapshot_read_only(
+        &self,
+        window: u32,
+        refresh_hz: f32,
+        now: f64,
+    ) -> PerfSnapshot {
         let interval = 1000.0 / refresh_hz.max(1.0);
         let late_threshold_ms = interval * 1.5;
         let empty = History::default();

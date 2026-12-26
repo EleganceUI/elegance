@@ -65,7 +65,7 @@ impl Producer for VulkanProducer {
         let allocation = Allocation::new(&self.0, config)?;
         let frame = VulkanFrame::new(allocation, config)?;
 
-        Ok(Box::new(frame))
+        Ok(frame.into_shared_image())
     }
 }
 

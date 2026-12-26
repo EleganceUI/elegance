@@ -1,5 +1,25 @@
 //! What a run of frame times comes to: the numbers that tell smooth from not.
 
+/// Visual severity bucket for one frame time relative to the target refresh budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameSeverity {
+    Good,
+    Warn,
+    Late,
+}
+
+/// Classifies a single frame duration (`ms`) against the target `budget_ms` and `late_ms`
+/// threshold.
+pub fn classify_frame(ms: f32, budget_ms: f32, late_ms: f32) -> FrameSeverity {
+    if ms >= late_ms {
+        FrameSeverity::Late
+    } else if ms > budget_ms * 1.15 {
+        FrameSeverity::Warn
+    } else {
+        FrameSeverity::Good
+    }
+}
+
 /// The numbers of a run of frame times.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Summary {
@@ -101,5 +121,15 @@ mod tests {
             Summary::default()
         );
         assert_eq!(summarize(&[0.0, 0.0], 10.0).fps, 0.0);
+    }
+
+    #[test]
+    fn frame_severity_buckets_on_budget_warn_and_late_frames() {
+        let budget = 1000.0 / 60.0;
+        let late = budget * 1.5;
+
+        assert_eq!(classify_frame(16.0, budget, late), FrameSeverity::Good);
+        assert_eq!(classify_frame(20.0, budget, late), FrameSeverity::Warn);
+        assert_eq!(classify_frame(26.0, budget, late), FrameSeverity::Late);
     }
 }

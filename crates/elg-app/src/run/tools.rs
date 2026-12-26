@@ -83,57 +83,7 @@ impl Run<'_> {
         desc: &elg_platform::WindowDesc,
         content: Box<dyn WindowContent>,
     ) -> Result<WindowId, Error> {
-        let index = self.make_live(desc, content, None)?;
-        let id = self.live[index].id;
-
-        let added = {
-            let platform = self.platform.as_deref().expect("there");
-
-            platform
-                .window(id)
-                .ok_or_else(|| Error::new(ErrorKind::Platform, "a window is not there"))
-                .and_then(|window| {
-                    // SAFETY: `Run::close_tool_window` removes the window from the render thread
-                    // (and drains any held image) before destroying it, and `Run::teardown` leaks
-                    // `platform` if the render thread does not stop.
-                    unsafe {
-                        self.backend
-                            .as_mut()
-                            .expect("the backend is there")
-                            .add_window(render_id(id), window, self.live[index].see_through)
-                    }
-                })
-        };
-
-        match added {
-            Ok(command) => {
-                self.mailbox.post_command(command);
-            }
-            Err(error) => {
-                self.live.remove(index);
-                self.platform().destroy_window(id);
-
-                return Err(error);
-            }
-        }
-
-        set_frame_time(seconds_now());
-
-        // On the screen and unseen, so that the first frame is drawn in a window that is there, and seen once it is.
-        if let Some(window) = self.platform().window(id) {
-            window.show_unseen();
-        }
-
-        self.post_frame(index);
-
-        // Shown once its first frame is drawn, so that it does not appear blank.
-        let last = self.live[index].last_frame;
-
-        self.wait_render(last, self.app.first_frame_timeout.get());
-        self.collect_results();
-        self.show_window(id);
-
-        Ok(id)
+        self.open_live_window(desc, content, None, None)
     }
 
     /// Closes a window of the app's own. What it shows is let go of before the window is, so that
@@ -145,24 +95,7 @@ impl Run<'_> {
             return;
         };
 
-        self.live[index].content = Box::new(Gone);
-
-        flush_effects();
-
-        self.live[index].closed = true;
-        self.live[index].state.open.set(false);
-        self.perf.remove_window(window.0);
-
-        if !self.take_down(window) {
-            // The render thread may still draw in it: it is left hidden to the end of the run.
-            return;
-        }
-
-        let gone = self.live.remove(index);
-
-        drop(gone);
-
-        self.platform().destroy_window(window);
+        self.teardown_live_window(index, false);
     }
 }
 

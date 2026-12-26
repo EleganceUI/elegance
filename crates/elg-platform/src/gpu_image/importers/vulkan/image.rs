@@ -1,6 +1,7 @@
 //! The image of a frame, made on the device of the renderer over the memory that the producer
 //! exported.
 
+use super::super::shared::wgpu_formats;
 use super::Gpu;
 use crate::gpu_image::VulkanOpaqueFd;
 use ash::vk;
@@ -17,19 +18,17 @@ pub(super) struct Formats {
 
 impl Formats {
     pub fn of(format: GpuImageFormat) -> Self {
-        match format {
-            GpuImageFormat::Rgba8 => Self {
-                vk: vk::Format::R8G8B8A8_UNORM,
-                vk_srgb: vk::Format::R8G8B8A8_SRGB,
-                wgpu: wgpu::TextureFormat::Rgba8Unorm,
-                wgpu_srgb: wgpu::TextureFormat::Rgba8UnormSrgb,
-            },
-            GpuImageFormat::Bgra8 => Self {
-                vk: vk::Format::B8G8R8A8_UNORM,
-                vk_srgb: vk::Format::B8G8R8A8_SRGB,
-                wgpu: wgpu::TextureFormat::Bgra8Unorm,
-                wgpu_srgb: wgpu::TextureFormat::Bgra8UnormSrgb,
-            },
+        let (wgpu, wgpu_srgb) = wgpu_formats(format);
+        let (vk, vk_srgb) = match format {
+            GpuImageFormat::Rgba8 => (vk::Format::R8G8B8A8_UNORM, vk::Format::R8G8B8A8_SRGB),
+            GpuImageFormat::Bgra8 => (vk::Format::B8G8R8A8_UNORM, vk::Format::B8G8R8A8_SRGB),
+        };
+
+        Self {
+            vk,
+            vk_srgb,
+            wgpu,
+            wgpu_srgb,
         }
     }
 }

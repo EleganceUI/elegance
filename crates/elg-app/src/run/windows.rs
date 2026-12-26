@@ -113,6 +113,127 @@ impl Run<'_> {
             .count()
     }
 
+    /// Opens a live window during the run, attaches it to the render backend, draws its first
+    /// frame unseen, waits up to the first-frame timeout, collects results, and shows it.
+    pub(super) fn open_live_window(
+        &mut self,
+        desc: &elg_platform::WindowDesc,
+        content: Box<dyn WindowContent>,
+        popup: Option<PopupLive>,
+        see_through: Option<bool>,
+    ) -> Result<WindowId, Error> {
+        let index = self.make_live(desc, content, popup)?;
+        let id = self.live[index].id;
+        let see_through = see_through.unwrap_or(self.live[index].see_through);
+
+        let added = {
+            let platform = self.platform.as_deref().expect("there");
+
+            platform
+                .window(id)
+                .ok_or_else(|| Error::new(ErrorKind::Platform, "a window is not there"))
+                .and_then(|window| {
+                    // SAFETY: `Run::teardown_live_window` removes the window from the render thread
+                    // (and drains any held image) before destroying it, and `Run::teardown` leaks
+                    // `platform` if the render thread does not stop.
+                    unsafe {
+                        self.backend
+                            .as_mut()
+                            .expect("the backend is there")
+                            .add_window(render_id(id), window, see_through)
+                    }
+                })
+        };
+
+        match added {
+            Ok(command) => {
+                self.mailbox.post_command(command);
+            }
+            Err(error) => {
+                self.live.remove(index);
+                self.platform().destroy_window(id);
+
+                return Err(error);
+            }
+        }
+
+        set_frame_time(seconds_now());
+
+        // On the screen and unseen, so that the first frame is drawn in a window that is there,
+        // and seen once it is.
+        if let Some(window) = self.platform().window(id) {
+            window.show_unseen();
+        }
+
+        self.post_frame(index);
+
+        // Shown once its first frame is drawn, so that it does not appear blank.
+        let last = self.live[index].last_frame;
+
+        self.wait_render(last, self.app.first_frame_timeout.get());
+        self.collect_results();
+        self.show_window(id);
+
+        Ok(id)
+    }
+
+    /// Stops any active IME, notifies window state flags and presentation callbacks (flushing
+    /// effects while the window's view scope is still alive), and (unless `defer_destroy`, where
+    /// [`Run::finish`] releases content and destroys the window) drops content, removes the window
+    /// from the render thread, and destroys the platform window.
+    pub(super) fn teardown_live_window(&mut self, index: usize, defer_destroy: bool) {
+        let id = self.live[index].id;
+
+        // If this window (or popup) started platform IME, stop it before closing.
+        if self.live[index].text_input_active {
+            self.live[index].text_input_active = false;
+            let (target, _) = self.text_input_target(id);
+
+            self.stop_text_input_in(target);
+        }
+
+        self.live[index].closed = true;
+        self.live[index].state.open.set(false);
+        self.live[index].state.fullscreen.gone();
+        self.live[index].state.facts.gone();
+        self.live[index]
+            .state
+            .presentation
+            .borrow_mut()
+            .close(&mut self.closed_calls);
+        self.perf.remove_window(id.0);
+
+        // Let effects in the window's view scope observe that the window is gone before its
+        // content (and reactive scope) is dropped.
+        flush_effects();
+
+        if defer_destroy {
+            return;
+        }
+
+        // Release view mount and reactive state unconditionally so a `take_down` timeout never
+        // leaks them.
+        if let Some(current) = self.live.iter().position(|w| w.id == id) {
+            self.live[current].content = Box::new(Gone);
+        }
+
+        flush_effects();
+
+        if !self.take_down(id) {
+            // The render thread may still draw in it: it is left hidden to the end of the run,
+            // when the render thread is stopped before any window is destroyed.
+            return;
+        }
+
+        if let Some(current) = self.live.iter().position(|w| w.id == id) {
+            let gone = self.live.remove(current);
+
+            drop(gone);
+        }
+
+        self.platform().destroy_window(id);
+    }
+
     pub(super) fn close_window(&mut self, window: WindowId) {
         if !self.live.iter().any(|w| w.id == window && !w.closed) {
             return;
@@ -139,35 +260,12 @@ impl Run<'_> {
         let Some(index) = self.live.iter().position(|w| w.id == window && !w.closed) else {
             return;
         };
-        let open = self.open_windows();
+        let closing_last = self.open_windows() <= 1;
 
-        self.live[index].closed = true;
-        self.live[index].state.open.set(false);
-        self.live[index].state.fullscreen.gone();
-        self.live[index].state.facts.gone();
-        self.live[index]
-            .state
-            .presentation
-            .borrow_mut()
-            .close(&mut self.closed_calls);
-        self.perf.remove_window(window.0);
+        self.teardown_live_window(index, closing_last);
 
-        if open <= 1 {
+        if closing_last {
             self.quit = true;
-
-            return;
         }
-
-        if !self.take_down(window) {
-            // The render thread may still draw in it: it is left hidden to the end of the run, when the render thread
-            // is stopped before any window is destroyed.
-            return;
-        }
-
-        let gone = self.live.remove(index);
-
-        drop(gone);
-
-        self.platform().destroy_window(window);
     }
 }

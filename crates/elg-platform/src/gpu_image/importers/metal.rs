@@ -2,7 +2,9 @@
 //! device that wgpu made for the renderer, with no copy. The GPU waits for the producer's shared event
 //! when there is one, and the release is delivered once the GPU is idle again after the frame was drawn.
 
-use super::shared::{Refuses, Work, spawn};
+use super::shared::{
+    Refuses, Scopes, Work, check_extent, spawn, srgb_view, texture_descriptor, wgpu_formats,
+};
 use crate::gpu_image::IoSurfaceFrame;
 use elg_render::display::{
     ExternalFrame, ExternalImporter, GpuImageError, GpuImageFormat, ImportRequest,
@@ -17,8 +19,8 @@ use objc2_metal::{
     MTLTextureType, MTLTextureUsage,
 };
 use std::ptr::NonNull;
-use std::sync::Arc;
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 
 type Hal = wgpu::hal::api::Metal;
 
@@ -41,6 +43,7 @@ struct MetalImporter {
     max_dimension: u32,
     generation: u64,
     retirer: Sender<Work>,
+    importing: Mutex<()>,
 }
 
 /// The formats of a frame: the one of the texture, and the sRGB one that the renderer reads it in.
@@ -52,17 +55,16 @@ struct Formats {
 
 impl Formats {
     fn of(format: GpuImageFormat) -> Self {
-        match format {
-            GpuImageFormat::Rgba8 => Self {
-                metal: MTLPixelFormat::RGBA8Unorm,
-                wgpu: wgpu::TextureFormat::Rgba8Unorm,
-                wgpu_srgb: wgpu::TextureFormat::Rgba8UnormSrgb,
-            },
-            GpuImageFormat::Bgra8 => Self {
-                metal: MTLPixelFormat::BGRA8Unorm,
-                wgpu: wgpu::TextureFormat::Bgra8Unorm,
-                wgpu_srgb: wgpu::TextureFormat::Bgra8UnormSrgb,
-            },
+        let (wgpu, wgpu_srgb) = wgpu_formats(format);
+        let metal = match format {
+            GpuImageFormat::Rgba8 => MTLPixelFormat::RGBA8Unorm,
+            GpuImageFormat::Bgra8 => MTLPixelFormat::BGRA8Unorm,
+        };
+
+        Self {
+            metal,
+            wgpu,
+            wgpu_srgb,
         }
     }
 }
@@ -94,6 +96,7 @@ impl MetalImporter {
             max_dimension: context.device.limits().max_texture_dimension_2d,
             generation: context.generation(),
             retirer,
+            importing: Mutex::new(()),
         })
     }
 
@@ -129,25 +132,10 @@ impl MetalImporter {
         &self,
         texture: Retained<ProtocolObject<dyn MTLTexture>>,
         formats: &Formats,
-        width: u32,
-        height: u32,
+        size: wgpu::Extent3d,
     ) -> Result<(wgpu::Texture, wgpu::TextureView), GpuImageError> {
-        let size = wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        };
-        let desc = wgpu::TextureDescriptor {
-            label: Some("gpu image"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: formats.wgpu,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            texture_binding_view_dimension: None,
-            view_formats: &[formats.wgpu_srgb],
-        };
+        let view_formats = [formats.wgpu_srgb];
+        let desc = texture_descriptor(size, formats.wgpu, &view_formats);
 
         // SAFETY: the texture is a 2D one of one level and one sample, of the size and the format that
         // the descriptor says.
@@ -159,15 +147,15 @@ impl MetalImporter {
                 1,
                 1,
                 wgpu::hal::CopyExtent {
-                    width,
-                    height,
+                    width: size.width,
+                    height: size.height,
                     depth: 1,
                 },
                 None,
             )
         };
 
-        let scopes = super::shared::Scopes::push(&self.device);
+        let scopes = Scopes::push(&self.device, &self.importing);
 
         // SAFETY: the texture is of this device and was made as `desc` says. Its contents are the
         // producer's, who finished them (or whose event the queue waits for), so they are initialized
@@ -180,10 +168,7 @@ impl MetalImporter {
                 true,
             )
         };
-        let view = texture.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(formats.wgpu_srgb),
-            ..Default::default()
-        });
+        let view = srgb_view(&texture, formats.wgpu_srgb);
 
         scopes.finish()?;
 
@@ -250,24 +235,19 @@ impl ExternalImporter for MetalImporter {
 
         request.native.validate()?;
 
-        let (width, height) = (request.width, request.height);
-
-        if width == 0 || height == 0 || width > self.max_dimension || height > self.max_dimension {
-            return Err(GpuImageError::InvalidArgument);
-        }
-
+        let size = check_extent(request.width, request.height, self.max_dimension)?;
         let pointer = NonNull::new(payload.surface as *mut IOSurfaceRef)
             .ok_or(GpuImageError::InvalidArgument)?;
         // SAFETY: the payload says that this is a live surface, which the producer keeps.
         let surface = unsafe { CFRetained::retain(pointer) };
 
-        if surface.width() != width as usize || surface.height() != height as usize {
+        if surface.width() != size.width as usize || surface.height() != size.height as usize {
             return Err(GpuImageError::InvalidArgument);
         }
 
         let formats = Formats::of(request.format);
-        let metal = self.metal_texture(&surface, &formats, width, height)?;
-        let (texture, view) = self.wrap(metal, &formats, width, height)?;
+        let metal = self.metal_texture(&surface, &formats, size.width, size.height)?;
+        let (texture, view) = self.wrap(metal, &formats, size)?;
 
         // The last step that can fail: a frame that is refused leaves the queue as it is.
         self.wait_for_producer(payload)?;
