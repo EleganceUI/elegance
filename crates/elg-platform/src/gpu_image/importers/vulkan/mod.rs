@@ -11,6 +11,7 @@ mod image;
 mod retire;
 mod semaphore;
 
+use super::shared::{Refuses, Scopes, Work, check_extent, spawn, srgb_view, texture_descriptor};
 use crate::gpu_image::VulkanOpaqueFd;
 use ash::vk;
 use elg_render::display::{
@@ -22,7 +23,6 @@ use retire::Job;
 use semaphore::ProducerWait;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
-use std::task::{Context, Poll, Waker};
 
 type Hal = wgpu::hal::api::Vulkan;
 
@@ -80,15 +80,6 @@ impl ExternalBackend for VulkanBackend {
     }
 }
 
-/// The importer of a device that cannot import this payload.
-struct Refuses(GpuImageError);
-
-impl ExternalImporter for Refuses {
-    fn import(&self, _: &ImportRequest<'_>) -> Result<Box<dyn ExternalFrame>, GpuImageError> {
-        Err(self.0)
-    }
-}
-
 /// The device the frames are imported for, and what is read of it once.
 struct Gpu {
     device: wgpu::Device,
@@ -111,7 +102,7 @@ struct Gpu {
 
 struct VulkanImporter {
     gpu: Arc<Gpu>,
-    retirer: Sender<Job>,
+    retirer: Sender<Work>,
 }
 
 impl VulkanImporter {
@@ -121,7 +112,8 @@ impl VulkanImporter {
         }
 
         let gpu = Arc::new(Gpu::of(context)?);
-        let retirer = retire::spawn().map_err(|_| GpuImageError::DeviceUnavailable)?;
+        let retirer =
+            spawn("elg-gpu-image-release").map_err(|_| GpuImageError::DeviceUnavailable)?;
 
         Ok(Self { gpu, retirer })
     }
@@ -132,11 +124,11 @@ impl VulkanImporter {
         spec: &ImageSpec,
         made: Made,
     ) -> Result<(wgpu::Texture, wgpu::TextureView), GpuImageError> {
+        let scopes = Scopes::push(&self.gpu.device, &self.gpu.importing);
         let texture = self.gpu.texture_from_raw(spec, made)?;
-        let view = texture.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(spec.formats.wgpu_srgb),
-            ..Default::default()
-        });
+        let view = srgb_view(&texture, spec.formats.wgpu_srgb);
+
+        scopes.finish()?;
 
         Ok((texture, view))
     }
@@ -197,7 +189,7 @@ impl VulkanImporter {
 
             // A thread that is gone drops the job, and with it the delivery, which says that
             // synchronization failed.
-            let _ = sender.send(job);
+            let _ = sender.send(Box::new(move || job.run()));
         })
     }
 }
@@ -217,11 +209,10 @@ impl ExternalImporter for VulkanImporter {
             return Err(GpuImageError::Unsupported);
         }
 
-        let _one = self.gpu.importing.lock().unwrap_or_else(|e| e.into_inner());
         let spec = self.gpu.spec(request, payload)?;
         let made = image::build(&self.gpu, &spec, payload)?;
         let image = made.image();
-        let (texture, view) = self.gpu.scoped(|| self.wrap(&spec, made))??;
+        let (texture, view) = self.wrap(&spec, made)?;
 
         // The last step that can fail before the acquire, which takes it: a frame that is refused
         // leaves the signal of the producer as it is, and is not waited for.
@@ -289,16 +280,12 @@ impl Gpu {
         request: &ImportRequest<'_>,
         payload: &VulkanOpaqueFd,
     ) -> Result<ImageSpec, GpuImageError> {
-        let (width, height) = (request.width, request.height);
-
-        if width == 0 || height == 0 || width > self.max_dimension || height > self.max_dimension {
-            return Err(GpuImageError::InvalidArgument);
-        }
+        let size = check_extent(request.width, request.height, self.max_dimension)?;
 
         Ok(ImageSpec {
             formats: Formats::of(request.format),
-            width,
-            height,
+            width: size.width,
+            height: size.height,
             usage: vk::ImageUsageFlags::from_raw(payload.image_usage),
             tiling: vk::ImageTiling::from_raw(payload.image_tiling),
             handle_types: vk::ExternalMemoryHandleTypeFlags::from_raw(
@@ -319,6 +306,7 @@ impl Gpu {
             height: spec.height,
             depth_or_array_layers: 1,
         };
+        let view_formats = [spec.formats.wgpu_srgb];
         let hal_desc = wgpu::hal::TextureDescriptor {
             label: Some("gpu image"),
             size,
@@ -329,19 +317,9 @@ impl Gpu {
             usage: wgpu::TextureUses::RESOURCE,
             memory_flags: wgpu::hal::MemoryFlags::empty(),
             texture_binding_view_dimension: None,
-            view_formats: vec![spec.formats.wgpu_srgb],
+            view_formats: view_formats.to_vec(),
         };
-        let desc = wgpu::TextureDescriptor {
-            label: Some("gpu image"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: spec.formats.wgpu,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            texture_binding_view_dimension: None,
-            view_formats: &[spec.formats.wgpu_srgb],
-        };
+        let desc = texture_descriptor(size, spec.formats.wgpu, &view_formats);
 
         // SAFETY: the device is only read, while the guard is held.
         let hal = unsafe { self.device.as_hal::<Hal>() }.ok_or(GpuImageError::DeviceUnavailable)?;
@@ -366,23 +344,6 @@ impl Gpu {
         };
 
         Ok(texture)
-    }
-
-    /// Runs `make`, and turns what wgpu found wrong with it into an error instead of letting the
-    /// device report it.
-    fn scoped<T>(&self, make: impl FnOnce() -> T) -> Result<T, GpuImageError> {
-        let internal = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
-        let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let made = make();
-        let invalid = ready(validation.pop());
-        let exhausted = ready(memory.pop());
-        let internal_err = ready(internal.pop());
-
-        match (invalid, exhausted, internal_err) {
-            (Some(None), Some(None), Some(None)) => Ok(made),
-            _ => Err(GpuImageError::ImportFailed),
-        }
     }
 }
 
@@ -413,17 +374,6 @@ fn semaphore_fd(
         .external_semaphore_features
         .contains(vk::ExternalSemaphoreFeatureFlags::IMPORTABLE)
         .then(|| ash::khr::external_semaphore_fd::Device::new(instance, hal.raw_device()))
-}
-
-/// The value of a future that wgpu has already finished, or none.
-fn ready<T>(future: impl std::future::Future<Output = T>) -> Option<T> {
-    let mut future = std::pin::pin!(future);
-    let mut context = Context::from_waker(Waker::noop());
-
-    match future.as_mut().poll(&mut context) {
-        Poll::Ready(value) => Some(value),
-        Poll::Pending => None,
-    }
 }
 
 #[cfg(test)]

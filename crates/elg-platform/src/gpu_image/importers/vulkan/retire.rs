@@ -10,9 +10,7 @@ use super::{Gpu, barrier};
 use crate::gpu_image::VulkanRelease;
 use ash::vk;
 use elg_render::display::{ReleaseDelivery, ReleaseStatus};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
 /// How long the GPU is waited for to finish a barrier: past it the release says that
@@ -33,25 +31,8 @@ pub(super) struct Job {
     pub release: ReleaseDelivery,
 }
 
-/// Starts the thread that runs jobs, until the last sender of it is dropped.
-pub(super) fn spawn() -> std::io::Result<Sender<Job>> {
-    let (sender, receiver) = channel::<Job>();
-
-    std::thread::Builder::new()
-        .name("elg-gpu-image-release".into())
-        .spawn(move || {
-            for job in receiver {
-                // A job that fails badly is one frame's release, and not the thread's end: its
-                // delivery says that synchronization failed as it drops.
-                let _ = catch_unwind(AssertUnwindSafe(|| job.run()));
-            }
-        })?;
-
-    Ok(sender)
-}
-
 impl Job {
-    fn run(self) {
+    pub(super) fn run(self) {
         let Job {
             gpu,
             texture,
