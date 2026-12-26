@@ -13,7 +13,9 @@ use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Cursor, Event, WindowId};
 use elg_reactive::State;
 use elg_render::display::{Command, Scene};
-use elg_ui::{EventExt, PointerStyle, Rectangle, ShapeExt, ViewExt};
+use elg_ui::{
+    EventExt, GeometryExt, GeometryReader, If, IntoView, PointerStyle, Rectangle, ShapeExt, ViewExt,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -668,4 +670,136 @@ fn a_window_that_is_transparent_and_faded_has_no_background_in_its_layer() {
 
     // What the view draws, and no rectangle of a background behind it.
     assert_eq!(layer.children.len(), 1, "{:?}", layer.children);
+}
+
+fn first_rect(scene: &Scene) -> (Rect, ShapeStyle) {
+    match &scene.commands[0] {
+        Command::Rect(rect) => (rect.rect, rect.fill.clone()),
+        other => panic!("expected rectangle command, got {other:?}"),
+    }
+}
+
+#[test]
+fn on_geometry_change_responsive_breakpoint_settles_on_first_frame_and_resize_without_flicker() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let control = h.control.clone();
+    let scenes = Rc::new(RefCell::new(Vec::new()));
+    let compact = State::new(false);
+    let compact_color = Color::hex(0xFF3B30);
+    let wide_color = Color::hex(0x007AFF);
+
+    let view = If::new(compact, Rectangle.fill(compact_color).frame(80.0, 40.0))
+        .otherwise(Rectangle.fill(wide_color).frame(240.0, 40.0))
+        .into_view()
+        .frame_with(|o| o.max_width(f32::INFINITY).max_height(f32::INFINITY))
+        .on_geometry_change_of(
+            |geo| geo.size().width < 400.0,
+            move |is_compact| compact.set(is_compact),
+        );
+
+    h.app.window(
+        WindowDesc::new("responsive").size(300, 120),
+        Spy {
+            inner: ViewContent::new(view),
+            scenes: scenes.clone(),
+            on_build: Box::new(move |number, request| {
+                if number == 1 {
+                    control.resize(WindowId(1), (600, 120));
+                } else if request.pixel_size == (600, 120) {
+                    handle.quit();
+                }
+            }),
+            on_input: Box::new(|| {}),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    let scenes = scenes.borrow();
+
+    // Frame 1 starts at 300pt (< 400pt) and must already paint the compact branch with zero flicker.
+    assert!(scenes.len() >= 2, "expected launch and resize scenes");
+    let (rect_launch, fill_launch) = first_rect(&scenes[0]);
+    assert_eq!(fill_launch, ShapeStyle::Color(compact_color));
+    assert_eq!(rect_launch.width, 80.0);
+
+    // The very first scene at 600pt (>= 400pt) must already paint the wide branch.
+    let first_wide = scenes
+        .iter()
+        .find(|scene| (scene.size.width - 600.0).abs() < 0.5)
+        .expect("a scene built at the resized 600pt width");
+    let (rect_wide, fill_wide) = first_rect(first_wide);
+    assert_eq!(fill_wide, ShapeStyle::Color(wide_color));
+    assert_eq!(rect_wide.width, 240.0);
+}
+
+#[test]
+fn geometry_reader_settles_on_first_frame_and_resize_without_flicker() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let control = h.control.clone();
+    let scenes = Rc::new(RefCell::new(Vec::new()));
+    let compact_color = Color::hex(0xFF3B30);
+    let wide_color = Color::hex(0x34C759);
+
+    let view = GeometryReader::new(move |geo| {
+        If::new(
+            move || geo.size().width < 400.0,
+            Rectangle
+                .fill(compact_color)
+                .frame_with(move |o| o.width(move || geo.size().width * 0.5).height(40.0)),
+        )
+        .otherwise(
+            Rectangle
+                .fill(wide_color)
+                .frame_with(move |o| o.width(move || geo.size().width * 0.5).height(40.0)),
+        )
+    })
+    .into_view();
+
+    h.app.window(
+        WindowDesc::new("geo-reader").size(500, 120),
+        Spy {
+            inner: ViewContent::new(view),
+            scenes: scenes.clone(),
+            on_build: Box::new(move |number, request| {
+                if number == 1 {
+                    control.resize(WindowId(1), (260, 120));
+                } else if request.pixel_size == (260, 120) {
+                    handle.quit();
+                }
+            }),
+            on_input: Box::new(|| {}),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    let scenes = scenes.borrow();
+
+    // Frame 1 at 500pt must paint the wide branch at 250pt width (never 0pt or compact).
+    assert!(scenes.len() >= 2, "expected launch and resize scenes");
+    let (rect_launch, fill_launch) = first_rect(&scenes[0]);
+    assert_eq!(fill_launch, ShapeStyle::Color(wide_color));
+    assert_eq!(rect_launch.width, 250.0);
+
+    // The very first scene at 260pt must paint the compact branch at 130pt width.
+    let first_compact = scenes
+        .iter()
+        .find(|scene| (scene.size.width - 260.0).abs() < 0.5)
+        .expect("a scene built at the resized 260pt width");
+    let (rect_compact, fill_compact) = first_rect(first_compact);
+    assert_eq!(fill_compact, ShapeStyle::Color(compact_color));
+    assert_eq!(rect_compact.width, 130.0);
 }
