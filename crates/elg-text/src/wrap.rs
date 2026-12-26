@@ -7,6 +7,8 @@
 pub struct BreakGlyph {
     /// How far the pen moves after the glyph, in points.
     pub advance: f32,
+    /// Extra tracking after this glyph when another visible glyph follows it on the same line.
+    pub tracking: f32,
     /// Whether it is a space or tab. Spaces never cause a wrap: they hang past the end of a line.
     pub is_space: bool,
     /// Whether a line may break after it.
@@ -28,14 +30,21 @@ pub struct LineRange {
 /// text measured at some width also fits when laid out at that width.
 pub const FIT_TOLERANCE: f32 = 0.01;
 
-/// The width of the glyphs `begin..end` without the spaces at the end.
+/// The width of the glyphs `begin..end` without the spaces at the end and without trailing
+/// tracking after the last visible glyph.
 pub fn trimmed_width(glyphs: &[BreakGlyph], begin: usize, end: usize) -> f32 {
     let mut end = end.min(glyphs.len());
     let begin = begin.min(end);
     while end > begin && glyphs[end - 1].is_space {
         end -= 1;
     }
-    glyphs[begin..end].iter().map(|g| g.advance).sum()
+    if begin == end {
+        return 0.0;
+    }
+    let advances: f32 = glyphs[begin..end].iter().map(|g| g.advance).sum();
+    let tracking: f32 = glyphs[begin..end - 1].iter().map(|g| g.tracking).sum();
+
+    (advances + tracking).max(0.0)
 }
 
 /// Breaks a paragraph into lines no wider than `max_width` where possible.
@@ -70,12 +79,17 @@ pub fn wrap(glyphs: &[BreakGlyph], max_width: f32) -> Vec<LineRange> {
         }
         let (mut end, mut last_break, mut width) = (n, None, 0.0_f32);
         for (i, glyph) in glyphs.iter().enumerate().skip(start) {
-            let advance = glyph.advance;
-            if width + advance > max_width + FIT_TOLERANCE && i > start && !glyph.is_space {
+            let prev_tracking = if i > start {
+                glyphs[i - 1].tracking
+            } else {
+                0.0
+            };
+            let next_width = width + prev_tracking + glyph.advance;
+            if next_width > max_width + FIT_TOLERANCE && i > start && !glyph.is_space {
                 end = last_break.map_or(i, |b| b + 1);
                 break;
             }
-            width += advance;
+            width = next_width;
             if glyph.break_after {
                 last_break = Some(i);
             }
@@ -109,6 +123,7 @@ mod tests {
                 let is_space = c == ' ' || c == '\t';
                 BreakGlyph {
                     advance,
+                    tracking: 0.0,
                     is_space,
                     break_after: is_space || c == '-' || breaks_anywhere(c),
                 }

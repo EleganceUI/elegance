@@ -73,29 +73,53 @@ pub trait ElementKind: Any {
         Size::default()
     }
 
+    /// If this element transparently wraps a single child without altering its layout proposal or
+    /// position, returns that child so propagated layout queries (`z_index`, `layout_priority`,
+    /// `pane_size`, `grid_cell`, `is_spacer`, `text_baseline`) forward automatically.
+    fn wrapped_child(&self, _layout: &Layout<'_>, _element: ElementId) -> Option<ElementId> {
+        None
+    }
+
+    /// Distance from this element's top edge to its first (`last == false`) or last
+    /// (`last == true`) text baseline when laid out with `proposal`, or `None` when it has none.
+    fn text_baseline(
+        &mut self,
+        layout: &mut Layout<'_>,
+        element: ElementId,
+        proposal: ProposedSize,
+        last: bool,
+    ) -> Option<f32> {
+        let child = self.wrapped_child(layout, element)?;
+
+        layout.text_baseline(child, proposal, last)
+    }
+
     /// How much a stack gives this element room before others: higher first.
-    fn layout_priority(&mut self, _layout: &mut Layout<'_>, _element: ElementId) -> f32 {
-        0.0
+    fn layout_priority(&mut self, layout: &mut Layout<'_>, element: ElementId) -> f32 {
+        self.wrapped_child(layout, element)
+            .map_or(0.0, |child| layout.layout_priority(child))
     }
 
     /// The size that the view in this place keeps as a pane of a split view, where it was given one. An element that
     /// wraps a view says what the view does.
     fn pane_size(
         &mut self,
-        _layout: &mut Layout<'_>,
-        _element: ElementId,
+        layout: &mut Layout<'_>,
+        element: ElementId,
     ) -> Option<elg_reactive::Binding<Option<f32>>> {
-        None
+        self.wrapped_child(layout, element)
+            .and_then(|child| layout.pane_size(child))
     }
 
     /// What a grid reads of the view in this place: how many columns it spans, how it is aligned in
     /// its cell, and which row it is of. An element that wraps a view says what the view does.
     fn grid_cell(
         &mut self,
-        _layout: &mut Layout<'_>,
-        _element: ElementId,
+        layout: &mut Layout<'_>,
+        element: ElementId,
     ) -> crate::stacks::grid_view::GridCell {
-        crate::stacks::grid_view::GridCell::default()
+        self.wrapped_child(layout, element)
+            .map_or_else(Default::default, |child| layout.grid_cell(child))
     }
 
     /// Adds what the element draws, and what is inside it, to `list`.
@@ -114,8 +138,9 @@ pub trait ElementKind: Any {
     }
 
     /// Where the element is in front of or behind the others of its parent: higher is in front.
-    fn z_index(&mut self, _layout: &mut Layout<'_>, _element: ElementId) -> f32 {
-        0.0
+    fn z_index(&mut self, layout: &mut Layout<'_>, element: ElementId) -> f32 {
+        self.wrapped_child(layout, element)
+            .map_or(0.0, |child| layout.z_index(child))
     }
 
     /// Whether this element hides its subtree from layout, accessibility, and focus (as `when(false, ...)` does).
@@ -125,8 +150,9 @@ pub trait ElementKind: Any {
 
     /// Whether this element is flexible space, which stacks give no default gap next to and fill
     /// last.
-    fn is_spacer(&mut self, _layout: &mut Layout<'_>, _element: ElementId) -> bool {
-        false
+    fn is_spacer(&mut self, layout: &mut Layout<'_>, element: ElementId) -> bool {
+        self.wrapped_child(layout, element)
+            .is_some_and(|child| layout.is_spacer(child))
     }
 
     /// Whether a layout around this element leaves it out and sees what is inside it instead, as

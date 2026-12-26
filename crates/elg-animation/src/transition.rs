@@ -113,7 +113,9 @@ impl Transition {
         let anchor_y = match anchor.vertical {
             VerticalAlignment::Top => 0.0,
             VerticalAlignment::Center => 0.5,
-            VerticalAlignment::Bottom => 1.0,
+            VerticalAlignment::Bottom
+            | VerticalAlignment::FirstTextBaseline
+            | VerticalAlignment::LastTextBaseline => 1.0,
         };
         let effect = Effect {
             scale: from,

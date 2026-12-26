@@ -36,7 +36,7 @@ use elg_platform::{AccessRole, Key, PointerButton, TitleBar};
 use elg_ui::{
     ColorScheme, ContentMode, FloatingAlignment, FloatingBoundary, FloatingEdge, FloatingOverflow,
     Font, GesturePriority, IntoProp, PageTransition, PointerStyle, Prop, ScrollAxes, TabPlacement,
-    TextAlignment, ThemeBlur, ThemeColor, Weight, WindowControlsStyle,
+    TextAlignment, ThemeBlur, ThemeColor, TruncationMode, Weight, WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -218,6 +218,8 @@ dots! {
         FloatingEdge => FloatingEdge::Bottom,
         TabPlacement => TabPlacement::Bottom,
     }
+    first_text_baseline { VerticalAlignment => VerticalAlignment::FirstTextBaseline }
+    last_text_baseline { VerticalAlignment => VerticalAlignment::LastTextBaseline }
     top_leading { Alignment => Alignment::TOP_LEADING, UnitPoint => UnitPoint::TOP_LEADING }
     top_trailing { Alignment => Alignment::TOP_TRAILING, UnitPoint => UnitPoint::TOP_TRAILING }
     bottom_leading { Alignment => Alignment::BOTTOM_LEADING, UnitPoint => UnitPoint::BOTTOM_LEADING }
@@ -254,9 +256,14 @@ dots! {
     // Navigation stacks.
     fade { PageTransition => PageTransition::Fade }
 
-    // Gestures and clicks.
+    // Gestures, clicks, and text truncation.
     high { GesturePriority => GesturePriority::High }
-    middle { PointerButton => PointerButton::Middle }
+    head { TruncationMode => TruncationMode::Head }
+    middle {
+        PointerButton => PointerButton::Middle,
+        TruncationMode => TruncationMode::Middle,
+    }
+    tail { TruncationMode => TruncationMode::Tail }
 
     fit { ContentMode => ContentMode::Fit }
     fill { ContentMode => ContentMode::Fill }
@@ -492,6 +499,8 @@ dots! {
         Prop<Font> => [Font],
         Prop<Weight> => [Weight],
         Prop<ColorScheme> => [ColorScheme],
+        Prop<TextAlignment> => [TextAlignment],
+        Prop<TruncationMode> => [TruncationMode],
     }
 }
 

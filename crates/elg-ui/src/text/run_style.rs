@@ -4,6 +4,7 @@ use crate::text::font::{Font, Weight};
 use crate::view::{IntoView, View};
 use elg_paint::Color;
 use elg_render::display::RunLook;
+use elg_text::FontFeature;
 use std::rc::Rc;
 
 /// The side of the square of an attachment, in ems, unless it is given.
@@ -26,6 +27,8 @@ pub struct RunStyle {
     pub strikethrough: bool,
     /// No line breaks inside the run. A run with a background is kept together too.
     pub keep_together: bool,
+    /// OpenType font features applied to this run on top of the text's font features.
+    pub features: Vec<FontFeature>,
 }
 
 #[crate::dot_helpers]
@@ -78,6 +81,31 @@ impl RunStyle {
 
     pub fn keep_together(mut self, keep: bool) -> Self {
         self.keep_together = keep;
+
+        self
+    }
+
+    /// Uses tabular (equal-width) figures (`tnum = 1`) for this run.
+    pub fn monospaced_digits(self) -> Self {
+        self.feature(FontFeature::TABULAR_FIGURES)
+    }
+
+    /// Sets an OpenType feature on this run, replacing any earlier entry with the same tag.
+    pub fn feature(mut self, feature: FontFeature) -> Self {
+        if let Some(existing) = self.features.iter_mut().find(|f| f.tag == feature.tag) {
+            existing.value = feature.value;
+        } else {
+            self.features.push(feature);
+        }
+
+        self
+    }
+
+    /// Sets multiple OpenType features on this run.
+    pub fn features(mut self, features: impl IntoIterator<Item = FontFeature>) -> Self {
+        for feature in features {
+            self = self.feature(feature);
+        }
 
         self
     }

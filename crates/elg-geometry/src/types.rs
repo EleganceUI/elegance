@@ -256,6 +256,10 @@ pub enum VerticalAlignment {
     Center,
     /// The bottom edge.
     Bottom,
+    /// The baseline of the first line of text, falling back to the bottom edge.
+    FirstTextBaseline,
+    /// The baseline of the last line of text, falling back to the bottom edge.
+    LastTextBaseline,
 }
 
 /// Where a view sits inside the space it is given.

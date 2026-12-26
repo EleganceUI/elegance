@@ -21,6 +21,43 @@ fn the_helpers_of_the_modifiers_say_the_type_of_each_parameter() {
     target_is::<Prop<Font>>(view.__elg_dot_font_0());
     target_is::<Prop<ColorScheme>>(view.__elg_dot_color_scheme_0());
     target_is::<ContentMode>(view.__elg_dot_aspect_ratio_1());
+    target_is::<Prop<TruncationMode>>(view.__elg_dot_truncation_mode_0());
+    target_is::<Prop<TextAlignment>>(view.__elg_dot_multiline_text_alignment_0());
+    target_is::<Prop<TruncationMode>>(Text("hi").__elg_dot_truncation_mode_0());
+    target_is::<Prop<TextAlignment>>(Text("hi").__elg_dot_multiline_text_alignment_0());
+    target_is::<Prop<TruncationMode>>(
+        StyledText::new([TextRun::new("hi")]).__elg_dot_truncation_mode_0(),
+    );
+}
+
+#[test]
+fn typography_and_baseline_dot_shorthands_resolve_in_elg() {
+    let view = elg! {
+        HStack(alignment: .first_text_baseline) {
+            Text("Price")
+                .font(.title)
+                .italic(true)
+                .underline(true)
+                .strikethrough(false)
+                .monospaced_digits()
+                .tracking(0.5)
+                .line_spacing(4)
+                .line_height(24)
+                .line_limit(1)
+                .truncation_mode(.middle)
+                .multiline_text_alignment(.center)
+            Text("Unit")
+                .truncation_mode(.head)
+        }
+        .truncation_mode(.tail)
+        .multiline_text_alignment(.trailing)
+    };
+    let last_baseline = elg! {
+        HStack(alignment: .last_text_baseline) {
+            Text("A")
+        }
+    };
+    let _ = (view, last_baseline);
 }
 
 #[test]

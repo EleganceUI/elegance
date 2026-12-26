@@ -7,7 +7,7 @@
 use crate::FontLibrary;
 use crate::emoji::{is_joiner, wants_emoji};
 use crate::font::FontId;
-use crate::shape::{ShapedGlyph, ShapedRun};
+use crate::shape::{FontFeature, ShapedGlyph, ShapedRun};
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -137,7 +137,19 @@ impl FontLibrary {
     /// Shapes `text` in `font`, and the characters it has no glyph for in the fonts that were added
     /// as fallbacks. Each glyph says the font it is from.
     pub fn shape_with_fallback(&self, font: FontId, text: &str, size: f32) -> Option<ShapedRun> {
-        let mut run = self.shape(font, text, size)?;
+        self.shape_with_fallback_and_features(font, text, size, &[])
+    }
+
+    /// Shapes `text` in `font` with OpenType `features`, falling back to registered fallback fonts
+    /// for missing glyphs.
+    pub fn shape_with_fallback_and_features(
+        &self,
+        font: FontId,
+        text: &str,
+        size: f32,
+        features: &[FontFeature],
+    ) -> Option<ShapedRun> {
+        let mut run = self.shape_with_features(font, text, size, features)?;
         let has_chain = !self.fallbacks.chain.is_empty() || !self.fallbacks.emoji.is_empty();
 
         if !has_chain || self.fallbacks.icons.contains(&font) {
@@ -150,7 +162,7 @@ impl FontLibrary {
             return Some(run);
         }
 
-        run.glyphs = self.spliced(text, size, &run.glyphs, &ranges);
+        run.glyphs = self.spliced(text, size, &run.glyphs, &ranges, features);
 
         Some(run)
     }
@@ -215,6 +227,7 @@ impl FontLibrary {
         size: f32,
         glyphs: &[ShapedGlyph],
         ranges: &[Range<usize>],
+        features: &[FontFeature],
     ) -> Vec<ShapedGlyph> {
         let in_range = |cluster: usize| {
             let index = ranges.partition_point(|r| r.end <= cluster);
@@ -255,7 +268,7 @@ impl FontLibrary {
                 .zip(own.first())
                 .is_some_and(|(last, first)| last.cluster < first.cluster);
 
-            out.extend(self.replacement(text, size, &ranges[index], own, descending));
+            out.extend(self.replacement(text, size, &ranges[index], own, descending, features));
         }
 
         out
@@ -270,6 +283,7 @@ impl FontLibrary {
         range: &Range<usize>,
         own: &[ShapedGlyph],
         descending: bool,
+        features: &[FontFeature],
     ) -> Vec<ShapedGlyph> {
         let mut pieces = self.pieces(text, range);
         // For RTL runs, visual order reverses the order of logical pieces, while each shaped piece
@@ -285,9 +299,13 @@ impl FontLibrary {
         for (font, bytes) in pieces {
             match font {
                 Some(font) => {
-                    let Some(shaped) =
-                        self.shape_with_direction(font, &text[bytes.clone()], size, direction)
-                    else {
+                    let Some(shaped) = self.shape_with_direction(
+                        font,
+                        &text[bytes.clone()],
+                        size,
+                        direction,
+                        features,
+                    ) else {
                         continue;
                     };
 

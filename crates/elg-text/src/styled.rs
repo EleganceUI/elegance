@@ -2,7 +2,7 @@
 //! line, or stand for something else that takes room, and are laid out as one text.
 
 use crate::wrap::BreakGlyph;
-use crate::{FontId, FontLibrary, ShapedGlyph};
+use crate::{FontFeature, FontId, FontLibrary, ShapedGlyph};
 use std::ops::Range;
 
 /// A stretch of a text shaped in a font of its own.
@@ -17,6 +17,8 @@ pub struct StyledRun {
     /// `Some(ems)`: one placeholder glyph that wide, in ems of the text's size, stands for the whole
     /// range. A width that is not finite, or is negative, is none.
     pub placeholder: Option<f32>,
+    /// OpenType font features applied to this run, appended after the layout's base features.
+    pub features: Vec<FontFeature>,
 }
 
 impl StyledRun {
@@ -27,6 +29,7 @@ impl StyledRun {
             font,
             keep_together: false,
             placeholder: None,
+            features: Vec::new(),
         }
     }
 }
@@ -40,6 +43,7 @@ pub(crate) struct CleanRun {
     pub font: FontId,
     pub keep_together: bool,
     pub placeholder: Option<f32>,
+    pub features: Vec<FontFeature>,
 }
 
 /// The runs in text order, with ranges that cut at characters inside the text and no run that is
@@ -64,6 +68,7 @@ pub(crate) fn clean(text: &str, runs: &[StyledRun]) -> Vec<CleanRun> {
             font: run.font,
             keep_together: run.keep_together,
             placeholder: run.placeholder.map(sane_ems),
+            features: run.features.clone(),
         })
         .filter(|run| run.range.start < run.range.end)
         .collect();
@@ -117,6 +122,7 @@ impl FontLibrary {
         runs: &[CleanRun],
         base: FontId,
         size: f32,
+        base_features: &[FontFeature],
     ) -> Option<Shaped> {
         let mut shaped = Shaped {
             glyphs: Vec::new(),
@@ -140,8 +146,25 @@ impl FontLibrary {
                 continue;
             }
 
-            self.shape_piece(&mut shaped, text, cursor..from, range.start, base, size, 0)?;
-            self.shape_run(&mut shaped, text, from..to, range.start, run, size)?;
+            self.shape_piece(
+                &mut shaped,
+                text,
+                cursor..from,
+                range.start,
+                base,
+                size,
+                0,
+                base_features,
+            )?;
+            self.shape_run(
+                &mut shaped,
+                text,
+                from..to,
+                range.start,
+                run,
+                size,
+                base_features,
+            )?;
             cursor = to;
         }
 
@@ -153,6 +176,7 @@ impl FontLibrary {
             base,
             size,
             0,
+            base_features,
         )?;
 
         Some(shaped)
@@ -169,11 +193,13 @@ impl FontLibrary {
         font: FontId,
         size: f32,
         number: u32,
+        features: &[FontFeature],
     ) -> Option<Range<usize>> {
         let first = shaped.glyphs.len();
 
         if piece.start < piece.end {
-            let run = self.shape_with_fallback(font, &text[piece.clone()], size)?;
+            let run =
+                self.shape_with_fallback_and_features(font, &text[piece.clone()], size, features)?;
 
             for mut glyph in run.glyphs {
                 glyph.cluster += piece.start - origin;
@@ -187,6 +213,7 @@ impl FontLibrary {
     }
 
     /// A run's piece of the paragraph: its text, or the room of what it stands for.
+    #[allow(clippy::too_many_arguments)]
     fn shape_run(
         &self,
         shaped: &mut Shaped,
@@ -195,6 +222,7 @@ impl FontLibrary {
         origin: usize,
         run: &CleanRun,
         size: f32,
+        base_features: &[FontFeature],
     ) -> Option<()> {
         let glyphs = match run.placeholder {
             Some(ems) => {
@@ -213,7 +241,28 @@ impl FontLibrary {
 
                 first..first + 1
             }
-            None => self.shape_piece(shaped, text, piece, origin, run.font, size, run.number)?,
+            None => {
+                if run.features.is_empty() {
+                    self.shape_piece(
+                        shaped,
+                        text,
+                        piece,
+                        origin,
+                        run.font,
+                        size,
+                        run.number,
+                        base_features,
+                    )?
+                } else {
+                    let mut merged = Vec::with_capacity(base_features.len() + run.features.len());
+                    merged.extend_from_slice(base_features);
+                    merged.extend_from_slice(&run.features);
+
+                    self.shape_piece(
+                        shaped, text, piece, origin, run.font, size, run.number, &merged,
+                    )?
+                }
+            }
         };
 
         shaped.pieces.push(Piece {
@@ -232,6 +281,7 @@ pub(crate) fn mark_breaks(breaks: &mut [BreakGlyph], pieces: &[Piece]) {
     for piece in pieces {
         if piece.placeholder {
             for glyph in &mut breaks[piece.glyphs.clone()] {
+                glyph.tracking = 0.0;
                 glyph.is_space = false;
                 glyph.break_after = true;
             }

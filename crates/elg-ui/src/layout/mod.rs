@@ -31,7 +31,9 @@ pub fn aligned_position(container: Rect, size: Size, alignment: Alignment) -> Po
     let vertical = match alignment.vertical {
         VerticalAlignment::Top => 0.0,
         VerticalAlignment::Center => 0.5,
-        VerticalAlignment::Bottom => 1.0,
+        VerticalAlignment::Bottom
+        | VerticalAlignment::FirstTextBaseline
+        | VerticalAlignment::LastTextBaseline => 1.0,
     };
 
     Point::new(
@@ -446,6 +448,22 @@ impl<'a> Layout<'a> {
         self.tree
             .with_taken(id, |tree, kind| kind.is_spacer(&mut Layout::new(tree), id))
             .unwrap_or(false)
+    }
+
+    /// Distance from `id`'s top edge to its first (`last == false`) or last (`last == true`) text
+    /// baseline when laid out with `proposal`, or `None` when it has no text baseline.
+    pub fn text_baseline(
+        &mut self,
+        id: ElementId,
+        proposal: ProposedSize,
+        last: bool,
+    ) -> Option<f32> {
+        self.tree
+            .with_taken(id, |tree, kind| {
+                kind.text_baseline(&mut Layout::new(tree), id, proposal, last)
+            })
+            .flatten()
+            .filter(|y| y.is_finite())
     }
 
     /// Reads properties of `id`'s element kind without modifying the tree.

@@ -7,7 +7,7 @@ use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::styles::theme::ForegroundKey;
 use crate::view::{IntoView, View};
 use elg_paint::Color;
-use elg_text::{FontId, FontLibrary};
+use elg_text::{FontFeature, FontId, FontLibrary};
 use std::sync::Arc;
 
 /// How heavy a font is: the named weights, and any between them, from 1 to 1000. A font that has
@@ -55,14 +55,15 @@ impl From<u16> for Weight {
     }
 }
 
-/// A font: a family, where an empty one is the platform font, a size in points, a weight and
-/// whether it is slanted.
+/// A font: a family, where an empty one is the platform font, a size in points, a weight,
+/// whether it is slanted, and OpenType features.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Font {
     family: String,
     size: f32,
     weight: Weight,
     italic: bool,
+    features: Vec<FontFeature>,
 }
 
 impl Default for Font {
@@ -96,6 +97,7 @@ impl Font {
             size,
             weight: weight.into(),
             italic: false,
+            features: Vec::new(),
         }
     }
 
@@ -122,6 +124,31 @@ impl Font {
         self
     }
 
+    /// Uses tabular (equal-width) figures (`tnum = 1`) so changing numbers stay aligned.
+    pub fn monospaced_digits(self) -> Self {
+        self.feature(FontFeature::TABULAR_FIGURES)
+    }
+
+    /// Sets an OpenType feature on this font, replacing any earlier entry with the same tag.
+    pub fn feature(mut self, feature: FontFeature) -> Self {
+        if let Some(existing) = self.features.iter_mut().find(|f| f.tag == feature.tag) {
+            existing.value = feature.value;
+        } else {
+            self.features.push(feature);
+        }
+
+        self
+    }
+
+    /// Sets multiple OpenType features on this font.
+    pub fn features(mut self, features: impl IntoIterator<Item = FontFeature>) -> Self {
+        for feature in features {
+            self = self.feature(feature);
+        }
+
+        self
+    }
+
     pub fn family(&self) -> &str {
         &self.family
     }
@@ -136,6 +163,10 @@ impl Font {
 
     pub fn is_italic(&self) -> bool {
         self.italic
+    }
+
+    pub fn font_features(&self) -> &[FontFeature] {
+        &self.features
     }
 
     pub fn large_title() -> Self {
@@ -359,6 +390,62 @@ pub trait FontExt: IntoView + Sized {
         use crate::environment::environment_ext::EnvironmentExt;
 
         self.environment::<ForegroundKey>(color)
+    }
+
+    /// Sets whether the font inside is slanted (italic), keeping its family, size, and weight.
+    fn italic(self, italic: impl IntoProp<bool>) -> View {
+        use crate::environment::environment_ext::EnvironmentExt;
+        use crate::text::typography::ItalicKey;
+
+        let italic: Prop<bool> = italic.into_prop();
+
+        self.environment::<ItalicKey>(Prop::from_environment(move |environment| {
+            Some(italic.get(environment))
+        }))
+    }
+
+    /// Uses tabular (equal-width) figures (`tnum = 1`) for text inside.
+    fn monospaced_digits(self) -> View {
+        self.font_feature(FontFeature::TABULAR_FIGURES)
+    }
+
+    /// Enables or configures an OpenType feature on text inside.
+    fn font_feature(self, feature: impl IntoProp<FontFeature>) -> View {
+        use crate::environment::environment_ext::EnvironmentExt;
+        use crate::text::typography::FontFeaturesKey;
+
+        let feature: Prop<FontFeature> = feature.into_prop();
+
+        self.environment::<FontFeaturesKey>(Prop::from_environment(move |environment| {
+            let mut features = environment.get::<FontFeaturesKey>();
+            let next = feature.get(environment);
+            if let Some(existing) = features.iter_mut().find(|f| f.tag == next.tag) {
+                existing.value = next.value;
+            } else {
+                features.push(next);
+            }
+            features
+        }))
+    }
+
+    /// Configures multiple OpenType features on text inside.
+    fn font_features(self, features: impl IntoProp<Vec<FontFeature>>) -> View {
+        use crate::environment::environment_ext::EnvironmentExt;
+        use crate::text::typography::FontFeaturesKey;
+
+        let features: Prop<Vec<FontFeature>> = features.into_prop();
+
+        self.environment::<FontFeaturesKey>(Prop::from_environment(move |environment| {
+            let mut combined = environment.get::<FontFeaturesKey>();
+            for next in features.get(environment) {
+                if let Some(existing) = combined.iter_mut().find(|f| f.tag == next.tag) {
+                    existing.value = next.value;
+                } else {
+                    combined.push(next);
+                }
+            }
+            combined
+        }))
     }
 }
 

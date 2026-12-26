@@ -11,6 +11,7 @@ use elg_paint::{
     ShapeStyle,
 };
 use elg_reactive::{Binding, Computed, Signal, State};
+use elg_text::{FontFeature, TextAlignment, TruncationMode};
 use std::rc::Rc;
 
 /// A value a view takes that may change: a plain value, a closure, a state, or a closure that needs
@@ -180,6 +181,10 @@ closure_props!(
     Size,
     Font,
     Weight,
+    FontFeature,
+    Vec<FontFeature>,
+    TextAlignment,
+    TruncationMode,
     EdgeInsets,
     ColorScheme,
     Theme,

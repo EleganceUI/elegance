@@ -311,6 +311,10 @@ impl ElementKind for ActiveTabElement {
         "TabContent"
     }
 
+    fn wrapped_child(&self, layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
+        layout.children(id).first().copied()
+    }
+
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
         layout
             .children(id)
