@@ -2,9 +2,10 @@
 
 use super::access;
 use super::chrome::{background, color_scheme, controls as system_controls, moving};
+use super::monitors;
 use super::popups as popup_window;
 use super::presentation::{cloak, composition, display_clock, live_resize};
-use crate::{Cursor, Handles, ResizeEdge, Window, WindowId};
+use crate::{Cursor, Handles, MonitorInfo, ResizeEdge, Window, WindowId};
 use elg_core::Error;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use std::cell::{Cell, RefCell};
@@ -183,6 +184,13 @@ impl Window for WinitWindow {
 
     fn refresh_millihertz(&self) -> Option<u32> {
         self.window.current_monitor()?.refresh_rate_millihertz()
+    }
+
+    fn current_monitor(&self) -> Option<MonitorInfo> {
+        let monitor = self.window.current_monitor()?;
+        let primary = self.window.primary_monitor();
+
+        Some(monitors::from_winit(&monitor, primary.as_ref()))
     }
 
     fn visible(&self) -> bool {

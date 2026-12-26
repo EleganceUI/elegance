@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
 
 pub(crate) type ErrorHandler = Box<dyn FnMut(&AppError) -> ErrorAction>;
+pub(crate) type OpenUrlsHandler = Rc<RefCell<dyn FnMut(&[String])>>;
+pub(crate) type OpenFilesHandler = Rc<RefCell<dyn FnMut(&[std::path::PathBuf])>>;
 
 static NEXT_APP_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -60,6 +62,7 @@ pub(crate) struct AppShared {
     pub(crate) quit: AtomicBool,
     pub(crate) multi_window: AtomicBool,
     pub(crate) ui_thread: Mutex<Option<ThreadId>>,
+    pub(crate) monitors: Mutex<Vec<elg_platform::MonitorInfo>>,
 }
 
 impl AppShared {
@@ -69,7 +72,21 @@ impl AppShared {
             quit: AtomicBool::new(false),
             multi_window: AtomicBool::new(default_multi_window()),
             ui_thread: Mutex::new(Some(std::thread::current().id())),
+            monitors: Mutex::new(Vec::new()),
         }
+    }
+
+    pub(crate) fn set_monitors(&self, monitors: Vec<elg_platform::MonitorInfo>) {
+        if let Ok(mut guard) = self.monitors.lock() {
+            *guard = monitors;
+        }
+    }
+
+    pub(crate) fn monitors(&self) -> Vec<elg_platform::MonitorInfo> {
+        self.monitors
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
     }
 
     pub(crate) fn set_ui_thread(&self, thread: ThreadId) {
@@ -96,6 +113,10 @@ pub struct App {
     pub(crate) shared: Arc<AppShared>,
     /// What is asked before a window closes or the app quits.
     pub(crate) closing: Rc<crate::closing::Closing>,
+    /// Handlers called when the operating system asks the app to open URLs.
+    pub(crate) open_urls_handlers: Rc<RefCell<Vec<OpenUrlsHandler>>>,
+    /// Handlers called when the operating system asks the app to open files.
+    pub(crate) open_files_handlers: Rc<RefCell<Vec<OpenFilesHandler>>>,
     pub(crate) fonts: RefCell<Option<Fonts>>,
     pub(crate) menu_bar: elg_ui::MenuBar,
     /// What the app does with the events of its windows.
@@ -227,6 +248,13 @@ impl AppHandle {
         self.shared.multi_window.load(Ordering::SeqCst)
     }
 
+    /// Information about all connected display monitors reported by the active platform.
+    ///
+    /// Returns an empty list before the app has started or after it has stopped.
+    pub fn monitors(&self) -> Vec<elg_platform::MonitorInfo> {
+        self.shared.monitors()
+    }
+
     /// Queues a new top-level window to open on the next turn of the run loop and returns its
     /// [`WindowHandle`] immediately.
     ///
@@ -307,6 +335,8 @@ impl App {
             error_handler: Rc::new(RefCell::new(None)),
             shared: Arc::new(AppShared::new()),
             closing: Rc::default(),
+            open_urls_handlers: Rc::new(RefCell::new(Vec::new())),
+            open_files_handlers: Rc::new(RefCell::new(Vec::new())),
             fonts: RefCell::new(None),
             menu_bar: elg_ui::MenuBar::new(),
             events: crate::AppEvents::default(),
@@ -510,6 +540,30 @@ impl App {
         handler: impl Fn(&crate::CloseRequest) -> crate::CloseAnswer + 'static,
     ) -> &Self {
         self.closing.set_handler(Rc::new(handler));
+
+        self
+    }
+
+    /// Registers a handler called on the UI thread when the operating system asks the app to open
+    /// one or more URLs (for example via a custom URL scheme or deep link).
+    ///
+    /// Handlers run in registration order and can be added before or while the app runs.
+    pub fn on_open_urls(&self, handler: impl FnMut(&[String]) + 'static) -> &Self {
+        self.open_urls_handlers
+            .borrow_mut()
+            .push(Rc::new(RefCell::new(handler)));
+
+        self
+    }
+
+    /// Registers a handler called on the UI thread when the operating system asks the app to open
+    /// one or more files (for example via file association or dropping files onto the app icon).
+    ///
+    /// Handlers run in registration order and can be added before or while the app runs.
+    pub fn on_open_files(&self, handler: impl FnMut(&[std::path::PathBuf]) + 'static) -> &Self {
+        self.open_files_handlers
+            .borrow_mut()
+            .push(Rc::new(RefCell::new(handler)));
 
         self
     }

@@ -37,15 +37,20 @@ pub fn system_media_backend() -> Option<Arc<dyn MediaBackend>> {
     }
 }
 
-/// The desktop services of the system (dialogs, notifications, the badge, the tray): none where there
-/// are none, or this is built without `system`.
+/// The desktop services of the system (dialogs, notifications, the badge, the tray, external
+/// launchers): native services on desktop, browser launcher on the web, none otherwise.
 pub fn system_desktop_backend() -> Option<Arc<dyn DesktopBackend>> {
     #[cfg(feature = "system")]
     {
         crate::desktop::native::backend()
     }
 
-    #[cfg(not(feature = "system"))]
+    #[cfg(all(not(feature = "system"), target_arch = "wasm32"))]
+    {
+        Some(Arc::new(crate::web::WebDesktop))
+    }
+
+    #[cfg(all(not(feature = "system"), not(target_arch = "wasm32")))]
     {
         None
     }

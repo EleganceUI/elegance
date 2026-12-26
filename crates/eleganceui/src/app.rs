@@ -4,7 +4,9 @@ use elg_app::ViewContent;
 use elg_ui::IntoView;
 use std::ops::Deref;
 
-pub use elg_app::{AppHandle, AppKey, CloseAnswer, CloseRequest, WindowDesc, WindowHandle};
+pub use elg_app::{
+    AppHandle, AppKey, CloseAnswer, CloseRequest, MonitorInfo, WindowDesc, WindowHandle,
+};
 
 /// An app, whose windows show views. It does what [`elg_app::App`] does, which it derefs to, and
 /// takes a view where that takes the content of a window.

@@ -4,11 +4,12 @@ use super::chrome::color_scheme;
 use super::clipboard::WinitClipboard;
 use super::handler::{Handler, Shared, display_clock};
 use super::menus as native_menus;
+use super::monitors;
 use super::popups::{self as popup_window, wayland as wayland_popups, x11 as compositor};
 use super::presentation::live_resize;
 use super::window::WinitWindow;
 use super::{MADE, Made, Wake, access, main_thread};
-use crate::{Clipboard, Event, Platform, Waker, Window, WindowDesc, WindowId};
+use crate::{Clipboard, Event, MonitorInfo, Platform, Waker, Window, WindowDesc, WindowId};
 use elg_core::{Error, ErrorKind};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -25,7 +26,7 @@ const TIME_TO_MAKE_A_WINDOW: Duration = Duration::from_secs(5);
 /// The window an event is about, if it is about one.
 fn event_window(event: &Event) -> Option<WindowId> {
     match event {
-        Event::Quit | Event::Wake => None,
+        Event::Quit | Event::Wake | Event::OpenUrls(_) | Event::OpenFiles(_) => None,
         Event::Exposed(window)
         | Event::FrameDue(window)
         | Event::Moved(window)
@@ -140,6 +141,9 @@ impl WinitPlatform {
                 let _ = proxy.send_event(Wake::Menu { window, id });
             }
         }));
+
+        #[cfg(target_os = "macos")]
+        super::open_events::install(proxy.clone());
 
         let platform = Self {
             windows: HashMap::new(),
@@ -378,6 +382,32 @@ impl Platform for WinitPlatform {
             .clone();
 
         Some(clipboard)
+    }
+
+    fn monitors(&self) -> Vec<MonitorInfo> {
+        if let Some(active) = self.shared.active.get() {
+            // SAFETY: `active` is only set for the duration of the active event loop callback on
+            // this thread (see `hosted::ActiveScope`).
+            let active = unsafe { active.as_ref() };
+            let primary = active.primary_monitor();
+
+            return active
+                .available_monitors()
+                .map(|m| monitors::from_winit(&m, primary.as_ref()))
+                .collect();
+        }
+
+        if let Some(window) = self.windows.values().next() {
+            let primary = window.window.primary_monitor();
+
+            return window
+                .window
+                .available_monitors()
+                .map(|m| monitors::from_winit(&m, primary.as_ref()))
+                .collect();
+        }
+
+        self.shared.monitors.borrow().clone()
     }
 
     fn supports_multiple_windows(&self) -> bool {

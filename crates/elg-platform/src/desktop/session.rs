@@ -1,7 +1,7 @@
 //! Whether an app runs, and the backend of the desktop services it runs with.
 
 use crate::desktop::backend::DesktopBackend;
-use elg_core::{check_ui_thread, throw_usage};
+use elg_core::{Error, ErrorKind, check_ui_thread, is_ui_thread, throw_usage};
 use std::cell::RefCell;
 use std::sync::Arc;
 
@@ -31,6 +31,26 @@ pub fn end_session() {
 /// The backend of the app that runs, if one does and this is the UI thread.
 pub(crate) fn try_backend() -> Option<Arc<dyn DesktopBackend>> {
     SESSION.with(|session| session.borrow().clone())
+}
+
+/// The backend of the app that runs, returning a usage error instead of panicking if called off
+/// the UI thread or while no app runs.
+pub(crate) fn try_ui_backend() -> Result<Arc<dyn DesktopBackend>, Error> {
+    if !is_ui_thread() {
+        return Err(Error::new(
+            ErrorKind::Usage,
+            "the desktop services must be called on the UI thread",
+        ));
+    }
+
+    SESSION
+        .with(|session| session.borrow().clone())
+        .ok_or_else(|| {
+            Error::new(
+                ErrorKind::Usage,
+                "the desktop services are used on the UI thread while an App runs",
+            )
+        })
 }
 
 /// The backend of the app that runs. The desktop services are the UI thread's, and an app's:

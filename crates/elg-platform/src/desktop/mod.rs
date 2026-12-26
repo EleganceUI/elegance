@@ -12,6 +12,7 @@ mod files;
 mod given;
 mod launcher;
 mod notify;
+mod open;
 mod session;
 mod tray;
 
@@ -31,6 +32,7 @@ pub use files::{
 pub use given::{KEPT_BYTES, keep_given_file, read_file};
 pub use launcher::{ProgressState, clamp_progress, set_badge, set_progress};
 pub use notify::Notification;
+pub use open::{open_path, open_url, reveal_in_file_manager};
 pub use session::{begin_session, end_session};
 pub use tray::{
     Handler, TrayEntry, TrayEntryKind, TrayIcon, TrayIconOptions, TrayMenuItem, default_picture,

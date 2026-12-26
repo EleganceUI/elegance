@@ -3,6 +3,7 @@
 //! area; notifications are toasts.
 
 mod notifications;
+mod open;
 mod taskbar;
 mod tray;
 
@@ -10,7 +11,8 @@ use crate::desktop::{
     DesktopBackend, DialogRequest, Done, NotificationOutcome, NotificationRequest, ProgressState,
     TrayConfig, TrayEntry, TrayEvents, TrayId,
 };
-use std::path::PathBuf;
+use elg_core::Error;
+use std::path::{Path, PathBuf};
 
 /// What this system gives for the desktop. What it makes belongs to the thread of the windows, which is the UI thread
 /// of an app and the one that calls this; it is kept by the modules, not here.
@@ -48,6 +50,18 @@ impl DesktopBackend for WindowsDesktop {
 
     fn remove_tray(&self, id: TrayId) {
         tray::remove(id);
+    }
+
+    fn open_url(&self, url: &str) -> Result<(), Error> {
+        open::open_url(url)
+    }
+
+    fn open_path(&self, path: &Path) -> Result<(), Error> {
+        open::open_path(path)
+    }
+
+    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), Error> {
+        open::reveal_in_file_manager(path)
     }
 
     fn end_session(&self) {

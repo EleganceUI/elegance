@@ -446,7 +446,7 @@ fn run() -> Result<(), String> {
             | Event::AccessibilityEnded(w)
             | Event::AccessRequested { window: w, .. }
             | Event::MenuChosen { window: w, .. } => Some(w),
-            Event::Quit | Event::Wake => None,
+            Event::Quit | Event::Wake | Event::OpenUrls(_) | Event::OpenFiles(_) => None,
         };
 
         if about == Some(window) {

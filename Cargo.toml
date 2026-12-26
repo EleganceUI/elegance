@@ -69,9 +69,9 @@ profiling = { version = "1.0.18", default-features = false }
 # the package of the examples says which are on when nothing does.
 eleganceui = { path = "crates/eleganceui", default-features = false }
 
-# The system clipboard, as text only: no images, and the Wayland data-control protocol for sessions
-# that have no X server.
-arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+# The system clipboard (text, HTML, images, and file lists), with the Wayland data-control
+# protocol for sessions that have no X server.
+arboard = { version = "3", default-features = false, features = ["wayland-data-control", "image-data"] }
 
 # Decoding of the image files that Image shows, and no threads of its own. PNG is always there (the
 # bitmaps of emoji are PNG); the other formats are the features `image-*` of elg-media, which the
