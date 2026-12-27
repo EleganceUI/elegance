@@ -233,15 +233,16 @@ impl Window {
     /// Moves the scroll view with a row that is `delta` further along the stack than it was, for the row to stay where
     /// it is on the screen. Returns whether it did.
     fn follow(&mut self, info: Option<&dyn ScrollInfo>, axis: Axis, delta: f32) -> bool {
-        if delta == 0.0 || !info.is_some_and(|info| info.anchor_shift(axis, delta)) {
-            return false;
-        }
+        let moved = match info {
+            Some(info) if delta != 0.0 => info.anchor_shift(axis, delta),
+            _ => 0.0,
+        };
 
-        self.low += f64::from(delta);
-        self.high += f64::from(delta);
-        self.start = self.start.map(|start| start + delta);
+        self.low += f64::from(moved);
+        self.high += f64::from(moved);
+        self.start = self.start.map(|start| start + moved);
 
-        true
+        moved != 0.0
     }
 }
 

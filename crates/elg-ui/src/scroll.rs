@@ -94,8 +94,9 @@ pub(crate) trait ScrollInfo {
     fn unwatch(&self, id: ElementId);
 
     /// Moves what shows by `delta` along `axis`, so that a view whose items above it changed size
-    /// stays where it is. Returns whether it did.
-    fn anchor_shift(&self, axis: Axis, delta: f32) -> bool;
+    /// stays where it is. Returns by how much it did, which is 0 where it does not, and another amount where the offset
+    /// was cut in this arrangement: the content got shorter, for the same reason that the items moved.
+    fn anchor_shift(&self, axis: Axis, delta: f32) -> f32;
 
     /// Whether this scroll view (or an ancestor) can scroll along `axis`.
     fn can_scroll_axis(&self, axis: Axis) -> bool;
@@ -139,7 +140,7 @@ impl ScrollInfo for RefCell<ScrollState> {
         self.borrow_mut().lists.retain(|list| *list != id);
     }
 
-    fn anchor_shift(&self, axis: Axis, delta: f32) -> bool {
+    fn anchor_shift(&self, axis: Axis, delta: f32) -> f32 {
         let mut state = self.borrow_mut();
         let current = if axis == Axis::Vertical {
             state.target.y
@@ -149,14 +150,16 @@ impl ScrollInfo for RefCell<ScrollState> {
 
         // At the start, items put before the first one come into view and do not push it down.
         if !state.scrolls(axis) || current <= 0.5 {
-            return false;
+            return 0.0;
         }
 
         if axis == Axis::Vertical {
             // Following the end instead.
             if state.sticks_to_end && state.pinned {
-                return false;
+                return 0.0;
             }
+
+            let delta = delta + std::mem::take(&mut state.cut.y);
 
             state.target.y += delta;
             state.offset_y.shift(delta);
@@ -166,7 +169,13 @@ impl ScrollInfo for RefCell<ScrollState> {
             if let Some(overscroll) = &mut state.overscroll {
                 overscroll.y += delta;
             }
+
+            state.tell_offset();
+
+            delta
         } else {
+            let delta = delta + std::mem::take(&mut state.cut.x);
+
             state.target.x += delta;
             state.offset_x.shift(delta);
             state.raw_touch_offset.x += delta;
@@ -175,11 +184,11 @@ impl ScrollInfo for RefCell<ScrollState> {
             if let Some(overscroll) = &mut state.overscroll {
                 overscroll.x += delta;
             }
+
+            state.tell_offset();
+
+            delta
         }
-
-        state.tell_offset();
-
-        true
     }
 
     fn can_scroll_axis(&self, axis: Axis) -> bool {
@@ -371,6 +380,8 @@ struct ScrollState {
     content_size: Size,
     /// Where the offset is heading.
     target: Point,
+    /// By how much the target was cut in this arrangement to stay in range, until a list inside moves it with its rows.
+    cut: Point,
     offset_x: Animated<f32>,
     offset_y: Animated<f32>,
     /// How opaque the scroll bars are.
@@ -501,6 +512,7 @@ impl ScrollState {
     /// it moved.
     fn scroll_to(&mut self, target: Point, animation: Option<&Animation>) -> bool {
         self.stop_motion();
+        self.cut = Point::default();
 
         let max = self.max_offset();
         let clamp = |value: f32, max: f32| {
@@ -763,6 +775,7 @@ impl ViewNode for ScrollView {
             touch_scrolling: false,
             touch_last: Point::default(),
             raw_touch_offset: Point::default(),
+            cut: Point::default(),
             overscroll: None,
             velocity: VelocityTracker::new(),
             motion_x: ScrollMotion::new(),
@@ -1152,6 +1165,7 @@ impl ElementKind for ScrollElement {
             if state.target.x > max.x || state.target.y > max.y {
                 let target = Point::new(state.target.x.min(max.x), state.target.y.min(max.y));
 
+                state.cut = Point::new(state.target.x - target.x, state.target.y - target.y);
                 state.target = target;
                 state.offset_x.set(target.x, None);
                 state.offset_y.set(target.y, None);
@@ -1221,6 +1235,7 @@ impl ElementKind for ScrollElement {
         drop(state);
 
         layout.place(content, Point::new(x, y), inner);
+        self.state.borrow_mut().cut = Point::default();
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {

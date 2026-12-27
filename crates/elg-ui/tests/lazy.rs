@@ -455,8 +455,8 @@ fn moved_by_rows_above(by: f32, above: i32, size: f32, new: i32) -> (f32, f32) {
 
 #[test]
 fn what_shows_stays_where_it_is_as_rows_above_it_change_size() {
-    // By less than half a view and by several.
-    for by in [4700.0, 21150.0] {
+    // In the middle of the list and at its end, by less than half a view and by several.
+    for by in [4700.0, 21150.0, 30000.0] {
         for above in [1, 2, 4, 6] {
             for size in [110.0, 900.0, 10.0, 0.0] {
                 for new in [0, 3] {
