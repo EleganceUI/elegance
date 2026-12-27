@@ -105,7 +105,7 @@ path = "icon-strip/main.rs"
 name = "popover"
 path = "popover/main.rs"
 
-# A navigation split view with a sidebar that hides. (From the examples repository.)
+# A navigation split view with a sidebar that hides, and a pane that closes by its divider. (From the examples repository.)
 [[example]]
 name = "split-view"
 path = "split-view/main.rs"
@@ -150,6 +150,21 @@ path = "file-drop.rs"
 name = "router"
 path = "router.rs"
 
+# Drag and drop between views: cards that move between columns, and labels that are dropped on cards.
+[[example]]
+name = "task-board"
+path = "task-board.rs"
+
+# A command palette: a keymap, a text field that drives the list below it, a focus trap, and a live region.
+[[example]]
+name = "command-palette"
+path = "command-palette.rs"
+
+# Motion from state and time: matched geometry, a phase animator, and a timeline that draws a canvas.
+[[example]]
+name = "motion"
+path = "motion.rs"
+
 [lints]
 workspace = true
 
@@ -182,4 +197,28 @@ title = "Text"
 title = "Elegance Router"
 base = "/"
 features = ["inspector"]
+early-fonts = ["Inter"]
+
+[package.metadata.web.split-view]
+title = "Library"
+features = ["inspector"]
+# Shows no italic or mono text: the page fetches Inter before the program starts (see the counter).
+early-fonts = ["Inter"]
+
+[package.metadata.web.task-board]
+title = "Task Board"
+features = ["inspector"]
+# Shows no italic or mono text: the page fetches Inter before the program starts (see the counter).
+early-fonts = ["Inter"]
+
+[package.metadata.web.command-palette]
+title = "Command Palette"
+features = ["inspector"]
+# Shows no italic or mono text: the page fetches Inter before the program starts (see the counter).
+early-fonts = ["Inter"]
+
+[package.metadata.web.motion]
+title = "Motion"
+features = ["inspector"]
+# Shows no italic or mono text: the page fetches Inter before the program starts (see the counter).
 early-fonts = ["Inter"]
