@@ -7,6 +7,7 @@ use crate::events::target::EventBinding;
 use crate::events::{EventHandler, EventResult, PointerEvent, PointerKind, contains};
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
+use crate::styles::redacted::{paint_text_placeholder, redaction_prop};
 use crate::styles::theme::ForegroundKey;
 use crate::text::font::{Font, Fonts, FontsKey, Weight};
 use crate::text::run_style::TextRun;
@@ -17,7 +18,7 @@ use crate::text::typography::{
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
-use elg_paint::{Color, TextShadow};
+use elg_paint::{Color, ShapeStyle, TextShadow};
 use elg_platform::PointerButton;
 use elg_reactive::untrack;
 use elg_render::display::{GlyphRun, RunLook, TextLook, run_backgrounds, run_lines};
@@ -223,6 +224,8 @@ struct StyledData {
     layouts: LayoutCache,
     /// The run a tap began on.
     pressed: Option<usize>,
+    /// When redacted, the fill used to draw rounded skeleton bars instead of glyphs.
+    redacted: Option<ShapeStyle>,
 }
 
 impl StyledData {
@@ -247,6 +250,7 @@ impl StyledData {
             fonts,
             layouts: LayoutCache::default(),
             pressed: None,
+            redacted: None,
         }
     }
 
@@ -320,6 +324,12 @@ impl Tapper {
 
 impl EventHandler for Tapper {
     fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
+        if self.data.borrow().redacted.is_some() {
+            self.data.borrow_mut().pressed = None;
+
+            return EventResult::NONE;
+        }
+
         match event.kind {
             PointerKind::Down if event.button == PointerButton::Left => {
                 let run = self.run_at(event.location, frame);
@@ -376,7 +386,7 @@ impl ElementKind for StyledElement {
     fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
         let data = self.data.borrow();
 
-        if data.text.is_empty() {
+        if data.text.is_empty() || data.redacted.is_some() {
             info.hidden = true;
 
             return;
@@ -415,6 +425,13 @@ impl ElementKind for StyledElement {
         let Some(text) = data.layout(Some(frame.width)) else {
             return;
         };
+
+        if let Some(fill) = &data.redacted {
+            paint_text_placeholder(&text, frame, data.style.alignment, fill, list);
+
+            return;
+        }
+
         let Some(fonts) = &data.fonts else {
             return;
         };
@@ -682,6 +699,23 @@ impl ViewNode for StyledText {
             },
         );
 
+        context.bind_as(
+            id,
+            "redacted",
+            redaction_prop(),
+            |element: &mut StyledElement, redacted| {
+                let mut data = element.data.borrow_mut();
+
+                if data.redacted == redacted {
+                    Change::None
+                } else {
+                    data.redacted = redacted;
+
+                    Change::Paint
+                }
+            },
+        );
+
         id
     }
 
@@ -831,6 +865,7 @@ impl ViewNode for StyledText {
         if self.foreground != old.foreground {
             ok &= context.rebind::<StyledElement, Color>(id, "color", self.color_prop());
         }
+        ok &= context.rebind::<StyledElement, Option<ShapeStyle>>(id, "redacted", redaction_prop());
 
         ok
     }

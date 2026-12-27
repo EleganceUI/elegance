@@ -26,7 +26,9 @@
 #![allow(non_camel_case_types)]
 
 use eleganceui_macros::dots;
-use elg_animation::{Animation, KeyframeProperty, Spring, Transition};
+use elg_animation::{
+    Animation, KeyframeProperty, ReducedMotionPolicy, Spring, TimelineSchedule, Transition,
+};
 use elg_geometry::{
     Alignment, Axis, Edges, FillRule, HorizontalAlignment, LineCap, LineJoin, VerticalAlignment,
 };
@@ -34,10 +36,10 @@ use elg_media::PixelFormat;
 use elg_paint::{BlendMode, Color, ColorSpace, ShapeStyle, SpreadMode, UnitPoint};
 use elg_platform::{AccessRole, Key, PointerButton, TitleBar};
 use elg_ui::{
-    ColorScheme, ContentMode, CoordinateSpace, FloatingAlignment, FloatingBoundary, FloatingEdge,
-    FloatingOverflow, Font, GesturePriority, LayoutAxes, PageTransition, PointerStyle, Prop,
-    ScrollAxes, TabPlacement, TextAlignment, ThemeBlur, ThemeColor, TruncationMode, Weight,
-    WindowControlsStyle,
+    ColorScheme, ContentMode, CoordinateSpace, DragActivation, FloatingAlignment, FloatingBoundary,
+    FloatingEdge, FloatingOverflow, Font, GesturePriority, LayoutAxes, PageTransition,
+    PointerStyle, Prop, ScrollAxes, TabPlacement, TextAlignment, ThemeBlur, ThemeColor,
+    TruncationMode, Weight, WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -320,6 +322,10 @@ dots! {
     skew_y { KeyframeProperty => KeyframeProperty::SkewY }
     blur { KeyframeProperty => KeyframeProperty::Blur }
     slide { Transition => Transition::slide(), PageTransition => PageTransition::Slide }
+    animation { TimelineSchedule => TimelineSchedule::animation() }
+    pause_animation { ReducedMotionPolicy => ReducedMotionPolicy::PauseAnimation }
+    pause_all { ReducedMotionPolicy => ReducedMotionPolicy::PauseAll }
+    run_normally { ReducedMotionPolicy => ReducedMotionPolicy::RunNormally }
 
     // Blend modes.
     normal { BlendMode => BlendMode::Normal, GesturePriority => GesturePriority::Normal }
@@ -364,7 +370,9 @@ dots! {
     oklch { ColorSpace => ColorSpace::Oklch }
 
     // Pointer shapes and accessibility roles; the names several of them have are in one place.
-    automatic { PointerStyle => PointerStyle::Automatic, WindowControlsStyle => WindowControlsStyle::Automatic }
+    automatic { PointerStyle => PointerStyle::Automatic, WindowControlsStyle => WindowControlsStyle::Automatic, DragActivation => DragActivation::Automatic }
+    immediate { DragActivation => DragActivation::Immediate }
+    long_press { DragActivation => DragActivation::LongPress }
     traffic_lights { WindowControlsStyle => WindowControlsStyle::TrafficLights }
     system { TitleBar => TitleBar::System }
     hidden { TitleBar => TitleBar::Hidden }
