@@ -196,6 +196,9 @@ pub use layout::container::{CachedLayout, ContainerLayout, cached_container, con
 pub use layout::fits::ViewThatFits;
 pub use layout::geometry::{CoordinateSpace, GeometryExt, GeometryProxy, GeometryReader};
 pub use layout::layout_value::{LayoutKey, LayoutValueExt};
+pub use layout::matched_geometry::{
+    MatchedGeometryExt, MatchedGeometryOptions, MatchedGeometryProperties, Namespace, NamespaceId,
+};
 pub use layout::modifiers::{
     AspectRatioOptions, ContainerRelativeFrameOptions, ContentMode, FlexibleFrameOptions,
     FrameOptions, LayoutAxes, LayoutChild, LayoutModifier, PaddingOptions, RelativeFrameOptions,

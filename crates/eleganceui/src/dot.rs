@@ -38,8 +38,9 @@ use elg_platform::{AccessRole, Key, PointerButton, TitleBar};
 use elg_ui::{
     ColorScheme, ContentMode, CoordinateSpace, DragActivation, FloatingAlignment, FloatingBoundary,
     FloatingEdge, FloatingOverflow, Font, GesturePriority, ImageInterpolation, ImageRenderingMode,
-    LayoutAxes, PageTransition, PointerStyle, Prop, ScrollAxes, TabPlacement, TextAlignment,
-    ThemeBlur, ThemeColor, TruncationMode, Weight, WindowControlsStyle,
+    LayoutAxes, MatchedGeometryProperties, PageTransition, PointerStyle, Prop, ScrollAxes,
+    TabPlacement, TextAlignment, ThemeBlur, ThemeColor, TruncationMode, Weight,
+    WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -332,6 +333,11 @@ dots! {
     pause_animation { ReducedMotionPolicy => ReducedMotionPolicy::PauseAnimation }
     pause_all { ReducedMotionPolicy => ReducedMotionPolicy::PauseAll }
     run_normally { ReducedMotionPolicy => ReducedMotionPolicy::RunNormally }
+
+    // Matched geometry properties.
+    frame { MatchedGeometryProperties => MatchedGeometryProperties::Frame }
+    position { MatchedGeometryProperties => MatchedGeometryProperties::Position }
+    size { MatchedGeometryProperties => MatchedGeometryProperties::Size }
 
     // Blend modes.
     normal { BlendMode => BlendMode::Normal, GesturePriority => GesturePriority::Normal }
