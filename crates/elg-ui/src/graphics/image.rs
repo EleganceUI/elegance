@@ -4,15 +4,17 @@
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::events::contains;
-use crate::graphics::effects::{AnchorOptions, EffectsExt, ReducedMotionKey};
+use crate::graphics::effects::{AnchorOptions, EffectsExt};
 use crate::graphics::icons::resolve;
 use crate::graphics::paint::DisplayList;
 use crate::graphics::raster::{
     DecodedFrame, DecodedImage, ImageAsset, ImageLimits, ImageLoopCount, ImageSource, load_asset,
 };
+use crate::graphics::timeline::ReducedMotionKey;
 use crate::layout::Layout;
 use crate::layout::modifiers::ContentMode;
 use crate::stacks::{HStack, ZStack};
+use crate::styles::redacted::{control_placeholder_radius, paint_placeholder, redaction_prop};
 use crate::styles::theme::ForegroundKey;
 use crate::text::font::{Font, FontKey};
 use crate::text::{Text, TextAlignment};
@@ -22,7 +24,7 @@ use crate::view::{LowerContext, ViewNode};
 use elg_animation::frame_time;
 use elg_core::throw_usage;
 use elg_geometry::{Point, ProposedSize, Rect, Size};
-use elg_paint::{Color, UnitPoint};
+use elg_paint::{Color, ShapeStyle, UnitPoint};
 pub use elg_render::display::ImageInterpolation;
 use elg_render::display::{Command, ImageCommand};
 use std::rc::Rc;
@@ -578,6 +580,7 @@ struct RasterElement {
     reduced_motion: bool,
     decoded: Option<Arc<DecodedImage>>,
     playback: PlaybackState,
+    redacted: Option<ShapeStyle>,
 }
 
 impl RasterElement {
@@ -682,6 +685,13 @@ impl ElementKind for RasterElement {
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
         let frame = layout.frame_of(id);
+
+        if let Some(fill) = &self.redacted {
+            paint_placeholder(frame, fill, control_placeholder_radius(frame), list);
+
+            return;
+        }
+
         let Some(base_uv) = resolved_uv(self.crop) else {
             return;
         };
@@ -824,7 +834,23 @@ impl ViewNode for RasterNode {
             reduced_motion: false,
             decoded: None,
             playback: PlaybackState::default(),
+            redacted: None,
         });
+
+        context.bind_as(
+            id,
+            "redacted",
+            redaction_prop(),
+            |element: &mut RasterElement, redacted| {
+                if element.redacted == redacted {
+                    return Change::None;
+                }
+
+                element.redacted = redacted;
+
+                Change::Paint
+            },
+        );
 
         // The pixels arrive when they are decoded: the picture is drawn, and is shown then.
         context.bind_as(
@@ -968,6 +994,10 @@ impl ViewNode for RasterNode {
             .is_some();
 
         if !updated {
+            return false;
+        }
+
+        if !context.rebind::<RasterElement, Option<ShapeStyle>>(id, "redacted", redaction_prop()) {
             return false;
         }
 
