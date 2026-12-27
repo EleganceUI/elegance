@@ -21,6 +21,7 @@ use crate::events::target::EventBinding;
 use crate::events::{EventHandler, EventResult, PointerEvent, PointerKind, PointerStyle, contains};
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
+use crate::styles::redacted::{RedactedKey, paint_text_placeholder, redaction_prop};
 use crate::styles::theme::ForegroundKey;
 use crate::text::font::{Font, Fonts, FontsKey, Weight};
 use crate::text::selection::{Selectable, SelectionSlot, selection_color};
@@ -249,6 +250,8 @@ struct TextData {
     /// The layouts made lately, newest first: measuring, placing and painting ask for the same text at the
     /// same width again and again.
     layouts: LayoutCache,
+    /// When redacted, the fill used to draw rounded skeleton bars instead of glyphs.
+    redacted: Option<ShapeStyle>,
 }
 
 impl TextData {
@@ -394,8 +397,11 @@ impl ElementKind for TextElement {
     fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
         let data = self.data.borrow();
 
-        // Icons are for the eye, and what is empty has nothing to read.
-        if data.content.is_empty() || data.font.family().starts_with("elg.icons.") {
+        // Icons are for the eye, and what is empty or redacted has nothing to read.
+        if data.content.is_empty()
+            || data.redacted.is_some()
+            || data.font.family().starts_with("elg.icons.")
+        {
             info.hidden = true;
 
             return;
@@ -439,6 +445,12 @@ impl ElementKind for TextElement {
         };
 
         let alignment = data.style.visual_alignment();
+
+        if let Some(fill) = &data.redacted {
+            paint_text_placeholder(&text, frame, alignment, fill, list);
+
+            return;
+        }
 
         if data.selectable
             && let Some((start, end)) = data.range()
@@ -691,6 +703,7 @@ impl ViewNode for Text {
             id: None,
             slot,
             layouts: LayoutCache::default(),
+            redacted: None,
         }));
         let handler: crate::events::target::HandlerRef =
             Rc::new(RefCell::new(TextSelector { data: data.clone() }));
@@ -767,6 +780,23 @@ impl ViewNode for Text {
 
         self.bind_selection(context, id);
 
+        context.bind_as(
+            id,
+            "redacted",
+            redaction_prop(),
+            |text: &mut TextElement, redacted| {
+                let mut data = text.data.borrow_mut();
+
+                if data.redacted == redacted {
+                    return Change::None;
+                }
+
+                data.redacted = redacted;
+
+                Change::Paint
+            },
+        );
+
         id
     }
 
@@ -814,6 +844,9 @@ impl ViewNode for Text {
             updated &= context.rebind::<TextElement, bool>(id, "selectable", selectable_prop(own));
         }
 
+        updated &=
+            context.rebind::<TextElement, Option<ShapeStyle>>(id, "redacted", redaction_prop());
+
         updated
     }
 }
@@ -826,6 +859,7 @@ fn selectable_prop(own: &Prop<bool>) -> Prop<bool> {
         own.get(environment)
             && !environment.get::<DisabledKey>()
             && !environment.get::<InControlKey>()
+            && !environment.get::<RedactedKey>()
     })
 }
 

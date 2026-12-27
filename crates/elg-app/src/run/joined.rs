@@ -271,11 +271,19 @@ impl Run<'_> {
         let mut built: Option<Built> = None;
 
         {
+            let live = &mut self.live[index];
+            let mut tick_animation = None;
+
+            run_app_code(AppCode::Body, || {
+                live.content.tick_frame();
+                tick_animation = take_flush_animation();
+            });
+
             // Layout and post-paint hooks defer their own effects so layout settling can flush
             // responsive geometry effects before painting, and an animated change lays out what
             // it changed.
-            let live = &mut self.live[index];
-            let _animated = LayoutAnimationScope::new(live.layout_animation.take());
+            let _animated =
+                LayoutAnimationScope::new(tick_animation.or_else(|| live.layout_animation.take()));
 
             run_app_code(AppCode::Body, || {
                 built = Some(live.content.build(&request));
