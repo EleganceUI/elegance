@@ -329,7 +329,7 @@ fn AppShell() -> impl IntoView {
                 .frame(width: 215, max_height: .infinity, alignment: .top_leading)
                 .background_in(.surface, Rectangle())
 
-                Separator()
+                { Separator::vertical() }
 
                 ScrollView {
                     Slot()
@@ -606,7 +606,7 @@ fn ProjectDetailPage(id: u64, tab: String) -> impl IntoView {
                     },
                     ProjectTab::Overview => VStack(alignment: .leading, spacing: 6) {
                         Text("Overview").font(.headline)
-                        Text("URL path param `:id` parsed as `u64` = {project.id}, active `?tab=` = `{active_tab_label}`.")
+                        Text("URL path param :id parsed as u64 = {project.id}, active ?tab= {active_tab_label}.")
                             .foreground_style(.secondary)
                     },
                 }
@@ -643,7 +643,7 @@ fn FilesPage(rest: Vec<String>) -> impl IntoView {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("File Browser").font(.title)
-                Text("Matched by catch-all route `/files/..rest` into `Vec<String>`.")
+                Text("Matched by catch-all route /files/..rest into Vec<String>.")
                     .font(.caption)
                     .foreground_style(.secondary)
             }
@@ -668,7 +668,7 @@ fn FilesPage(rest: Vec<String>) -> impl IntoView {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("Selected path: {full_path}").font(Font::mono(13.5, .medium))
-                Text("Click any breadcrumb segment above or edit `/files/...` in the URL bar.")
+                Text("Click any breadcrumb segment above or edit /files/... in the URL bar.")
                     .font(.caption)
                     .foreground_style(.secondary)
             }
@@ -877,7 +877,7 @@ fn NotFoundPage(path: String) -> impl IntoView {
     elg! {
         VStack(alignment: .leading, spacing: 14) {
             Text("404: Page Not Found").font(.title)
-            Text("No route matched `/{path}`.").foreground_style(.secondary)
+            Text("No route matched /{path}.").foreground_style(.secondary)
             HStack(spacing: 10) {
                 Button("Go Back", move || {
                     nav.back();
