@@ -517,6 +517,12 @@ pub fn build_accessibility_tree(
         valid_text(&mut node.info.value);
         valid_text(&mut node.info.hint);
         valid_text(&mut node.info.placeholder);
+
+        if let Some(active) = node.info.active_descendant
+            && !builder.out.targets.contains_key(&active)
+        {
+            node.info.active_descendant = None;
+        }
     }
 
     // Focus: the node of the focused element, or of the nearest one around it that has one.

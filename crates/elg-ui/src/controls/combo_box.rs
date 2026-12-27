@@ -4,6 +4,7 @@
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle};
 use crate::controls::control::IntoBinding;
+use crate::controls::row_selection::{PlainRowStyle, SelectionController, SelectionExt};
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::events::event_element::DisabledKey;
@@ -209,7 +210,8 @@ struct ComboBoxShared {
     config: RefCell<ComboBoxConfig>,
     version: State<u64>,
     open: State<bool>,
-    highlighted: State<usize>,
+    highlighted: State<Option<usize>>,
+    controller: SelectionController,
     last_valid: State<String>,
     suppress_open: State<bool>,
     field_slot: RefCell<Option<ViewSlot>>,
@@ -225,6 +227,17 @@ impl ComboBoxShared {
         self.open.set(false);
     }
 
+    fn current_matches(&self) -> Vec<String> {
+        let (binding, opts, case_sensitive) = {
+            let cfg = self.config.borrow();
+
+            (cfg.value, cfg.options.clone(), cfg.case_sensitive)
+        };
+        let query = untrack(|| binding.get());
+
+        filter_options(&opts, &query, case_sensitive)
+    }
+
     fn build_field(self: &Rc<Self>) -> View {
         let (placeholder, value) = {
             let cfg = self.config.borrow();
@@ -235,50 +248,21 @@ impl ComboBoxShared {
         let submit_shared = self.clone();
 
         TextField::new(placeholder, value)
+            .selection_controller(self.controller.clone())
             .on_key(move |event| {
                 if event.kind != KeyKind::Down {
                     return false;
                 }
 
-                let (binding, opts, case_sensitive) = {
-                    let cfg = key_shared.config.borrow();
-
-                    (cfg.value, cfg.options.clone(), cfg.case_sensitive)
-                };
-                let query = untrack(|| binding.get());
-                let matches = filter_options(&opts, &query, case_sensitive);
-
                 match event.key {
-                    Key::Down => {
-                        if !untrack(|| key_shared.open.get()) {
-                            key_shared.highlighted.set(0);
-                            key_shared.open.set(!matches.is_empty());
-                        } else if !matches.is_empty() {
-                            let next =
-                                (untrack(|| key_shared.highlighted.get()) + 1) % matches.len();
-                            key_shared.highlighted.set(next);
-                        }
+                    Key::Down if !untrack(|| key_shared.open.get()) => {
+                        let matches = key_shared.current_matches();
+
+                        key_shared
+                            .highlighted
+                            .set((!matches.is_empty()).then_some(0));
+                        key_shared.open.set(!matches.is_empty());
                         true
-                    }
-                    Key::Up => {
-                        if untrack(|| key_shared.open.get()) && !matches.is_empty() {
-                            let cur = untrack(|| key_shared.highlighted.get());
-                            let next = if cur == 0 { matches.len() - 1 } else { cur - 1 };
-                            key_shared.highlighted.set(next);
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    Key::Enter => {
-                        if untrack(|| key_shared.open.get()) && !matches.is_empty() {
-                            let idx =
-                                untrack(|| key_shared.highlighted.get()).min(matches.len() - 1);
-                            key_shared.choose(matches[idx].clone());
-                            true
-                        } else {
-                            false
-                        }
                     }
                     Key::Escape if untrack(|| key_shared.open.get()) => {
                         key_shared.open.set(false);
@@ -302,7 +286,9 @@ impl ComboBoxShared {
                 let matches = filter_options(&opts, &current, case_sensitive);
 
                 if untrack(|| submit_shared.open.get()) && !matches.is_empty() {
-                    let idx = untrack(|| submit_shared.highlighted.get()).min(matches.len() - 1);
+                    let idx = untrack(|| submit_shared.highlighted.get())
+                        .unwrap_or(0)
+                        .min(matches.len() - 1);
                     submit_shared.choose(matches[idx].clone());
                 } else if !allow_custom {
                     let exact = opts.iter().find(|opt| {
@@ -351,7 +337,8 @@ impl ViewNode for ComboBoxNode {
         let initial_value = untrack(|| self.value.get());
 
         let open = State::new(false);
-        let highlighted = State::new(0usize);
+        let highlighted = State::new(None::<usize>);
+        let controller = SelectionController::new();
         let field_width = State::new(200.0f32);
         let last_valid = State::new(initial_value.clone());
         let suppress_open = State::new(false);
@@ -370,6 +357,7 @@ impl ViewNode for ComboBoxNode {
             version: State::new(0),
             open,
             highlighted,
+            controller,
             last_valid,
             suppress_open,
             field_slot: RefCell::new(None),
@@ -418,7 +406,7 @@ impl ViewNode for ComboBoxNode {
                 };
                 let matches = filter_options(&opts, &current, case_sensitive);
 
-                shared.highlighted.set(0);
+                shared.highlighted.set((!matches.is_empty()).then_some(0));
                 shared.open.set(!matches.is_empty());
             });
         }
@@ -459,6 +447,8 @@ impl ViewNode for ComboBoxNode {
                 move || {
                     let items_shared = popup_shared.clone();
                     let choose_shared = popup_shared.clone();
+                    let activate_shared = popup_shared.clone();
+                    let popup_controller = popup_shared.controller.clone();
                     let items = Prop::from_fn(move || {
                         items_shared.version.get();
 
@@ -476,12 +466,12 @@ impl ViewNode for ComboBoxNode {
                     });
                     let list = ForEach::new(
                         items,
-                        |(idx, label)| format!("{idx}:{label}"),
+                        |(idx, _)| *idx,
                         move |(idx, label)| {
                             let label_click = label.clone();
                             let choose = choose_shared.clone();
                             let idx = *idx;
-                            let is_hi = Rc::new(move || highlighted.get() == idx);
+                            let is_hi = Rc::new(move || highlighted.get() == Some(idx));
 
                             Button::new(Text::new(label.clone()), move || {
                                 choose.choose(label_click.clone())
@@ -500,7 +490,18 @@ impl ViewNode for ComboBoxNode {
                             .alignment(HorizontalAlignment::Leading)
                             .spacing(2.0)
                             .child(list)
-                            .into_view()
+                            .selection_with(highlighted, move |options| {
+                                options
+                                    .controller(popup_controller)
+                                    .row_style(PlainRowStyle)
+                                    .on_activate(move |idx: &usize| {
+                                        let matches = activate_shared.current_matches();
+
+                                        if let Some(picked) = matches.get(*idx) {
+                                            activate_shared.choose(picked.clone());
+                                        }
+                                    })
+                            })
                             .padding(4.0),
                     )
                     .into_view()

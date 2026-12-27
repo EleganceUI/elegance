@@ -171,8 +171,6 @@ impl ElementKind for EventElement {
     }
 }
 
-type AfterLower = Rc<dyn Fn(&LowerContext, ElementId)>;
-
 /// What a handler tells what is inside its view: it sets a value of the environment there.
 pub(crate) type MarkContent = fn(&mut EnvironmentValues);
 
@@ -180,8 +178,6 @@ pub(crate) type MarkContent = fn(&mut EnvironmentValues);
 struct Handled {
     content: View,
     make: Rc<dyn Fn(&LowerContext) -> HandlerRef>,
-    /// Done once the element is made, for what needs to know it.
-    after: Option<AfterLower>,
     /// Set in the environment of the content.
     mark: Option<MarkContent>,
 }
@@ -254,10 +250,6 @@ impl ViewNode for Handled {
 
         context.tree().attach(id, content);
 
-        if let Some(after) = &self.after {
-            after(context, id);
-        }
-
         id
     }
 
@@ -271,10 +263,6 @@ impl ViewNode for Handled {
         let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Handled>()) else {
             return false;
         };
-
-        if self.after.is_some() || old.after.is_some() {
-            return false;
-        }
 
         match (self.mark, old.mark) {
             (Some(new_mark), Some(old_mark)) if std::ptr::fn_addr_eq(new_mark, old_mark) => {}
@@ -373,21 +361,6 @@ pub(crate) fn handled(
     View::new(Handled {
         content: content.into_view(),
         make: Rc::new(make),
-        after: None,
-        mark: None,
-    })
-}
-
-/// The same, and `after` is run with the element once it is made.
-pub(crate) fn handled_then(
-    content: impl IntoView,
-    make: impl Fn(&LowerContext) -> HandlerRef + 'static,
-    after: impl Fn(&LowerContext, ElementId) + 'static,
-) -> View {
-    View::new(Handled {
-        content: content.into_view(),
-        make: Rc::new(make),
-        after: Some(Rc::new(after)),
         mark: None,
     })
 }
@@ -401,7 +374,6 @@ pub(crate) fn handled_marking(
     View::new(Handled {
         content: content.into_view(),
         make: Rc::new(make),
-        after: None,
         mark: Some(mark),
     })
 }

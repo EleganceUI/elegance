@@ -446,3 +446,36 @@ fn range_slider_combo_box_color_picker_and_table_work_in_the_dsl() {
     let (width, height) = size_of(view.into_view());
     assert!(width > 0.0 && height > 0.0, "({width}, {height})");
 }
+
+#[test]
+fn field_driven_selection_works_in_the_dsl() {
+    let query = State::new(String::new());
+    let chosen = State::new(None::<i32>);
+    let items = State::new(vec![1, 2, 3]);
+    let controller = SelectionController::new();
+    let list_controller = controller.clone();
+
+    let view = elg! {
+        VStack(spacing: 4) {
+            TextField("Search...", query)
+                .selection_controller(controller.clone())
+            ScrollView {
+                LazyVStack {
+                    ForEach(items, id: |item| *item) { item in
+                        Text(format!("Item {item}"))
+                    }
+                }
+                .selection_with(chosen, |options| {
+                    options
+                        .controller(list_controller)
+                        .on_activate(|_: &i32| {})
+                })
+            }
+            .frame(height: 100)
+        }
+    };
+
+    let (width, height) = size_of(view.into_view());
+    assert!(width > 0.0 && height > 0.0, "({width}, {height})");
+    assert!(!controller.is_attached(), "detached once unmounted");
+}
