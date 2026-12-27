@@ -1489,6 +1489,43 @@ impl TreeRef {
         }
     }
 
+    /// Scrolls only `scroll_id` far enough that `id` is in sight where it is drawn now, leaving
+    /// any outer scroll views above `scroll_id` untouched.
+    pub(crate) fn reveal_in(&self, scroll_id: ElementId, id: ElementId) -> bool {
+        let Some(frame) = self.frame(id) else {
+            return false;
+        };
+        let shift = self.drawn_shift(id);
+        let drawn = frame.translated(shift.x, shift.y);
+        let outer = self.drawn_shift(scroll_id);
+        let rect = drawn.translated(-outer.x, -outer.y);
+
+        let mut tree = self.borrow_mut();
+        let mut scrolled = false;
+        let mut lists = Vec::new();
+
+        if let Some(kind) = tree
+            .get_mut(scroll_id)
+            .and_then(|content| content.kind.as_mut())
+            && kind.reveal(rect)
+        {
+            scrolled = true;
+            lists = kind.lists();
+        }
+
+        drop(tree);
+
+        for list in lists {
+            self.invalidate_layout(list);
+        }
+
+        if scrolled {
+            self.borrow_mut().changed = true;
+        }
+
+        scrolled
+    }
+
     /// The same for `frame`, a rectangle in the space that the element is laid out in, which need
     /// not be where the element is: a place in it that is not made yet.
     pub fn reveal_rect(&self, id: ElementId, frame: elg_geometry::Rect) -> bool {
