@@ -102,8 +102,19 @@ fn shade_glyph(in: Varyings) -> vec4f {
     let field = textureSampleLevel(image, image_sampler, uv, 0.0);
     let distance = median(field.r, field.g, field.b) - 0.5;
     let screen_range = max(in.params.x, 1.0);
-    let coverage = clamp(distance * screen_range + 0.5, 0.0, 1.0);
-    return in.color * coverage;
+    let fill_cov = clamp(distance * screen_range + 0.5, 0.0, 1.0);
+    let stroke_param = in.params.w;
+    let stroke_px = abs(stroke_param);
+    if (stroke_px > 0.0) {
+        let true_dist = max(distance, field.a - 0.5);
+        let outer_cov = clamp(true_dist * screen_range + stroke_px + 0.5, 0.0, 1.0);
+        if (stroke_param < 0.0) {
+            return in.border_color * outer_cov;
+        }
+        let stroke_cov = max(outer_cov - fill_cov, 0.0);
+        return in.color * fill_cov + in.border_color * stroke_cov;
+    }
+    return in.color * fill_cov;
 }
 
 fn shade_layer(in: Varyings) -> vec4f {
@@ -135,10 +146,16 @@ fn fs_main(in: Varyings) -> @location(0) vec4f {
         // Path masks use normalized UVs so a single linear sample averages 2x2 supersampled texels.
         color = in.color * textureSampleLevel(image, image_sampler, in.uv, 0.0).r;
     } else {
+        var sampled: vec4f;
         if (in.params.x > 0.5) {
-            color = sample_straight(in.uv) * in.color.a;
+            sampled = sample_straight(in.uv);
         } else {
-            color = textureSampleGrad(image, image_sampler, in.uv, uv_dx, uv_dy) * in.color.a;
+            sampled = textureSampleGrad(image, image_sampler, in.uv, uv_dx, uv_dy);
+        }
+        if (in.params.z > 0.5) {
+            color = in.color * sampled.a;
+        } else {
+            color = sampled * in.color.a;
         }
     }
     return color * clip_coverage_at(in.position.xy, in.clip_rect, in.clip_radii, in.clip_scissor);
