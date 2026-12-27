@@ -7,8 +7,8 @@ use elg_geometry::Size;
 use elg_reactive::State;
 use elg_ui::{
     AccessNode, AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind,
-    AccessibilityExt, Button, Checkbox, EventExt, IntoView, NumberInput, Progress, ScrollView,
-    Separator, Slider, Text, TextField, Toggle, ToggleState, VStack, ViewExt,
+    AccessibilityExt, Button, Checkbox, EventExt, If, IntoView, LiveRegion, NumberInput, Progress,
+    ScrollView, Separator, Slider, Text, TextField, Toggle, ToggleState, VStack, ViewExt,
     build_accessibility_tree, perform_access_request,
 };
 use std::cell::Cell;
@@ -476,4 +476,171 @@ fn a_row_that_is_leaving_in_an_animation_is_not_in_the_tree_and_its_ended_bindin
     assert_eq!(boxes[0].info.label, "item 2");
 
     set_frame_time(0.0);
+}
+
+#[test]
+fn live_region_politeness_is_carried_on_labels_and_containers_including_off_overrides() {
+    let window = Window::fill(
+        VStack::new()
+            .child(Text::new("Plain"))
+            .child(Text::new("Saved").accessibility_live_region(LiveRegion::Polite))
+            .child(Text::new("Failed").accessibility_live_region(LiveRegion::Assertive))
+            .child(Text::new("Muted").accessibility_live_region(LiveRegion::Off))
+            .child(
+                Text::new("Outer wins")
+                    .accessibility_live_region(LiveRegion::Assertive)
+                    .accessibility_live_region(LiveRegion::Polite),
+            )
+            .child(
+                VStack::new()
+                    .child(Text::new("Inherited"))
+                    .child(Text::new("Silenced").accessibility_live_region(LiveRegion::Off))
+                    .accessibility_live_region(LiveRegion::Polite),
+            ),
+    );
+    let tree = tree_of(&window);
+    let label = |text: &str| {
+        nodes_with(&tree, AccessRole::Label)
+            .into_iter()
+            .find(|node| node.info.label == text)
+            .unwrap_or_else(|| panic!("missing label {text:?}"))
+    };
+
+    assert_eq!(label("Plain").info.live, None);
+    assert_eq!(label("Saved").info.live, Some(LiveRegion::Polite));
+    assert_eq!(label("Failed").info.live, Some(LiveRegion::Assertive));
+    assert_eq!(label("Muted").info.live, Some(LiveRegion::Off));
+    assert_eq!(label("Outer wins").info.live, Some(LiveRegion::Polite));
+
+    let groups = nodes_with(&tree, AccessRole::Group);
+
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].info.live, Some(LiveRegion::Polite));
+    assert_eq!(label("Inherited").info.live, None);
+    assert_eq!(label("Silenced").info.live, Some(LiveRegion::Off));
+}
+
+#[test]
+fn reactive_live_region_updates_text_and_politeness_without_moving_focus() {
+    let status = State::new("Idle".to_owned());
+    let live = State::new(LiveRegion::Polite);
+    let mut window = Window::fill(
+        VStack::new()
+            .child(Button::new("Save", || {}))
+            .child(Text::new(status).accessibility_live_region(live)),
+    );
+    let tree = tree_of(&window);
+    let button = nodes_with(&tree, AccessRole::Button)[0];
+
+    assert!(ask(&window, &tree, button, AccessibilityActionKind::Focus));
+
+    let focused_element = window.focus.focused();
+
+    assert!(focused_element.is_some());
+    assert_eq!(tree_of(&window).focus, button.id);
+
+    status.set("Saved".to_owned());
+    window.frame();
+    window.relayout();
+
+    let after_text = tree_of(&window);
+    let labels = nodes_with(&after_text, AccessRole::Label);
+
+    assert_eq!(labels.len(), 1);
+    assert_eq!(labels[0].info.label, "Saved");
+    assert_eq!(labels[0].info.live, Some(LiveRegion::Polite));
+    assert_eq!(after_text.focus, button.id);
+    assert_eq!(window.focus.focused(), focused_element);
+
+    live.set(LiveRegion::Assertive);
+    status.set("Save failed".to_owned());
+    window.frame();
+    window.relayout();
+
+    let after_assertive = tree_of(&window);
+    let labels = nodes_with(&after_assertive, AccessRole::Label);
+
+    assert_eq!(labels[0].info.label, "Save failed");
+    assert_eq!(labels[0].info.live, Some(LiveRegion::Assertive));
+    assert_eq!(after_assertive.focus, button.id);
+    assert_eq!(window.focus.focused(), focused_element);
+
+    live.set(LiveRegion::Off);
+    window.frame();
+
+    let after_off = tree_of(&window);
+    let labels = nodes_with(&after_off, AccessRole::Label);
+
+    assert_eq!(labels[0].info.live, Some(LiveRegion::Off));
+    assert_eq!(after_off.focus, button.id);
+}
+
+#[test]
+fn appearing_and_disappearing_live_regions_keep_focus_unchanged() {
+    let input = State::new(String::new());
+    let show_error = State::new(false);
+    let show_toast = State::new(false);
+    let mut window = Window::fill(
+        VStack::new()
+            .child(TextField::new("Name", input.binding()))
+            .child(If::new(
+                show_error,
+                Text::new("Connection lost").accessibility_live_region(LiveRegion::Assertive),
+            ))
+            .child(
+                If::new(show_toast, Text::new("Draft saved"))
+                    .accessibility_live_region(LiveRegion::Polite),
+            ),
+    );
+    let tree = tree_of(&window);
+    let field = nodes_with(&tree, AccessRole::TextField)[0];
+
+    assert!(ask(&window, &tree, field, AccessibilityActionKind::Focus));
+
+    let focused_element = window.focus.focused();
+
+    assert_eq!(tree_of(&window).focus, field.id);
+    assert!(nodes_with(&tree, AccessRole::Label).is_empty());
+    assert_eq!(
+        nodes_with(&tree, AccessRole::Group)
+            .iter()
+            .filter(|node| node.info.live == Some(LiveRegion::Polite))
+            .count(),
+        1
+    );
+
+    show_error.set(true);
+    show_toast.set(true);
+    window.frame();
+    window.relayout();
+
+    let shown = tree_of(&window);
+    let labels = nodes_with(&shown, AccessRole::Label);
+
+    assert_eq!(labels.len(), 2);
+    assert!(
+        labels
+            .iter()
+            .any(|node| node.info.label == "Connection lost"
+                && node.info.live == Some(LiveRegion::Assertive))
+    );
+    assert!(
+        labels
+            .iter()
+            .any(|node| node.info.label == "Draft saved"
+                && node.info.live == Some(LiveRegion::Polite))
+    );
+    assert_eq!(shown.focus, field.id);
+    assert_eq!(window.focus.focused(), focused_element);
+
+    show_error.set(false);
+    show_toast.set(false);
+    window.frame();
+    window.relayout();
+
+    let hidden = tree_of(&window);
+
+    assert!(nodes_with(&hidden, AccessRole::Label).is_empty());
+    assert_eq!(hidden.focus, field.id);
+    assert_eq!(window.focus.focused(), focused_element);
 }
