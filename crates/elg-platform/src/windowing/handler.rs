@@ -300,7 +300,10 @@ impl Shared {
 
         match event_loop.create_window(attributes) {
             Ok(window) => {
-                if let Some(place) = desc.position {
+                // A fullscreen window is where its display is, and not at the place it was given.
+                if !desc.fullscreen
+                    && let Some(place) = desc.position
+                {
                     placing::settle(&window, place);
                 }
 

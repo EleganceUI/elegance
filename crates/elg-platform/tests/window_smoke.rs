@@ -171,8 +171,8 @@ fn made_where_another_was(platform: &mut WinitPlatform) -> Result<(), String> {
         1.0
     };
     let wanted = (
-        (place.0 as f32 * unit) as i32,
-        (place.1 as f32 * unit) as i32,
+        (place.0 as f32 * unit).round() as i32,
+        (place.1 as f32 * unit).round() as i32,
     );
 
     if said != Some(place) || pixels != Some(wanted) {
@@ -435,13 +435,21 @@ fn run() -> Result<(), String> {
         return Err("the render thread did not stop".into());
     }
 
-    // A window made asking for fullscreen is told so, and nothing is asked of it after.
+    // A window made asking for fullscreen is told so, and nothing is asked of it after. The place it is
+    // given with that, as an app does that opens a window as it was, does not move it off its display.
+    let place = Some((140, 90));
     let second = platform
         .create_window(&WindowDesc {
             fullscreen: true,
+            position: place,
             ..WindowDesc::default()
         })
         .map_err(|e| e.to_string())?;
+
+    if cfg!(target_os = "macos") && platform.window(second).ok_or("no window")?.position() == place
+    {
+        return Err("a fullscreen window was put at the place of its frame".into());
+    }
 
     fullscreen_told(&mut platform, second, true)?;
     platform.destroy_window(second);
