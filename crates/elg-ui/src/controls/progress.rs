@@ -8,7 +8,6 @@
 //! `classic.size.progress.*` and `classic.stroke.progress.ring_line`.
 
 use crate::environment::EnvironmentValues;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::graphics::paint::DisplayList;
@@ -92,22 +91,14 @@ crate::environment::define_style_key! {
     key_doc = "The style of the progress indicators below, which is read when one is made.",
 }
 
-/// The style of the progress indicators inside a view.
-#[crate::dot_helpers]
-pub trait ProgressExt: IntoView + Sized {
-    fn progress_style(self, style: impl ProgressStyle) -> View {
-        self.environment::<ProgressStyleKey>(AnyProgressStyle::new(style))
-    }
-}
-
-impl<V: IntoView> ProgressExt for V {}
-
 /// How far along something is, or that it is busy. Its look is the style's.
 #[derive(Clone)]
 pub struct Progress {
     fraction: Prop<Option<f32>>,
+    style: Option<AnyProgressStyle>,
 }
 
+#[crate::dot_helpers]
 impl Progress {
     /// A progress that is `fraction` of the way, from 0 to 1.
     pub fn new(fraction: impl IntoProp<f32>) -> Self {
@@ -122,12 +113,20 @@ impl Progress {
     pub fn optional(fraction: impl IntoProp<Option<f32>>) -> Self {
         Self {
             fraction: fraction.into_prop(),
+            style: None,
         }
     }
 
     /// A progress that shows activity of unknown length.
     pub fn indeterminate() -> Self {
         Self::optional(None)
+    }
+
+    /// Overrides the style of this progress indicator.
+    pub fn style(mut self, style: impl ProgressStyle) -> Self {
+        self.style = Some(AnyProgressStyle::new(style));
+
+        self
     }
 }
 
@@ -150,7 +149,10 @@ impl ViewNode for Progress {
 
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
-        let style = untrack(|| environment.get::<ProgressStyleKey>());
+        let style = self
+            .style
+            .clone()
+            .unwrap_or_else(|| untrack(|| environment.get::<ProgressStyleKey>()));
         let shared = Rc::new(ProgressShared {
             fraction: RefCell::new(self.fraction.clone()),
             environment: RefCell::new(environment),

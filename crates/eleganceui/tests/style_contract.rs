@@ -481,57 +481,25 @@ fn external_consumer_can_implement_and_mount_all_public_styles() {
     menu_bar.set_style(CustomMenuBarStyle);
 
     let view = VStack::new()
-        .child(
-            Button::new("Press", || {})
-                .into_view()
-                .button_style(CustomButtonStyle(btn_called.clone())),
-        )
-        .child(
-            Checkbox::new("Check", checked)
-                .into_view()
-                .checkbox_style(CustomCheckboxStyle(chk_called.clone())),
-        )
-        .child(
-            ColorPicker::new("Color", color)
-                .into_view()
-                .color_picker_style(CustomColorPickerStyle(cp_called.clone())),
-        )
+        .child(Button::new("Press", || {}).style(CustomButtonStyle(btn_called.clone())))
+        .child(Checkbox::new("Check", checked).style(CustomCheckboxStyle(chk_called.clone())))
+        .child(ColorPicker::new("Color", color).style(CustomColorPickerStyle(cp_called.clone())))
         .child(
             ComboBox::new("Pick", combo, ["Alpha", "Beta"])
-                .into_view()
-                .combo_box_style(CustomComboBoxStyle(cb_called.clone())),
+                .style(CustomComboBoxStyle(cb_called.clone())),
         )
         .child(
             DisclosureGroup::uncontrolled("More")
                 .content(Text::new("Body"))
-                .into_view()
-                .disclosure_group_style(CustomDisclosureGroupStyle(disc_called.clone())),
+                .style(CustomDisclosureGroupStyle(disc_called.clone())),
         )
+        .child(Link::new("Docs", || {}).style(CustomLinkStyle(link_called.clone())))
+        .child(NumberInput::new(num).style(CustomNumberInputStyle(num_called.clone())))
         .child(
-            Link::new("Docs", || {})
-                .into_view()
-                .link_style(CustomLinkStyle(link_called.clone())),
+            Picker::new(pick, [(0, "A"), (1, "B")]).style(CustomPickerStyle(pick_called.clone())),
         )
-        .child(
-            NumberInput::new(num)
-                .into_view()
-                .number_input_style(CustomNumberInputStyle(num_called.clone())),
-        )
-        .child(
-            Picker::new(pick, [(0, "A"), (1, "B")])
-                .into_view()
-                .picker_style(CustomPickerStyle(pick_called.clone())),
-        )
-        .child(
-            Progress::new(0.4)
-                .into_view()
-                .progress_style(CustomProgressStyle(prog_called.clone())),
-        )
-        .child(
-            RangeSlider::new(range)
-                .into_view()
-                .range_slider_style(CustomRangeSliderStyle(rslider_called.clone())),
-        )
+        .child(Progress::new(0.4).style(CustomProgressStyle(prog_called.clone())))
+        .child(RangeSlider::new(range).style(CustomRangeSliderStyle(rslider_called.clone())))
         .child(
             VStack::new()
                 .child(ForEach::new(
@@ -540,52 +508,34 @@ fn external_consumer_can_implement_and_mount_all_public_styles() {
                     |id| Text::new(format!("{id}")),
                 ))
                 .into_view()
-                .selection(selected_row)
-                .row_style(CustomRowStyle(row_called.clone())),
+                .selection_with(selected_row, |o| {
+                    o.row_style(CustomRowStyle(row_called.clone()))
+                }),
         )
-        .child(
-            Slider::new(slider)
-                .into_view()
-                .slider_style(CustomSliderStyle(slider_called.clone())),
-        )
-        .child(
-            Stepper::new(step)
-                .into_view()
-                .stepper_style(CustomStepperStyle(step_called.clone())),
-        )
+        .child(Slider::new(slider).style(CustomSliderStyle(slider_called.clone())))
+        .child(Stepper::new(step).style(CustomStepperStyle(step_called.clone())))
         .child(
             Table::new(vec![1_u32], |v| *v)
                 .column(TableColumn::new("ID", |v: &u32| Text::new(v.to_string())))
-                .into_view()
-                .table_style(CustomTableStyle(table_called.clone())),
+                .style(CustomTableStyle(table_called.clone())),
         )
         .child(
             TabView::new(tab)
                 .tab(0, "One", Text::new("First"))
-                .into_view()
-                .tab_view_style(CustomTabViewStyle(tabs_called.clone())),
+                .style(CustomTabViewStyle(tabs_called.clone())),
         )
-        .child(
-            Toggle::new("Switch", on)
-                .into_view()
-                .toggle_style(CustomToggleStyle(toggle_called.clone())),
-        )
+        .child(Toggle::new("Switch", on).style(CustomToggleStyle(toggle_called.clone())))
         .child(
             NavigationStack::new(path, Text::new("Root"), |r: &u32| Text::new(r.to_string()))
-                .into_view()
-                .navigation_stack_style(CustomNavigationStackStyle(nav_called.clone())),
+                .style(CustomNavigationStackStyle(nav_called.clone())),
         )
-        .child(
-            TextField::new("Name", text)
-                .into_view()
-                .text_field_style(CustomTextFieldStyle(tf_called.clone())),
-        )
+        .child(TextField::new("Name", text).style(CustomTextFieldStyle(tf_called.clone())))
         .into_view()
-        .alert_style(CustomAlertStyle)
-        .popover_style(CustomPopoverStyle)
-        .sheet_style(CustomSheetStyle)
-        .tooltip_style(CustomTooltipStyle)
-        .menu_style(CustomMenuStyle)
+        .control_style(AnyAlertStyle::new(CustomAlertStyle))
+        .control_style(AnyPopoverStyle::new(CustomPopoverStyle))
+        .control_style(AnySheetStyle::new(CustomSheetStyle))
+        .control_style(AnyTooltipStyle::new(CustomTooltipStyle))
+        .control_style(AnyMenuStyle::new(CustomMenuStyle))
         .popover(shown, || Text::new("Pop"))
         .sheet(shown, || Text::new("Sheet"))
         .alert(shown, "Title", "Message", [AlertAction::cancel("OK")])
@@ -678,4 +628,101 @@ fn external_consumer_can_customize_theme_tokens_and_focus_ring() {
 
     assert_eq!(observed_accent.get(), brand_dark);
     assert_eq!(observed_ring_width.get(), 2.5);
+}
+
+#[test]
+fn direct_style_overrides_subtree_control_style_and_chains_in_any_order() {
+    let _scope = Scope::new();
+
+    let outer_btn = Rc::new(Cell::new(false));
+    let direct_btn = Rc::new(Cell::new(false));
+    let outer_tf = Rc::new(Cell::new(false));
+    let direct_area = Rc::new(Cell::new(false));
+    let direct_slider = Rc::new(Cell::new(false));
+
+    let text = State::new(String::new());
+    let notes = State::new(String::new());
+    let slider = State::new(0.5_f32);
+
+    let view = VStack::new()
+        .child(Button::new("Inherited", || {}))
+        .child(
+            Button::new("Direct", || {})
+                .style(CustomButtonStyle(direct_btn.clone()))
+                .title("Renamed"),
+        )
+        .child(TextField::new("Field", text))
+        .child(
+            TextArea::new("Notes", notes)
+                .style(CustomTextFieldStyle(direct_area.clone()))
+                .read_only(true),
+        )
+        .child(
+            Slider::new(slider)
+                .style(CustomSliderStyle(direct_slider.clone()))
+                .max(10.0),
+        )
+        .control_style(AnyButtonStyle::new(CustomButtonStyle(outer_btn.clone())))
+        .control_style(AnyTextFieldStyle::new(CustomTextFieldStyle(
+            outer_tf.clone(),
+        )));
+
+    mount_and_layout(view);
+
+    assert!(
+        outer_btn.get(),
+        "button without direct style should inherit subtree control_style"
+    );
+    assert!(
+        direct_btn.get(),
+        "button with direct .style(...) should override subtree control_style"
+    );
+    assert!(
+        outer_tf.get(),
+        "TextField without direct style should inherit subtree control_style"
+    );
+    assert!(
+        direct_area.get(),
+        "TextArea::style should override subtree control_style"
+    );
+    assert!(
+        direct_slider.get(),
+        "Slider::style should chain before Slider::max"
+    );
+}
+
+#[test]
+fn elg_dsl_supports_direct_style_subtree_control_style_and_overlay_style_options() {
+    let _scope = Scope::new();
+
+    let direct_btn = Rc::new(Cell::new(false));
+    let outer_btn = Rc::new(Cell::new(false));
+    let row_called = Rc::new(Cell::new(false));
+    let selected = State::new(Some(0_usize));
+    let shown = State::new(false);
+
+    let view = elg! {
+        VStack(spacing: 8) {
+            Button("Direct", || {})
+                .style(CustomButtonStyle(direct_btn.clone()))
+            Button("Inherited", || {})
+            VStack {
+                ForEach(vec![0_usize], id: |id| *id) { id in
+                    Text(id.to_string())
+                }
+            }
+            .selection(selected, row_style: CustomRowStyle(row_called.clone()))
+        }
+        .control_style(AnyButtonStyle::new(CustomButtonStyle(outer_btn.clone())))
+        .control_style(PlainMenuStyle)
+        .popover(shown, || elg! { Text("Pop") }, style: PlainPopoverStyle)
+        .tooltip("Tip", style: PlainTooltipStyle)
+    }
+    .into_view();
+
+    mount_and_layout(view);
+
+    assert!(direct_btn.get());
+    assert!(outer_btn.get());
+    assert!(row_called.get());
 }

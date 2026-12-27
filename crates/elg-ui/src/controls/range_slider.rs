@@ -8,7 +8,6 @@ use crate::controls::slider_core::{
     track_span,
 };
 use crate::environment::EnvironmentValues;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::events::callback;
 use crate::events::event_element::{DisabledKey, InControlKey};
@@ -159,16 +158,6 @@ crate::environment::define_style_key! {
     key_doc = "The style of the range sliders below, which is read when a range slider is made.",
 }
 
-/// The style of the range sliders inside a view.
-#[crate::dot_helpers]
-pub trait RangeSliderExt: IntoView + Sized {
-    fn range_slider_style(self, style: impl RangeSliderStyle) -> View {
-        self.environment::<RangeSliderStyleKey>(AnyRangeSliderStyle::new(style))
-    }
-}
-
-impl<V: IntoView> RangeSliderExt for V {}
-
 /// Deferred binding for a range slider so `RangeInclusive<f32>` does not allocate an adapter
 /// binding eagerly in view constructors or on repeated updates.
 #[derive(Clone, Copy)]
@@ -206,6 +195,7 @@ pub struct RangeSlider {
     step: Prop<f32>,
     min_distance: Prop<f32>,
     on_editing_changed: Option<EditingCallback>,
+    style: Option<AnyRangeSliderStyle>,
 }
 
 #[crate::dot_helpers]
@@ -228,6 +218,7 @@ impl RangeSlider {
             step: 0.0_f32.into_prop(),
             min_distance: 0.0_f32.into_prop(),
             on_editing_changed: None,
+            style: None,
         }
     }
 
@@ -265,6 +256,13 @@ impl RangeSlider {
 
         self
     }
+
+    /// Overrides the style of this range slider.
+    pub fn style(mut self, style: impl RangeSliderStyle) -> Self {
+        self.style = Some(AnyRangeSliderStyle::new(style));
+
+        self
+    }
 }
 
 impl IntoView for RangeSlider {
@@ -276,6 +274,7 @@ impl IntoView for RangeSlider {
             step: self.step,
             min_distance: self.min_distance,
             on_editing_changed: self.on_editing_changed,
+            style: self.style,
         })
     }
 }
@@ -287,6 +286,7 @@ struct RangeSliderNode {
     step: Prop<f32>,
     min_distance: Prop<f32>,
     on_editing_changed: Option<EditingCallback>,
+    style: Option<AnyRangeSliderStyle>,
 }
 
 impl RangeSliderNode {
@@ -740,7 +740,10 @@ impl ViewNode for RangeSliderNode {
 
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
-        let style = untrack(|| environment.get::<RangeSliderStyleKey>());
+        let style = self
+            .style
+            .clone()
+            .unwrap_or_else(|| untrack(|| environment.get::<RangeSliderStyleKey>()));
         let bounds_prop = self.bounds_prop();
         let initial_bounds = untrack(|| bounds_prop.get(&environment));
 

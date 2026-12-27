@@ -1,6 +1,6 @@
 //! A picker as a button that opens a menu of its options.
 
-use crate::controls::button::{BorderedButtonStyle, ButtonExt};
+use crate::controls::button::BorderedButtonStyle;
 use crate::controls::picker::{PickerConfiguration, PickerStyle};
 use crate::environment::prop::Prop;
 use crate::menus::menu::{Menu, MenuButton, MenuItem};
@@ -32,7 +32,7 @@ impl PickerStyle for MenuPickerStyle {
 
             Menu::new().children(items).into_view()
         })
-        .into_view()
         .button_style(BorderedButtonStyle)
+        .into_view()
     }
 }

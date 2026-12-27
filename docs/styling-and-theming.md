@@ -52,35 +52,48 @@ Every styleable control follows one uniform extension contract:
 3. **Single-build rule**: `make_body` is called once per mount (or per popup open for floating
    panels) with the control's environment active. Always read reactive state inside `Prop`
    closures or reactive modifiers so only affected properties update when state changes.
-4. **Installation**: Each subtree style trait pairs with `Any*Style`, `*StyleKey`, and a
-   `.*_style(...)` view modifier in `eleganceui::prelude::*`. `MenuBarStyle` is installed at the
-   app level via `App::menu_bar_style` or `MenuBar::set_style`.
+4. **Installation**:
+   - **Per-control**: Call the concrete control's inherent `.style(...)` builder (for example
+     `Button("Save", save).style(BorderedButtonStyle)` or `TextField("Name", name).style(PlainTextFieldStyle)`).
+     Because `.style(...)` is an inherent method returning `Self`, misplaced styles fail at compile
+     time and control builders can be chained in any order. On `MenuButton`, use `.button_style(...)`
+     for the trigger button and `.menu_style(...)` for the popup menu.
+   - **Per-overlay / per-selection**: Pass `.style(...)` on `AlertOptions`, `PopoverOptions`,
+     `SheetOptions`, `TooltipOptions`, or `ContextMenuOptions`, and `.row_style(...)` on
+     `SelectionOptions`.
+   - **Subtree-wide**: Apply `.control_style(...)` (from `ControlStyleExt`) on any view subtree.
+     Pass any built-in style struct directly (for example `.control_style(BorderedButtonStyle)` or
+     `.control_style(PlainRowStyle)`), or wrap a custom style in its `Any*Style` wrapper (for
+     example `.control_style(AnyButtonStyle::new(MyButtonStyle))`), or set the `*StyleKey` directly
+     via `.environment::<*StyleKey>(...)`.
+   - **App-level menu bar**: `MenuBarStyle` is installed via `App::menu_bar_style` or
+     `MenuBar::set_style`.
 
 ### Complete v1.0 Public Style Trait Matrix
 
-| Control / Surface | Style Trait | Configuration Type(s) | Modifier / Setter |
-|---|---|---|---|
-| `Button` | `ButtonStyle` | `ButtonConfiguration` | `.button_style(...)` |
-| `Checkbox` | `CheckboxStyle` | `CheckboxConfiguration` | `.checkbox_style(...)` |
-| `ColorPicker` | `ColorPickerStyle` | `ColorPickerConfiguration` | `.color_picker_style(...)` |
-| `ComboBox` | `ComboBoxStyle` | `ComboBoxConfiguration` | `.combo_box_style(...)` |
-| `DisclosureGroup` | `DisclosureGroupStyle` | `DisclosureGroupConfiguration` | `.disclosure_group_style(...)` |
-| `Link` | `LinkStyle` | `LinkConfiguration` | `.link_style(...)` |
-| `NumberInput` | `NumberInputStyle` | `NumberInputConfiguration` | `.number_input_style(...)` |
-| `Picker` | `PickerStyle` | `PickerConfiguration` | `.picker_style(...)` |
-| `Progress` | `ProgressStyle` | `ProgressConfiguration` | `.progress_style(...)` |
-| `RangeSlider` | `RangeSliderStyle` | `RangeSliderConfiguration` | `.range_slider_style(...)` |
-| Selectable rows | `RowStyle` | `RowConfiguration` | `.row_style(...)` |
-| `Slider` | `SliderStyle` | `SliderConfiguration` | `.slider_style(...)` |
-| `Stepper` | `StepperStyle` | `StepperConfiguration` | `.stepper_style(...)` |
-| `Table` | `TableStyle` | `TableConfiguration` | `.table_style(...)` |
-| `TabView` | `TabViewStyle` | `TabViewConfiguration` | `.tab_view_style(...)` |
-| `Toggle` | `ToggleStyle` | `ToggleConfiguration` | `.toggle_style(...)` |
-| `TextField` / `TextArea` | `TextFieldStyle` | `TextFieldConfiguration` | `.text_field_style(...)` |
-| `Alert` | `AlertStyle` | `AlertConfiguration` | `.alert_style(...)` |
-| `Popover` | `PopoverStyle` | `PopoverConfiguration` | `.popover_style(...)` |
-| `Sheet` | `SheetStyle` | `SheetConfiguration` | `.sheet_style(...)` |
-| `Tooltip` | `TooltipStyle` | `TooltipConfiguration` | `.tooltip_style(...)` |
-| `Menu` / `MenuButton` | `MenuStyle` | `MenuConfiguration`, `MenuItemConfiguration` | `.menu_style(...)` |
-| `MenuBar` / `MenuBarView` | `MenuBarStyle` | `MenuBarConfiguration`, `MenuBarTitleConfiguration` | `App::menu_bar_style` / `MenuBar::set_style` |
-| `NavigationStack` | `NavigationStackStyle` | `NavigationStackConfiguration` | `.navigation_stack_style(...)` |
+| Control / Surface | Style Trait | Configuration Type(s) | Direct Setter | Subtree Key (`ControlStyle` / `.environment`) |
+|---|---|---|---|---|
+| `Button` | `ButtonStyle` | `ButtonConfiguration` | `Button::style` / `MenuButton::button_style` | `AnyButtonStyle` / `ButtonStyleKey` |
+| `Checkbox` | `CheckboxStyle` | `CheckboxConfiguration` | `Checkbox::style` | `AnyCheckboxStyle` / `CheckboxStyleKey` |
+| `ColorPicker` | `ColorPickerStyle` | `ColorPickerConfiguration` | `ColorPicker::style` | `AnyColorPickerStyle` / `ColorPickerStyleKey` |
+| `ComboBox` | `ComboBoxStyle` | `ComboBoxConfiguration` | `ComboBox::style` | `AnyComboBoxStyle` / `ComboBoxStyleKey` |
+| `DisclosureGroup` | `DisclosureGroupStyle` | `DisclosureGroupConfiguration` | `DisclosureGroup::style` | `AnyDisclosureGroupStyle` / `DisclosureGroupStyleKey` |
+| `Link` | `LinkStyle` | `LinkConfiguration` | `Link::style` | `AnyLinkStyle` / `LinkStyleKey` |
+| `NumberInput` | `NumberInputStyle` | `NumberInputConfiguration` | `NumberInput::style` | `AnyNumberInputStyle` / `NumberInputStyleKey` |
+| `Picker` | `PickerStyle` | `PickerConfiguration` | `Picker::style` | `AnyPickerStyle` / `PickerStyleKey` |
+| `Progress` | `ProgressStyle` | `ProgressConfiguration` | `Progress::style` | `AnyProgressStyle` / `ProgressStyleKey` |
+| `RangeSlider` | `RangeSliderStyle` | `RangeSliderConfiguration` | `RangeSlider::style` | `AnyRangeSliderStyle` / `RangeSliderStyleKey` |
+| Selectable rows | `RowStyle` | `RowConfiguration` | `SelectionOptions::row_style` | `AnyRowStyle` / `RowStyleKey` |
+| `Slider` | `SliderStyle` | `SliderConfiguration` | `Slider::style` | `AnySliderStyle` / `SliderStyleKey` |
+| `Stepper` | `StepperStyle` | `StepperConfiguration` | `Stepper::style` | `AnyStepperStyle` / `StepperStyleKey` |
+| `Table` | `TableStyle` | `TableConfiguration` | `Table::style` | `AnyTableStyle` / `TableStyleKey` |
+| `TabView` | `TabViewStyle` | `TabViewConfiguration` | `TabView::style` | `AnyTabViewStyle` / `TabViewStyleKey` |
+| `Toggle` | `ToggleStyle` | `ToggleConfiguration` | `Toggle::style` | `AnyToggleStyle` / `ToggleStyleKey` |
+| `TextField` / `TextArea` | `TextFieldStyle` | `TextFieldConfiguration` | `TextField::style` / `TextArea::style` | `AnyTextFieldStyle` / `TextFieldStyleKey` |
+| `Alert` | `AlertStyle` | `AlertConfiguration` | `AlertOptions::style` | `AnyAlertStyle` / `AlertStyleKey` |
+| `Popover` | `PopoverStyle` | `PopoverConfiguration` | `PopoverOptions::style` | `AnyPopoverStyle` / `PopoverStyleKey` |
+| `Sheet` | `SheetStyle` | `SheetConfiguration` | `SheetOptions::style` | `AnySheetStyle` / `SheetStyleKey` |
+| `Tooltip` | `TooltipStyle` | `TooltipConfiguration` | `TooltipOptions::style` | `AnyTooltipStyle` / `TooltipStyleKey` |
+| `Menu` / `MenuButton` / context menu | `MenuStyle` | `MenuConfiguration`, `MenuItemConfiguration` | `Menu::style` / `MenuButton::menu_style` / `ContextMenuOptions::style` | `AnyMenuStyle` / `MenuStyleKey` |
+| `MenuBar` / `MenuBarView` | `MenuBarStyle` | `MenuBarConfiguration`, `MenuBarTitleConfiguration` | `App::menu_bar_style` / `MenuBar::set_style` | (app-level) |
+| `NavigationStack` | `NavigationStackStyle` | `NavigationStackConfiguration` | `NavigationStack::style` | `AnyNavigationStackStyle` / `NavigationStackStyleKey` |

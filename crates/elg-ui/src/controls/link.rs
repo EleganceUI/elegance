@@ -91,13 +91,9 @@ impl EnvironmentKey for OpenUrlKey {
     }
 }
 
-/// The style and URL handling of the links inside a view.
+/// URL handling for links inside a view subtree.
 #[crate::dot_helpers]
 pub trait LinkExt: IntoView + Sized {
-    fn link_style(self, style: impl LinkStyle) -> View {
-        self.environment::<LinkStyleKey>(AnyLinkStyle::new(style))
-    }
-
     /// Overrides how [`Link::url`] opens URLs inside this view subtree.
     fn open_url_handler(self, handler: impl Fn(&str) + 'static) -> View {
         let handler: OpenUrlHandler = Rc::new(handler);
@@ -119,6 +115,7 @@ enum LinkAction {
 pub struct Link {
     label: View,
     action: LinkAction,
+    style: Option<AnyLinkStyle>,
 }
 
 impl Default for Link {
@@ -133,6 +130,7 @@ impl Link {
         Self {
             label: label.into_label(),
             action: LinkAction::Callback(callback::action(action)),
+            style: None,
         }
     }
 
@@ -142,6 +140,7 @@ impl Link {
         Self {
             label: label.into_label(),
             action: LinkAction::Url(url.into()),
+            style: None,
         }
     }
 
@@ -165,6 +164,13 @@ impl Link {
 
         self
     }
+
+    /// Overrides the style of this link.
+    pub fn style(mut self, style: impl LinkStyle) -> Self {
+        self.style = Some(AnyLinkStyle::new(style));
+
+        self
+    }
 }
 
 impl IntoView for Link {
@@ -172,6 +178,7 @@ impl IntoView for Link {
         let control = View::new(LinkNode {
             label: self.label,
             action: self.action,
+            style: self.style,
         });
 
         with_accessibility(
@@ -187,6 +194,7 @@ impl IntoView for Link {
 struct LinkNode {
     label: View,
     action: LinkAction,
+    style: Option<AnyLinkStyle>,
 }
 
 impl LinkNode {
@@ -215,7 +223,10 @@ impl ViewNode for LinkNode {
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let style = untrack(|| context.environment().get::<LinkStyleKey>());
+        let style = self
+            .style
+            .clone()
+            .unwrap_or_else(|| untrack(|| context.environment().get::<LinkStyleKey>()));
         let label_slot = ViewSlot::new(self.label.clone());
         let label = label_slot.view();
         let action = self.resolved_action(context.environment());

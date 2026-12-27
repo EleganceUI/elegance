@@ -7,8 +7,9 @@ use common::Window;
 use elg_geometry::Rect;
 use elg_platform::{Key, PointerButton};
 use elg_ui::{
-    ContextMenuExt, ElementId, EventExt, IntoView, KeyEvent, KeyKind, Menu, MenuButton, MenuItem,
-    MenuStyleExt, PointerKind, ShapeExt, Submenu, View, ViewExt, window_layer,
+    AnyMenuStyle, ContextMenuExt, ControlStyleExt, ElementId, EventExt, IntoView, KeyEvent,
+    KeyKind, Menu, MenuButton, MenuItem, PointerKind, ShapeExt, Submenu, View, ViewExt,
+    window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -433,7 +434,7 @@ fn rows_take_their_look_from_the_style_of_the_menu() {
                 )
                 .child(MenuItem::new("Disabled", || {}).into_view().disabled(true))
                 .child(Submenu::new("More", || Menu::new().into_view()))
-                .menu_style(Recording(made.clone())),
+                .control_style(AnyMenuStyle::new(Recording(made.clone()))),
         ),
         200.0,
         200.0,
@@ -581,7 +582,7 @@ fn an_item_with_an_image_has_something_in_front_with_or_without_a_check_mark() {
                         .image(elg_ui::Image::system("copy"))
                         .checked(true),
                 )
-                .menu_style(Recording(made.clone())),
+                .control_style(AnyMenuStyle::new(Recording(made.clone()))),
         ),
         200.0,
         200.0,
@@ -634,7 +635,7 @@ fn what_is_in_front_of_an_item_is_an_image_of_16_a_check_mark_of_14_or_both_8_ap
                         .checked(true),
                 )
                 .child(MenuItem::new("Copy", || {}).checked(true))
-                .menu_style(Measuring),
+                .control_style(AnyMenuStyle::new(Measuring)),
         ),
         200.0,
         200.0,

@@ -1,13 +1,12 @@
 //! Modal alerts: window-modal confirmation and notice dialogs with a title, optional message,
 //! and semantic actions (default, cancel, destructive).
 
-use crate::controls::button::{BorderedButtonStyle, Button, ButtonExt, ProminentButtonStyle};
+use crate::controls::button::{BorderedButtonStyle, Button, ProminentButtonStyle};
 use crate::controls::control::IntoBinding;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{Environment, EnvironmentValues};
 use crate::events::callback;
-use crate::floating::floating_view::{FloatingKind, floating_view};
+use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
 use crate::floating::popover::panel_shadow;
 use crate::floating::sheet::modal_scrim_layout;
 use crate::floating::{
@@ -111,6 +110,8 @@ pub struct AlertOptions {
     pub scrim: Option<Color>,
     /// Enter/exit motion; unset uses the style default.
     pub motion: Option<PopupMotion>,
+    /// Optional style override for this alert; unset inherits [`AlertStyleKey`].
+    pub style: Option<AnyAlertStyle>,
 }
 
 impl Default for AlertOptions {
@@ -121,6 +122,7 @@ impl Default for AlertOptions {
             dismiss_on_escape: true,
             scrim: None,
             motion: None,
+            style: None,
         }
     }
 }
@@ -165,6 +167,13 @@ impl AlertOptions {
     /// Sets the alert's enter/exit motion.
     pub fn motion(mut self, motion: PopupMotion) -> Self {
         self.motion = Some(motion);
+
+        self
+    }
+
+    /// Overrides the style of this alert.
+    pub fn style(mut self, style: impl AlertStyle) -> Self {
+        self.style = Some(AnyAlertStyle::new(style));
 
         self
     }
@@ -269,11 +278,10 @@ impl AlertStyle for DefaultAlertStyle {
                 });
 
                 match role {
-                    AlertRole::Default => button.into_view().button_style(ProminentButtonStyle),
-                    AlertRole::Cancel => button.into_view().button_style(BorderedButtonStyle),
+                    AlertRole::Default => button.style(ProminentButtonStyle).into_view(),
+                    AlertRole::Cancel => button.style(BorderedButtonStyle).into_view(),
                     AlertRole::Destructive => button
-                        .into_view()
-                        .button_style(ProminentButtonStyle)
+                        .style(ProminentButtonStyle)
                         .tint(Color::rgb(0.86, 0.22, 0.22)),
                 }
             })
@@ -351,8 +359,18 @@ pub trait AlertExt: IntoView + Sized {
             options.actions
         };
 
+        let style_override = options.style;
+        let style_motion = match &style_override {
+            Some(style) => StyleMotion::Fixed(style.0.motion()),
+            None => StyleMotion::FromEnvironment(|environment| {
+                environment.get::<AlertStyleKey>().0.motion()
+            }),
+        };
+
         let panel = move |_environment: &EnvironmentValues| {
-            let style = untrack(|| Environment::<AlertStyleKey>::new().get());
+            let style = style_override
+                .clone()
+                .unwrap_or_else(|| untrack(|| Environment::<AlertStyleKey>::new().get()));
             let dismiss: Rc<dyn Fn()> = Rc::new(move || binding.set(false));
 
             style.0.make_body(AlertConfiguration {
@@ -380,16 +398,11 @@ pub trait AlertExt: IntoView + Sized {
                 motion: options.motion,
             },
             FloatingKind {
-                style_motion: Some(|environment| environment.get::<AlertStyleKey>().0.motion()),
+                style_motion: Some(style_motion),
                 full_window: true,
                 ..FloatingKind::default()
             },
         )
-    }
-
-    /// Sets the style of alerts presented within this view.
-    fn alert_style(self, style: impl AlertStyle) -> View {
-        self.environment::<AlertStyleKey>(AnyAlertStyle::new(style))
     }
 }
 

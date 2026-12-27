@@ -1,11 +1,10 @@
 //! Tooltips: a hint that is shown near a view while the pointer rests on it.
 
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::environment::{Environment, EnvironmentValues};
 use crate::events::event_element::handled;
 use crate::events::{EventHandler, EventResult, HoverDelay, PointerEvent, PointerKind};
-use crate::floating::floating_view::{FloatingKind, floating_view};
+use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
 use crate::floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
     FloatingOverflow, FloatingPlacement, PopupMotion,
@@ -31,6 +30,8 @@ pub struct TooltipOptions {
     /// What it does as it comes and goes; unset, what the style says, and `PopupMotion::none()` for
     /// none whatever the style says.
     pub motion: Option<PopupMotion>,
+    /// Optional style override for this tooltip; unset inherits [`TooltipStyleKey`].
+    pub style: Option<AnyTooltipStyle>,
 }
 
 impl Default for TooltipOptions {
@@ -44,6 +45,7 @@ impl Default for TooltipOptions {
             boundary: FloatingBoundary::default(),
             delay: 0.6,
             motion: None,
+            style: None,
         }
     }
 }
@@ -172,8 +174,17 @@ struct TooltipNode {
 impl TooltipNode {
     fn build(&self, shown: State<bool>) -> View {
         let content = self.content.clone();
+        let style_override = self.options.style.clone();
+        let style_motion = match &style_override {
+            Some(style) => StyleMotion::Fixed(style.0.motion()),
+            None => StyleMotion::FromEnvironment(|environment| {
+                environment.get::<TooltipStyleKey>().0.motion()
+            }),
+        };
         let panel = move |_: &EnvironmentValues| {
-            let style = untrack(|| Environment::<TooltipStyleKey>::new().get());
+            let style = style_override
+                .clone()
+                .unwrap_or_else(|| untrack(|| Environment::<TooltipStyleKey>::new().get()));
 
             style
                 .0
@@ -196,7 +207,7 @@ impl TooltipNode {
             },
             FloatingKind {
                 look_only: true,
-                style_motion: Some(|environment| environment.get::<TooltipStyleKey>().0.motion()),
+                style_motion: Some(style_motion),
                 ..FloatingKind::default()
             },
         );
@@ -355,9 +366,16 @@ impl TooltipOptions {
 
         self
     }
+
+    /// Overrides the style of this tooltip.
+    pub fn style(mut self, style: impl TooltipStyle) -> Self {
+        self.style = Some(AnyTooltipStyle::new(style));
+
+        self
+    }
 }
 
-/// Tooltips for a view, and the style of the tooltips inside it.
+/// Tooltips for a view.
 #[crate::dot_helpers]
 pub trait TooltipExt: IntoView + Sized {
     /// Shows a text near this view while the pointer rests on it, static or reactive:
@@ -390,11 +408,6 @@ pub trait TooltipExt: IntoView + Sized {
             content: Rc::new(move || content().into_view()),
             options: options(TooltipOptions::default()),
         })
-    }
-
-    /// The style of the tooltips inside this view.
-    fn tooltip_style(self, style: impl TooltipStyle) -> View {
-        self.environment::<TooltipStyleKey>(AnyTooltipStyle::new(style))
     }
 }
 

@@ -1,10 +1,9 @@
 //! Popovers: content shown near a view, in a panel that a style draws.
 
 use crate::controls::control::IntoBinding;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::environment::{Environment, EnvironmentValues};
-use crate::floating::floating_view::{FloatingKind, floating_view};
+use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
 use crate::floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
     FloatingOverflow, FloatingPlacement, PopupMotion,
@@ -27,6 +26,8 @@ pub struct PopoverOptions {
     /// What it does as it comes and goes; unset, what the style says, and `PopupMotion::none()` for
     /// none whatever the style says.
     pub motion: Option<PopupMotion>,
+    /// Optional style override for this popover; unset inherits [`PopoverStyleKey`].
+    pub style: Option<AnyPopoverStyle>,
 }
 
 impl Default for PopoverOptions {
@@ -40,6 +41,7 @@ impl Default for PopoverOptions {
             boundary: FloatingBoundary::default(),
             padded: true.into_prop(),
             motion: None,
+            style: None,
         }
     }
 }
@@ -210,9 +212,16 @@ impl PopoverOptions {
 
         self
     }
+
+    /// Overrides the style of this popover.
+    pub fn style(mut self, style: impl PopoverStyle) -> Self {
+        self.style = Some(AnyPopoverStyle::new(style));
+
+        self
+    }
 }
 
-/// Popovers near a view, and the style of the popovers inside it.
+/// Popovers near a view.
 #[crate::dot_helpers]
 pub trait PopoverExt: IntoView + Sized {
     /// Shows what `content` makes in a panel near this view while `is_presented` is true. A press
@@ -235,8 +244,17 @@ pub trait PopoverExt: IntoView + Sized {
     ) -> View {
         let options = options(PopoverOptions::default());
         let padded = options.padded;
+        let style_override = options.style;
+        let style_motion = match &style_override {
+            Some(style) => StyleMotion::Fixed(style.0.motion()),
+            None => StyleMotion::FromEnvironment(|environment| {
+                environment.get::<PopoverStyleKey>().0.motion()
+            }),
+        };
         let panel = move |environment: &EnvironmentValues| {
-            let style = untrack(|| Environment::<PopoverStyleKey>::new().get());
+            let style = style_override
+                .clone()
+                .unwrap_or_else(|| untrack(|| Environment::<PopoverStyleKey>::new().get()));
 
             style.0.make_body(PopoverConfiguration {
                 content: content().into_view(),
@@ -256,15 +274,10 @@ pub trait PopoverExt: IntoView + Sized {
                 motion: options.motion,
             },
             FloatingKind {
-                style_motion: Some(|environment| environment.get::<PopoverStyleKey>().0.motion()),
+                style_motion: Some(style_motion),
                 ..FloatingKind::default()
             },
         )
-    }
-
-    /// The style of the popovers inside this view.
-    fn popover_style(self, style: impl PopoverStyle) -> View {
-        self.environment::<PopoverStyleKey>(AnyPopoverStyle::new(style))
     }
 }
 

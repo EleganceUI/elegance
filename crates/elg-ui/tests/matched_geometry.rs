@@ -14,9 +14,9 @@ use elg_render::display::{Command, RectCommand};
 use elg_ui::{
     Button, Component, EffectsExt, ElementId, ForEach, HStack, If, ImplicitAnimationExt, IntoView,
     LayoutAnimationExt, MatchedGeometryExt, MatchedGeometryProperties, Namespace, Picker,
-    PickerConfiguration, PickerExt, PickerStyle, Rectangle, ScrollPosition, ScrollView, Shape,
-    ShapeExt, Spacer, TabView, TabViewConfiguration, TabViewExt, TabViewStyle, Text, TransitionExt,
-    VStack, View, ViewExt, ZStack,
+    PickerConfiguration, PickerStyle, Rectangle, ScrollPosition, ScrollView, Shape, ShapeExt,
+    Spacer, TabView, TabViewConfiguration, TabViewStyle, Text, TransitionExt, VStack, View,
+    ViewExt, ZStack,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -1044,8 +1044,7 @@ fn custom_tab_view_style_with_gliding_underline_animates_across_tabs() {
         TabView::new(selected)
             .tab(0, Text::new("Home"), Text::new("Home body"))
             .tab(1, Text::new("Settings"), Text::new("Settings body"))
-            .into_view()
-            .tab_view_style(GlidingTabStyle),
+            .style(GlidingTabStyle),
         240.0,
         120.0,
     );
@@ -1119,9 +1118,7 @@ fn custom_picker_style_with_gliding_selection_pill_animates_across_segments() {
 
     let choice = State::new(0_i32);
     let mut window = Window::sized(
-        Picker::new(choice, [(0, "Day"), (1, "Week"), (2, "Month")])
-            .into_view()
-            .picker_style(GlidingPickerStyle),
+        Picker::new(choice, [(0, "Day"), (1, "Week"), (2, "Month")]).style(GlidingPickerStyle),
         240.0,
         60.0,
     );

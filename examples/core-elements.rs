@@ -61,7 +61,7 @@ fn ControlsTab() -> impl IntoView {
                         (Quality::Balanced, "Balanced (recommended)"),
                         (Quality::Ultra, "Ultra (highest fidelity)"),
                     ])
-                    .picker_style(RadioPickerStyle::new())
+                    .style(RadioPickerStyle::new())
 
                     Text("Horizontal radio group:").font(.caption).foreground_style(.secondary)
                     Picker(channel, [
@@ -69,7 +69,7 @@ fn ControlsTab() -> impl IntoView {
                         (Channel::Beta, "Beta"),
                         (Channel::Nightly, "Nightly"),
                     ])
-                    .picker_style(RadioPickerStyle::horizontal())
+                    .style(RadioPickerStyle::horizontal())
                 }
 
                 Separator()
@@ -95,7 +95,7 @@ fn ControlsTab() -> impl IntoView {
                     HStack(spacing: 16) {
                         Link("Elegance documentation", move || link_clicks += 1)
                         Link("Plain link style", move || link_clicks += 1)
-                            .link_style(PlainLinkStyle)
+                            .style(PlainLinkStyle)
                     }
                     Text("Link activations: {link_clicks}").font(.caption).foreground_style(.secondary)
                 }
@@ -204,9 +204,9 @@ fn ModalsTab() -> impl IntoView {
             HFlow(spacing: 10, line_spacing: 10) {
                 Button("Open Sheet", move || show_sheet.set(true))
                 Button("Open Locked Sheet", move || show_locked_sheet.set(true))
-                    .button_style(BorderedButtonStyle)
+                    .style(BorderedButtonStyle)
                 Button("Show Destructive Alert", move || show_alert.set(true))
-                    .button_style(BorderedButtonStyle)
+                    .style(BorderedButtonStyle)
             }
 
             Text("Status: {status}")
@@ -225,7 +225,7 @@ fn ModalsTab() -> impl IntoView {
                     HStack(spacing: 8) {
                         Spacer()
                         Button("Reset", move || sheet_name.set(String::from("Elegance")))
-                            .button_style(BorderedButtonStyle)
+                            .style(BorderedButtonStyle)
                         Button("Done", move || {
                             status.set(format!("Saved sheet with name '{}'", sheet_name.get()));
                             show_sheet.set(false);

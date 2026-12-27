@@ -9,8 +9,7 @@ use elg_platform::Key;
 use elg_reactive::State;
 use elg_ui::{
     AccessRole, AccessTree, DisclosureGroup, IntoView, KeyEvent, KeyKind, Link, LinkExt, Picker,
-    PickerExt, RadioPickerStyle, Stepper, Tab, TabPlacement, TabView, Text, ViewExt,
-    build_accessibility_tree,
+    RadioPickerStyle, Stepper, Tab, TabPlacement, TabView, Text, ViewExt, build_accessibility_tree,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -139,8 +138,7 @@ fn stepper_increments_decrements_clamps_wraps_and_responds_to_keys() {
 fn radio_picker_style_selects_on_click_and_navigates_with_arrow_keys() {
     let choice = State::new(0i32);
     let picker = Picker::new(choice, [(0, "Low"), (1, "Medium"), (2, "High")])
-        .into_view()
-        .picker_style(RadioPickerStyle::new());
+        .style(RadioPickerStyle::new());
 
     let mut window = Window::sized(picker, 200.0, 120.0);
     let access = access_of(&window, 200.0, 120.0);

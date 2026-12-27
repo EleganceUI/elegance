@@ -11,8 +11,8 @@ use elg_reactive::State;
 use elg_render::display::{Command, Layer, RectCommand};
 use elg_ui::{
     DragGesture, EffectsExt, EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind,
-    KnobSliderStyle, Shape, Slider, SliderConfiguration, SliderExt, SliderStyle, ThemeColor,
-    TintKey, View, ViewExt,
+    KnobSliderStyle, Shape, Slider, SliderConfiguration, SliderStyle, ThemeColor, TintKey, View,
+    ViewExt,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -103,11 +103,7 @@ fn focused(window: &mut Window) {
 fn a_slider_places_the_parts_of_its_style_by_the_value() {
     // The C++ test of a style, with the same numbers.
     let value = State::new(5.0_f32);
-    let window = Window::sized(
-        Slider::new(value).max(10.0).into_view().slider_style(Block),
-        220.0,
-        30.0,
-    );
+    let window = Window::sized(Slider::new(value).max(10.0).style(Block), 220.0, 30.0);
     let [track, fill, thumb] = parts(&window);
 
     // As tall as the thumb; the track runs between the centres of the thumb at either end.
@@ -550,7 +546,7 @@ fn the_knob_is_tinted_while_hovered_and_greyer_while_pressed() {
 fn style_options_win_over_the_tokens() {
     let green = Color::new(0.0, 1.0, 0.0, 1.0);
     let window = Window::fill(
-        Slider::new(State::new(0.5_f32)).into_view().slider_style(
+        Slider::new(State::new(0.5_f32)).style(
             KnobSliderStyle::new()
                 .track_thickness(2.0)
                 .knob_size(14.0)
@@ -591,9 +587,7 @@ fn the_style_sees_the_fraction_and_the_state() {
     let seen = Rc::new(RefCell::new(Vec::new()));
     let value = State::new(0.25_f32);
     let _window = Window::sized(
-        Slider::new(value)
-            .into_view()
-            .slider_style(Watching(seen.clone())),
+        Slider::new(value).style(Watching(seen.clone())),
         100.0,
         20.0,
     );

@@ -15,8 +15,8 @@ use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, Layer, RectCommand};
 use elg_ui::{
     CircularProgressStyle, EffectsExt, EnvironmentExt, EnvironmentValues, Frame, If, IntoView,
-    Mount, PhaseAnimator, Progress, ProgressExt, Rectangle, ReducedMotionKey, ShapeExt, Text,
-    TimelineView, TreeRef, ValueKeyframeAnimator, ViewExt, build_frame, when,
+    Mount, PhaseAnimator, Progress, Rectangle, ReducedMotionKey, ShapeExt, Text, TimelineView,
+    TreeRef, ValueKeyframeAnimator, ViewExt, build_frame, when,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -80,8 +80,7 @@ fn timeline_view_animation_drives_material_breathing_spinner_declaratively() {
 
             0.15 + 0.6 * ((wave + 1.0) * 0.5) as f32
         })
-        .into_view()
-        .progress_style(CircularProgressStyle::new().size(32.0).line_width(3.0))
+        .style(CircularProgressStyle::new().size(32.0).line_width(3.0))
         .rotation_effect(move || (timeline.elapsed() * 180.0) as f32 % 360.0)
     });
     let (tree, mount) = mount_view(spinner);

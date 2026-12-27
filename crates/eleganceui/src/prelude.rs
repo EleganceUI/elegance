@@ -1,4 +1,25 @@
 //! What an app imports: `use eleganceui::prelude::*;`.
+//!
+//! Control styles are scoped to their concrete control types, so applying a control style to an
+//! unrelated view or passing the wrong style type fails at compile time:
+//!
+//! ```compile_fail
+//! use eleganceui::prelude::*;
+//!
+//! let _ = elg! { Text("hello").style(PlainButtonStyle) };
+//! ```
+//!
+//! ```compile_fail
+//! use eleganceui::prelude::*;
+//!
+//! let _ = elg! { Button("Save", || {}).style(BoxCheckboxStyle::new()) };
+//! ```
+//!
+//! ```compile_fail
+//! use eleganceui::prelude::*;
+//!
+//! let _ = elg! { Text("hello").button_style(PlainButtonStyle) };
+//! ```
 
 pub use crate::app::{
     App, AppHandle, AppKey, CloseAnswer, CloseRequest, MonitorInfo, WindowDesc, WindowHandle,

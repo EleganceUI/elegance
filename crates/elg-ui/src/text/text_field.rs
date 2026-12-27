@@ -5,7 +5,6 @@ use crate::controls::control::IntoBinding;
 use crate::controls::separator::Separator;
 use crate::environment::EnvironmentValues;
 use crate::environment::clipboard::ClipboardKey;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::system::{DynamicTypeScaleKey, LayoutDirectionKey, sanitize_text_scale};
 use crate::events::callback;
@@ -18,7 +17,7 @@ use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
     PointerStyle, ScrollEvent, TextInputEvent, contains,
 };
-use crate::floating::floating_view::{FloatingKind, floating_view};
+use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
 use crate::floating::opened_at::OpenedAt;
 use crate::floating::{FloatingBoundary, FloatingOptions};
 use crate::graphics::decoration::{DecorationExt, ringed};
@@ -110,16 +109,6 @@ crate::environment::define_style_key! {
     key_doc = "The style of the text fields below, which is read when a field is made.",
 }
 
-/// The style of the text fields inside a view.
-#[crate::dot_helpers]
-pub trait TextFieldExt: IntoView + Sized {
-    fn text_field_style(self, style: impl TextFieldStyle) -> View {
-        self.environment::<TextFieldStyleKey>(AnyTextFieldStyle::new(style))
-    }
-}
-
-impl<V: IntoView> TextFieldExt for V {}
-
 /// A line of text, or a few, that is edited. The text is a binding that every edit writes, and that
 /// the field follows when it is changed somewhere else. It takes the width it is offered, and edits
 /// with the keys of the system: moving by characters and words, selecting with Shift, a double press
@@ -142,6 +131,7 @@ pub struct TextField {
     on_input_filter: Option<InputFilter>,
     styler: Option<Styler>,
     area: bool,
+    style: Option<AnyTextFieldStyle>,
 }
 
 #[crate::dot_helpers]
@@ -161,6 +151,7 @@ impl TextField {
             on_input_filter: None,
             styler: None,
             area: false,
+            style: None,
         }
     }
 
@@ -236,6 +227,13 @@ impl TextField {
 
         self
     }
+
+    /// Overrides the style of this text field.
+    pub fn style(mut self, style: impl TextFieldStyle) -> Self {
+        self.style = Some(AnyTextFieldStyle::new(style));
+
+        self
+    }
 }
 
 /// Several lines of text that are edited, for notes and messages: it edits like a [`TextField`], takes
@@ -302,6 +300,13 @@ impl TextArea {
     /// As [`TextField::styler`].
     pub fn styler(mut self, styler: impl Fn(&str) -> Vec<TextSpan> + 'static) -> Self {
         self.field = self.field.styler(styler);
+
+        self
+    }
+
+    /// Overrides the style of this text area.
+    pub fn style(mut self, style: impl TextFieldStyle) -> Self {
+        self.field = self.field.style(style);
 
         self
     }
@@ -404,7 +409,10 @@ impl ViewNode for TextField {
             enabled,
             read_only,
         };
-        let style = untrack(|| environment.get::<TextFieldStyleKey>());
+        let style = self
+            .style
+            .clone()
+            .unwrap_or_else(|| untrack(|| environment.get::<TextFieldStyleKey>()));
         let body = style.0.make_body(configuration);
         let menu = Rc::new(BuiltinMenu {
             open: State::new(false),
@@ -425,7 +433,7 @@ impl ViewNode for TextField {
                 menu: true,
                 at: Some(menu.at.clone()),
                 reopen: Some(menu.reopen),
-                style_motion: Some(menu_motion),
+                style_motion: Some(StyleMotion::FromEnvironment(menu_motion)),
                 ..FloatingKind::default()
             },
         );

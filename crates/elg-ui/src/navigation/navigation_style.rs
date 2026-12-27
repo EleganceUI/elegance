@@ -1,9 +1,8 @@
 //! How a navigation stack looks around its pages: the style it is given, and the two that come
 //! with it.
 
-use crate::controls::button::{Button, ButtonExt, PlainButtonStyle};
+use crate::controls::button::{Button, PlainButtonStyle};
 use crate::controls::separator::Separator;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::floating::tooltip::TooltipExt;
 use crate::graphics::decoration::DecorationExt;
@@ -149,8 +148,7 @@ impl NavigationStackStyle for BarNavigationStackStyle {
                 .child(Text::new(previous).line_limit(1)),
             move || back(),
         )
-        .into_view()
-        .button_style(PlainButtonStyle)
+        .style(PlainButtonStyle)
         .foreground_style(back_color)
         .tooltip("Back (Alt+Left)");
         let can_go_back = stack.can_go_back;
@@ -189,13 +187,3 @@ impl NavigationStackStyle for BarNavigationStackStyle {
         parts.child(stack.pages()).into_view()
     }
 }
-
-/// The style of the navigation stacks inside a view.
-#[crate::dot_helpers]
-pub trait NavigationStackStyleExt: IntoView + Sized {
-    fn navigation_stack_style(self, style: impl NavigationStackStyle) -> View {
-        self.environment::<NavigationStackStyleKey>(AnyNavigationStackStyle::new(style))
-    }
-}
-
-impl<V: IntoView> NavigationStackStyleExt for V {}

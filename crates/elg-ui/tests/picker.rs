@@ -10,7 +10,7 @@ use elg_platform::Key;
 use elg_reactive::State;
 use elg_render::display::{Command, GlyphRun, RectCommand};
 use elg_ui::{
-    Button, EnvironmentValues, EventExt, IntoView, KeyKind, Picker, PickerConfiguration, PickerExt,
+    Button, EnvironmentValues, EventExt, IntoView, KeyKind, Picker, PickerConfiguration,
     PickerStyle, SegmentedPickerStyle, Text, ThemeColor, View,
 };
 use std::cell::RefCell;
@@ -296,9 +296,7 @@ fn a_picker_is_the_body_of_its_style_which_is_given_the_labels_and_can_choose() 
     let seen = Rc::new(RefCell::new(Vec::new()));
     let selection = State::new(1);
     let mut window = Window::sized(
-        day_week_month(&selection)
-            .into_view()
-            .picker_style(Last(seen.clone())),
+        day_week_month(&selection).style(Last(seen.clone())),
         200.0,
         60.0,
     );
@@ -325,11 +323,7 @@ impl PickerStyle for Wild {
 #[test]
 fn choosing_an_index_past_the_options_chooses_nothing() {
     let selection = State::new(1);
-    let _window = Window::sized(
-        day_week_month(&selection).into_view().picker_style(Wild),
-        200.0,
-        60.0,
-    );
+    let _window = Window::sized(day_week_month(&selection).style(Wild), 200.0, 60.0);
 
     assert_eq!(selection.get(), 1);
 }
@@ -338,9 +332,7 @@ fn choosing_an_index_past_the_options_chooses_nothing() {
 fn the_segmented_style_can_be_set_by_name() {
     let selection = State::new(1);
     let window = Window::sized(
-        day_week_month(&selection)
-            .into_view()
-            .picker_style(SegmentedPickerStyle),
+        day_week_month(&selection).style(SegmentedPickerStyle),
         200.0,
         60.0,
     );
@@ -383,8 +375,7 @@ fn a_menu_picker_shows_the_chosen_option_on_a_button_and_chooses_from_a_menu() {
     let mut window = Window::sized(
         elg_ui::window_layer(
             Picker::new(choice, [(1, "One"), (2, "Two"), (3, "Three")])
-                .into_view()
-                .picker_style(elg_ui::MenuPickerStyle),
+                .style(elg_ui::MenuPickerStyle),
         ),
         300.0,
         200.0,

@@ -34,26 +34,25 @@ pub use accessibility::{
     build_accessibility_tree, element_of_access_id, perform_access_request,
 };
 pub use controls::button::{
-    AnyButtonStyle, BorderedButtonStyle, Button, ButtonConfiguration, ButtonExt, ButtonStyle,
-    ButtonStyleKey, IntoLabel, PlainButtonStyle, ProminentButtonStyle,
+    AnyButtonStyle, BorderedButtonStyle, Button, ButtonConfiguration, ButtonStyle, ButtonStyleKey,
+    IntoLabel, PlainButtonStyle, ProminentButtonStyle,
 };
 pub use controls::checkbox::{
-    AnyCheckboxStyle, BoxCheckboxStyle, Checkbox, CheckboxConfiguration, CheckboxExt,
-    CheckboxStyle, CheckboxStyleKey,
+    AnyCheckboxStyle, BoxCheckboxStyle, Checkbox, CheckboxConfiguration, CheckboxStyle,
+    CheckboxStyleKey,
 };
 pub use controls::color_picker::{
-    AnyColorPickerStyle, ColorPicker, ColorPickerConfiguration, ColorPickerExt, ColorPickerStyle,
+    AnyColorPickerStyle, ColorPicker, ColorPickerConfiguration, ColorPickerStyle,
     ColorPickerStyleKey, DefaultColorPickerStyle,
 };
 pub use controls::combo_box::{
-    AnyComboBoxStyle, ComboBox, ComboBoxConfiguration, ComboBoxExt, ComboBoxStyle,
-    ComboBoxStyleKey, DefaultComboBoxStyle,
+    AnyComboBoxStyle, ComboBox, ComboBoxConfiguration, ComboBoxStyle, ComboBoxStyleKey,
+    DefaultComboBoxStyle,
 };
 pub use controls::control::IntoBinding;
 pub use controls::disclosure::{
     AnyDisclosureGroupStyle, DefaultDisclosureGroupStyle, DisclosureGroup,
-    DisclosureGroupConfiguration, DisclosureGroupExt, DisclosureGroupStyle,
-    DisclosureGroupStyleKey,
+    DisclosureGroupConfiguration, DisclosureGroupStyle, DisclosureGroupStyleKey,
 };
 pub use controls::link::{
     AnyLinkStyle, DefaultLinkStyle, Link, LinkConfiguration, LinkExt, LinkStyle, LinkStyleKey,
@@ -61,45 +60,42 @@ pub use controls::link::{
 };
 pub use controls::number_input::{
     AnyNumberInputStyle, BoxNumberInputStyle, NumberInput, NumberInputConfiguration,
-    NumberInputExt, NumberInputStyle, NumberInputStyleKey, PlainNumberInputStyle, default_format,
-    default_parse,
+    NumberInputStyle, NumberInputStyleKey, PlainNumberInputStyle, default_format, default_parse,
 };
 pub use controls::picker::{
-    AnyPickerStyle, Picker, PickerConfiguration, PickerExt, PickerStyle, PickerStyleKey,
-    RadioPickerStyle, SegmentedPickerStyle,
+    AnyPickerStyle, Picker, PickerConfiguration, PickerStyle, PickerStyleKey, RadioPickerStyle,
+    SegmentedPickerStyle,
 };
 pub use controls::progress::{
     AnyProgressStyle, CircularProgressStyle, DefaultProgressStyle, LinearProgressStyle, Progress,
-    ProgressConfiguration, ProgressExt, ProgressStyle, ProgressStyleKey, RING_PERIOD, RING_SWEEP,
+    ProgressConfiguration, ProgressStyle, ProgressStyleKey, RING_PERIOD, RING_SWEEP,
 };
 pub use controls::range_slider::{
     AnyRangeSliderStyle, KnobRangeSliderStyle, RangeSlider, RangeSliderConfiguration,
-    RangeSliderExt, RangeSliderStyle, RangeSliderStyleKey, RangeThumb,
+    RangeSliderStyle, RangeSliderStyleKey, RangeThumb,
 };
 pub use controls::row_selection::{
     AnyRowStyle, HighlightRowStyle, PlainRowStyle, RowConfiguration, RowSelectedKey, RowStyle,
-    RowStyleExt, RowStyleKey, Selection, SelectionExt, SelectionKey, SelectionOptions,
+    RowStyleKey, Selection, SelectionExt, SelectionKey, SelectionOptions,
 };
 pub use controls::separator::Separator;
 pub use controls::slider::{
-    AnySliderStyle, KnobSliderStyle, Slider, SliderConfiguration, SliderExt, SliderStyle,
-    SliderStyleKey,
+    AnySliderStyle, KnobSliderStyle, Slider, SliderConfiguration, SliderStyle, SliderStyleKey,
 };
 pub use controls::stepper::{
-    AnyStepperStyle, DefaultStepperStyle, Stepper, StepperConfiguration, StepperExt, StepperStyle,
+    AnyStepperStyle, DefaultStepperStyle, Stepper, StepperConfiguration, StepperStyle,
     StepperStyleKey,
 };
 pub use controls::table::{
-    AnyTableStyle, DefaultTableStyle, SortOrder, Table, TableColumn, TableConfiguration, TableExt,
-    TableSort, TableStyle, TableStyleKey, TableWidth,
+    AnyTableStyle, DefaultTableStyle, SortOrder, Table, TableColumn, TableConfiguration, TableSort,
+    TableStyle, TableStyleKey, TableWidth,
 };
 pub use controls::tabs::{
-    AnyTabViewStyle, Tab, TabPlacement, TabView, TabViewConfiguration, TabViewExt, TabViewStyle,
+    AnyTabViewStyle, Tab, TabPlacement, TabView, TabViewConfiguration, TabViewStyle,
     TabViewStyleKey, UnderlineTabViewStyle,
 };
 pub use controls::toggle::{
-    AnyToggleStyle, SwitchToggleStyle, Toggle, ToggleConfiguration, ToggleExt, ToggleStyle,
-    ToggleStyleKey,
+    AnyToggleStyle, SwitchToggleStyle, Toggle, ToggleConfiguration, ToggleStyle, ToggleStyleKey,
 };
 pub use elg_geometry::{LayoutDirection, SafeAreaInsets};
 pub use elg_media::{FeedSender, VideoFeed};
@@ -214,8 +210,8 @@ pub use layout::size_observer::SizeObserverExt;
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position, aligned_position_in};
 pub use menus::menu::{
     AnyMenuStyle, ContextMenuExt, ContextMenuOptions, DefaultMenuStyle, Menu, MenuButton,
-    MenuButtonOptions, MenuConfiguration, MenuItem, MenuItemConfiguration, MenuStyle, MenuStyleExt,
-    MenuStyleKey, PlainMenuStyle, Submenu,
+    MenuButtonOptions, MenuConfiguration, MenuItem, MenuItemConfiguration, MenuStyle, MenuStyleKey,
+    PlainMenuStyle, Submenu,
 };
 pub use menus::menu_bar::{
     KeyboardShortcut, MenuBar, MenuBarItem, MenuBarKey, MenuBarPlacement, MenuBarView,
@@ -228,8 +224,8 @@ pub use menus::menu_bar_style::{
 pub use menus::menu_picker::MenuPickerStyle;
 pub use navigation::navigation_style::{
     AnyNavigationStackStyle, BarNavigationStackStyle, BarNavigationStackStyleOptions,
-    NavigationStackConfiguration, NavigationStackStyle, NavigationStackStyleExt,
-    NavigationStackStyleKey, PlainNavigationStackStyle,
+    NavigationStackConfiguration, NavigationStackStyle, NavigationStackStyleKey,
+    PlainNavigationStackStyle,
 };
 pub use navigation::split::{
     ColumnWidth, HSplitView, NavigationSplitView, NavigationSplitViewOptions, PaneExt,
@@ -246,6 +242,7 @@ pub use stacks::grid_view::{Grid, GridCell, GridExt, GridRow, HGrid, VGrid};
 pub use stacks::lazy::{LazyHStack, LazyVStack, StackSeparators};
 pub use stacks::section::Section;
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
+pub use styles::control_style::{ControlStyle, ControlStyleExt};
 pub use styles::redacted::{RedactedExt, RedactedKey, RedactionStyleKey};
 pub use styles::theme::{
     BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, ForegroundStyleKey, Theme, ThemeBlur,
@@ -264,8 +261,7 @@ pub use text::sources::{
 pub use text::styled_text::StyledText;
 pub use text::text_field::{
     AnyTextFieldStyle, PlainTextFieldStyle, RoundedBorderTextFieldStyle, TextArea, TextEdit,
-    TextField, TextFieldConfiguration, TextFieldExt, TextFieldStyle, TextFieldStyleKey,
-    TextSelection,
+    TextField, TextFieldConfiguration, TextFieldStyle, TextFieldStyleKey, TextSelection,
 };
 pub use text::typography::{
     FontFeaturesKey, ItalicKey, LineHeight, LineHeightKey, LineLimitKey, LineSpacingKey,

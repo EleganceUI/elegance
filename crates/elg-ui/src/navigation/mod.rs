@@ -14,7 +14,10 @@ use crate::events::target::EventBinding;
 use crate::events::{EventHandler, EventResult, FocusRole, KeyEvent, KeyKind, ScrollEvent};
 use crate::graphics::paint::{DisplayList, append_faded, translate};
 use crate::layout::Layout;
-use crate::navigation::navigation_style::{NavigationStackConfiguration, NavigationStackStyleKey};
+use crate::navigation::navigation_style::{
+    AnyNavigationStackStyle, NavigationStackConfiguration, NavigationStackStyle,
+    NavigationStackStyleKey,
+};
 use crate::styles::theme::ThemeColor;
 use crate::tree::{Change, ElementId, ElementKind, TreeRef, WeakTreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -1236,6 +1239,7 @@ struct StyledStack {
     pages: View,
     make_titles: TitlesBuilder,
     pop: Rc<dyn Fn()>,
+    style: Option<AnyNavigationStackStyle>,
 }
 
 impl ViewNode for StyledStack {
@@ -1244,7 +1248,10 @@ impl ViewNode for StyledStack {
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let style = untrack(|| Environment::<NavigationStackStyleKey>::new().get());
+        let style = self
+            .style
+            .clone()
+            .unwrap_or_else(|| untrack(|| Environment::<NavigationStackStyleKey>::new().get()));
         let pages_slot = crate::view::update::ViewSlot::new(self.pages.clone());
         let shared = Rc::new(StyledStackShared {
             make_titles: RefCell::new(self.make_titles.clone()),
@@ -1331,6 +1338,7 @@ pub struct NavigationStack<Route: 'static> {
     root: View,
     destination: Option<RouteDestination<Route>>,
     options: NavigationStackOptions<Route>,
+    style: Option<AnyNavigationStackStyle>,
 }
 
 #[crate::dot_helpers]
@@ -1351,6 +1359,7 @@ impl<Route: Clone + PartialEq + 'static> NavigationStack<Route> {
             root: View::empty(),
             destination: None,
             options: NavigationStackOptions::default(),
+            style: None,
         }
     }
 
@@ -1404,6 +1413,13 @@ impl<Route: Clone + PartialEq + 'static> NavigationStack<Route> {
 
     pub fn options(mut self, options: NavigationStackOptions<Route>) -> Self {
         self.options = options;
+
+        self
+    }
+
+    /// Overrides the style of this navigation stack.
+    pub fn style(mut self, style: impl NavigationStackStyle) -> Self {
+        self.style = Some(AnyNavigationStackStyle::new(style));
 
         self
     }
@@ -1480,6 +1496,7 @@ impl<Route: Clone + PartialEq + 'static> IntoView for NavigationStack<Route> {
             pages: pages_view,
             make_titles,
             pop: pop.clone(),
+            style: self.style,
         });
 
         if !back_gestures {

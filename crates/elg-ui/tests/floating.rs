@@ -436,20 +436,16 @@ fn the_style_of_the_environment_makes_the_panel_each_time_a_popover_opens() {
 
     let (built, padded) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(None)));
     let shown = State::new(true);
-    let mut window = layered(
-        square()
-            .frame(50.0, 20.0)
-            .popover_with(
-                shown.binding(),
-                || square().frame(80.0, 40.0).into_view(),
-                |_| elg_ui::PopoverOptions {
-                    boundary: FloatingBoundary::Window,
-                    padded: elg_ui::IntoProp::into_prop(false),
-                    ..Default::default()
-                },
-            )
-            .popover_style(Counting(built.clone(), padded.clone())),
-    );
+    let mut window = layered(square().frame(50.0, 20.0).popover_with(
+        shown.binding(),
+        || square().frame(80.0, 40.0).into_view(),
+        |options| {
+            options
+                .boundary(FloatingBoundary::Window)
+                .padded(false)
+                .style(Counting(built.clone(), padded.clone()))
+        },
+    ));
 
     layout(&mut window);
 
@@ -927,21 +923,17 @@ impl elg_ui::PopoverStyle for Fading {
 
 fn styled_popover(style: impl elg_ui::PopoverStyle, motion: Option<elg_ui::PopupMotion>) -> Window {
     let shown = State::new(false);
-    let mut window = layered(
-        square()
-            .frame(50.0, 20.0)
-            .popover_with(
-                shown.binding(),
-                || square().frame(80.0, 40.0).into_view(),
-                |_| elg_ui::PopoverOptions {
-                    boundary: FloatingBoundary::Window,
-                    padded: elg_ui::IntoProp::into_prop(false),
-                    motion,
-                    ..Default::default()
-                },
-            )
-            .popover_style(style),
-    );
+    let mut window = layered(square().frame(50.0, 20.0).popover_with(
+        shown.binding(),
+        || square().frame(80.0, 40.0).into_view(),
+        move |_| elg_ui::PopoverOptions {
+            boundary: FloatingBoundary::Window,
+            padded: elg_ui::IntoProp::into_prop(false),
+            motion,
+            style: Some(elg_ui::AnyPopoverStyle::new(style)),
+            ..Default::default()
+        },
+    ));
 
     layout(&mut window);
 

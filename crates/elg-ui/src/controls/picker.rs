@@ -1,10 +1,9 @@
 //! The picker: one of several options. A style draws it and chooses with it; the default shows every
 //! option as a segment in a rounded track, the chosen one raised.
 
-use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
+use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle};
 use crate::controls::control::{IndexedSelection, IntoBinding, LiveIndexedSelection, length_here};
 use crate::environment::EnvironmentValues;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
 use crate::events::event_element::DisabledKey;
 use crate::graphics::decoration::DecorationExt;
@@ -70,23 +69,15 @@ crate::environment::define_style_key! {
     key_doc = "The style of the pickers below, which is read when a picker is made.",
 }
 
-/// The style of the pickers inside a view.
-#[crate::dot_helpers]
-pub trait PickerExt: IntoView + Sized {
-    fn picker_style(self, style: impl PickerStyle) -> View {
-        self.environment::<PickerStyleKey>(AnyPickerStyle::new(style))
-    }
-}
-
-impl<V: IntoView> PickerExt for V {}
-
 /// One of several options. The value is that of the chosen option, and choosing one writes it; while
 /// the value matches no option none is chosen, and when it matches several the first is.
 pub struct Picker<T: 'static> {
     selection: Binding<T>,
     options: Vec<(T, String)>,
+    style: Option<AnyPickerStyle>,
 }
 
+#[crate::dot_helpers]
 impl<T: PartialEq + Clone + 'static> Picker<T> {
     pub fn new<S: Into<String>>(
         selection: impl IntoBinding<T>,
@@ -98,7 +89,15 @@ impl<T: PartialEq + Clone + 'static> Picker<T> {
                 .into_iter()
                 .map(|(value, label)| (value, label.into()))
                 .collect(),
+            style: None,
         }
+    }
+
+    /// Overrides the style of this picker.
+    pub fn style(mut self, style: impl PickerStyle) -> Self {
+        self.style = Some(AnyPickerStyle::new(style));
+
+        self
     }
 }
 
@@ -114,7 +113,11 @@ impl<T: PartialEq + Clone + 'static> IntoView for Picker<T> {
 
         let selection = IndexedSelection::new(self.selection, values);
 
-        View::new(PickerNode { labels, selection })
+        View::new(PickerNode {
+            labels,
+            selection,
+            style: self.style,
+        })
     }
 }
 
@@ -127,6 +130,7 @@ struct PickerShared {
 struct PickerNode {
     labels: Vec<String>,
     selection: IndexedSelection,
+    style: Option<AnyPickerStyle>,
 }
 
 impl ViewNode for PickerNode {
@@ -135,7 +139,10 @@ impl ViewNode for PickerNode {
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let style = untrack(|| context.environment().get::<PickerStyleKey>());
+        let style = self
+            .style
+            .clone()
+            .unwrap_or_else(|| untrack(|| context.environment().get::<PickerStyleKey>()));
         let shared = Rc::new(PickerShared {
             selection: LiveIndexedSelection::new(self.selection.clone()),
             environment: RefCell::new(context.environment().clone()),
@@ -286,8 +293,8 @@ impl PickerStyle for SegmentedPickerStyle {
                         .fixed_size_axes(true, false),
                     move || choose.select(index),
                 )
-                .into_view()
-                .button_style(segment);
+                .style(segment)
+                .into_view();
 
                 crate::accessibility::with_accessibility(
                     button,
@@ -455,10 +462,10 @@ impl PickerStyle for RadioPickerStyle {
                 let is_selected: Rc<dyn Fn() -> bool> =
                     Rc::new(move || chosen.selected() == Some(index));
                 let button = Button::new(Text::new(label.clone()), move || choose.select(index))
-                    .into_view()
-                    .button_style(RadioOptionStyle {
+                    .style(RadioOptionStyle {
                         selected: is_selected.clone(),
-                    });
+                    })
+                    .into_view();
 
                 crate::accessibility::with_accessibility(
                     button,

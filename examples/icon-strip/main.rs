@@ -59,7 +59,7 @@ fn StripButton(page: Page, selected: State<i64>) -> impl IntoView {
     let id = page.id;
     elg! {
         Button(Image(page.icon), move || selected.set(id))
-            .button_style(PlainButtonStyle)
+            .style(PlainButtonStyle)
             .font(Font::platform(20.0, .regular))
             .frame(40, 40)
             .foreground_style(move || if selected.get() == id { ThemeColor::Accent } else { ThemeColor::Secondary })

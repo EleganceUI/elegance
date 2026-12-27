@@ -39,7 +39,7 @@ fn PopoverApp() -> impl IntoView {
                 Button("Edit…", move || editing.set(true))
                     .popover(editing,move || elg! { Editor(name: name, shared: shared, editing: editing) })
                 Button(Image("info"), move || showing_info.toggle())
-                    .button_style(PlainButtonStyle)
+                    .style(PlainButtonStyle)
                     .accessibility_label("About")
                     .popover(showing_info,|| elg! {
                         Text("Popovers close when you click elsewhere or press Esc.").frame(width: 200)

@@ -3,7 +3,7 @@
 //! Escape closes, Left leaves a submenu and Right enters one.
 
 use crate::accessibility::AccessibilityExt;
-use crate::controls::button::{ButtonConfiguration, ButtonStyleKey};
+use crate::controls::button::{AnyButtonStyle, ButtonConfiguration, ButtonStyle, ButtonStyleKey};
 use crate::controls::control::{ControlOptions, lower_control_with};
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
@@ -15,7 +15,7 @@ use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
 };
 use crate::floating::floating_layer::MenuLevelKey;
-use crate::floating::floating_view::{FloatingKind, floating_view};
+use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
 use crate::floating::opened_at::{Follow, OpenedAt};
 use crate::floating::popover::panel_shadow;
 use crate::floating::{
@@ -281,6 +281,7 @@ impl ViewNode for MenuPanel {
 #[derive(Default)]
 pub struct Menu {
     items: Vec<View>,
+    style: Option<AnyMenuStyle>,
 }
 
 #[crate::dot_helpers]
@@ -301,17 +302,29 @@ impl Menu {
 
         self
     }
+
+    /// Overrides the style of this menu.
+    pub fn style(mut self, style: impl MenuStyle) -> Self {
+        self.style = Some(AnyMenuStyle::new(style));
+
+        self
+    }
 }
 
 impl IntoView for Menu {
     fn into_view(self) -> View {
-        View::new(MenuPanel {
+        let panel = View::new(MenuPanel {
             items: VStack::new()
                 .alignment(HorizontalAlignment::Leading)
                 .spacing(2.0)
                 .children(self.items)
                 .into_view(),
-        })
+        });
+
+        match self.style {
+            Some(style) => panel.environment::<MenuStyleKey>(style),
+            None => panel,
+        }
     }
 }
 
@@ -710,7 +723,7 @@ impl SubmenuNode {
             },
             FloatingKind {
                 menu: true,
-                style_motion: Some(menu_motion),
+                style_motion: Some(StyleMotion::FromEnvironment(menu_motion)),
                 ..FloatingKind::default()
             },
         );
@@ -824,6 +837,8 @@ pub struct MenuButton {
     menu: Rc<dyn Fn() -> View>,
     options: MenuButtonOptions,
     look: Option<MenuButtonLook>,
+    button_style: Option<AnyButtonStyle>,
+    menu_style: Option<AnyMenuStyle>,
 }
 
 /// What draws a menu button in place of the button style, from the button and whether the menu is open.
@@ -840,11 +855,27 @@ impl MenuButton {
             menu: Rc::new(menu),
             options: MenuButtonOptions::default(),
             look: None,
+            button_style: None,
+            menu_style: None,
         }
     }
 
     pub fn options(mut self, options: MenuButtonOptions) -> Self {
         self.options = options;
+
+        self
+    }
+
+    /// Overrides the button style of this menu button's trigger.
+    pub fn button_style(mut self, style: impl ButtonStyle) -> Self {
+        self.button_style = Some(AnyButtonStyle::new(style));
+
+        self
+    }
+
+    /// Overrides the menu style of the popup menu opened by this button.
+    pub fn menu_style(mut self, style: impl MenuStyle) -> Self {
+        self.menu_style = Some(AnyMenuStyle::new(style));
 
         self
     }
@@ -863,6 +894,7 @@ struct MenuButtonControl {
     label: View,
     open: State<bool>,
     look: Option<MenuButtonLook>,
+    button_style: Option<AnyButtonStyle>,
 }
 
 impl ViewNode for MenuButtonControl {
@@ -871,7 +903,10 @@ impl ViewNode for MenuButtonControl {
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let style = untrack(|| context.environment().get::<ButtonStyleKey>());
+        let style = self
+            .button_style
+            .clone()
+            .unwrap_or_else(|| untrack(|| context.environment().get::<ButtonStyleKey>()));
         let slot = crate::view::update::ViewSlot::new(self.label.clone());
         let open = self.open;
         let look = self.look.clone();
@@ -958,6 +993,8 @@ struct MenuButtonNode {
     menu: Rc<dyn Fn() -> View>,
     options: MenuButtonOptions,
     look: Option<MenuButtonLook>,
+    button_style: Option<AnyButtonStyle>,
+    menu_style: Option<AnyMenuStyle>,
 }
 
 impl MenuButtonNode {
@@ -975,14 +1012,23 @@ impl MenuButtonNode {
             label: shown_label,
             open,
             look: self.look.clone(),
+            button_style: self.button_style.clone(),
         })
         .accessibility_role(AccessRole::PopupButton);
         let menu = self.menu.clone();
+        let menu_style = self.menu_style.clone();
+        let style_motion = match &menu_style {
+            Some(style) => StyleMotion::Fixed(style.0.motion()),
+            None => StyleMotion::FromEnvironment(menu_motion),
+        };
 
         floating_view(
             button,
             open.binding(),
-            Rc::new(move |_| menu()),
+            Rc::new(move |_| match &menu_style {
+                Some(style) => menu().environment::<MenuStyleKey>(style.clone()),
+                None => menu(),
+            }),
             FloatingOptions {
                 placement: self.options.placement,
                 boundary: FloatingBoundary::Screen,
@@ -991,7 +1037,7 @@ impl MenuButtonNode {
             },
             FloatingKind {
                 menu: true,
-                style_motion: Some(menu_motion),
+                style_motion: Some(style_motion),
                 ..FloatingKind::default()
             },
         )
@@ -1066,6 +1112,8 @@ impl IntoView for MenuButton {
             menu: self.menu,
             options: self.options,
             look: self.look,
+            button_style: self.button_style,
+            menu_style: self.menu_style,
         })
     }
 }
@@ -1195,6 +1243,7 @@ pub(crate) fn is_context_menu_handler(handler: &dyn EventHandler) -> bool {
 #[derive(Clone, Default)]
 pub struct ContextMenuOptions {
     follow: Option<Rc<dyn Fn(Point) -> Follow>>,
+    style: Option<AnyMenuStyle>,
 }
 
 #[crate::dot_helpers]
@@ -1230,6 +1279,13 @@ impl ContextMenuOptions {
 
         self
     }
+
+    /// Overrides the style of this context menu.
+    pub fn style(mut self, style: impl MenuStyle) -> Self {
+        self.style = Some(AnyMenuStyle::new(style));
+
+        self
+    }
 }
 
 struct ContextMenuShared {
@@ -1249,10 +1305,18 @@ struct ContextMenuNode {
 impl ContextMenuNode {
     fn build(&self, shared: &ContextMenuShared) -> View {
         let menu = self.menu.clone();
+        let menu_style = self.options.style.clone();
+        let style_motion = match &menu_style {
+            Some(style) => StyleMotion::Fixed(style.0.motion()),
+            None => StyleMotion::FromEnvironment(menu_motion),
+        };
         let anchor = floating_view(
             self.content.clone(),
             shared.open.binding(),
-            Rc::new(move |_| menu()),
+            Rc::new(move |_| match &menu_style {
+                Some(style) => menu().environment::<MenuStyleKey>(style.clone()),
+                None => menu(),
+            }),
             FloatingOptions {
                 boundary: FloatingBoundary::Screen,
                 ..FloatingOptions::default()
@@ -1261,7 +1325,7 @@ impl ContextMenuNode {
                 menu: true,
                 at: Some(shared.at.clone()),
                 reopen: Some(shared.reopen),
-                style_motion: Some(menu_motion),
+                style_motion: Some(style_motion),
                 ..FloatingKind::default()
             },
         );
@@ -1373,13 +1437,3 @@ pub trait ContextMenuExt: IntoView + Sized {
 }
 
 impl<V: IntoView> ContextMenuExt for V {}
-
-/// The style of the menus inside a view.
-#[crate::dot_helpers]
-pub trait MenuStyleExt: IntoView + Sized {
-    fn menu_style(self, style: impl MenuStyle) -> View {
-        self.environment::<MenuStyleKey>(AnyMenuStyle::new(style))
-    }
-}
-
-impl<V: IntoView> MenuStyleExt for V {}

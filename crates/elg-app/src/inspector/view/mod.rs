@@ -12,9 +12,9 @@ use super::model::{DetailTab, InspectorTab, Model};
 use elg_geometry::Alignment;
 use elg_platform::Key;
 use elg_ui::{
-    AccessibilityExt, Button, ButtonExt, DecorationExt, EffectsExt, EventExt, Font, FontExt,
-    HSplitView, HStack, If, Image, IntoProp, IntoView, KeyEvent, KeyKind, PlainButtonStyle, Prop,
-    Rectangle, Separator, Shape, Spacer, Text, ThemeColor, VStack, View, ViewExt, Weight,
+    AccessibilityExt, Button, DecorationExt, EffectsExt, EventExt, Font, FontExt, HSplitView,
+    HStack, If, Image, IntoProp, IntoView, KeyEvent, KeyKind, PlainButtonStyle, Prop, Rectangle,
+    Separator, Shape, Spacer, Text, ThemeColor, VStack, View, ViewExt, Weight,
 };
 use std::rc::Rc;
 
@@ -126,7 +126,7 @@ fn top_bar(model: &Rc<Model>) -> View {
         Button::new(icon, move || {
             act_model.set_picking(!act_model.picking.peek());
         })
-        .button_style(PlainButtonStyle)
+        .style(PlainButtonStyle)
         .accessibility_label(move || {
             if label_model.picking.get() {
                 "Picking…".to_owned()

@@ -7,7 +7,6 @@ use crate::controls::slider_core::{
     track_span,
 };
 use crate::environment::EnvironmentValues;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::events::callback;
 use crate::events::event_element::{DisabledKey, InControlKey};
@@ -93,16 +92,6 @@ crate::environment::define_style_key! {
     key_doc = "The style of the sliders below, which is read when a slider is made.",
 }
 
-/// The style of the sliders inside a view.
-#[crate::dot_helpers]
-pub trait SliderExt: IntoView + Sized {
-    fn slider_style(self, style: impl SliderStyle) -> View {
-        self.environment::<SliderStyleKey>(AnySliderStyle::new(style))
-    }
-}
-
-impl<V: IntoView> SliderExt for V {}
-
 type EditingCallback = Rc<dyn Fn(bool)>;
 
 /// A value in a range, picked by dragging a thumb along a track, or with the arrow keys, Page Up and
@@ -115,6 +104,7 @@ pub struct Slider {
     max: Prop<f32>,
     step: Prop<f32>,
     on_editing_changed: Option<EditingCallback>,
+    style: Option<AnySliderStyle>,
 }
 
 #[crate::dot_helpers]
@@ -127,6 +117,7 @@ impl Slider {
             max: Prop::Value(1.0),
             step: Prop::Value(0.0),
             on_editing_changed: None,
+            style: None,
         }
     }
 
@@ -158,6 +149,13 @@ impl Slider {
 
         self
     }
+
+    /// Overrides the style of this slider.
+    pub fn style(mut self, style: impl SliderStyle) -> Self {
+        self.style = Some(AnySliderStyle::new(style));
+
+        self
+    }
 }
 
 impl IntoView for Slider {
@@ -168,6 +166,7 @@ impl IntoView for Slider {
             max: self.max,
             step: self.step,
             on_editing_changed: self.on_editing_changed,
+            style: self.style,
         })
     }
 }
@@ -178,6 +177,7 @@ struct SliderNode {
     max: Prop<f32>,
     step: Prop<f32>,
     on_editing_changed: Option<EditingCallback>,
+    style: Option<AnySliderStyle>,
 }
 
 impl SliderNode {
@@ -296,7 +296,10 @@ impl ViewNode for SliderNode {
 
         inside.set::<InControlKey>(true);
 
-        let style = untrack(|| environment.get::<SliderStyleKey>());
+        let style = self
+            .style
+            .clone()
+            .unwrap_or_else(|| untrack(|| environment.get::<SliderStyleKey>()));
         let parts = [
             style.0.make_track(configuration.clone()),
             style.0.make_fill(configuration.clone()),

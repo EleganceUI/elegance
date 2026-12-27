@@ -10,8 +10,8 @@ use elg_platform::Key;
 use elg_reactive::State;
 use elg_render::display::{Command, PathCommand, RectCommand};
 use elg_ui::{
-    BoxCheckboxStyle, Checkbox, CheckboxExt, EnvironmentValues, EventExt, FontsKey, IntoView,
-    KeyKind, Mount, Text, ThemeColor, TintKey, TreeRef,
+    BoxCheckboxStyle, Checkbox, EnvironmentValues, EventExt, FontsKey, IntoView, KeyKind, Mount,
+    Text, ThemeColor, TintKey, TreeRef,
 };
 
 fn near(a: f32, b: f32) -> bool {
@@ -241,15 +241,13 @@ fn a_box_that_is_empty_and_disabled_is_faint_in_its_own_colours() {
 fn style_options_win_over_the_tokens() {
     let green = Color::new(0.0, 1.0, 0.0, 1.0);
     let window = Window::fill(
-        Checkbox::unlabeled(State::new(true))
-            .into_view()
-            .checkbox_style(
-                BoxCheckboxStyle::new()
-                    .size(30.0)
-                    .corner_radius(2.0)
-                    .fill(green)
-                    .border_width(3.0),
-            ),
+        Checkbox::unlabeled(State::new(true)).style(
+            BoxCheckboxStyle::new()
+                .size(30.0)
+                .corner_radius(2.0)
+                .fill(green)
+                .border_width(3.0),
+        ),
     );
     let drawn = rects(&window);
 
@@ -296,12 +294,7 @@ fn a_check_and_a_dash_of_the_style_are_shown_in_place_of_the_marks_while_checked
     let style = BoxCheckboxStyle::new().check(mark(red)).dash(mark(blue));
     let is_checked = State::new(false);
     let mixed = State::new(false);
-    let window = Window::fill(
-        Checkbox::unlabeled(is_checked)
-            .mixed(mixed)
-            .into_view()
-            .checkbox_style(style),
-    );
+    let window = Window::fill(Checkbox::unlabeled(is_checked).mixed(mixed).style(style));
     let seen = |window: &Window| {
         let mut colours = Vec::new();
 
@@ -354,11 +347,7 @@ fn clicked(style: BoxCheckboxStyle) -> Window {
 
     let red = Color::new(1.0, 0.0, 0.0, 1.0);
     let mark = elg_ui::Rectangle.fill(red).into_view().frame(6.0, 6.0);
-    let mut window = Window::fill(
-        Checkbox::unlabeled(State::new(false))
-            .into_view()
-            .checkbox_style(style.check(mark)),
-    );
+    let mut window = Window::fill(Checkbox::unlabeled(State::new(false)).style(style.check(mark)));
 
     frame(&mut window);
     window.click(5.0, 5.0);
@@ -435,8 +424,7 @@ fn a_style_flips_the_box_and_a_mixed_box_becomes_checked() {
     let _window = Window::fill(
         Checkbox::unlabeled(is_checked)
             .mixed(mixed)
-            .into_view()
-            .checkbox_style(Keeping(kept.clone())),
+            .style(Keeping(kept.clone())),
     );
     let flip = || kept.borrow().as_ref().expect("made").toggle();
 
@@ -483,11 +471,7 @@ impl elg_ui::CheckboxStyle for Plain {
 fn a_style_that_says_nothing_of_animation_flips_the_box_smoothly() {
     elg_animation::set_frame_time(100.0);
 
-    let mut window = Window::fill(
-        Checkbox::unlabeled(State::new(false))
-            .into_view()
-            .checkbox_style(Plain),
-    );
+    let mut window = Window::fill(Checkbox::unlabeled(State::new(false)).style(Plain));
 
     frame(&mut window);
     window.click(5.0, 5.0);

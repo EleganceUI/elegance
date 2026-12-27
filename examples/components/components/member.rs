@@ -54,7 +54,7 @@ pub fn MemberRow(
             Spacer()
             Badge(text: role, tone: tone)
             Button(Image("trash"), move || on_remove.run())
-                .button_style(PlainButtonStyle)
+                .style(PlainButtonStyle)
                 .foreground_style(.danger)
                 .disabled(!removable)
                 .opacity(if removable { 1.0 } else { 0.0 })

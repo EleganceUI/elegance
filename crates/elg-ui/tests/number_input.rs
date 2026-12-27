@@ -10,8 +10,8 @@ use elg_reactive::State;
 use elg_render::display::{Clip, Command, PathCommand, RectCommand};
 use elg_ui::{
     BoxNumberInputStyle, EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind, NumberInput,
-    NumberInputExt, PlainNumberInputStyle, PointerStyle, Text, TextInputEvent, ThemeColor, TintKey,
-    ViewExt, default_format, default_parse,
+    PlainNumberInputStyle, PointerStyle, Text, TextInputEvent, ThemeColor, TintKey, ViewExt,
+    default_format, default_parse,
 };
 
 fn near(a: f32, b: f32) -> bool {
@@ -213,8 +213,7 @@ fn the_box_style_takes_the_width_the_radius_the_padding_and_the_arrow_size_it_is
     let input = NumberInput::new(State::new(42.0_f64))
         .min(0.0)
         .max(100.0)
-        .into_view()
-        .number_input_style(
+        .style(
             BoxNumberInputStyle::new()
                 .border_width(3.0)
                 .corner_radius(10.0)
@@ -251,8 +250,7 @@ fn the_plain_style_is_the_field_and_the_arrows_with_no_box() {
         NumberInput::new(State::new(1.5_f64))
             .step(0.5)
             .decimals(1)
-            .into_view()
-            .number_input_style(PlainNumberInputStyle)
+            .style(PlainNumberInputStyle)
             .frame(120.0, 32.0),
         200.0,
         60.0,

@@ -7,7 +7,7 @@
 //! shown by the same element.
 
 use crate::accessibility::AccessibilityExt;
-use crate::controls::button::{Button, ButtonExt, PlainButtonStyle};
+use crate::controls::button::{Button, PlainButtonStyle};
 use crate::controls::slider::Slider;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::graphics::decoration::DecorationExt;
@@ -415,8 +415,7 @@ fn icon_button(
     action: impl FnMut() + 'static,
 ) -> View {
     Button::new(icon, action)
-        .into_view()
-        .button_style(PlainButtonStyle)
+        .style(PlainButtonStyle)
         .accessibility_label(label)
 }
 
