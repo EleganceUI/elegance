@@ -98,6 +98,64 @@ fn menus_are_made_of_items_and_a_button_that_opens_them() {
 }
 
 #[test]
+fn menu_items_and_submenus_accept_custom_views_and_expose_state_keys_in_the_dsl() {
+    let count = State::new(2);
+    let label_state = State::new(String::from("Live"));
+    let saw_destructive = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = saw_destructive.clone();
+
+    let menu = elg! {
+        Menu {
+            MenuItem("Plain", || {})
+            MenuItem("Count {count}", || {})
+            MenuItem(label_state, || {})
+            MenuItem(Label("Save", "floppy-disk"), || {})
+            MenuItem(elg! {
+                HStack {
+                    Text("Run tests")
+                    Spacer()
+                    Text("Ctrl+R")
+                }
+            }, || {})
+            MenuItem(action: || {}) {
+                HStack {
+                    Text("Delete")
+                    Spacer()
+                    Rectangle()
+                        .fill(Prop::from_environment(move |env| {
+                            let _ = env.get::<MenuItemHighlightedKey>();
+                            seen.set(env.get::<MenuItemDestructiveKey>());
+
+                            ShapeStyle::Color(Color::rgb(1.0, 0.0, 0.0))
+                        }))
+                        .frame(10, 10)
+                }
+            }
+            .destructive(true)
+            Submenu(Label("Recent", "clock"), || elg! { Menu { MenuItem("One", || {}) } })
+            Submenu(elg! {
+                HStack {
+                    Text("Export")
+                    Spacer()
+                    Text("3")
+                }
+            }, || elg! { Menu { MenuItem(elg! { Text("JSON") }, || {}) } })
+        }
+    };
+
+    let (width, height) = size_of(menu.into_view());
+
+    assert!(width >= 200.0 && height > 0.0, "{width} x {height}");
+    assert!(saw_destructive.get());
+
+    // The `Submenu(...)` constructor function also accepts any view label.
+    let sub = Submenu(Label("Tools", "wrench"), || {
+        elg! { Menu { MenuItem("Format", || {}) } }
+    });
+    let _ = sub.into_view();
+}
+
+#[test]
 fn split_views_take_their_panes_from_the_block_and_a_navigation_split_view_its_columns() {
     let panes = elg! {
         HSplitView {
