@@ -37,9 +37,9 @@ use elg_paint::{BlendMode, Color, ShapeStyle, UnitPoint};
 use elg_platform::{AccessRole, Key, PointerButton, TitleBar};
 use elg_ui::{
     ColorScheme, ContentMode, CoordinateSpace, DragActivation, FloatingAlignment, FloatingBoundary,
-    FloatingEdge, FloatingOverflow, Font, GesturePriority, LayoutAxes, PageTransition,
-    PointerStyle, Prop, ScrollAxes, TabPlacement, TextAlignment, ThemeBlur, ThemeColor,
-    TruncationMode, Weight, WindowControlsStyle,
+    FloatingEdge, FloatingOverflow, Font, GesturePriority, ImageInterpolation, ImageRenderingMode,
+    LayoutAxes, PageTransition, PointerStyle, Prop, ScrollAxes, TabPlacement, TextAlignment,
+    ThemeBlur, ThemeColor, TruncationMode, Weight, WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -252,6 +252,9 @@ dots! {
 
     fit { ContentMode => ContentMode::Fit }
     fill { ContentMode => ContentMode::Fill }
+    nearest { ImageInterpolation => ImageInterpolation::Nearest }
+    original { ImageRenderingMode => ImageRenderingMode::Original }
+    template { ImageRenderingMode => ImageRenderingMode::Template }
 
     // Colours.
     background { ThemeColor => ThemeColor::Background }
@@ -302,7 +305,10 @@ dots! {
     caption2 { Font => Font::caption2() }
 
     // Animations and transitions.
-    linear { Animation => Animation::linear(0.25) }
+    linear {
+        Animation => Animation::linear(0.25),
+        ImageInterpolation => ImageInterpolation::Linear,
+    }
     ease_in { Animation => Animation::ease_in(0.25) }
     ease_out { Animation => Animation::ease_out(0.25) }
     ease_in_out { Animation => Animation::ease_in_out(0.35) }
