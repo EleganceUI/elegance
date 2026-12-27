@@ -2,8 +2,7 @@
 //! `PathShape(path, options)` and `CustomShape(draw, .non_zero)`.
 
 use crate::dsl::ElgNew;
-use elg_geometry::FillRule;
-use elg_geometry::{Path, Rect};
+use elg_geometry::{CornerStyle, FillRule, Path, Rect};
 pub use elg_ui::IntoRadii;
 use elg_ui::{PathShapeOptions, Shape};
 
@@ -18,6 +17,14 @@ impl<R: IntoRadii> ElgNew<(R,)> for RoundedRectangle {
 
     fn elg_new((radii,): (R,)) -> Shape {
         Shape::rounded_rectangle_radii(radii.into_radii())
+    }
+}
+
+impl<R: IntoRadii, S: Into<CornerStyle>> ElgNew<(R, S)> for RoundedRectangle {
+    type Out = Shape;
+
+    fn elg_new((radii, style): (R, S)) -> Shape {
+        Shape::rounded_rectangle_with_style(radii.into_radii(), style.into())
     }
 }
 

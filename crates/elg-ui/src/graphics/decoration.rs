@@ -1,16 +1,19 @@
 //! Decoration: a second view drawn behind, in front of, or as a mask of a view, without changing
 //! its layout.
 
-use crate::environment::prop::Number;
-use crate::environment::prop::{IntoProp, Prop};
-use crate::graphics::paint::{DisplayList, draw_bounds};
+use crate::environment::prop::{IntoProp, Number, Prop};
+use crate::graphics::paint::{DisplayList, draw_bounds, is_clear};
 use crate::graphics::shapes::{IntoShape, Shape};
 use crate::layout::{Layout, aligned_position_in};
-use crate::tree::{ElementId, ElementKind};
+use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
-use elg_geometry::{Alignment, Point, ProposedSize, Rect, Size};
+use elg_animation::Animated;
+use elg_geometry::{
+    Alignment, BorderWidth, CornerRadii, Edges, LineCap, LineJoin, Point, ProposedSize, Rect, Size,
+    StrokeAlignment, StrokeStyle,
+};
 use elg_paint::{BlendMode, Color, ShapeStyle};
-use elg_render::display::{Command, Layer};
+use elg_render::display::{Command, Layer, RectCommand};
 
 /// Where the second view goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +22,8 @@ enum Placement {
     Behind,
     /// In front of the content: hits go to the decoration first.
     InFront,
+    /// In front of the content, outside its bounds without shifting layout or intercepting hits.
+    Outline,
     /// In front of the content, and drawn as a focus ring is: what cuts the content leaves room for it.
     Ring,
     /// Not drawn itself: it limits the content to where it is, and takes no hits of its own.
@@ -53,6 +58,7 @@ impl ElementKind for DecorationElement {
         out.detail = match self.placement {
             Placement::Behind => "Background",
             Placement::InFront | Placement::Ring => "Overlay",
+            Placement::Outline => "Outline",
             Placement::Mask => "Mask",
         }
         .to_owned();
@@ -112,7 +118,7 @@ impl ElementKind for DecorationElement {
                 layout.paint(content, list);
                 list.draw_rings_behind(begin, before);
             }
-            Placement::InFront => {
+            Placement::InFront | Placement::Outline => {
                 let begin = list.mark();
 
                 layout.paint(content, list);
@@ -178,8 +184,8 @@ impl ElementKind for DecorationElement {
         match self.placement {
             Placement::InFront | Placement::Ring => {}
             Placement::Behind => children.reverse(),
-            // The mask takes no hits.
-            Placement::Mask => children.truncate(1),
+            // The mask and outline take no hits of their own.
+            Placement::Mask | Placement::Outline => children.truncate(1),
         }
 
         children
@@ -200,6 +206,7 @@ impl ElementKind for DecorationElement {
             Placement::InFront | Placement::Ring => {
                 layout.hit_test(decoration, point, path) || layout.hit_test(content, point, path)
             }
+            Placement::Outline => layout.hit_test(content, point, path),
             Placement::Mask => {
                 // What the mask hits is not kept: it takes no hits, and limits the content's.
                 let mut mask_path = Vec::new();
@@ -370,6 +377,271 @@ impl<V: IntoView> IntoMask<ViewMask> for V {
     }
 }
 
+/// Options for a styled border on a view:
+/// `.border(.accent, 2, shape: RoundedRectangle(8), dash: [6.0, 4.0], cap: .round)` in `elg!`.
+#[derive(Clone)]
+pub struct BorderOptions {
+    pub shape: Shape,
+    pub style: Option<StrokeStyle>,
+    pub cap: Option<LineCap>,
+    pub join: Option<LineJoin>,
+    pub miter_limit: Option<f32>,
+    pub dash: Option<Vec<f32>>,
+    pub dash_phase: Option<Prop<f32>>,
+    pub alignment: StrokeAlignment,
+    pub double: Option<bool>,
+}
+
+impl Default for BorderOptions {
+    fn default() -> Self {
+        Self {
+            shape: Shape::rectangle(),
+            style: None,
+            cap: None,
+            join: None,
+            miter_limit: None,
+            dash: None,
+            dash_phase: None,
+            alignment: StrokeAlignment::Inside,
+            double: None,
+        }
+    }
+}
+
+#[crate::dot_helpers]
+impl BorderOptions {
+    pub fn shape(mut self, shape: impl IntoShape) -> Self {
+        self.shape = shape.into_shape();
+
+        self
+    }
+
+    pub fn corner_radius(mut self, radius: impl Number) -> Self {
+        self.shape = Shape::rounded_rectangle(radius.to_f32());
+
+        self
+    }
+
+    pub fn style(mut self, style: StrokeStyle) -> Self {
+        self.style = Some(style);
+
+        self
+    }
+
+    pub fn cap(mut self, cap: impl Into<LineCap>) -> Self {
+        self.cap = Some(cap.into());
+
+        self
+    }
+
+    pub fn join(mut self, join: impl Into<LineJoin>) -> Self {
+        self.join = Some(join.into());
+
+        self
+    }
+
+    pub fn miter_limit(mut self, limit: impl Number) -> Self {
+        self.miter_limit = Some(limit.to_f32());
+
+        self
+    }
+
+    pub fn dash(mut self, pattern: impl Into<Vec<f32>>) -> Self {
+        self.dash = Some(pattern.into());
+
+        self
+    }
+
+    pub fn dash_phase(mut self, phase: impl IntoProp<f32>) -> Self {
+        self.dash_phase = Some(phase.into_prop());
+
+        self
+    }
+
+    pub fn alignment(mut self, alignment: impl Into<StrokeAlignment>) -> Self {
+        self.alignment = alignment.into();
+
+        self
+    }
+
+    pub fn double(mut self, double: bool) -> Self {
+        self.double = Some(double);
+
+        self
+    }
+}
+
+/// Options for an outline drawn outside a view's layout bounds without shifting layout:
+/// `.outline(.accent, 2, offset: 4, corner_radius: 8)` in `elg!`.
+#[derive(Clone)]
+pub struct OutlineOptions {
+    /// Gap between the view's edge and the outline, in points (CSS `outline-offset`).
+    pub offset: Prop<f32>,
+    /// Shape the outline follows (default: rectangle).
+    pub shape: Shape,
+    /// Optional preset stroke style.
+    pub style: Option<StrokeStyle>,
+    pub cap: Option<LineCap>,
+    pub join: Option<LineJoin>,
+    pub miter_limit: Option<f32>,
+    pub dash: Option<Vec<f32>>,
+    pub dash_phase: Option<Prop<f32>>,
+    pub double: Option<bool>,
+}
+
+impl Default for OutlineOptions {
+    fn default() -> Self {
+        Self {
+            offset: Prop::Value(0.0),
+            shape: Shape::rectangle(),
+            style: None,
+            cap: None,
+            join: None,
+            miter_limit: None,
+            dash: None,
+            dash_phase: None,
+            double: None,
+        }
+    }
+}
+
+#[crate::dot_helpers]
+impl OutlineOptions {
+    pub fn offset(mut self, offset: impl IntoProp<f32>) -> Self {
+        self.offset = offset.into_prop();
+
+        self
+    }
+
+    pub fn shape(mut self, shape: impl IntoShape) -> Self {
+        self.shape = shape.into_shape();
+
+        self
+    }
+
+    pub fn corner_radius(mut self, radius: impl Number) -> Self {
+        self.shape = Shape::rounded_rectangle(radius.to_f32());
+
+        self
+    }
+
+    pub fn style(mut self, style: StrokeStyle) -> Self {
+        self.style = Some(style);
+
+        self
+    }
+
+    pub fn cap(mut self, cap: impl Into<LineCap>) -> Self {
+        self.cap = Some(cap.into());
+
+        self
+    }
+
+    pub fn join(mut self, join: impl Into<LineJoin>) -> Self {
+        self.join = Some(join.into());
+
+        self
+    }
+
+    pub fn miter_limit(mut self, limit: impl Number) -> Self {
+        self.miter_limit = Some(limit.to_f32());
+
+        self
+    }
+
+    pub fn dash(mut self, pattern: impl Into<Vec<f32>>) -> Self {
+        self.dash = Some(pattern.into());
+
+        self
+    }
+
+    pub fn dash_phase(mut self, phase: impl IntoProp<f32>) -> Self {
+        self.dash_phase = Some(phase.into_prop());
+
+        self
+    }
+
+    pub fn double(mut self, double: bool) -> Self {
+        self.double = Some(double);
+
+        self
+    }
+}
+
+fn build_border_shape(
+    paint: Prop<ShapeStyle>,
+    width: Option<Prop<BorderWidth>>,
+    base_style: Option<StrokeStyle>,
+    options: BorderOptions,
+) -> Shape {
+    let mut style = options.style.or(base_style).unwrap_or_default();
+
+    if let Some(cap) = options.cap {
+        style.cap = cap;
+    }
+    if let Some(join) = options.join {
+        style.join = join;
+    }
+    if let Some(limit) = options.miter_limit {
+        style.miter_limit = limit;
+    }
+    if let Some(dash) = options.dash {
+        style.dash = dash;
+    }
+    if let Some(double) = options.double {
+        style.double = double;
+    }
+    style.alignment = options.alignment;
+
+    let mut shape = options.shape.stroke_styled(paint, style);
+
+    if let Some(width) = width {
+        shape = shape.stroke_width(width);
+    }
+    if let Some(phase) = options.dash_phase {
+        shape = shape.dash_phase(phase);
+    }
+
+    shape
+}
+
+fn build_outline_shape(
+    paint: Prop<ShapeStyle>,
+    width: Option<Prop<BorderWidth>>,
+    base_style: Option<StrokeStyle>,
+    options: OutlineOptions,
+) -> Shape {
+    let mut style = options.style.or(base_style).unwrap_or_default();
+
+    if let Some(cap) = options.cap {
+        style.cap = cap;
+    }
+    if let Some(join) = options.join {
+        style.join = join;
+    }
+    if let Some(limit) = options.miter_limit {
+        style.miter_limit = limit;
+    }
+    if let Some(dash) = options.dash {
+        style.dash = dash;
+    }
+    if let Some(double) = options.double {
+        style.double = double;
+    }
+    style.alignment = StrokeAlignment::Outside;
+
+    let mut shape = options.shape.stroke_styled(paint, style);
+
+    if let Some(width) = width {
+        shape = shape.stroke_width(width);
+    }
+    if let Some(phase) = options.dash_phase {
+        shape = shape.dash_phase(phase);
+    }
+
+    shape.outset(options.offset)
+}
+
 /// The modifiers that add a second view.
 #[crate::dot_helpers]
 pub trait DecorationExt: IntoView + Sized {
@@ -440,21 +712,132 @@ pub trait DecorationExt: IntoView + Sized {
         decorated(self, view, Placement::InFront, alignment)
     }
 
-    /// A line of `width` points inside the edge of this view.
-    fn border(self, color: impl IntoProp<Color>, width: impl Number) -> View {
-        let width = width.to_f32();
-        self.border_in(color, width, Shape::rectangle())
+    /// A line of `width` inside the edge of this view (logical points or [`BorderWidth::Hairline`]).
+    /// Accepts solid colours and gradients.
+    fn border(self, style: impl IntoProp<ShapeStyle>, width: impl IntoProp<BorderWidth>) -> View {
+        self.border_in(style, width, Shape::rectangle())
     }
 
-    /// A line of `width` points inside the edge of `shape` over this view.
+    /// A crisp 1-physical-pixel border inside the edge of this view.
+    fn hairline_border(self, style: impl IntoProp<ShapeStyle>) -> View {
+        self.border(style, BorderWidth::Hairline)
+    }
+
+    /// A line of `width` inside the edge of `shape` over this view (logical points or
+    /// [`BorderWidth::Hairline`]).
     fn border_in(
         self,
-        color: impl IntoProp<Color>,
-        width: impl Number,
+        style: impl IntoProp<ShapeStyle>,
+        width: impl IntoProp<BorderWidth>,
         shape: impl IntoShape,
     ) -> View {
-        let width = width.to_f32();
-        self.overlay(shape.into_shape().stroke_border(color, width))
+        self.overlay(shape.into_shape().stroke_border(style, width))
+    }
+
+    /// A border configured with `options`:
+    /// `.border(.accent, 2, shape: RoundedRectangle(8), dash: [6.0, 4.0])` in `elg!`.
+    fn border_with(
+        self,
+        style: impl IntoProp<ShapeStyle>,
+        width: impl IntoProp<BorderWidth>,
+        options: impl FnOnce(BorderOptions) -> BorderOptions,
+    ) -> View {
+        let options = options(BorderOptions::default());
+        let border = build_border_shape(style.into_prop(), Some(width.into_prop()), None, options);
+
+        self.overlay(border)
+    }
+
+    /// A styled border (dashed, dotted, double, etc.) inside the edge of this view.
+    fn border_styled(self, style: impl IntoProp<ShapeStyle>, stroke: StrokeStyle) -> View {
+        self.border_styled_in(style, stroke, Shape::rectangle())
+    }
+
+    /// A styled border inside the edge of `shape` over this view.
+    fn border_styled_in(
+        self,
+        style: impl IntoProp<ShapeStyle>,
+        stroke: StrokeStyle,
+        shape: impl IntoShape,
+    ) -> View {
+        self.overlay(shape.into_shape().stroke_border_styled(style, stroke))
+    }
+
+    /// A styled border configured with `options`:
+    /// `.border_styled(.accent, StrokeStyle::dashed(2.0, 6.0, 4.0), corner_radius: 8)` in `elg!`.
+    fn border_styled_with(
+        self,
+        style: impl IntoProp<ShapeStyle>,
+        stroke: StrokeStyle,
+        options: impl FnOnce(BorderOptions) -> BorderOptions,
+    ) -> View {
+        let options = options(BorderOptions::default());
+        let border = build_border_shape(style.into_prop(), None, Some(stroke), options);
+
+        self.overlay(border)
+    }
+
+    /// An outline of `width` drawn outside this view's bounds without shifting layout.
+    fn outline(self, style: impl IntoProp<ShapeStyle>, width: impl IntoProp<BorderWidth>) -> View {
+        self.outline_with(style, width, |options| options)
+    }
+
+    /// An outline configured with `options`:
+    /// `.outline(.accent, 2, offset: 4, corner_radius: 8)` in `elg!`.
+    fn outline_with(
+        self,
+        style: impl IntoProp<ShapeStyle>,
+        width: impl IntoProp<BorderWidth>,
+        options: impl FnOnce(OutlineOptions) -> OutlineOptions,
+    ) -> View {
+        let options = options(OutlineOptions::default());
+        let ring = build_outline_shape(style.into_prop(), Some(width.into_prop()), None, options);
+
+        decorated(self, ring, Placement::Outline, Alignment::CENTER)
+    }
+
+    /// A styled outline drawn outside this view's bounds without shifting layout.
+    fn outline_styled(self, style: impl IntoProp<ShapeStyle>, stroke: StrokeStyle) -> View {
+        self.outline_styled_with(style, stroke, |options| options)
+    }
+
+    /// A styled outline configured with `options`:
+    /// `.outline_styled(.accent, StrokeStyle::dashed(2.0, 6.0, 4.0), offset: 4)` in `elg!`.
+    fn outline_styled_with(
+        self,
+        style: impl IntoProp<ShapeStyle>,
+        stroke: StrokeStyle,
+        options: impl FnOnce(OutlineOptions) -> OutlineOptions,
+    ) -> View {
+        let options = options(OutlineOptions::default());
+        let ring = build_outline_shape(style.into_prop(), None, Some(stroke), options);
+
+        decorated(self, ring, Placement::Outline, Alignment::CENTER)
+    }
+
+    /// Draws borders along the selected `edges` inside this view's bounds without overlapping at
+    /// corners. Supports solid colours, gradients, and [`BorderWidth::Hairline`] (1 physical pixel).
+    fn border_edges(
+        self,
+        edges: impl Into<Edges>,
+        style: impl IntoProp<ShapeStyle>,
+        width: impl IntoProp<BorderWidth>,
+    ) -> View {
+        self.overlay(EdgeBorder {
+            edges: edges.into(),
+            style: style.into_prop(),
+            width: width.into_prop(),
+        })
+    }
+
+    /// Draws crisp 1-physical-pixel hairline borders along the selected `edges` inside this view's
+    /// bounds.
+    fn hairline_border_edges(
+        self,
+        edges: impl Into<Edges>,
+        style: impl IntoProp<ShapeStyle>,
+    ) -> View {
+        self.border_edges(edges, style, BorderWidth::Hairline)
     }
 
     /// Shows this view only where `mask` is opaque. A view is sized to this one and centred; a
@@ -562,3 +945,267 @@ pub trait BackdropExt: IntoView + Sized {
 }
 
 impl<V: IntoView> BackdropExt for V {}
+
+struct EdgeBorder {
+    edges: Edges,
+    style: Prop<ShapeStyle>,
+    width: Prop<BorderWidth>,
+}
+
+impl IntoView for EdgeBorder {
+    fn into_view(self) -> View {
+        View::new(self)
+    }
+}
+
+struct EdgeBorderElement {
+    edges: Edges,
+    style: Animated<ShapeStyle>,
+    width: BorderWidth,
+}
+
+impl ElementKind for EdgeBorderElement {
+    fn name(&self) -> &'static str {
+        "EdgeBorder"
+    }
+
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
+        let mut names = Vec::new();
+        if self.edges.contains(Edges::TOP) {
+            names.push("top");
+        }
+        if self.edges.contains(Edges::LEADING) {
+            names.push("leading");
+        }
+        if self.edges.contains(Edges::BOTTOM) {
+            names.push("bottom");
+        }
+        if self.edges.contains(Edges::TRAILING) {
+            names.push("trailing");
+        }
+        out.detail = if names.is_empty() {
+            "none".to_owned()
+        } else {
+            names.join(" | ")
+        };
+        let width_label = match self.width {
+            BorderWidth::Hairline => "hairline".to_owned(),
+            BorderWidth::Points(w) => format!("{w:.1} px"),
+        };
+        out.property("width", width_label);
+        if let ShapeStyle::Color(color) = self.style.current() {
+            out.swatch("color", color);
+        }
+        if self.style.animating() {
+            out.badges.animating = true;
+        }
+    }
+
+    fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {
+        proposal.replacing_unspecified(Size::default())
+    }
+
+    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        let frame = layout.frame_of(id);
+        let style = self.style.current();
+
+        list.animating |= self.style.animating();
+
+        if frame.is_empty() || self.edges == Edges::NONE || is_clear(&style) {
+            return;
+        }
+
+        let scale = list.scale;
+        let bw = self.width.resolve(scale);
+
+        if bw <= 0.0 {
+            return;
+        }
+
+        let snap = |value: f32| {
+            if self.width.is_hairline() && scale.is_finite() && scale > 0.0 {
+                (value * scale).round() / scale
+            } else {
+                value
+            }
+        };
+
+        let (mut min_x, mut max_x) = (snap(frame.min_x()), snap(frame.max_x()));
+        let (mut min_y, mut max_y) = (snap(frame.min_y()), snap(frame.max_y()));
+
+        if max_x <= min_x {
+            min_x = frame.min_x();
+            max_x = frame.max_x();
+        }
+        if max_y <= min_y {
+            min_y = frame.min_y();
+            max_y = frame.max_y();
+        }
+
+        let w = (max_x - min_x).max(0.0);
+        let h = (max_y - min_y).max(0.0);
+
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+
+        if self.edges == Edges::ALL
+            && let ShapeStyle::Color(color) = style
+        {
+            list.commands.push(Command::Rect(RectCommand {
+                rect: Rect::new(min_x, min_y, w, h),
+                radii: CornerRadii::default(),
+                fill: ShapeStyle::Color(Color::CLEAR),
+                border: color,
+                border_width: bw,
+            }));
+
+            return;
+        }
+
+        let top_h = if self.edges.contains(Edges::TOP) {
+            bw.min(h)
+        } else {
+            0.0
+        };
+        let bottom_h = if self.edges.contains(Edges::BOTTOM) {
+            bw.min((h - top_h).max(0.0))
+        } else {
+            0.0
+        };
+        let inner_y = min_y + top_h;
+        let inner_h = (h - top_h - bottom_h).max(0.0);
+        let leading_w = if self.edges.contains(Edges::LEADING) {
+            bw.min(w)
+        } else {
+            0.0
+        };
+        let trailing_w = if self.edges.contains(Edges::TRAILING) {
+            bw.min((w - leading_w).max(0.0))
+        } else {
+            0.0
+        };
+
+        let mut push_rect = |rect: Rect| {
+            if rect.width > 0.0 && rect.height > 0.0 {
+                list.commands.push(Command::Rect(RectCommand {
+                    rect,
+                    radii: CornerRadii::default(),
+                    fill: style.clone(),
+                    border: Color::CLEAR,
+                    border_width: 0.0,
+                }));
+            }
+        };
+
+        if top_h > 0.0 {
+            push_rect(Rect::new(min_x, min_y, w, top_h));
+        }
+        if bottom_h > 0.0 {
+            push_rect(Rect::new(min_x, max_y - bottom_h, w, bottom_h));
+        }
+        if leading_w > 0.0 && inner_h > 0.0 {
+            push_rect(Rect::new(min_x, inner_y, leading_w, inner_h));
+        }
+        if trailing_w > 0.0 && inner_h > 0.0 {
+            push_rect(Rect::new(max_x - trailing_w, inner_y, trailing_w, inner_h));
+        }
+    }
+
+    fn hit(&mut self, _: &mut Layout<'_>, _: ElementId, _: Point, _: &mut Vec<ElementId>) -> bool {
+        false
+    }
+}
+
+impl ViewNode for EdgeBorder {
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        other
+            .as_any()
+            .and_then(|other| other.downcast_ref::<EdgeBorder>())
+            .is_some_and(|other| {
+                self.edges == other.edges && self.style == other.style && self.width == other.width
+            })
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let id = context.tree().insert(EdgeBorderElement {
+            edges: self.edges,
+            style: Animated::new(ShapeStyle::Color(Color::CLEAR)),
+            width: BorderWidth::default(),
+        });
+
+        context.bind_animated_as(
+            id,
+            "style",
+            self.style.clone(),
+            |element: &mut EdgeBorderElement, style, animation| {
+                crate::graphics::effects::glide(&mut element.style, style, animation)
+            },
+        );
+
+        context.bind_as(
+            id,
+            "width",
+            self.width.clone(),
+            |element: &mut EdgeBorderElement, width| {
+                if element.width == width {
+                    Change::None
+                } else {
+                    element.width = width;
+
+                    Change::Paint
+                }
+            },
+        );
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<EdgeBorder>())
+        else {
+            return false;
+        };
+
+        let edges = self.edges;
+        let updated = context
+            .tree()
+            .update_kind::<EdgeBorderElement>(id, |element| {
+                if element.edges == edges {
+                    Change::None
+                } else {
+                    element.edges = edges;
+
+                    Change::Paint
+                }
+            })
+            .is_some();
+
+        if !updated {
+            return false;
+        }
+
+        let mut ok = true;
+
+        if self.style != old.style {
+            ok &= context.rebind::<EdgeBorderElement, ShapeStyle>(id, "style", self.style.clone());
+        }
+        if self.width != old.width {
+            ok &= context.rebind::<EdgeBorderElement, BorderWidth>(id, "width", self.width.clone());
+        }
+
+        ok
+    }
+}

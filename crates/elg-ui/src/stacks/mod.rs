@@ -4,6 +4,7 @@ pub(crate) mod flow;
 pub(crate) mod grid;
 pub(crate) mod grid_view;
 pub(crate) mod lazy;
+pub(crate) mod section;
 
 use crate::environment::prop::Number;
 use crate::layout::container::{ContainerLayout, container};
@@ -232,7 +233,7 @@ fn distribute(
     results
 }
 
-fn stack_size(
+pub(super) fn stack_size(
     layout: &mut Layout<'_>,
     axis: Axis,
     spacing: Option<f32>,
@@ -261,7 +262,7 @@ fn stack_size(
     }
 }
 
-fn stack_place(
+pub(super) fn stack_place(
     layout: &mut Layout<'_>,
     axis: Axis,
     spacing: Option<f32>,
@@ -317,11 +318,11 @@ fn stack_place(
     }
 }
 
-fn horizontal_fraction(alignment: HorizontalAlignment) -> f32 {
+pub(super) fn horizontal_fraction(alignment: HorizontalAlignment) -> f32 {
     alignment.fraction_in(LayoutDirection::LeftToRight)
 }
 
-fn vertical_fraction(alignment: VerticalAlignment) -> f32 {
+pub(super) fn vertical_fraction(alignment: VerticalAlignment) -> f32 {
     match alignment {
         VerticalAlignment::Top => 0.0,
         VerticalAlignment::Center => 0.5,

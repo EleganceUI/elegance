@@ -1,11 +1,12 @@
 //! Reactive arguments: a plain value, or anything that produces one.
 
 use crate::environment::EnvironmentValues;
+use crate::events::focus_ring::FocusRingStyle;
 use crate::events::{HoverDelay, PointerStyle};
 use crate::styles::theme::{ColorScheme, Theme, ThemeColor};
 use crate::styles::tokens::{ShadowToken, TokenSet};
 use crate::text::font::{Font, Weight};
-use elg_geometry::{CornerRadii, EdgeInsets, Size, Transform2D};
+use elg_geometry::{BorderWidth, CornerRadii, EdgeInsets, Size, Transform2D};
 use elg_paint::{
     AngularGradient, BackdropFill, Color, EllipticalGradient, LinearGradient, RadialGradient,
     Shadow, ShapeStyle, TextShadow, TextStroke,
@@ -198,12 +199,14 @@ closure_props!(
     EdgeInsets,
     ColorScheme,
     Theme,
+    FocusRingStyle,
     HoverDelay,
     PointerStyle,
     TokenSet,
     Transform2D,
     TextStroke,
     Option<f32>,
+    BorderWidth,
 );
 
 /// A closure that returns anything that is text: `Text(move || if on { "on" } else { "off" })`.
@@ -316,9 +319,68 @@ impl IntoProp<ShapeStyle> for Signal<Color> {
     }
 }
 
+impl IntoProp<ShapeStyle> for Prop<Color> {
+    fn into_prop(self) -> Prop<ShapeStyle> {
+        match self {
+            Prop::Value(color) => Prop::Value(ShapeStyle::Color(color)),
+            Prop::Reactive(function) => Prop::from_fn(move || ShapeStyle::Color(function())),
+            Prop::FromEnvironment(function) => {
+                Prop::from_environment(move |environment| ShapeStyle::Color(function(environment)))
+            }
+        }
+    }
+}
 impl IntoProp<ShapeStyle> for Color {
     fn into_prop(self) -> Prop<ShapeStyle> {
         Prop::Value(ShapeStyle::Color(self))
+    }
+}
+
+macro_rules! border_width_props {
+    ($($t:ty),*) => {$(
+        impl IntoProp<BorderWidth> for $t {
+            fn into_prop(self) -> Prop<BorderWidth> {
+                Prop::Value(BorderWidth::Points(self as f32))
+            }
+        }
+    )*};
+}
+
+border_width_props!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, f32, f64);
+
+impl IntoProp<BorderWidth> for Prop<f32> {
+    fn into_prop(self) -> Prop<BorderWidth> {
+        match self {
+            Prop::Value(width) => Prop::Value(BorderWidth::Points(width)),
+            Prop::Reactive(function) => Prop::from_fn(move || BorderWidth::Points(function())),
+            Prop::FromEnvironment(function) => Prop::from_environment(move |environment| {
+                BorderWidth::Points(function(environment))
+            }),
+        }
+    }
+}
+
+impl IntoProp<BorderWidth> for State<f32> {
+    fn into_prop(self) -> Prop<BorderWidth> {
+        Prop::from_fn(move || BorderWidth::Points(self.get()))
+    }
+}
+
+impl IntoProp<BorderWidth> for Computed<f32> {
+    fn into_prop(self) -> Prop<BorderWidth> {
+        Prop::from_fn(move || BorderWidth::Points(self.get()))
+    }
+}
+
+impl IntoProp<BorderWidth> for Binding<f32> {
+    fn into_prop(self) -> Prop<BorderWidth> {
+        Prop::from_fn(move || BorderWidth::Points(self.get()))
+    }
+}
+
+impl IntoProp<BorderWidth> for Signal<f32> {
+    fn into_prop(self) -> Prop<BorderWidth> {
+        Prop::from_fn(move || BorderWidth::Points(self.get()))
     }
 }
 
@@ -454,6 +516,75 @@ impl IntoProp<EdgeInsets> for f32 {
         Prop::Value(EdgeInsets::all(self))
     }
 }
+
+// Item keys for matched geometry and reactive key lookups.
+macro_rules! item_key_numbers {
+    ($($t:ty),*) => {$(
+        impl IntoProp<crate::view::foreach::ItemKey> for $t {
+            fn into_prop(self) -> Prop<crate::view::foreach::ItemKey> {
+                Prop::Value(crate::view::foreach::IntoItemKey::into_item_key(self))
+            }
+        }
+    )*};
+}
+
+item_key_numbers!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+
+impl IntoProp<crate::view::foreach::ItemKey> for &str {
+    fn into_prop(self) -> Prop<crate::view::foreach::ItemKey> {
+        Prop::Value(crate::view::foreach::ItemKey::Text(self.to_owned()))
+    }
+}
+
+impl IntoProp<crate::view::foreach::ItemKey> for String {
+    fn into_prop(self) -> Prop<crate::view::foreach::ItemKey> {
+        Prop::Value(crate::view::foreach::ItemKey::Text(self))
+    }
+}
+
+impl IntoProp<crate::view::foreach::ItemKey> for &String {
+    fn into_prop(self) -> Prop<crate::view::foreach::ItemKey> {
+        Prop::Value(crate::view::foreach::ItemKey::Text(self.clone()))
+    }
+}
+
+impl<F: Fn() -> K + 'static, K: crate::view::foreach::IntoItemKey>
+    IntoProp<crate::view::foreach::ItemKey> for F
+{
+    fn into_prop(self) -> Prop<crate::view::foreach::ItemKey> {
+        Prop::from_fn(move || self().into_item_key())
+    }
+}
+
+macro_rules! reactive_item_keys {
+    ($($t:ty),*) => {$(
+        impl IntoProp<crate::view::foreach::ItemKey> for State<$t> {
+            fn into_prop(self) -> Prop<crate::view::foreach::ItemKey> {
+                Prop::from_fn(move || crate::view::foreach::IntoItemKey::into_item_key(self.get()))
+            }
+        }
+
+        impl IntoProp<crate::view::foreach::ItemKey> for Binding<$t> {
+            fn into_prop(self) -> Prop<crate::view::foreach::ItemKey> {
+                Prop::from_fn(move || crate::view::foreach::IntoItemKey::into_item_key(self.get()))
+            }
+        }
+
+        impl IntoProp<crate::view::foreach::ItemKey> for Computed<$t> {
+            fn into_prop(self) -> Prop<crate::view::foreach::ItemKey> {
+                Prop::from_fn(move || crate::view::foreach::IntoItemKey::into_item_key(self.get()))
+            }
+        }
+
+        impl IntoProp<crate::view::foreach::ItemKey> for Signal<$t> {
+            fn into_prop(self) -> Prop<crate::view::foreach::ItemKey> {
+                Prop::from_fn(move || crate::view::foreach::IntoItemKey::into_item_key(self.get()))
+            }
+        }
+    )*};
+}
+
+reactive_item_keys!(i32, i64, usize, String);
 
 /// What is a rounding of the corners of a rectangle: one radius for all of them, or the radius of
 /// each.

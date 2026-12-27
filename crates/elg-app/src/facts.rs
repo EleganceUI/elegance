@@ -1,5 +1,5 @@
 //! What views can read of the state of a window: whether it is maximized, whether it has the
-//! focus, and whether external files are being dragged over it.
+//! focus, whether external files are being dragged over it, and where it is.
 
 use elg_geometry::Rect;
 use elg_platform::{DropEvent, MonitorInfo, TitleBar};
@@ -17,6 +17,7 @@ pub(crate) struct WindowFacts {
     controls: State<Rect>,
     /// Display monitor the window is currently on, if known.
     current_monitor: State<Option<MonitorInfo>>,
+    position: State<Option<(i32, i32)>>,
     title_bar: TitleBar,
 }
 
@@ -27,6 +28,7 @@ impl Drop for WindowFacts {
         self.dragging_files.dispose();
         self.controls.dispose();
         self.current_monitor.dispose();
+        self.position.dispose();
     }
 }
 
@@ -38,6 +40,7 @@ impl WindowFacts {
             dragging_files: without_scope(|| State::new(false)),
             controls: without_scope(|| State::new(Rect::default())),
             current_monitor: without_scope(|| State::new(None)),
+            position: without_scope(|| State::new(None)),
             title_bar,
         }
     }
@@ -81,14 +84,28 @@ impl WindowFacts {
         self.current_monitor.set(monitor);
     }
 
-    /// The window is gone: it is not maximized, has no focus, and has no active drag. Handles that
-    /// outlive it read that.
+    /// Where the window is on the desktop. A tracked read.
+    pub fn position(&self) -> Option<(i32, i32)> {
+        self.position.get()
+    }
+
+    /// Says where it is now. A window whose place the platform does not know at the moment is where it
+    /// was.
+    pub fn set_position(&self, position: Option<(i32, i32)>) {
+        if position.is_some() {
+            self.position.set(position);
+        }
+    }
+
+    /// The window is gone: it is not maximized, has no focus, has no active drag and is nowhere. Handles
+    /// that outlive it read that.
     pub fn gone(&self) {
         self.maximized.set(false);
         self.active.set(false);
         self.dragging_files.set(false);
         self.controls.set(Rect::default());
         self.current_monitor.set(None);
+        self.position.set(None);
     }
 
     pub fn set_maximized(&self, maximized: bool) {

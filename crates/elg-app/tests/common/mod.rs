@@ -444,8 +444,13 @@ impl Control {
 
     /// Moves a window on the fake desktop, as the person would; the window system tells the app nothing of it.
     pub fn move_window(&self, window: WindowId, position: (i32, i32)) {
+        self.place_window(window, Some(position));
+    }
+
+    /// Like `move_window`, where None is a place that the window system does not say.
+    pub fn place_window(&self, window: WindowId, position: Option<(i32, i32)>) {
         if let Some(shared) = self.windows.borrow().iter().find(|w| w.id == window) {
-            shared.position.set(Some(position));
+            shared.position.set(position);
         }
     }
 

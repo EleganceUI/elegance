@@ -125,7 +125,7 @@ pub use events::focus::{
 pub use events::focus_ring::{FocusRingKey, FocusRingStyle, FocusRingTokens};
 pub use events::focus_scope::{FocusExt, FocusScopeOptions, FocusTrapOptions};
 pub use events::gestures::{
-    DragEvent, DragGesture, DragOptions, Gesture, LongPressGesture, LongPressOptions,
+    DragAxis, DragEvent, DragGesture, DragOptions, Gesture, LongPressGesture, LongPressOptions,
     MagnifyGesture, PhasedGesture, RotateGesture, TwoFingerDoubleTapGesture,
 };
 pub use events::handlers::EventExt;
@@ -168,7 +168,8 @@ pub use graphics::async_image::{
 };
 pub use graphics::canvas::{GraphicsContext, canvas};
 pub use graphics::decoration::{
-    BackdropExt, BackdropOptions, DecorationExt, DecorationOptions, FillMask, IntoMask, ViewMask,
+    BackdropExt, BackdropOptions, BorderOptions, DecorationExt, DecorationOptions, FillMask,
+    IntoMask, OutlineOptions, ViewMask,
 };
 pub use graphics::effects::{
     AnchorOptions, BlurOptions, ColorFilter, CornerRadiiOptions, Effects, EffectsExt,
@@ -190,8 +191,10 @@ pub use graphics::raster::{
     decode_image_frames, max_texture_side, probe_image, set_max_texture_side,
 };
 pub use graphics::shapes::{
-    Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt,
+    Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt, StrokeOptions,
+    StrokePaintOrder,
 };
+pub use graphics::svg::{Svg, SvgDocument, SvgSource};
 pub use graphics::timeline::{PhaseAnimator, TimelineContext, TimelineView, ValueKeyframeAnimator};
 pub use graphics::video::{CameraView, GpuImageView, VideoControls, VideoFeedView, VideoView};
 pub use keymap::{KeyBinding, KeyContext, KeySequence, Keymap, KeymapError};
@@ -199,6 +202,9 @@ pub use layout::container::{CachedLayout, ContainerLayout, cached_container, con
 pub use layout::fits::ViewThatFits;
 pub use layout::geometry::{CoordinateSpace, GeometryExt, GeometryProxy, GeometryReader};
 pub use layout::layout_value::{LayoutKey, LayoutValueExt};
+pub use layout::matched_geometry::{
+    MatchedGeometryExt, MatchedGeometryOptions, MatchedGeometryProperties, Namespace, NamespaceId,
+};
 pub use layout::modifiers::{
     AspectRatioOptions, ContainerRelativeFrameOptions, ContentMode, FlexibleFrameOptions,
     FrameOptions, LayoutAxes, LayoutChild, LayoutModifier, PaddingOptions, RelativeFrameOptions,
@@ -230,16 +236,20 @@ pub use navigation::split::{
     SplitViewOptions, VSplitView,
 };
 pub use navigation::{NavigationStack, NavigationStackOptions, PageTransition, RouteTitle};
-pub use scroll::{ScrollAxes, ScrollPosition, ScrollView};
+pub use scroll::{
+    ScrollAxes, ScrollExt, ScrollMetrics, ScrollPhase, ScrollPosition, ScrollSnapBehavior,
+    ScrollSnapRequest, ScrollView,
+};
 pub use stacks::flow::{HFlow, HFlowLayout, VFlow, VFlowLayout};
 pub use stacks::grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolve_grid_tracks};
 pub use stacks::grid_view::{Grid, GridCell, GridExt, GridRow, HGrid, VGrid};
 pub use stacks::lazy::{LazyHStack, LazyVStack, StackSeparators};
+pub use stacks::section::Section;
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
 pub use styles::redacted::{RedactedExt, RedactedKey, RedactionStyleKey};
 pub use styles::theme::{
-    BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, Theme, ThemeBlur, ThemeColor,
-    ThemeColors, ThemeKey, TintExt, TintKey,
+    BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, ForegroundStyleKey, Theme, ThemeBlur,
+    ThemeColor, ThemeColors, ThemeKey, TintExt, TintKey,
 };
 pub use styles::tokens::{
     FillLayer, ShadowToken, Token, TokenKind, TokenSet, TokenValue, Tokens, TokensExt, TokensKey,

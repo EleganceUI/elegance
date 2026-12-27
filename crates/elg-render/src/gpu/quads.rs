@@ -466,7 +466,16 @@ impl Builder<'_> {
         // Normalized UVs let hardware bilinear sampling average 2x2 supersampled masks (16x AA)
         // or sample 1x masks at exact texel centers with no extra pass.
         quad.shape = [0.0, 0.0, 1.0, 1.0];
-        let Some(mut quad) = self.fill(quad, &c.fill, shape) else {
+        let paint_rect = match c.paint_bounds {
+            Some(pb) => Rect::new(
+                offset.x + pb.x * scale,
+                offset.y + pb.y * scale,
+                pb.width * scale,
+                pb.height * scale,
+            ),
+            None => shape,
+        };
+        let Some(mut quad) = self.fill(quad, &c.fill, paint_rect) else {
             self.current.unsupported += 1;
             return;
         };
@@ -804,8 +813,12 @@ impl Builder<'_> {
                     quad.color = color;
                     quad.border_color = border;
                     quad.params[0] = screen_range;
-                    quad.params[2] = px;
-                    quad.params[3] = if ring { 1.0 } else { 0.0 };
+                    quad.params[2] = Paint::Solid as u32 as f32;
+                    quad.params[3] = if px > 0.0 {
+                        if ring { -px } else { px }
+                    } else {
+                        0.0
+                    };
 
                     self.push(quad, Some(Source::Atlas));
                 }
@@ -844,8 +857,9 @@ impl Builder<'_> {
             .stroke
             .filter(|s| s.color.a > 0.0 && s.width.is_finite() && s.width > 0.0);
         let shadow = run.shadow.filter(|s| s.color.a > 0.0);
+        let fill_visible = !matches!(&run.fill, ShapeStyle::Color(color) if color.a <= 0.0);
 
-        if run.color.a <= 0.0 && stroke.is_none() && shadow.is_none() {
+        if !fill_visible && stroke.is_none() && shadow.is_none() {
             return;
         }
 
@@ -960,20 +974,95 @@ impl Builder<'_> {
             }
         }
 
-        if run.color.a > 0.0 || stroke.is_some() {
-            let color = run.color.to_linear_premultiplied();
+        if fill_visible || stroke.is_some() {
             let stroke_color = stroke.map_or([0.0; 4], |s| s.color.to_linear_premultiplied());
 
-            self.emit_glyph_quads(
-                run,
-                clip,
-                Point::default(),
-                color,
-                stroke_color,
-                stroke_px,
-                max_sdf_px,
-                screen_range,
-            );
+            if let ShapeStyle::Color(color) = run.fill {
+                self.emit_glyph_quads(
+                    run,
+                    clip,
+                    Point::default(),
+                    color.to_linear_premultiplied(),
+                    stroke_color,
+                    stroke_px,
+                    max_sdf_px,
+                    screen_range,
+                );
+            } else {
+                if stroke.is_some() {
+                    self.emit_glyph_quads(
+                        run,
+                        clip,
+                        Point::default(),
+                        [0.0; 4],
+                        stroke_color,
+                        stroke_px,
+                        max_sdf_px,
+                        screen_range,
+                    );
+                }
+
+                let visible = clip
+                    .scissor
+                    .intersection(clip.shape)
+                    .intersection(clip.region);
+                let paint_bounds = run.fill_bounds.unwrap_or(run.bounds);
+                let paint_rect = self.pixels(paint_bounds, clip);
+
+                // Compute the paint template once per run so gradient stops are uploaded once
+                // instead of per glyph.
+                let template = QuadInstance::new(Kind::Glyph);
+                let Some(mut template) = self.fill(template, &run.fill, paint_rect) else {
+                    self.current.unsupported += 1;
+                    return;
+                };
+                let mut reader = match &run.fill {
+                    ShapeStyle::Backdrop(fill) if self.effects == Effects::Full => {
+                        let run_rect = self.pixels(run.bounds, clip);
+                        let Some(reader) = self.backdrop(fill, run_rect, &mut template, clip)
+                        else {
+                            return;
+                        };
+                        Some(reader)
+                    }
+                    _ => None,
+                };
+
+                for glyph in &run.glyphs {
+                    let key = glyph_key(run.font, glyph.glyph, run.kind);
+
+                    // A glyph with no field (a space) or none yet has nothing to draw.
+                    let Some(placement) = self.glyphs.get(&key) else {
+                        continue;
+                    };
+
+                    let (x, y, width, height) = placement.quad(run.size);
+                    let area = Rect::new(glyph.x + x, glyph.y + y, width, height);
+                    let rect = self.pixels(area, clip);
+
+                    if !rect.intersects(visible) {
+                        continue;
+                    }
+
+                    let slot = placement.slot;
+                    let mut quad = self.instance(Kind::Glyph, rect, clip);
+
+                    quad.shape = [
+                        slot.x as f32,
+                        slot.y as f32,
+                        (slot.x + slot.width) as f32,
+                        (slot.y + slot.height) as f32,
+                    ];
+                    quad.color = template.color;
+                    quad.params[0] = screen_range;
+                    quad.params[2] = template.params[2];
+                    quad.params[3] = template.params[3];
+                    quad.gradient = template.gradient;
+                    quad.extra = template.extra;
+
+                    self.push_reading(quad, Some(Source::Atlas), reader.take());
+                }
+            }
         }
     }
 
@@ -1410,6 +1499,7 @@ fn reads_behind(commands: &[Command]) -> bool {
     crate::display::any_command(commands, &mut |command| match command {
         Command::Rect(c) => matches!(c.fill, ShapeStyle::Backdrop(_)),
         Command::Path(c) => matches!(c.fill, ShapeStyle::Backdrop(_)),
+        Command::Glyphs(c) => matches!(c.fill, ShapeStyle::Backdrop(_)),
         Command::Layer(c) => c.blend != BlendMode::Normal,
         _ => false,
     })

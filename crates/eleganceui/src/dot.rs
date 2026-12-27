@@ -30,17 +30,18 @@ use elg_animation::{
     Animation, KeyframeProperty, ReducedMotionPolicy, Spring, TimelineSchedule, Transition,
 };
 use elg_geometry::{
-    Alignment, Axis, Edges, FillRule, HorizontalAlignment, LayoutDirection, LineCap, LineJoin,
-    VerticalAlignment,
+    Alignment, Axis, BorderWidth, CornerStyle, Edges, FillRule, HorizontalAlignment,
+    LayoutDirection, LineCap, LineJoin, StrokeAlignment, VerticalAlignment,
 };
 use elg_media::PixelFormat;
 use elg_paint::{BlendMode, Color, ColorSpace, ShapeStyle, SpreadMode, UnitPoint};
 use elg_platform::{AccessRole, Key, PointerButton, TitleBar};
 use elg_ui::{
-    ColorScheme, ContentMode, CoordinateSpace, DragActivation, FloatingAlignment, FloatingBoundary,
-    FloatingEdge, FloatingOverflow, Font, GesturePriority, ImageInterpolation, ImageRenderingMode,
-    LayoutAxes, PageTransition, PointerStyle, Prop, ScrollAxes, TabPlacement, TextAlignment,
-    ThemeBlur, ThemeColor, TruncationMode, Weight, WindowControlsStyle,
+    ColorScheme, ContentMode, CoordinateSpace, DragActivation, DragAxis, FloatingAlignment,
+    FloatingBoundary, FloatingEdge, FloatingOverflow, Font, GesturePriority, ImageInterpolation,
+    ImageRenderingMode, LayoutAxes, MatchedGeometryProperties, PageTransition, PointerStyle, Prop,
+    ScrollAxes, ScrollSnapBehavior, StrokePaintOrder, TabPlacement, TextAlignment, ThemeBlur,
+    ThemeColor, TruncationMode, Weight, WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -168,6 +169,7 @@ dots! {
         TextAlignment => TextAlignment::Center,
         UnitPoint => UnitPoint::CENTER,
         FloatingAlignment => FloatingAlignment::Center,
+        StrokeAlignment => StrokeAlignment::Center,
     }
     trailing {
         HorizontalAlignment => HorizontalAlignment::Trailing,
@@ -202,12 +204,14 @@ dots! {
     bottom_trailing { Alignment => Alignment::BOTTOM_TRAILING, UnitPoint => UnitPoint::BOTTOM_TRAILING }
     horizontal {
         Axis => Axis::Horizontal,
+        DragAxis => DragAxis::Horizontal,
         Edges => Edges::HORIZONTAL,
         ScrollAxes => ScrollAxes::Horizontal,
         LayoutAxes => LayoutAxes::Horizontal,
     }
     vertical {
         Axis => Axis::Vertical,
+        DragAxis => DragAxis::Vertical,
         Edges => Edges::VERTICAL,
         ScrollAxes => ScrollAxes::Vertical,
         LayoutAxes => LayoutAxes::Vertical,
@@ -219,6 +223,8 @@ dots! {
         ScrollAxes => ScrollAxes::Both,
         LayoutAxes => LayoutAxes::Both,
     }
+    paging { ScrollSnapBehavior => ScrollSnapBehavior::Paging }
+    view_aligned { ScrollSnapBehavior => ScrollSnapBehavior::ViewAligned }
     // Also a number, so a length: `.frame(max_width: .infinity)`.
     infinity { f32 => f32::INFINITY }
 
@@ -336,6 +342,11 @@ dots! {
     pause_all { ReducedMotionPolicy => ReducedMotionPolicy::PauseAll }
     run_normally { ReducedMotionPolicy => ReducedMotionPolicy::RunNormally }
 
+    // Matched geometry properties.
+    frame { MatchedGeometryProperties => MatchedGeometryProperties::Frame }
+    position { MatchedGeometryProperties => MatchedGeometryProperties::Position }
+    size { MatchedGeometryProperties => MatchedGeometryProperties::Size }
+
     // Blend modes.
     normal { BlendMode => BlendMode::Normal, GesturePriority => GesturePriority::Normal }
     multiply { BlendMode => BlendMode::Multiply }
@@ -363,7 +374,7 @@ dots! {
     glass_thick { ThemeColor => ThemeColor::GlassThick }
     glass_ultra_thick { ThemeColor => ThemeColor::GlassUltraThick }
 
-    // Paths, strokes, and gradients.
+    // Paths, strokes, borders, corners, and gradients.
     non_zero { FillRule => FillRule::NonZero }
     even_odd { FillRule => FillRule::EvenOdd }
     butt { LineCap => LineCap::Butt }
@@ -371,6 +382,13 @@ dots! {
     bevel { LineJoin => LineJoin::Bevel }
     round { LineCap => LineCap::Round, LineJoin => LineJoin::Round }
     square { LineCap => LineCap::Square }
+    inside { StrokeAlignment => StrokeAlignment::Inside }
+    outside { StrokeAlignment => StrokeAlignment::Outside }
+    above_fill { StrokePaintOrder => StrokePaintOrder::AboveFill }
+    below_fill { StrokePaintOrder => StrokePaintOrder::BelowFill }
+    hairline { BorderWidth => BorderWidth::Hairline }
+    circular { CornerStyle => CornerStyle::Circular }
+    continuous { CornerStyle => CornerStyle::Continuous }
     pad { SpreadMode => SpreadMode::Pad }
     repeat { SpreadMode => SpreadMode::Repeat }
     reflect { SpreadMode => SpreadMode::Reflect }
@@ -398,7 +416,11 @@ dots! {
     resize_nwse { PointerStyle => PointerStyle::ResizeNwse }
     resize_nesw { PointerStyle => PointerStyle::ResizeNesw }
     not_allowed { PointerStyle => PointerStyle::NotAllowed }
-    none { AccessRole => AccessRole::None, PageTransition => PageTransition::None }
+    none {
+        AccessRole => AccessRole::None,
+        PageTransition => PageTransition::None,
+        ScrollSnapBehavior => ScrollSnapBehavior::None,
+    }
     group { AccessRole => AccessRole::Group }
     label { AccessRole => AccessRole::Label }
     heading { AccessRole => AccessRole::Heading }
@@ -509,6 +531,7 @@ dots! {
         Prop<TextAlignment> => [TextAlignment],
         Prop<TruncationMode> => [TruncationMode],
         Prop<LayoutDirection> => [LayoutDirection],
+        Prop<BorderWidth> => [BorderWidth],
     }
 }
 

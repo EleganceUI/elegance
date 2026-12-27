@@ -306,6 +306,11 @@ pub trait EnvironmentExt: IntoView + Sized {
     fn safe_area_insets(self, insets: impl IntoProp<SafeAreaInsets>) -> View {
         self.environment::<SafeAreaInsetsKey>(insets)
     }
+
+    /// Sets the [`Theme`](crate::Theme) for this view and everything inside it.
+    fn theme(self, theme: impl IntoProp<crate::styles::theme::Theme>) -> View {
+        self.environment::<crate::styles::theme::ThemeKey>(theme)
+    }
 }
 
 impl<V: IntoView> EnvironmentExt for V {}

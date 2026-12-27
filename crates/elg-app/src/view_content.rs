@@ -105,6 +105,14 @@ impl WindowHost for WindowHandle {
         WindowHandle::is_maximized(self)
     }
 
+    fn is_fullscreen(&self) -> bool {
+        WindowHandle::is_fullscreen(self)
+    }
+
+    fn position(&self) -> Option<(i32, i32)> {
+        WindowHandle::position(self)
+    }
+
     fn is_active(&self) -> bool {
         WindowHandle::is_active(self)
     }

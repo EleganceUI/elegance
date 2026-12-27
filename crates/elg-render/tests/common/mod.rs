@@ -60,6 +60,7 @@ pub fn path(
     Command::Path(PathCommand {
         polygons: Arc::new(polygons),
         bounds,
+        paint_bounds: None,
         scale: 1.0,
         offset,
         fill: fill.into(),
@@ -188,9 +189,10 @@ pub fn text(
         font,
         kind: elg_text::FieldKind::Multi,
         size,
-        color,
+        fill: elg_paint::ShapeStyle::Color(color),
         glyphs: Vec::new(),
         bounds: elg_geometry::Rect::default(),
+        fill_bounds: None,
         shadow: None,
         stroke: None,
     }))

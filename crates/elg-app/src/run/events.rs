@@ -42,7 +42,7 @@ impl Run<'_> {
 
                 self.mark_dirty(window);
                 self.replace_popups_of(window);
-                self.refresh_monitor(window);
+                self.refresh_place(window);
             }
             Event::DarkModeChanged { window, .. } => {
                 self.mark_dirty(window);
@@ -57,7 +57,7 @@ impl Run<'_> {
             // What is placed relative to a window is put again where it is.
             Event::Moved(window) => {
                 self.replace_popups_of(window);
-                self.refresh_monitor(window);
+                self.refresh_place(window);
             }
             Event::VisibilityChanged { window, visible } => {
                 self.mailbox.post_command(RenderCommand::SetVisible {
@@ -150,7 +150,8 @@ impl Run<'_> {
         }
     }
 
-    fn refresh_monitor(&self, window: WindowId) {
+    /// Where the window is, and on which monitor, for the views that read it.
+    fn refresh_place(&self, window: WindowId) {
         let Some(platform) = self.platform.as_deref() else {
             return;
         };
@@ -158,11 +159,14 @@ impl Run<'_> {
         self.app.shared.set_monitors(platform.monitors());
 
         if let Some(live) = self.live.iter().find(|w| w.id == window && !w.closed) {
-            let monitor = platform
-                .window(window)
-                .and_then(|window| window.current_monitor());
+            let window = platform.window(window);
 
-            live.state.facts.set_current_monitor(monitor);
+            live.state
+                .facts
+                .set_current_monitor(window.and_then(|window| window.current_monitor()));
+            live.state
+                .facts
+                .set_position(window.and_then(|window| window.position()));
         }
     }
 
