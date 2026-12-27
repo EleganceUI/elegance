@@ -1165,3 +1165,11 @@ fn a_finger_keeps_its_row_as_rows_above_shrink_at_the_end_of_a_list() {
     assert!((before - after).abs() <= 0.5, "{before} -> {after}");
     assert!((end - 600.0).abs() <= 0.5, "the end is at {end}");
 }
+
+#[test]
+fn a_list_that_coasts_comes_to_its_end_as_rows_above_shrink() {
+    let (before, after, end) = rows_above_shrink_under_a_finger(true);
+
+    assert!((before - after).abs() <= 0.5, "{before} -> {after}");
+    assert!((end - 600.0).abs() <= 0.5, "the end is at {end}");
+}

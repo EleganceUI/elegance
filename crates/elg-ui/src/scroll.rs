@@ -471,14 +471,13 @@ impl ScrollState {
         self.overscroll = None;
     }
 
-    /// Advances active momentum coasting / spring snap-back to `now`. Returns whether the visual
-    /// offset changed.
-    fn step_motion(&mut self, now: f64) -> bool {
+    /// Advances active momentum coasting / spring snap-back to `now`, within `max`. Returns whether the
+    /// visual offset changed.
+    fn step_motion(&mut self, now: f64, max: Point) -> bool {
         if !self.motion_x.is_active() && !self.motion_y.is_active() {
             return false;
         }
 
-        let max = self.max_offset();
         let before = self.offset();
         let x = self
             .motion_x
@@ -1162,10 +1161,17 @@ impl ElementKind for ScrollElement {
         {
             let mut state = self.state.borrow_mut();
 
+            let before = state.max_offset();
+
             state.content_size = size;
-            state.step_motion(frame_time());
 
             let max = state.max_offset();
+
+            // Content that got shorter does not stop a motion here: a list inside may move it with its rows first.
+            state.step_motion(
+                frame_time(),
+                Point::new(max.x.max(before.x), max.y.max(before.y)),
+            );
 
             // Staying in range when the content or the view changed size.
             if state.target.x > max.x || state.target.y > max.y {
@@ -1252,7 +1258,8 @@ impl ElementKind for ScrollElement {
         // Advance momentum/bounce before painting so visual offset and lazy lists stay in sync.
         let (moved, lists) = {
             let mut state = self.state.borrow_mut();
-            let moved = state.step_motion(frame_time());
+            let max = state.max_offset();
+            let moved = state.step_motion(frame_time(), max);
             let active = state.motion_x.is_active() || state.motion_y.is_active();
             let lists = if moved || active {
                 state.lists.clone()
@@ -1546,10 +1553,11 @@ impl GestureRecognizer for ScrollTouchRecognizer {
             PointerKind::Down if event.button == PointerButton::Left => {
                 let mut state = self.state.borrow_mut();
 
-                state.step_motion(frame_time());
+                let max = state.max_offset();
+
+                state.step_motion(frame_time(), max);
 
                 let speed = state.motion_x.velocity().hypot(state.motion_y.velocity());
-                let max = state.max_offset();
                 let visual = state.offset();
                 let is_overscrolled = visual.x < -0.5
                     || visual.x > max.x + 0.5
