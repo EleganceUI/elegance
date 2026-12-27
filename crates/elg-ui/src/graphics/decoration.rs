@@ -1,18 +1,19 @@
 //! Decoration: a second view drawn behind, in front of, or as a mask of a view, without changing
 //! its layout.
 
-use crate::environment::prop::Number;
-use crate::environment::prop::{IntoProp, Prop};
-use crate::graphics::paint::{DisplayList, draw_bounds};
+use crate::environment::prop::{IntoProp, Number, Prop};
+use crate::graphics::paint::{DisplayList, draw_bounds, is_clear};
 use crate::graphics::shapes::{IntoShape, Shape};
 use crate::layout::{Layout, aligned_position};
-use crate::tree::{ElementId, ElementKind};
+use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_animation::Animated;
 use elg_geometry::{
-    Alignment, LineCap, LineJoin, Point, ProposedSize, Rect, Size, StrokeAlignment, StrokeStyle,
+    Alignment, BorderWidth, CornerRadii, Edges, LineCap, LineJoin, Point, ProposedSize, Rect, Size,
+    StrokeAlignment, StrokeStyle,
 };
-use elg_paint::{BlendMode, ShapeStyle};
-use elg_render::display::{Command, Layer};
+use elg_paint::{BlendMode, Color, ShapeStyle};
+use elg_render::display::{Command, Layer, RectCommand};
 
 /// Where the second view goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -568,7 +569,7 @@ impl OutlineOptions {
 
 fn build_border_shape(
     paint: Prop<ShapeStyle>,
-    width: Option<Prop<f32>>,
+    width: Option<Prop<BorderWidth>>,
     base_style: Option<StrokeStyle>,
     options: BorderOptions,
 ) -> Shape {
@@ -605,7 +606,7 @@ fn build_border_shape(
 
 fn build_outline_shape(
     paint: Prop<ShapeStyle>,
-    width: Option<Prop<f32>>,
+    width: Option<Prop<BorderWidth>>,
     base_style: Option<StrokeStyle>,
     options: OutlineOptions,
 ) -> Shape {
@@ -710,16 +711,23 @@ pub trait DecorationExt: IntoView + Sized {
         decorated(self, view, Placement::InFront, alignment)
     }
 
-    /// A line of `width` points inside the edge of this view. Accepts solid colours and gradients.
-    fn border(self, style: impl IntoProp<ShapeStyle>, width: impl IntoProp<f32>) -> View {
+    /// A line of `width` inside the edge of this view (logical points or [`BorderWidth::Hairline`]).
+    /// Accepts solid colours and gradients.
+    fn border(self, style: impl IntoProp<ShapeStyle>, width: impl IntoProp<BorderWidth>) -> View {
         self.border_in(style, width, Shape::rectangle())
     }
 
-    /// A line of `width` points inside the edge of `shape` over this view.
+    /// A crisp 1-physical-pixel border inside the edge of this view.
+    fn hairline_border(self, style: impl IntoProp<ShapeStyle>) -> View {
+        self.border(style, BorderWidth::Hairline)
+    }
+
+    /// A line of `width` inside the edge of `shape` over this view (logical points or
+    /// [`BorderWidth::Hairline`]).
     fn border_in(
         self,
         style: impl IntoProp<ShapeStyle>,
-        width: impl IntoProp<f32>,
+        width: impl IntoProp<BorderWidth>,
         shape: impl IntoShape,
     ) -> View {
         self.overlay(shape.into_shape().stroke_border(style, width))
@@ -730,7 +738,7 @@ pub trait DecorationExt: IntoView + Sized {
     fn border_with(
         self,
         style: impl IntoProp<ShapeStyle>,
-        width: impl IntoProp<f32>,
+        width: impl IntoProp<BorderWidth>,
         options: impl FnOnce(BorderOptions) -> BorderOptions,
     ) -> View {
         let options = options(BorderOptions::default());
@@ -768,8 +776,8 @@ pub trait DecorationExt: IntoView + Sized {
         self.overlay(border)
     }
 
-    /// An outline of `width` points drawn outside this view's bounds without shifting layout.
-    fn outline(self, style: impl IntoProp<ShapeStyle>, width: impl IntoProp<f32>) -> View {
+    /// An outline of `width` drawn outside this view's bounds without shifting layout.
+    fn outline(self, style: impl IntoProp<ShapeStyle>, width: impl IntoProp<BorderWidth>) -> View {
         self.outline_with(style, width, |options| options)
     }
 
@@ -778,7 +786,7 @@ pub trait DecorationExt: IntoView + Sized {
     fn outline_with(
         self,
         style: impl IntoProp<ShapeStyle>,
-        width: impl IntoProp<f32>,
+        width: impl IntoProp<BorderWidth>,
         options: impl FnOnce(OutlineOptions) -> OutlineOptions,
     ) -> View {
         let options = options(OutlineOptions::default());
@@ -804,6 +812,31 @@ pub trait DecorationExt: IntoView + Sized {
         let ring = build_outline_shape(style.into_prop(), None, Some(stroke), options);
 
         decorated(self, ring, Placement::Outline, Alignment::CENTER)
+    }
+
+    /// Draws borders along the selected `edges` inside this view's bounds without overlapping at
+    /// corners. Supports solid colours, gradients, and [`BorderWidth::Hairline`] (1 physical pixel).
+    fn border_edges(
+        self,
+        edges: impl Into<Edges>,
+        style: impl IntoProp<ShapeStyle>,
+        width: impl IntoProp<BorderWidth>,
+    ) -> View {
+        self.overlay(EdgeBorder {
+            edges: edges.into(),
+            style: style.into_prop(),
+            width: width.into_prop(),
+        })
+    }
+
+    /// Draws crisp 1-physical-pixel hairline borders along the selected `edges` inside this view's
+    /// bounds.
+    fn hairline_border_edges(
+        self,
+        edges: impl Into<Edges>,
+        style: impl IntoProp<ShapeStyle>,
+    ) -> View {
+        self.border_edges(edges, style, BorderWidth::Hairline)
     }
 
     /// Shows this view only where `mask` is opaque. A view is sized to this one and centred; a
@@ -911,3 +944,267 @@ pub trait BackdropExt: IntoView + Sized {
 }
 
 impl<V: IntoView> BackdropExt for V {}
+
+struct EdgeBorder {
+    edges: Edges,
+    style: Prop<ShapeStyle>,
+    width: Prop<BorderWidth>,
+}
+
+impl IntoView for EdgeBorder {
+    fn into_view(self) -> View {
+        View::new(self)
+    }
+}
+
+struct EdgeBorderElement {
+    edges: Edges,
+    style: Animated<ShapeStyle>,
+    width: BorderWidth,
+}
+
+impl ElementKind for EdgeBorderElement {
+    fn name(&self) -> &'static str {
+        "EdgeBorder"
+    }
+
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
+        let mut names = Vec::new();
+        if self.edges.contains(Edges::TOP) {
+            names.push("top");
+        }
+        if self.edges.contains(Edges::LEADING) {
+            names.push("leading");
+        }
+        if self.edges.contains(Edges::BOTTOM) {
+            names.push("bottom");
+        }
+        if self.edges.contains(Edges::TRAILING) {
+            names.push("trailing");
+        }
+        out.detail = if names.is_empty() {
+            "none".to_owned()
+        } else {
+            names.join(" | ")
+        };
+        let width_label = match self.width {
+            BorderWidth::Hairline => "hairline".to_owned(),
+            BorderWidth::Points(w) => format!("{w:.1} px"),
+        };
+        out.property("width", width_label);
+        if let ShapeStyle::Color(color) = self.style.current() {
+            out.swatch("color", color);
+        }
+        if self.style.animating() {
+            out.badges.animating = true;
+        }
+    }
+
+    fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {
+        proposal.replacing_unspecified(Size::default())
+    }
+
+    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        let frame = layout.frame_of(id);
+        let style = self.style.current();
+
+        list.animating |= self.style.animating();
+
+        if frame.is_empty() || self.edges == Edges::NONE || is_clear(&style) {
+            return;
+        }
+
+        let scale = list.scale;
+        let bw = self.width.resolve(scale);
+
+        if bw <= 0.0 {
+            return;
+        }
+
+        let snap = |value: f32| {
+            if self.width.is_hairline() && scale.is_finite() && scale > 0.0 {
+                (value * scale).round() / scale
+            } else {
+                value
+            }
+        };
+
+        let (mut min_x, mut max_x) = (snap(frame.min_x()), snap(frame.max_x()));
+        let (mut min_y, mut max_y) = (snap(frame.min_y()), snap(frame.max_y()));
+
+        if max_x <= min_x {
+            min_x = frame.min_x();
+            max_x = frame.max_x();
+        }
+        if max_y <= min_y {
+            min_y = frame.min_y();
+            max_y = frame.max_y();
+        }
+
+        let w = (max_x - min_x).max(0.0);
+        let h = (max_y - min_y).max(0.0);
+
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+
+        if self.edges == Edges::ALL
+            && let ShapeStyle::Color(color) = style
+        {
+            list.commands.push(Command::Rect(RectCommand {
+                rect: Rect::new(min_x, min_y, w, h),
+                radii: CornerRadii::default(),
+                fill: ShapeStyle::Color(Color::CLEAR),
+                border: color,
+                border_width: bw,
+            }));
+
+            return;
+        }
+
+        let top_h = if self.edges.contains(Edges::TOP) {
+            bw.min(h)
+        } else {
+            0.0
+        };
+        let bottom_h = if self.edges.contains(Edges::BOTTOM) {
+            bw.min((h - top_h).max(0.0))
+        } else {
+            0.0
+        };
+        let inner_y = min_y + top_h;
+        let inner_h = (h - top_h - bottom_h).max(0.0);
+        let leading_w = if self.edges.contains(Edges::LEADING) {
+            bw.min(w)
+        } else {
+            0.0
+        };
+        let trailing_w = if self.edges.contains(Edges::TRAILING) {
+            bw.min((w - leading_w).max(0.0))
+        } else {
+            0.0
+        };
+
+        let mut push_rect = |rect: Rect| {
+            if rect.width > 0.0 && rect.height > 0.0 {
+                list.commands.push(Command::Rect(RectCommand {
+                    rect,
+                    radii: CornerRadii::default(),
+                    fill: style.clone(),
+                    border: Color::CLEAR,
+                    border_width: 0.0,
+                }));
+            }
+        };
+
+        if top_h > 0.0 {
+            push_rect(Rect::new(min_x, min_y, w, top_h));
+        }
+        if bottom_h > 0.0 {
+            push_rect(Rect::new(min_x, max_y - bottom_h, w, bottom_h));
+        }
+        if leading_w > 0.0 && inner_h > 0.0 {
+            push_rect(Rect::new(min_x, inner_y, leading_w, inner_h));
+        }
+        if trailing_w > 0.0 && inner_h > 0.0 {
+            push_rect(Rect::new(max_x - trailing_w, inner_y, trailing_w, inner_h));
+        }
+    }
+
+    fn hit(&mut self, _: &mut Layout<'_>, _: ElementId, _: Point, _: &mut Vec<ElementId>) -> bool {
+        false
+    }
+}
+
+impl ViewNode for EdgeBorder {
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        other
+            .as_any()
+            .and_then(|other| other.downcast_ref::<EdgeBorder>())
+            .is_some_and(|other| {
+                self.edges == other.edges && self.style == other.style && self.width == other.width
+            })
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let id = context.tree().insert(EdgeBorderElement {
+            edges: self.edges,
+            style: Animated::new(ShapeStyle::Color(Color::CLEAR)),
+            width: BorderWidth::default(),
+        });
+
+        context.bind_animated_as(
+            id,
+            "style",
+            self.style.clone(),
+            |element: &mut EdgeBorderElement, style, animation| {
+                crate::graphics::effects::glide(&mut element.style, style, animation)
+            },
+        );
+
+        context.bind_as(
+            id,
+            "width",
+            self.width.clone(),
+            |element: &mut EdgeBorderElement, width| {
+                if element.width == width {
+                    Change::None
+                } else {
+                    element.width = width;
+
+                    Change::Paint
+                }
+            },
+        );
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<EdgeBorder>())
+        else {
+            return false;
+        };
+
+        let edges = self.edges;
+        let updated = context
+            .tree()
+            .update_kind::<EdgeBorderElement>(id, |element| {
+                if element.edges == edges {
+                    Change::None
+                } else {
+                    element.edges = edges;
+
+                    Change::Paint
+                }
+            })
+            .is_some();
+
+        if !updated {
+            return false;
+        }
+
+        let mut ok = true;
+
+        if self.style != old.style {
+            ok &= context.rebind::<EdgeBorderElement, ShapeStyle>(id, "style", self.style.clone());
+        }
+        if self.width != old.width {
+            ok &= context.rebind::<EdgeBorderElement, BorderWidth>(id, "width", self.width.clone());
+        }
+
+        ok
+    }
+}

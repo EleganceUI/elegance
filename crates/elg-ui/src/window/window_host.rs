@@ -21,6 +21,16 @@ pub trait WindowHost {
 
     fn is_maximized(&self) -> bool;
 
+    fn is_fullscreen(&self) -> bool {
+        false
+    }
+
+    /// Where the top left corner of the window's frame is on the desktop, in the units of the window
+    /// system. None where it does not say.
+    fn position(&self) -> Option<(i32, i32)> {
+        None
+    }
+
     /// Whether the window has the keyboard focus.
     fn is_active(&self) -> bool;
 
@@ -76,6 +86,18 @@ impl WindowRef {
     /// False outside any window.
     pub fn is_maximized(&self) -> bool {
         self.0.as_ref().is_some_and(|host| host.is_maximized())
+    }
+
+    /// False outside any window.
+    pub fn is_fullscreen(&self) -> bool {
+        self.0.as_ref().is_some_and(|host| host.is_fullscreen())
+    }
+
+    /// Where the top left corner of the window's frame is on the desktop, in the units of the window
+    /// system, to open a window there again. None where it does not say (Wayland, the web), and
+    /// outside any window.
+    pub fn position(&self) -> Option<(i32, i32)> {
+        self.0.as_ref().and_then(|host| host.position())
     }
 
     /// True outside any window, so that what dims with the window is not dimmed for no reason.

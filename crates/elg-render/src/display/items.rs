@@ -88,27 +88,36 @@ fn leaf_bounds(command: &Command) -> (Rect, Option<Reader>) {
         // The run's bounds hold its glyphs; the edge ramp, outline, and shadow reach past them.
         Command::Glyphs(c) => {
             if c.bounds.is_empty() {
-                (Rect::default(), None)
-            } else {
-                let stroke = c
-                    .stroke
-                    .filter(|s| s.color.a > 0.0 && s.width.is_finite() && s.width > 0.0)
-                    .map_or(0.0, |s| s.width);
-                let mut bounds = c.bounds.outset(1.0 + stroke);
+                return (Rect::default(), None);
+            }
 
-                if let Some(shadow) = c.shadow.filter(|s| s.color.a > 0.0) {
-                    let radius = if shadow.radius.is_finite() {
-                        shadow.radius.max(0.0)
-                    } else {
-                        0.0
-                    };
-                    let dx = if shadow.x.is_finite() { shadow.x } else { 0.0 };
-                    let dy = if shadow.y.is_finite() { shadow.y } else { 0.0 };
+            let stroke = c
+                .stroke
+                .filter(|s| s.color.a > 0.0 && s.width.is_finite() && s.width > 0.0)
+                .map_or(0.0, |s| s.width);
+            let mut bounds = c.bounds.outset(1.0 + stroke);
 
-                    bounds = bounds.union(bounds.translated(dx, dy).outset(2.0 * radius + 1.0));
-                }
+            if let Some(shadow) = c.shadow.filter(|s| s.color.a > 0.0) {
+                let radius = if shadow.radius.is_finite() {
+                    shadow.radius.max(0.0)
+                } else {
+                    0.0
+                };
+                let dx = if shadow.x.is_finite() { shadow.x } else { 0.0 };
+                let dy = if shadow.y.is_finite() { shadow.y } else { 0.0 };
 
-                (bounds, None)
+                bounds = bounds.union(bounds.translated(dx, dy).outset(2.0 * radius + 1.0));
+            }
+
+            match &c.fill {
+                ShapeStyle::Backdrop(b) => (
+                    bounds,
+                    Some(Reader {
+                        reads: bounds.outset(2.0 * b.blur.max(0.0) + 1.0),
+                        draws: bounds,
+                    }),
+                ),
+                _ => (bounds, None),
             }
         }
         Command::BoxShadow(c) => {

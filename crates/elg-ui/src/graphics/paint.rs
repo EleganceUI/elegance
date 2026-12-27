@@ -304,6 +304,9 @@ pub(crate) fn translate(commands: &mut [Command], dx: f32, dy: f32) {
                 }
 
                 c.bounds = c.bounds.translated(dx, dy);
+                if let Some(fill_bounds) = &mut c.fill_bounds {
+                    *fill_bounds = fill_bounds.translated(dx, dy);
+                }
             }
             Command::BoxShadow(c) => c.rect = c.rect.translated(dx, dy),
             Command::InnerShadow(c) => c.rect = c.rect.translated(dx, dy),
@@ -546,6 +549,9 @@ pub(crate) fn scaled(commands: &mut [Command], scale: f32, pivot: Point) {
 
                 c.size *= scale;
                 c.bounds = rect(c.bounds);
+                if let Some(fill_bounds) = &mut c.fill_bounds {
+                    *fill_bounds = rect(*fill_bounds);
+                }
 
                 if let Some(text_shadow) = &mut c.shadow {
                     text_shadow.radius *= scale;
@@ -1009,13 +1015,14 @@ mod tests {
                 font: elg_text::FontId(1),
                 kind: elg_text::FieldKind::Multi,
                 size: 10.0,
-                color: Color::BLACK,
+                fill: ShapeStyle::Color(Color::BLACK),
                 glyphs: vec![PlacedGlyph {
                     glyph: 1,
                     x: 12.0,
                     y: 8.0,
                 }],
                 bounds: Rect::new(12.0, 0.0, 6.0, 10.0),
+                fill_bounds: None,
                 shadow: None,
                 stroke: None,
             }),

@@ -9,6 +9,6 @@ pub use path::{
 };
 pub use transform::Transform2D;
 pub use types::{
-    Alignment, Axis, CornerRadii, EdgeInsets, Edges, HorizontalAlignment, PixelSize, Point,
-    ProposedSize, Rect, Size, VerticalAlignment,
+    Alignment, Axis, BorderWidth, CornerRadii, CornerStyle, EdgeInsets, Edges, HorizontalAlignment,
+    PixelSize, Point, ProposedSize, Rect, Size, VerticalAlignment,
 };

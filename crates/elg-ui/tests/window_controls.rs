@@ -167,6 +167,8 @@ fn controls_outside_any_window_do_nothing() {
     click_along(&mut window, &[23.0, 69.0, 115.0], 32.0);
 
     assert!(!WindowRef::none().is_maximized());
+    assert!(!WindowRef::none().is_fullscreen());
+    assert_eq!(WindowRef::none().position(), None);
     assert!(WindowRef::none().is_active());
     assert_eq!(WindowRef::none().title_bar(), TitleBar::System);
 }

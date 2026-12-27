@@ -276,6 +276,24 @@ pub trait ElementKind: Any {
         None
     }
 
+    /// Whether this element was explicitly marked as a scroll snap target (`.scroll_target()`).
+    fn is_scroll_target(&self) -> bool {
+        false
+    }
+
+    /// For a virtualized container along `axis`, returns the nearest item leading offset to
+    /// `local_projected` (or the next/previous offset relative to `local_current` when `step_dir`
+    /// is `+1` or `-1`), in the container's own content coordinates.
+    fn snap_nearest(
+        &self,
+        _axis: elg_geometry::Axis,
+        _local_projected: f32,
+        _local_current: f32,
+        _step_dir: i8,
+    ) -> Option<f32> {
+        None
+    }
+
     /// The lists inside that make their rows by what shows, which are laid out again when it
     /// changes.
     fn lists(&self) -> Vec<ElementId> {
@@ -370,6 +388,8 @@ pub(crate) struct Content {
     /// What its view made, where it was made apart from what is around it (a child that an update made again): it
     /// ends with the element.
     pub(crate) owned: Option<elg_reactive::Scope>,
+    /// Cached `content_offset` captured while `kind` is temporarily taken out of this slot.
+    pub(crate) taken_offset: Point,
 }
 
 struct Slot {
@@ -437,6 +457,8 @@ pub struct Tree {
     structure_revision: u64,
     /// Monotonic counter bumped whenever an element's placed frame changes.
     layout_revision: u64,
+    /// When true, `Layout::place` snaps elements without starting layout animations.
+    pub(crate) snap_layout: bool,
 }
 
 impl Tree {
@@ -500,6 +522,7 @@ impl Tree {
             bindings: Vec::new(),
             components: Vec::new(),
             owned: None,
+            taken_offset: Point::default(),
         };
 
         let id = if let Some(index) = self.free.pop() {
@@ -690,6 +713,12 @@ impl Tree {
         f: impl FnOnce(&mut Tree, &mut dyn ElementKind) -> R,
     ) -> Option<R> {
         let mut kind = self.get_mut(id)?.kind.take()?;
+        let offset = kind.content_offset();
+
+        if let Some(content) = self.get_mut(id) {
+            content.taken_offset = offset;
+        }
+
         let result = catch_unwind(AssertUnwindSafe(|| f(self, kind.as_mut())));
 
         if let Some(content) = self.get_mut(id) {
@@ -1452,11 +1481,12 @@ impl TreeRef {
                 break;
             };
 
-            if let Some(kind) = &content.kind {
-                let offset = kind.content_offset();
+            let offset = match &content.kind {
+                Some(kind) => kind.content_offset(),
+                None => content.taken_offset,
+            };
 
-                shift = Point::new(shift.x + offset.x, shift.y + offset.y);
-            }
+            shift = Point::new(shift.x + offset.x, shift.y + offset.y);
 
             above = content.parent;
         }
