@@ -1,16 +1,18 @@
-//! The place that a menu at the pointer was opened at, which it stays at as what is there moves.
+//! The place in a view that floating content was opened at, which it stays at as what is there moves: that of a menu
+//! at the pointer, or of a popover at a place in a text.
 
 use crate::tree::{ElementId, TreeRef};
 use elg_core::{AppCode, run_app_code};
-use elg_geometry::Point;
+use elg_geometry::{Point, Rect};
 use elg_reactive::untrack;
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// Says where in its view the place is now, from the top left corner of the view, or that it is gone.
-pub(crate) type Follow = Rc<dyn Fn() -> Option<Point>>;
+/// Says where in its view the place is now, from the top left corner of the view, or that it is gone. A point is a
+/// place with no size.
+pub(crate) type Follow = Rc<dyn Fn() -> Option<Rect>>;
 
-/// Where in a view its floating content was opened, for content that is near a point and not near the view.
+/// Where in a view its floating content was opened, for content that is near a place in it and not near the view.
 #[derive(Clone)]
 pub(crate) struct OpenedAt {
     /// What the place moves with: the view, or the innermost scroll view in it that has the place in it.
@@ -22,7 +24,7 @@ pub(crate) struct OpenedAt {
     /// The content is for the view, and only near this point of it: it is in sight for as long as the view is.
     pub of_the_view: bool,
     /// Where it was when `follow` last knew.
-    last: Rc<Cell<Point>>,
+    last: Rc<Cell<Rect>>,
 }
 
 impl OpenedAt {
@@ -33,7 +35,7 @@ impl OpenedAt {
             from,
             follow: None,
             of_the_view: true,
-            last: Rc::new(Cell::new(from)),
+            last: Rc::new(Cell::new(point(from))),
         }
     }
 
@@ -69,31 +71,32 @@ impl OpenedAt {
 
     /// Where it is in the window as it is drawn, where the top left corner of `on` is at `corner` and what is in it
     /// is drawn moved by `scrolled`. `None` when the view that moves what is in it says that what was there is gone.
-    pub fn now(&self, corner: Point, scrolled: Point) -> Option<Point> {
+    pub fn now(&self, corner: Point, scrolled: Point) -> Option<Rect> {
         let at = match &self.follow {
             Some(follow) => self.followed_to(follow)?,
-            None => Point::new(scrolled.x + self.from.x, scrolled.y + self.from.y),
+            None => point(self.from).translated(scrolled.x, scrolled.y),
         };
 
-        Some(Point::new(corner.x + at.x, corner.y + at.y))
+        Some(at.translated(corner.x, corner.y))
     }
 
     /// The same, and where it was last when it is gone, for the content until that is closed.
-    pub fn place(&self, corner: Point, scrolled: Point) -> Point {
-        self.now(corner, scrolled).unwrap_or_else(|| {
-            let last = self.last.get();
-
-            Point::new(corner.x + last.x, corner.y + last.y)
-        })
+    pub fn place(&self, corner: Point, scrolled: Point) -> Rect {
+        self.now(corner, scrolled)
+            .unwrap_or_else(|| self.last.get().translated(corner.x, corner.y))
     }
 
     /// What `follow` says. It is app code: when it panics, that is reported, and the place is where it was.
-    fn followed_to(&self, follow: &Follow) -> Option<Point> {
+    fn followed_to(&self, follow: &Follow) -> Option<Rect> {
         let mut now = Some(self.last.get());
 
         run_app_code(AppCode::Layout, || now = untrack(|| follow()));
 
-        let now = now.filter(|at| at.x.is_finite() && at.y.is_finite());
+        let now = now.filter(|at| {
+            [at.x, at.y, at.width, at.height]
+                .iter()
+                .all(|v| v.is_finite())
+        });
 
         if let Some(at) = now {
             self.last.set(at);
@@ -101,4 +104,9 @@ impl OpenedAt {
 
         now
     }
+}
+
+/// The place that is only a point.
+pub(crate) fn point(at: Point) -> Rect {
+    Rect::new(at.x, at.y, 0.0, 0.0)
 }

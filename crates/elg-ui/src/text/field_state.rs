@@ -134,6 +134,8 @@ pub(crate) struct FieldState {
     wrap_width: Option<f32>,
     /// Where the text is, from the last arrangement.
     pub frame: Rect,
+    /// The top left corner of the field that the text is in, from its last arrangement.
+    pub field_corner: Point,
     pub scroll: Point,
     revealed_caret: usize,
     revealed_height: f32,
@@ -174,6 +176,7 @@ impl FieldState {
             placeholder_shaped: None,
             wrap_width: None,
             frame: Rect::default(),
+            field_corner: Point::default(),
             scroll: Point::default(),
             revealed_caret: usize::MAX,
             revealed_height: -1.0,
@@ -867,6 +870,31 @@ impl FieldState {
             self.frame.y + line.top + line.text_top - self.scroll.y,
             self.metrics.caret_width.max(1.0),
             line.text_height,
+        ))
+    }
+
+    /// Where the place at `byte` of the text is: as high as the line that it is on, from the top left corner of the
+    /// field. None before the text has a place itself.
+    pub fn place_at(&self, byte: usize) -> Option<Rect> {
+        if self.shaped.is_none() || self.frame.is_empty() {
+            return None;
+        }
+
+        let text = self.editor.text();
+        let mut byte = byte.min(text.len());
+
+        while !text.is_char_boundary(byte) {
+            byte -= 1;
+        }
+
+        let (x, line) = self.stop_at(self.to_shown(byte));
+        let line = self.line(line);
+
+        Some(Rect::new(
+            self.frame.x - self.field_corner.x + x - self.scroll.x,
+            self.frame.y - self.field_corner.y + line.top - self.scroll.y,
+            0.0,
+            line.height,
         ))
     }
 

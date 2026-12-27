@@ -18,7 +18,7 @@ use crate::events::{
 };
 use crate::floating::floating_layer::MenuLevelKey;
 use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
-use crate::floating::opened_at::{Follow, OpenedAt};
+use crate::floating::opened_at::{Follow, OpenedAt, point};
 use crate::floating::popover::panel_shadow;
 use crate::floating::{
     FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions, FloatingPlacement,
@@ -1357,7 +1357,11 @@ impl ContextMenuOptions {
         mut self,
         follow: impl Fn(Point) -> F + 'static,
     ) -> Self {
-        self.follow = Some(Rc::new(move |at| Rc::new(follow(at))));
+        self.follow = Some(Rc::new(move |at| {
+            let follow = follow(at);
+
+            Rc::new(move || follow().map(point))
+        }));
 
         self
     }

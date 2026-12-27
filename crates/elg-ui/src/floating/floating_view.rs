@@ -26,8 +26,8 @@ pub(crate) struct FloatingKind {
     pub look_only: bool,
     /// The content is a menu: one deeper than the menu it is opened from, if any.
     pub menu: bool,
-    /// Where in the view the content is near instead of all of it, as a menu opened at the pointer is. Read as the
-    /// content opens.
+    /// Where in the view the content is near instead of all of it, as a menu opened at the pointer is, and a popover at
+    /// a place in a text. Read as the content opens.
     pub at: Option<Rc<RefCell<Option<OpenedAt>>>>,
     /// Bumped to reopen at a new `at` even while `is_presented` stays true across deferred effects.
     pub reopen: Option<State<u32>>,
@@ -319,9 +319,8 @@ impl Shared {
 
         if let Some(at) = self.opened_at() {
             let frame = tree.drawn_frame(at.on)?;
-            let place = at.now(Point::new(frame.x, frame.y), tree.content_offset(at.on))?;
 
-            return Some(Rect::new(place.x, place.y, 0.0, 0.0));
+            return at.now(Point::new(frame.x, frame.y), tree.content_offset(at.on));
         }
 
         tree.drawn_frame(self.element.get()?)
@@ -337,8 +336,10 @@ impl Shared {
                 let seen = tree.frame_in_sight(at.on);
 
                 !seen.is_empty()
-                    && (seen.x..=seen.max_x()).contains(&place.x)
-                    && (seen.y..=seen.max_y()).contains(&place.y)
+                    && place.x <= seen.max_x()
+                    && place.max_x() >= seen.x
+                    && place.y <= seen.max_y()
+                    && place.max_y() >= seen.y
             }),
             _ => self
                 .element

@@ -94,6 +94,13 @@ TextArea("Message", draft).format(message_format)
 - **`TextField`:** Single-line (or bounded multi-line via `.line_limit(n)`) input bound to `Binding<String>` with full platform editing shortcuts, IME composition, undo/redo, `.secure(true)`, `.read_only(true)`, `.max_length(n)`, `.selection(Binding<TextSelection>)`, `.on_submit(...)`, `.on_key(...)`, `.on_input_filter(...)`, and `.format(...)` to style parts of the text and show views in the place of others (see [Rich Text](#rich-text-text)).
 - **`TextArea`:** Multi-line scrolling text editor sharing the same editing capabilities and `TextFieldStyle` (`RoundedBorderTextFieldStyle`, `PlainTextFieldStyle`).
 
+- **`.popover_at(at, content)`:** Shows a panel at a place in the text, while `at` (a `State<Option<usize>>` with a byte offset) holds one: suggestions for a mention or a command, below its first character. The panel follows the place as the text wraps and scrolls, goes above the line where there is no room below, and the field keeps focus. A press outside, or Escape, sets `at` to `None`. Takes the options of `.popover`, as in `.popover_at(at, content, padded: false)`.
+
+```rust
+TextArea("Message", draft)
+    .popover_at(at_sign, move || elg! { Suggestions(draft: draft) })
+```
+
 ## Menus & Custom Menu Items
 
 - **`Menu`, `MenuButton`, `MenuItem`, `Submenu`:** Both `MenuItem` and `Submenu` accept any `IntoLabel` view (text, icons, badges, keycaps, avatars, or full `HStack` rows).
