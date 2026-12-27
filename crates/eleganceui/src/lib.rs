@@ -106,9 +106,10 @@ pub mod __private {
         pub use elg_ui::{
             AccessibilityExt as _, AlertExt as _, BackdropExt as _, ButtonExt as _,
             CheckboxExt as _, ColorPickerExt as _, ComboBoxExt as _, ContextMenuExt as _,
-            DecorationExt as _, DisclosureGroupExt as _, DropExt as _, EffectsExt as _,
-            EnvironmentExt as _, EventExt as _, FloatingContainerExt as _, FloatingExt as _,
-            FocusExt as _, FontExt as _, GeometryExt as _, GridExt as _, ImplicitAnimationExt as _,
+            DecorationExt as _, DisclosureGroupExt as _, DraggableExt as _,
+            DropDestinationExt as _, DropExt as _, EffectsExt as _, EnvironmentExt as _,
+            EventExt as _, FloatingContainerExt as _, FloatingExt as _, FocusExt as _,
+            FontExt as _, GeometryExt as _, GridExt as _, ImplicitAnimationExt as _,
             KeyframeAnimatorExt as _, LayoutAnimationExt as _, LayoutValueExt as _,
             LifecycleExt as _, LinkExt as _, MenuStyleExt as _, ModifierProtocolsExt as _,
             NavigationStackStyleExt as _, NumberInputExt as _, PaneExt as _, PickerExt as _,

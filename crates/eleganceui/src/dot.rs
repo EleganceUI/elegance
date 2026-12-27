@@ -36,10 +36,10 @@ use elg_media::PixelFormat;
 use elg_paint::{BlendMode, Color, ShapeStyle, UnitPoint};
 use elg_platform::{AccessRole, Key, PointerButton, TitleBar};
 use elg_ui::{
-    ColorScheme, ContentMode, CoordinateSpace, FloatingAlignment, FloatingBoundary, FloatingEdge,
-    FloatingOverflow, Font, GesturePriority, LayoutAxes, PageTransition, PointerStyle, Prop,
-    ScrollAxes, TabPlacement, TextAlignment, ThemeBlur, ThemeColor, TruncationMode, Weight,
-    WindowControlsStyle,
+    ColorScheme, ContentMode, CoordinateSpace, DragActivation, FloatingAlignment, FloatingBoundary,
+    FloatingEdge, FloatingOverflow, Font, GesturePriority, LayoutAxes, PageTransition,
+    PointerStyle, Prop, ScrollAxes, TabPlacement, TextAlignment, ThemeBlur, ThemeColor,
+    TruncationMode, Weight, WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -364,7 +364,9 @@ dots! {
     square { LineCap => LineCap::Square }
 
     // Pointer shapes and accessibility roles; the names several of them have are in one place.
-    automatic { PointerStyle => PointerStyle::Automatic, WindowControlsStyle => WindowControlsStyle::Automatic }
+    automatic { PointerStyle => PointerStyle::Automatic, WindowControlsStyle => WindowControlsStyle::Automatic, DragActivation => DragActivation::Automatic }
+    immediate { DragActivation => DragActivation::Immediate }
+    long_press { DragActivation => DragActivation::LongPress }
     traffic_lights { WindowControlsStyle => WindowControlsStyle::TrafficLights }
     system { TitleBar => TitleBar::System }
     hidden { TitleBar => TitleBar::Hidden }
