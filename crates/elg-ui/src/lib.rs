@@ -187,6 +187,7 @@ pub use graphics::raster::{
 pub use graphics::shapes::{
     Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt,
 };
+pub use graphics::svg::{Svg, SvgDocument, SvgSource};
 pub use graphics::timeline::{
     PhaseAnimator, ReducedMotionKey, TimelineContext, TimelineView, ValueKeyframeAnimator,
 };
@@ -196,6 +197,9 @@ pub use layout::container::{CachedLayout, ContainerLayout, cached_container, con
 pub use layout::fits::ViewThatFits;
 pub use layout::geometry::{CoordinateSpace, GeometryExt, GeometryProxy, GeometryReader};
 pub use layout::layout_value::{LayoutKey, LayoutValueExt};
+pub use layout::matched_geometry::{
+    MatchedGeometryExt, MatchedGeometryOptions, MatchedGeometryProperties, Namespace, NamespaceId,
+};
 pub use layout::modifiers::{
     AspectRatioOptions, ContainerRelativeFrameOptions, ContentMode, FlexibleFrameOptions,
     FrameOptions, LayoutAxes, LayoutChild, LayoutModifier, PaddingOptions, RelativeFrameOptions,
@@ -239,8 +243,8 @@ pub use stacks::section::Section;
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
 pub use styles::redacted::{RedactedExt, RedactedKey, RedactionStyleKey};
 pub use styles::theme::{
-    BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, Theme, ThemeBlur, ThemeColor,
-    ThemeColors, ThemeKey, TintExt, TintKey,
+    BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, ForegroundStyleKey, Theme, ThemeBlur,
+    ThemeColor, ThemeColors, ThemeKey, TintExt, TintKey,
 };
 pub use styles::tokens::{
     FillLayer, ShadowToken, Token, TokenKind, TokenSet, TokenValue, Tokens, TokensExt, TokensKey,

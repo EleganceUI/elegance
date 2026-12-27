@@ -429,9 +429,10 @@ fn text_stroke_renders_outline_around_glyphs_and_supports_hollow_fill() {
         font,
         kind: FieldKind::Multi,
         size,
-        color: Color::CLEAR,
+        fill: elg_paint::ShapeStyle::Color(Color::CLEAR),
         glyphs: Vec::new(),
         bounds: Rect::default(),
+        fill_bounds: None,
         shadow: None,
         stroke: None,
     });

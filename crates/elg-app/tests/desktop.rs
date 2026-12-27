@@ -614,3 +614,64 @@ fn monitors_and_current_monitor_are_exposed_and_refresh_when_the_window_moves() 
         None
     );
 }
+
+#[test]
+fn an_app_hears_where_its_window_is_and_can_open_one_there_again() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let app = h.app.handle();
+    let control = h.control.clone();
+    let scope = elg_reactive::Scope::new();
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let record = heard.clone();
+    let kept = Rc::new(RefCell::new(None));
+    let keep = kept.clone();
+
+    h.app.window(
+        elg_app::WindowDesc::new("place")
+            .size(80, 60)
+            .position(300, 200),
+        Counting::new(Rc::default(), move |number, request| {
+            let moved = |place| {
+                control.place_window(WindowId(1), place);
+                control.send(Event::Moved(WindowId(1)));
+            };
+
+            match number {
+                1 => {
+                    let (window, record) = (request.window.clone(), record.clone());
+
+                    *keep.borrow_mut() = Some(window.clone());
+                    scope.run(|| {
+                        elg_reactive::effect(move || {
+                            record.borrow_mut().push(window.position());
+                        });
+                    });
+                    moved(Some((-1200, 40)));
+                }
+                // As it is minimized, when the platform does not say.
+                2 => moved(None),
+                3 => moved(Some((-1200, 40))),
+                4 => moved(Some((10, 20))),
+                _ => app.quit(),
+            }
+
+            request.window.request_frame();
+
+            false
+        }),
+    );
+
+    assert!(h.run().is_ok());
+
+    // Once for each place, and not where it is said again or not said; then the window is gone.
+    assert_eq!(
+        *heard.borrow(),
+        [Some((300, 200)), Some((-1200, 40)), Some((10, 20)), None]
+    );
+    assert_eq!(kept.borrow().as_ref().unwrap().position(), None);
+}

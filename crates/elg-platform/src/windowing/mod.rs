@@ -24,6 +24,7 @@ mod menus;
 mod monitors;
 #[cfg(target_os = "macos")]
 mod open_events;
+mod placing;
 mod platform;
 mod popups;
 mod presentation;

@@ -6,9 +6,17 @@ use elg_reactive::{Binding, Computed, State};
 use elg_ui::{
     Button, ForEach, GeometryProxy, GeometryReader, Grid, GridRow, HFlow, HStack, IntoItemKey,
     IntoLabel, IntoProp, IntoView, LayoutAxes, Prop, Rectangle, RunStyle, Section, Spacer,
-    StyledText, Text, TextRun, VFlow, VStack, View, ViewThatFits, ZStack,
+    StyledText, Svg, SvgSource, Text, TextRun, VFlow, VStack, View, ViewThatFits, ZStack,
 };
 use std::rc::Rc;
+
+impl<S: Into<SvgSource>> ElgNew<(S,)> for Svg {
+    type Out = Svg;
+
+    fn elg_new((source,): (S,)) -> Svg {
+        Svg::new(source)
+    }
+}
 
 impl<S: IntoProp<String>> ElgNew<(S,)> for Text {
     type Out = Text;

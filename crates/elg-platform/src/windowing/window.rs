@@ -3,6 +3,7 @@
 use super::access;
 use super::chrome::{background, color_scheme, controls as system_controls, moving};
 use super::monitors;
+use super::placing;
 use super::popups as popup_window;
 use super::presentation::{cloak, composition, display_clock, live_resize};
 use crate::{Cursor, Handles, MonitorInfo, ResizeEdge, Window, WindowId};
@@ -177,9 +178,14 @@ impl Window for WinitWindow {
     }
 
     fn position(&self) -> Option<(i32, i32)> {
+        // Windows puts a minimized window far outside the desktop, which is not where it comes back to.
+        if cfg!(windows) && self.window.is_minimized() == Some(true) {
+            return None;
+        }
+
         let at = self.window.outer_position().ok()?;
 
-        Some((at.x, at.y))
+        Some(placing::told(at, self.window.scale_factor()))
     }
 
     fn refresh_millihertz(&self) -> Option<u32> {

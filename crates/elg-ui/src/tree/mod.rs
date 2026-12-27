@@ -388,6 +388,8 @@ pub(crate) struct Content {
     /// What its view made, where it was made apart from what is around it (a child that an update made again): it
     /// ends with the element.
     pub(crate) owned: Option<elg_reactive::Scope>,
+    /// Cached `content_offset` captured while `kind` is temporarily taken out of this slot.
+    pub(crate) taken_offset: Point,
 }
 
 struct Slot {
@@ -455,6 +457,8 @@ pub struct Tree {
     structure_revision: u64,
     /// Monotonic counter bumped whenever an element's placed frame changes.
     layout_revision: u64,
+    /// When true, `Layout::place` snaps elements without starting layout animations.
+    pub(crate) snap_layout: bool,
 }
 
 impl Tree {
@@ -518,6 +522,7 @@ impl Tree {
             bindings: Vec::new(),
             components: Vec::new(),
             owned: None,
+            taken_offset: Point::default(),
         };
 
         let id = if let Some(index) = self.free.pop() {
@@ -708,6 +713,12 @@ impl Tree {
         f: impl FnOnce(&mut Tree, &mut dyn ElementKind) -> R,
     ) -> Option<R> {
         let mut kind = self.get_mut(id)?.kind.take()?;
+        let offset = kind.content_offset();
+
+        if let Some(content) = self.get_mut(id) {
+            content.taken_offset = offset;
+        }
+
         let result = catch_unwind(AssertUnwindSafe(|| f(self, kind.as_mut())));
 
         if let Some(content) = self.get_mut(id) {
@@ -1470,11 +1481,12 @@ impl TreeRef {
                 break;
             };
 
-            if let Some(kind) = &content.kind {
-                let offset = kind.content_offset();
+            let offset = match &content.kind {
+                Some(kind) => kind.content_offset(),
+                None => content.taken_offset,
+            };
 
-                shift = Point::new(shift.x + offset.x, shift.y + offset.y);
-            }
+            shift = Point::new(shift.x + offset.x, shift.y + offset.y);
 
             above = content.parent;
         }

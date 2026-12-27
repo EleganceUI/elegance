@@ -182,8 +182,9 @@ pub(crate) trait ScrollInfo {
     fn unwatch(&self, id: ElementId);
 
     /// Moves what shows by `delta` along `axis`, so that a view whose items above it changed size
-    /// stays where it is. Returns whether it did.
-    fn anchor_shift(&self, axis: Axis, delta: f32) -> bool;
+    /// stays where it is. Returns by how much it did, which is 0 where it does not, and less where the offset was cut in
+    /// this arrangement: the content got shorter, for the same reason that the items moved up.
+    fn anchor_shift(&self, axis: Axis, delta: f32) -> f32;
 
     /// Whether this scroll view (or an ancestor) can scroll along `axis`.
     fn can_scroll_axis(&self, axis: Axis) -> bool;
@@ -240,7 +241,7 @@ impl ScrollInfo for RefCell<ScrollState> {
         self.borrow_mut().lists.retain(|list| *list != id);
     }
 
-    fn anchor_shift(&self, axis: Axis, delta: f32) -> bool {
+    fn anchor_shift(&self, axis: Axis, delta: f32) -> f32 {
         let mut state = self.borrow_mut();
         let current = if axis == Axis::Vertical {
             state.target.y
@@ -250,37 +251,51 @@ impl ScrollInfo for RefCell<ScrollState> {
 
         // At the start, items put before the first one come into view and do not push it down.
         if !state.scrolls(axis) || current <= 0.5 {
-            return false;
+            return 0.0;
         }
 
         if axis == Axis::Vertical {
             // Following the end instead.
             if state.sticks_to_end && state.pinned {
-                return false;
+                return 0.0;
             }
 
-            state.target.y += delta;
-            state.offset_y.shift(delta);
+            // It was cut by some of that already. What a finger or a motion holds was not.
+            let cut = state.cut.y.min(-delta).max(0.0);
+            let moved = delta + cut;
+
+            state.cut.y -= cut;
+            state.target.y += moved;
+            state.offset_y.shift(moved);
             state.raw_touch_offset.y += delta;
             state.motion_y.shift(delta);
 
             if let Some(overscroll) = &mut state.overscroll {
                 overscroll.y += delta;
             }
+
+            state.tell_offset();
+
+            moved
         } else {
-            state.target.x += delta;
-            state.offset_x.shift(delta);
+            // It was cut by some of that already. What a finger or a motion holds was not.
+            let cut = state.cut.x.min(-delta).max(0.0);
+            let moved = delta + cut;
+
+            state.cut.x -= cut;
+            state.target.x += moved;
+            state.offset_x.shift(moved);
             state.raw_touch_offset.x += delta;
             state.motion_x.shift(delta);
 
             if let Some(overscroll) = &mut state.overscroll {
                 overscroll.x += delta;
             }
+
+            state.tell_offset();
+
+            moved
         }
-
-        state.tell_offset();
-
-        true
     }
 
     fn can_scroll_axis(&self, axis: Axis) -> bool {
@@ -543,6 +558,8 @@ struct ScrollState {
     content_size: Size,
     /// Where the offset is heading.
     target: Point,
+    /// By how much the target was cut in this arrangement to stay in range, until a list inside moves it with its rows.
+    cut: Point,
     offset_x: Animated<f32>,
     offset_y: Animated<f32>,
     /// How opaque the scroll bars are.
@@ -638,14 +655,13 @@ impl ScrollState {
         self.overscroll = None;
     }
 
-    /// Advances active momentum coasting / spring snap-back to `now`. Returns whether the visual
-    /// offset changed.
-    fn step_motion(&mut self, now: f64) -> bool {
+    /// Advances active momentum coasting / spring snap-back to `now`, within `max`. Returns whether the
+    /// visual offset changed.
+    fn step_motion(&mut self, now: f64, max: Point) -> bool {
         if !self.motion_x.is_active() && !self.motion_y.is_active() {
             return false;
         }
 
-        let max = self.max_offset();
         let before = self.offset();
         let x = self
             .motion_x
@@ -685,6 +701,7 @@ impl ScrollState {
     /// it moved.
     fn scroll_to(&mut self, target: Point, animation: Option<&Animation>) -> bool {
         self.stop_motion();
+        self.cut = Point::default();
 
         let max = self.max_offset();
         let clamp = |value: f32, max: f32| {
@@ -1429,6 +1446,7 @@ impl ViewNode for ScrollView {
             touch_scrolling: false,
             touch_last: Point::default(),
             raw_touch_offset: Point::default(),
+            cut: Point::default(),
             overscroll: None,
             velocity: VelocityTracker::new(),
             trackpad_scrolling: false,
@@ -1835,15 +1853,23 @@ impl ElementKind for ScrollElement {
         {
             let mut state = self.state.borrow_mut();
 
+            let before = state.max_offset();
+
             state.content_size = size;
-            state.step_motion(frame_time());
 
             let max = state.max_offset();
+
+            // Content that got shorter does not stop a motion here: a list inside may move it with its rows first.
+            state.step_motion(
+                frame_time(),
+                Point::new(max.x.max(before.x), max.y.max(before.y)),
+            );
 
             // Staying in range when the content or the view changed size.
             if state.target.x > max.x || state.target.y > max.y {
                 let target = Point::new(state.target.x.min(max.x), state.target.y.min(max.y));
 
+                state.cut = Point::new(state.target.x - target.x, state.target.y - target.y);
                 state.target = target;
                 state.offset_x.set(target.x, None);
                 state.offset_y.set(target.y, None);
@@ -1912,7 +1938,9 @@ impl ElementKind for ScrollElement {
 
         drop(state);
 
+        layout.set_taken_offset(id, self.content_offset());
         layout.place(content, Point::new(x, y), inner);
+        self.state.borrow_mut().cut = Point::default();
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
@@ -1925,13 +1953,12 @@ impl ElementKind for ScrollElement {
         let now = frame_time();
         let (moved, lists) = {
             let mut state = self.state.borrow_mut();
-
             state.drawn_viewport = viewport;
 
-            let moved = state.step_motion(now);
+            let max = state.max_offset();
+            let moved = state.step_motion(now, max);
 
             state.sync_observation(now);
-
             let active = state.motion_x.is_active() || state.motion_y.is_active();
             let lists = if moved || active {
                 state.lists.clone()
@@ -2227,10 +2254,11 @@ impl GestureRecognizer for ScrollTouchRecognizer {
             PointerKind::Down if event.button == PointerButton::Left => {
                 let mut state = self.state.borrow_mut();
 
-                state.step_motion(frame_time());
+                let max = state.max_offset();
+
+                state.step_motion(frame_time(), max);
 
                 let speed = state.motion_x.velocity().hypot(state.motion_y.velocity());
-                let max = state.max_offset();
                 let visual = state.offset();
                 let is_overscrolled = visual.x < -0.5
                     || visual.x > max.x + 0.5
