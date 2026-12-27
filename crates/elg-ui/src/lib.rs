@@ -70,7 +70,7 @@ pub use controls::picker::{
 };
 pub use controls::progress::{
     AnyProgressStyle, CircularProgressStyle, DefaultProgressStyle, LinearProgressStyle, Progress,
-    ProgressConfiguration, ProgressExt, ProgressStyle, ProgressStyleKey, RING_PERIOD,
+    ProgressConfiguration, ProgressExt, ProgressStyle, ProgressStyleKey, RING_PERIOD, RING_SWEEP,
 };
 pub use controls::range_slider::{
     AnyRangeSliderStyle, KnobRangeSliderStyle, RangeSlider, RangeSliderConfiguration,
@@ -108,6 +108,10 @@ pub use environment::environment_ext::{EnvironmentExt, EnvironmentModifier};
 pub use environment::prop::{IntoProp, IntoRadii, Number, Prop};
 pub use environment::{Environment, EnvironmentKey, EnvironmentScope, EnvironmentValues};
 pub use events::dispatcher::{EventDispatcher, KeyTaken};
+pub use events::drag_drop::{
+    DragActivation, DragOutcome, DraggableExt, DraggableOptions, DropDestinationExt,
+    DropDestinationOptions,
+};
 pub use events::drop::{DropExt, DropOptions};
 pub use events::event_element::{DisabledKey, HoverDelayKey};
 pub use events::focus::{
@@ -183,6 +187,9 @@ pub use graphics::raster::{
 pub use graphics::shapes::{
     Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt,
 };
+pub use graphics::timeline::{
+    PhaseAnimator, ReducedMotionKey, TimelineContext, TimelineView, ValueKeyframeAnimator,
+};
 pub use graphics::video::{CameraView, GpuImageView, VideoControls, VideoFeedView, VideoView};
 pub use keymap::{KeyBinding, KeyContext, KeySequence, Keymap, KeymapError};
 pub use layout::container::{CachedLayout, ContainerLayout, cached_container, container};
@@ -230,6 +237,7 @@ pub use stacks::grid_view::{Grid, GridCell, GridExt, GridRow, HGrid, VGrid};
 pub use stacks::lazy::{LazyHStack, LazyVStack, StackSeparators};
 pub use stacks::section::Section;
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
+pub use styles::redacted::{RedactedExt, RedactedKey, RedactionStyleKey};
 pub use styles::theme::{
     BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, Theme, ThemeBlur, ThemeColor,
     ThemeColors, ThemeKey, TintExt, TintKey,
@@ -261,7 +269,8 @@ pub use tree::frame::{Frame, build_frame};
 pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, WeakTreeRef};
 pub use view::branch::If;
 pub use view::foreach::{ForEach, IntoItemKey, ItemKey};
-pub use view::lifecycle::LifecycleExt;
+pub use view::lifecycle::{LifecycleExt, ObservedValue, OnChangeOptions};
+pub use view::task::{BackgroundFuture, TaskContext, TaskHandle, TaskToken};
 pub use view::transition::{
     AnimationValue, ImplicitAnimationExt, LayoutAnimationExt, TransitionExt, Watch,
 };
