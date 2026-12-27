@@ -1,0 +1,62 @@
+# Input, Desktop Services & Accessibility
+
+## Pointer, Keyboard, Gestures & Keymaps
+
+- **Pointer & clicks:** `.on_click`, `.on_double_click`, `.on_activate`, `.on_hover_change`, `.hovered(binding)`, `.on_hover_position`, `.on_pointer_enter`, `.on_pointer_leave`, `.on_pointer` / `.on_pointer_capture`, `.on_scroll` / `.on_scroll_capture`, and `.pointer_style(...)`.
+- **Keyboard & text:** `.on_key` / `.on_key_capture`, `.on_key_press`, `.on_text_input`, and declarative `Keymap` command routing (`.key_context(...)`, `.on_command(id, action)`, `.on_commands(...)`, supporting chorded `KeySequence` bindings).
+- **Gestures:** `.on_drag`, `.on_long_press`, `.on_magnify`, `.on_rotate`, `.on_two_finger_double_tap`, or custom `.recognize(...)` recognizers with priority control (`GesturePriority`).
+
+## Drag & Drop
+
+### In-App Drag & Drop (`DraggableExt`, `DropDestinationExt`)
+
+Transfer typed Rust payloads between views with optional custom previews and targeting state:
+
+```rust
+use eleganceui::prelude::*;
+
+elg! {
+    HStack(spacing: 16) {
+        Text("Item 1")
+            .padding(8)
+            .draggable(1usize)
+        Text("Drop here")
+            .padding(16)
+            .drop_destination(|id: usize, _at| {
+                // handle dropped item id
+                true
+            })
+    }
+}
+```
+
+### OS File & Text Drops (`DropExt`)
+
+Accept files or text dragged from outside the application with `.on_drop_with(|o| ...)` (or `.on_drop(is_targeted: ..., files: ..., text: ...)` in `elg!`). Always read dropped files using `eleganceui::desktop::read_file(&path)` so the same code works on desktop and web (see `examples/file-drop.rs`).
+
+## Clipboard & Desktop Services (`eleganceui::desktop`)
+
+- **Rich clipboard (`ClipboardKey`):** Read and write plain text, HTML, RGBA `ClipboardImage`, and file lists via `Environment::<ClipboardKey>::new().get()`.
+- **File dialogs:** `desktop::choose_files`, `desktop::choose_folders`, `desktop::choose_save_file`.
+- **System integration:** `desktop::notify` (OS notifications), `desktop::set_badge`, `desktop::set_progress`, `desktop::TrayIcon` (system tray with menus), `desktop::open_url`, `desktop::open_path`, `desktop::reveal_in_file_manager`.
+- **Deep links:** Handle OS URL launches (`myapp://...`) with `App::on_open_urls` (forwarded automatically to mounted `Router` views).
+
+## Focus Management (`FocusExt`, `EventExt`)
+
+- `.focusable(true)` and `.focused(binding)` opt views into Tab traversal and two-way focus binding.
+- `.focus_scope()` / `.focus_scope_with(...)` provides a `FocusHandle` via `FocusScopeKey` and restores previous focus on unmount.
+- `.focus_trap()` confines keyboard Tab navigation inside modals, sheets, and alerts.
+- `.focus_visible(binding)` tracks whether keyboard focus indicators should show, and `.focus_ring(...)` customizes the focus ring appearance.
+
+## Accessibility, Live Regions & Adaptive Preferences
+
+Elegance builds a semantic `AccessTree` exported to Windows UI Automation, macOS VoiceOver, and Linux AT-SPI via AccessKit, and to a synchronized DOM ARIA tree on the web:
+
+- **Labels & semantics (`AccessibilityExt`):** `.accessibility_label`, `.accessibility_value`, `.accessibility_hint`, `.accessibility_role`, `.accessibility_hidden`, `.accessibility_element`, and `.accessibility_action`.
+- **Live regions:** Mark status banners, toasts, validation errors, or search counts with `.accessibility_live_region(.polite)` or `.accessibility_live_region(.assertive)` (`LiveRegion`) so screen readers announce updates or newly appearing messages without moving focus.
+- **Active descendant:** Field-driven selectable lists (`SelectionController`) automatically expose `active_descendant` (`aria-activedescendant` on web) on the focused text field.
+- **Adaptive environment keys (`EnvironmentExt`, `TextExt`):**
+  - **RTL / Bidi:** `.layout_direction(.right_to_left)` (`LayoutDirectionKey`) flips horizontal stacks, padding edges, and directional layouts.
+  - **Reduced motion:** `ReducedMotionKey` (synced from OS preferences or overridden via `.reduced_motion(true)`) softens or disables transitions and animations.
+  - **Dynamic text scaling:** `DynamicTypeScaleKey` / `TextScaleKey` (`.dynamic_type_scale(...)`, `.text_scale(...)`) scales typography cleanly.
+  - **Safe area insets:** `SafeAreaInsetsKey` with `.safe_area_padding(...)` and `.ignores_safe_area(...)`.

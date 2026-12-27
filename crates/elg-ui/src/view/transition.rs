@@ -352,6 +352,7 @@ impl ViewNode for TransitionNode {
 }
 
 /// What a view does as it comes in and goes out.
+#[doc(alias = "transition")]
 #[crate::dot_helpers]
 pub trait TransitionExt: IntoView + Sized {
     /// How this view comes in and goes out of a view that changes, inside `with_animation`.
@@ -628,6 +629,7 @@ impl ViewNode for ImplicitAnimationNode {
 }
 
 /// Animation of what a change of a value moves.
+#[doc(alias = "animation")]
 #[crate::dot_helpers]
 pub trait ImplicitAnimationExt: IntoView + Sized {
     /// When `watching` (a `State`, a `Binding`, or `Watch(|| value)`) changes, what is placed

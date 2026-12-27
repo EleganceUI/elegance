@@ -76,6 +76,8 @@ pub trait ControlStyle: 'static {
 ///
 /// let _ = Text::new("hello").button_style(PlainButtonStyle);
 /// ```
+#[doc(alias = "control_style")]
+#[doc(alias = "style")]
 #[crate::dot_helpers]
 pub trait ControlStyleExt: IntoView + Sized {
     /// Sets a control or surface style for matching views inside this subtree.

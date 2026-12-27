@@ -734,6 +734,10 @@ pub(crate) fn with_accessibility(content: View, spec: AccessibilitySpec) -> View
 }
 
 /// What a view is to a screen reader.
+#[doc(alias = "a11y")]
+#[doc(alias = "aria")]
+#[doc(alias = "live_region")]
+#[doc(alias = "accessibility_live_region")]
 #[crate::dot_helpers]
 pub trait AccessibilityExt: IntoView + Sized {
     /// The name of the view, instead of what its text says.

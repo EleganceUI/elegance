@@ -49,7 +49,7 @@ pub fn derive_dot_values(input: TokenStream) -> TokenStream {
     derive::expand(input.into()).into()
 }
 
-/// Derives [`Routable`] for a URL-path route enum.
+/// Derives `Routable` for a URL-path route enum.
 ///
 /// Supports `#[route("/channels/:guild/:channel", view: ChannelView)]`, `#[nest("/...")]`,
 /// `#[child]` nested route enums, stacked `#[layout(...)]`, layout resets (`#[layout(none)]` and

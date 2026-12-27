@@ -643,6 +643,11 @@ fn build_outline_shape(
 }
 
 /// The modifiers that add a second view.
+#[doc(alias = "background")]
+#[doc(alias = "overlay")]
+#[doc(alias = "border")]
+#[doc(alias = "outline")]
+#[doc(alias = "mask")]
 #[crate::dot_helpers]
 pub trait DecorationExt: IntoView + Sized {
     /// A view behind this one, sized to it and centred.
@@ -902,6 +907,9 @@ impl BackdropOptions {
 }
 
 /// The modifiers that blur what is behind a view.
+#[doc(alias = "backdrop_blur")]
+#[doc(alias = "frosted")]
+#[doc(alias = "glass")]
 #[crate::dot_helpers]
 pub trait BackdropExt: IntoView + Sized {
     /// A blurred copy of what is behind this view, in its frame and behind it, `radius` points

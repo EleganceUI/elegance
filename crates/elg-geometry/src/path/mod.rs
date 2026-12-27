@@ -283,7 +283,7 @@ impl Path {
         )
     }
 
-    /// Adds a closed rectangle with per-corner radii and the chosen [`CornerStyle`].
+    /// Adds a closed rectangle with per-corner radii and the chosen [`crate::CornerStyle`].
     ///
     /// Radii are scaled down proportionally if adjacent corners would exceed an edge's length.
     /// Non-finite or non-positive radii produce sharp corners.

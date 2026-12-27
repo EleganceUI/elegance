@@ -6,12 +6,13 @@
 
 <p align="center">
   <a href="https://github.com/EleganceUI/elegance/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/EleganceUI/elegance/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://eleganceui.github.io/elegance-docs/"><img alt="Docs" src="https://img.shields.io/badge/docs-online-blue.svg"></a>
+  <a href="docs/README.md"><img alt="Docs" src="https://img.shields.io/badge/docs-guide-blue.svg"></a>
   <a href="LICENSE"><img alt="License: MPL-2.0" src="https://img.shields.io/badge/license-MPL--2.0-blue.svg"></a>
 </p>
 
 <p align="center">
-  <a href="https://eleganceui.github.io/elegance-docs/">Documentation</a> ·
+  <a href="docs/README.md">User Guide</a> ·
+  <a href="docs/modifiers.md">Modifiers Reference</a> ·
   <a href="https://eleganceui.github.io/elegance-docs/demos/">Live Demos</a> ·
   <a href="#examples">Examples</a> ·
   <a href="#getting-started">Getting Started</a>
@@ -19,7 +20,7 @@
 
 ---
 
-Elegance is a UI framework for building desktop and web applications in Rust. You write interfaces as declarative view trees with chained modifiers and reactive state. When state changes, only the views that read it update.
+Elegance is a UI framework for building desktop and web applications in Rust. You write interfaces as declarative view trees with chained modifiers and fine-grained reactive state. When state changes, only the views that read it update.
 
 ```rust
 use eleganceui::prelude::*;
@@ -33,6 +34,9 @@ fn Counter() -> impl IntoView {
             Text("{count}").font(.large_title)
             HStack(spacing: 8) {
                 Button("−", move || count -= 1)
+                Button("Reset", move || count.set(0))
+                    .style(BorderedButtonStyle)
+                    .disabled(move || count.get() == 0)
                 Button("+", move || count += 1)
             }
         }
@@ -47,18 +51,14 @@ fn main() -> Result<std::process::ExitCode, Error> {
 }
 ```
 
-> [!NOTE]
-> Elegance is in early development (`0.x`). APIs may change between releases.
-
 ## What's Included
 
-- **Views & layouts:** `VStack`, `HStack`, `ZStack`, wrapping `HFlow`/`VFlow`, grids, lazy scrolling lists, split views, and custom layouts, written with the `elg!` macro or plain Rust.
-- **Built-in controls & overlays:** buttons, toggles, checkboxes, text fields, sliders, range sliders, steppers, pickers, combo boxes, color pickers, tabs, disclosure groups, virtualized tables, popovers, sheets, alerts, tooltips, and context menus.
-- **Fine-grained reactivity:** `State`, `Binding`, `Computed`, and `effect` use lightweight `Copy` handles with automatic dependency tracking and scoped cleanup.
-- **GPU visuals & animation:** light and dark theming, gradients, vector shapes, frosted-glass backdrop blur, shadows, blend modes, masks, spring and curve animations, transitions, a 2D `Canvas`, and direct `wgpu` rendering via `GpuImageView`.
-- **Rich text & icons:** bundled Inter, JetBrains Mono, and Phosphor icon sets with variable fonts, OpenType shaping, and color emoji.
-- **Desktop & media:** native menu bars, file dialogs, notifications, tray icons, badge/progress indicators, screen-reader accessibility, local/remote images, audio, video, and camera feeds.
-- **Developer tools:** built-in live Inspector (`F12`), performance overlay (`F7`), and hot patching.
+- **Views, layouts & navigation:** `VStack`, `HStack`, `ZStack`, wrapping `HFlow`/`VFlow`, `Grid`/`VGrid`/`HGrid`, virtualized `LazyVStack`/`LazyHStack`, `ScrollView` with snap alignment, `GeometryReader`, `ViewThatFits`, split views with drag-to-close panes (`HSplitView`, `VSplitView`, `NavigationSplitView`), `NavigationStack`, URL-path `Router` & `Slot` (`#[derive(Route)]` with stacked layouts, layout resets, query parameters, guards, and desktop/web history sync), and dynamic multi-window management.
+- **Built-in controls & styling:** `Button`, `Link` (including `Link::to` router links), `Toggle`, `Checkbox`, `TextField`/`TextArea` (with per-span `styler` and `on_input_filter`), `Slider`, `RangeSlider`, `Stepper`, `NumberInput`, `Picker`, `ComboBox`, `ColorPicker`, `Progress`, `DisclosureGroup`, dynamic scrollable `TabView`, virtualized `Table`, custom-view `MenuItem`/`Submenu`, field-driven `.selection(...)` (`SelectionController`), and floating overlays (`Popover`, `Sheet`, `Alert`, `Tooltip`, `ContextMenu`). Concrete controls use inherent `.style(...)` builders; subtrees use `.control_style(...)` (`ControlStyleExt`), `Theme`, and design `Tokens`.
+- **Fine-grained reactivity:** `State`, `Binding`, `Computed`, `Signal`, and `effect` use lightweight `Copy` handles with automatic dependency tracking, in-place reconciliation, and scoped cleanup (`.on_appear`, `.on_disappear`, `.on_change`, `.task`, `.id`).
+- **GPU visuals, animation & media:** light/dark theming, gradients, vector shapes and strokes, continuous squircle corners, frosted-glass backdrop blur, shadows, color filters, blend modes, masks, spring and curve animations, transitions, `KeyframeAnimator`, `matched_geometry`, `TimelineView`/`PhaseAnimator`, 2D `Canvas`, animated GIF/WebP images, audio/video/camera, and zero-copy `wgpu` rendering via `eleganceui-wgpu` (`GpuImageView`).
+- **Desktop, input & accessibility:** native menu bars, rich clipboard, file dialogs, OS file drops (`.on_drop`), in-app drag-and-drop (`.draggable`/`.drop_destination`), notifications, tray icons, badge/progress, deep links, focus scopes & traps, AccessKit (Windows/macOS/Linux) and Web ARIA accessibility with live regions (`LiveRegion`) and active-descendant support, RTL, dynamic text scaling, and reduced motion.
+- **Testing & developer tools:** displayless headless testing (`elg-test` / `eleganceui::test` via the `test-utils` feature), live DevTools Inspector (`F12`), performance overlay (`F7`), and hot patching (`dx serve --hot-patch`).
 
 ## Examples
 
@@ -125,6 +125,7 @@ fn SettingsCard() -> impl IntoView {
                 Text("Preferences").font(.headline)
                 Spacer()
                 Button("About", move || show_info.set(true))
+                    .style(BorderedButtonStyle)
                     .popover(show_info, || elg! {
                         Text("Settings save automatically.").padding(12)
                     })
@@ -139,18 +140,18 @@ fn SettingsCard() -> impl IntoView {
 }
 ```
 
-More full apps live in [`examples/`](examples), including `counter`, `todos`, `core-elements`, `effects-gallery`, `grids`, `split-view`, `popover`, `desktop`, and `wgpu-direct`.
+Full example apps live in [`examples/`](examples), including `counter`, `counter-controls`, `todos`, `core-elements`, `multi-window`, `file-drop`, `effects-gallery`, `animation`, `grids`, `split-view`, `popover`, `desktop`, `media`, `components`, `icon-strip`, `preview`, `hotpatch`, `wgpu-image`, and `wgpu-direct`.
 
 ## Getting Started
 
-Elegance is not published on crates.io yet. Add it to your `Cargo.toml` directly from Git:
+Add `eleganceui` to your `Cargo.toml`:
 
 ```toml
 [dependencies]
 eleganceui = { git = "https://github.com/EleganceUI/elegance", branch = "main" }
 ```
 
-Or clone the repository and run any of the included examples:
+Or clone the repository and run any included example:
 
 ```sh
 git clone https://github.com/EleganceUI/elegance
@@ -159,10 +160,18 @@ cd elegance
 cargo run -p eleganceui-examples --example counter
 cargo run -p eleganceui-examples --example todos
 cargo run -p eleganceui-examples --example core-elements
+cargo run -p eleganceui-examples --example multi-window
+cargo run -p eleganceui-examples --example file-drop
 cargo run -p eleganceui-examples --example effects-gallery
 ```
 
-You can also try the examples compiled to WebAssembly in the [Live Demos](https://eleganceui.github.io/elegance-docs/demos/) gallery or serve one locally with `cargo xtask web counter --serve`.
+Build and serve any example for WebAssembly locally with:
+
+```sh
+cargo xtask web counter --serve
+```
+
+See [Getting Started](docs/getting-started.md) for Cargo feature flags (`inspector`, `image-formats`, `hotreload`, `webgl`, `test-utils`, `puffin`, `embedded-icons`, `dxc`, `patched-wgpu-hal`) and platform notes.
 
 ## Platforms
 
@@ -175,8 +184,10 @@ You can also try the examples compiled to WebAssembly in the [Live Demos](https:
 
 ## Documentation & Contributing
 
-- **Guides, API reference, and live demos:** [eleganceui.github.io/elegance-docs](https://eleganceui.github.io/elegance-docs/)
-- **Contributing:** Issues and pull requests are welcome. See [AGENTS.md](AGENTS.md) for local build, test, and PR guidelines.
+- **User Guide:** [docs/README.md](docs/README.md) ([View Modifiers Reference](docs/modifiers.md), [Styling & Theming Contract](docs/styling-and-theming.md), [Testing & Production](docs/testing-and-production.md))
+- **Rustdoc API Reference:** `cargo doc --workspace --no-deps --open`
+- **Online Docs & Live Demos:** [eleganceui.github.io/elegance-docs](https://eleganceui.github.io/elegance-docs/)
+- **Contributing:** Issues and pull requests are welcome. See [AGENTS.md](AGENTS.md) for build, test, and PR guidelines.
 
 ## License
 

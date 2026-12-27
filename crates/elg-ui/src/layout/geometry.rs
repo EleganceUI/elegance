@@ -488,6 +488,8 @@ impl<T: Clone + PartialEq + 'static> ViewNode for DerivedGeometryObserved<T> {
 }
 
 /// The modifiers that name coordinate spaces and observe logical geometry.
+#[doc(alias = "on_geometry_change")]
+#[doc(alias = "coordinate_space")]
 #[crate::dot_helpers]
 pub trait GeometryExt: IntoView + Sized {
     /// Names the coordinate space of this view so descendants can query or observe frames relative

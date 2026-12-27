@@ -528,6 +528,9 @@ impl ViewNode for FocusVisibleNode {
 }
 
 /// Focus scopes, focus traps, keyboard focus visibility observation, and focus ring styling.
+#[doc(alias = "focus_scope")]
+#[doc(alias = "focus_trap")]
+#[doc(alias = "focus_ring")]
 #[crate::dot_helpers]
 pub trait FocusExt: IntoView + Sized {
     /// Marks this view subtree as a focus scope: provides a [`FocusHandle`] via [`FocusScopeKey`]

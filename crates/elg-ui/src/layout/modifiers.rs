@@ -2580,7 +2580,15 @@ impl LayoutModifier for LayoutPriorityModifier {
     }
 }
 
-/// The modifiers every view has.
+/// The layout and sizing modifiers every view has.
+///
+/// For lifecycle, visual effects, events, overlays, and other modifiers on [`crate::IntoView`],
+/// see the full modifier index on [`crate::View`].
+#[doc(alias = "padding")]
+#[doc(alias = "frame")]
+#[doc(alias = "aspect_ratio")]
+#[doc(alias = "fixed_size")]
+#[doc(alias = "safe_area_padding")]
 #[crate::dot_helpers]
 pub trait ViewExt: IntoView + Sized {
     /// A modifier of your own that takes part in layout.

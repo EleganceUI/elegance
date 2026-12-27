@@ -1,0 +1,79 @@
+# Controls & Styling
+
+All built-in controls own their interaction model (pointer, keyboard, focus, accessibility, and reactive state) while delegating visuals to swappable `*Style` traits.
+
+## Styling Controls: Direct `.style(...)` vs Subtree `.control_style(...)`
+
+- **Per-control (compile-time checked):** Call the concrete control's inherent `.style(...)` method. Because it returns `Self`, you can chain control builders in any order and misplaced styles fail at compile time:
+
+```rust
+use eleganceui::prelude::*;
+
+elg! {
+    VStack(spacing: 12) {
+        Button("Save", save).style(ProminentButtonStyle)
+        Button("Cancel", cancel).style(BorderedButtonStyle)
+        Slider(volume).style(KnobSliderStyle::new()).min(0.0).max(100.0)
+        TextField("Search", query).style(PlainTextFieldStyle)
+    }
+}
+```
+
+- **Subtree-wide:** Apply `.control_style(...)` (`ControlStyleExt`) on any enclosing view. Built-in styles pass directly; custom styles wrap in `Any*Style::new(...)` (or implement `ControlStyle`):
+
+```rust
+use eleganceui::prelude::*;
+
+elg! {
+    HStack(spacing: 8) {
+        Button("Back", back)
+        Button("Next", next)
+    }
+    .control_style(BorderedButtonStyle)
+}
+```
+
+See [Styling & Theming Contract](styling-and-theming.md) for the complete matrix of all 23 `*Style` traits, `Theme`, `Tokens`, and `TokenSet`.
+
+## Core Controls
+
+- **`Button`:** Takes any `IntoLabel` (string, reactive string, or arbitrary view) and an action. Built-in styles: `ProminentButtonStyle` (default), `BorderedButtonStyle`, `PlainButtonStyle`.
+- **`Link`:** Clickable link with `AccessRole::Link`. Supports `Link::new(label, action)`, `Link::url(label, "https://...")` (interceptable via `.open_url_handler(...)`), and `Link::to(label, route)` for URL `Router` navigation (exposing `LinkConfiguration::is_active()` for active link styling). Built-in styles: `DefaultLinkStyle`, `PlainLinkStyle`.
+- **`Toggle` & `Checkbox`:** Bound to `Binding<bool>`. `Checkbox` also supports `.mixed(bool)` for indeterminate state.
+- **`Slider` & `RangeSlider`:** Continuous or stepped numeric sliders (`f32` or `RangeInclusive<f32>` / `(f32, f32)`) with keyboard navigation and `.on_editing_changed`.
+- **`Stepper` & `NumberInput`:** Discrete stepping and typed/scrubbed numeric fields (`f64`, `f32`, `i32`) with min/max/step/wrap and custom formatter/parser support.
+- **`Picker`:** Selection among typed options (`SegmentedPickerStyle`, `RadioPickerStyle`, `MenuPickerStyle`).
+- **`ComboBox`:** Editable text field paired with a filterable popup option list.
+- **`ColorPicker`:** Swatch button with HSV square, hue/opacity sliders, and hex input.
+- **`Progress`:** Determinate (`0.0..=1.0`) or indeterminate progress indicator (`DefaultProgressStyle`, `LinearProgressStyle`, `CircularProgressStyle` with `.size`, `.line_width`, `.sweep`, `.period`).
+- **`DisclosureGroup`:** Collapsible section (controlled via `Binding<bool>` or uncontrolled); collapsed content is not mounted until expanded.
+- **`TabView`:** Tabbed container with `TabPlacement` (`Top`, `Bottom`, `Leading`, `Trailing`). Matches tabs by value across updates so the open tab preserves its state, scroll position, and focus when other tabs are added, removed, or reordered, and scrolls the tab strip automatically when tabs overflow.
+- **`Table`:** Virtualized multi-column data table with sortable columns, draggable column resizing, and optional row selection.
+- **`Separator` & `WindowControls`:** Horizontal/vertical dividers and platform-matched custom titlebar buttons (`WindowControlsStyle`).
+
+## Text Input (`TextField` & `TextArea`)
+
+- **`TextField`:** Single-line (or bounded multi-line via `.line_limit(n)`) input bound to `Binding<String>` with full platform editing shortcuts, IME composition, undo/redo, `.secure(true)`, `.read_only(true)`, `.max_length(n)`, `.selection(Binding<TextSelection>)`, `.on_submit(...)`, `.on_key(...)`, `.on_input_filter(...)`, and per-span styling via `.styler(|text| Vec<TextSpan>)`.
+- **`TextArea`:** Multi-line scrolling text editor sharing the same editing capabilities and `TextFieldStyle` (`RoundedBorderTextFieldStyle`, `PlainTextFieldStyle`).
+
+## Menus & Custom Menu Items
+
+- **`Menu`, `MenuButton`, `MenuItem`, `Submenu`:** Both `MenuItem` and `Submenu` accept any `IntoLabel` view (text, icons, badges, keycaps, avatars, or full `HStack` rows).
+- Views inside a custom menu item can read `MenuItemHighlightedKey` and `MenuItemDestructiveKey` from the environment so their colors react to selection and destructive styling.
+- `Menu::style(...)` sets the menu panel style; `MenuButton` exposes both `.button_style(...)` and `.menu_style(...)`; `.context_menu_with(..., |o| o.style(...))` styles individual context menus.
+- **`MenuBar`:** Native screen/window menu bar on macOS and Windows, in-window bar elsewhere (`App::menu_bar`, `MenuBarStyle`).
+
+## Selectable Lists & Field-Driven Selection (`SelectionExt`)
+
+Attach `.selection(binding)` (or `.selection_with(binding, |o| ...)`) to a `VStack` or `LazyVStack` over a `ForEach`:
+
+- Supports single selection (`State<Option<K>>`) and multi-selection (`State<BTreeSet<K>>`), keyboard navigation (Up/Down/PageUp/PageDown/Shift/Ctrl+A), `on_activate`, and per-selection `row_style(...)` (plus `RowSelectedKey` for custom rows).
+- **Field-driven selection (`SelectionController`):** Connect a `TextField` or `TextArea` via `.selection_controller(controller)` and `SelectionOptions::controller(controller)` for command palettes and search pickers. Focus and the text caret remain in the field while Up, Down, Page Up, Page Down, and Enter drive the list, external selection updates scroll rows into view (including unmaterialized `LazyVStack` rows), and screen readers receive `active_descendant` (`aria-activedescendant` on web).
+
+## Floating Overlays (`Popover`, `Sheet`, `Alert`, `Tooltip`)
+
+- **`.popover(shown, content)` / `.popover_with(..., |o| ...)`:** Anchored panel with placement edge, alignment, overflow behavior, motion, and per-instance `o.style(...)`.
+- **`.sheet(shown, content)` / `.sheet_with(..., |o| ...)`:** Window-modal dialog over a dimmed scrim with Escape/scrim dismissal and `o.style(...)`.
+- **`.alert(shown, title, message, actions)` / `.alert_with(..., |o| ...)`:** Confirmation/notice dialog with `AlertAction::new`, `cancel`, and `destructive` roles and `o.style(...)`.
+- **`.tooltip(text)` / `.tooltip_with(..., |o| ...)` / `.tooltip_view(...)`:** Delayed hover hint with `o.style(...)`.
+- On desktop platforms with popup window support, popovers, tooltips, and menus open in lightweight popup windows that can extend beyond the parent window bounds; elsewhere (or inside `.floating_container()`) they render in the in-window floating layer.
