@@ -154,6 +154,8 @@ impl EventHandler for DropHandler {
 }
 
 /// The modifier that makes a view take drops.
+#[doc(alias = "on_drop")]
+#[doc(alias = "file_drop")]
 #[crate::dot_helpers]
 pub trait DropExt: IntoView + Sized {
     /// Takes drops configured on [`DropOptions`]: written `.on_drop(is_targeted: hovering, files: ..)`

@@ -371,6 +371,11 @@ impl<T: Clone + PartialEq + 'static> ViewNode for OnChangeNode<T> {
 
 /// Actions for when a view appears, goes, observes value changes, runs scoped tasks, or resets its
 /// identity.
+#[doc(alias = "on_appear")]
+#[doc(alias = "on_disappear")]
+#[doc(alias = "on_change")]
+#[doc(alias = "task")]
+#[doc(alias = "id")]
 #[crate::dot_helpers]
 pub trait LifecycleExt: IntoView + Sized {
     /// Runs `action` after the update that added the view, before that update is drawn, as the

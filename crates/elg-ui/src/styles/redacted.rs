@@ -39,6 +39,9 @@ impl EnvironmentKey for RedactionStyleKey {
 
 /// Modifiers that replace text and standard controls with rounded skeleton placeholders while
 /// content is loading.
+#[doc(alias = "redacted")]
+#[doc(alias = "unredacted")]
+#[doc(alias = "skeleton")]
 #[crate::dot_helpers]
 pub trait RedactedExt: IntoView + Sized {
     /// Renders text and standard controls inside this view as rounded skeleton placeholders while

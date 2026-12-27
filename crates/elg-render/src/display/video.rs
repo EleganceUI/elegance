@@ -183,7 +183,7 @@ struct SlotState {
 }
 
 /// A source of frames that any thread fills: it keeps the newest frame, and says when there is a
-/// new one. Cameras, players and apps push into one; the renderer reads it as a [`FrameSource`].
+/// new one. Cameras, players and apps push into one; the renderer reads it as a `FrameSource`.
 pub struct FrameSlot {
     id: u64,
     state: Mutex<SlotState>,

@@ -1279,6 +1279,16 @@ impl CornerRadiiOptions {
 }
 
 /// The modifiers that change how a view is hit and moved.
+#[doc(alias = "opacity")]
+#[doc(alias = "shadow")]
+#[doc(alias = "blur")]
+#[doc(alias = "clip_shape")]
+#[doc(alias = "corner_radius")]
+#[doc(alias = "offset")]
+#[doc(alias = "rotation_effect")]
+#[doc(alias = "scale_effect")]
+#[doc(alias = "blend_mode")]
+#[doc(alias = "z_index")]
 #[crate::dot_helpers]
 pub trait EffectsExt: IntoView + Sized {
     /// Draws and takes hits only inside `shape`, which fills the view's bounds.

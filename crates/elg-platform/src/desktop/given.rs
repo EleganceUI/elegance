@@ -77,7 +77,7 @@ impl GivenFiles {
 
 static GIVEN: Mutex<Option<GivenFiles>> = Mutex::new(None);
 
-/// Keeps a file that was given without a path (see [`GivenFiles::add`]).
+/// Keeps a file that was given without a path, returning a synthetic path readable by [`read_file`].
 pub fn keep_given_file(name: &str, bytes: Vec<u8>) -> Option<PathBuf> {
     let mut given = GIVEN
         .lock()
