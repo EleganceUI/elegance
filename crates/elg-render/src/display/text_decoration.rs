@@ -35,6 +35,8 @@ pub struct TextLook<'a> {
     pub fill: ShapeStyle,
     /// The look of the glyphs of run number `i + 1` is `runs[i]`; a number past the end is plain.
     pub runs: &'a [RunLook],
+    /// A rounded highlight behind the text outside the runs, and behind the runs that have none.
+    pub background: Option<Color>,
     /// Underlines the whole text (in addition to any per-run underline).
     pub underline: bool,
     /// Strikes through the whole text (in addition to any per-run strikethrough).
@@ -51,6 +53,7 @@ impl<'a> TextLook<'a> {
         Self {
             fill: fill.into(),
             runs: &[],
+            background: None,
             underline: false,
             strikethrough: false,
             shadow: None,
@@ -63,6 +66,7 @@ impl<'a> TextLook<'a> {
         Self {
             fill: fill.into(),
             runs: &[],
+            background: None,
             underline,
             strikethrough,
             shadow: None,
@@ -75,11 +79,19 @@ impl<'a> TextLook<'a> {
         Self {
             fill: fill.into(),
             runs,
+            background: None,
             underline: false,
             strikethrough: false,
             shadow: None,
             stroke: None,
         }
+    }
+
+    /// Adds a highlight behind the text to this look.
+    pub fn with_background(mut self, background: Option<Color>) -> Self {
+        self.background = background;
+
+        self
     }
 
     /// Adds a text shadow to this look.
@@ -104,6 +116,7 @@ impl<'a> TextLook<'a> {
             .cloned()
             .unwrap_or_default();
 
+        own.background = own.background.or(self.background);
         own.underline |= self.underline;
         own.strikethrough |= self.strikethrough;
 
