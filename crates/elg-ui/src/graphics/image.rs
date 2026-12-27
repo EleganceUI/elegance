@@ -11,6 +11,7 @@ use crate::graphics::raster::{ImageAsset, ImageLimits, ImageSource, load_asset};
 use crate::graphics::svg::{Svg, SvgDocument};
 use crate::layout::Layout;
 use crate::stacks::{HStack, ZStack};
+use crate::styles::redacted::{control_placeholder_radius, paint_placeholder, redaction_prop};
 use crate::text::font::{Font, FontKey};
 use crate::text::{Text, TextAlignment};
 use crate::tree::{Change, ElementId, ElementKind};
@@ -18,6 +19,7 @@ use crate::view::{IntoView, View};
 use crate::view::{LowerContext, ViewNode};
 use elg_core::throw_usage;
 use elg_geometry::{Point, ProposedSize, Rect, Size};
+use elg_paint::ShapeStyle;
 use elg_render::display::{Command, ImageCommand};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -235,6 +237,7 @@ struct RasterElement {
     scale: f32,
     resizable: bool,
     pixels: Option<Arc<elg_render::display::Image>>,
+    redacted: Option<ShapeStyle>,
 }
 
 impl ElementKind for RasterElement {
@@ -266,6 +269,14 @@ impl ElementKind for RasterElement {
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        if let Some(fill) = &self.redacted {
+            let frame = layout.frame_of(id);
+
+            paint_placeholder(frame, fill, control_placeholder_radius(frame), list);
+
+            return;
+        }
+
         let Some(image) = &self.pixels else {
             return;
         };
@@ -333,7 +344,23 @@ impl ViewNode for RasterNode {
             scale: self.scale,
             resizable: self.resizable,
             pixels: None,
+            redacted: None,
         });
+
+        context.bind_as(
+            id,
+            "redacted",
+            redaction_prop(),
+            |element: &mut RasterElement, redacted| {
+                if element.redacted == redacted {
+                    return Change::None;
+                }
+
+                element.redacted = redacted;
+
+                Change::Paint
+            },
+        );
 
         // The pixels arrive when they are decoded: the picture is drawn, and is shown then.
         context.bind_as(
@@ -394,15 +421,18 @@ impl ViewNode for RasterNode {
             return false;
         }
 
+        let mut ok =
+            context.rebind::<RasterElement, Option<ShapeStyle>>(id, "redacted", redaction_prop());
+
         if let Some(asset) = next_asset {
-            return context.rebind::<RasterElement, PixelsRef>(
+            ok &= context.rebind::<RasterElement, PixelsRef>(
                 id,
                 "pixels",
                 Prop::from_fn(move || PixelsRef(asset.pixels.get())),
             );
         }
 
-        true
+        ok
     }
 }
 
