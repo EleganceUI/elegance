@@ -18,6 +18,12 @@ struct Cached {
     bytes: u64,
 }
 
+impl Drop for Cached {
+    fn drop(&mut self) {
+        self.texture.destroy();
+    }
+}
+
 /// Textures of the images a scene draws, keyed by image id.
 #[derive(Default)]
 pub struct TextureCache {

@@ -116,14 +116,10 @@ pub struct Run {
 /// How many entries of the stop table are in a row of its texture (`STOPS_WIDTH` of the shader).
 const STOPS_WIDTH: u32 = 1024;
 
-/// The stop table as a texture of `STOPS_WIDTH` entries to a row, the rows after the last entry
-/// zero. A texture and not a storage buffer, so that the adapters that have none (WebGL) draw too.
-fn stops_texture(context: &GpuContext, stops: &[[f32; 4]]) -> wgpu::TextureView {
-    let rows = (stops.len() as u32).div_ceil(STOPS_WIDTH).max(1);
-    let mut data = stops.to_vec();
-
-    data.resize((rows * STOPS_WIDTH) as usize, [0.0; 4]);
-
+/// Allocates a stop-table texture holding `rows` rows of [`STOPS_WIDTH`] `Rgba32Float` entries.
+/// A texture and not a storage buffer, so that the adapters that have none (WebGL) draw too.
+fn create_stops_texture(context: &GpuContext, rows: u32) -> (wgpu::Texture, wgpu::TextureView) {
+    let rows = rows.max(1);
     let size = wgpu::Extent3d {
         width: STOPS_WIDTH,
         height: rows,
@@ -140,7 +136,20 @@ fn stops_texture(context: &GpuContext, stops: &[[f32; 4]]) -> wgpu::TextureView 
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
+}
 
+/// Uploads `stops` into the top `rows` rows of `texture`, zero-padding the last row.
+fn upload_stops(context: &GpuContext, texture: &wgpu::Texture, stops: &[[f32; 4]], rows: u32) {
+    let mut data = stops.to_vec();
+    data.resize((rows * STOPS_WIDTH) as usize, [0.0; 4]);
+
+    let size = wgpu::Extent3d {
+        width: STOPS_WIDTH,
+        height: rows,
+        depth_or_array_layers: 1,
+    };
     context.queue.write_texture(
         texture.as_image_copy(),
         bytemuck::cast_slice(&data),
@@ -151,19 +160,38 @@ fn stops_texture(context: &GpuContext, stops: &[[f32; 4]]) -> wgpu::TextureView 
         },
         size,
     );
-
-    texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 /// Maximum distinct target sizes whose frame uniform buffer + blank-stops bind group are kept
 /// alive for reuse across passes.
-const CACHED_FRAME_SIZES: usize = 8;
+const CACHED_FRAME_SIZES: usize = 16;
+
+/// Maximum cached `(target_size, stops_slot)` bind groups kept across passes.
+const CACHED_STOPS_GROUPS: usize = 32;
+
+/// Minimum reusable stops texture slots kept warm between submissions.
+const KEEP_STOPS_SLOTS: usize = 4;
+
+/// Submissions an excess stops texture slot may sit idle before being destroyed.
+const STOPS_IDLE_SUBMISSIONS: u64 = 60;
 
 /// Minimum reusable vertex instance buffer capacity in bytes (16 KiB ≈ 100 quad instances).
 const MIN_INSTANCE_BUFFER_BYTES: u64 = 16 * 1024;
 
-/// Reusable per-pipeline GPU buffers and bind groups so steady-state frames avoid per-pass
-/// `create_buffer` / `create_bind_group` churn in DX12/Vulkan drivers.
+/// One reusable gradient-stops texture slot. Distinct stop tables within a single submission claim
+/// disjoint slots so `queue.write_texture` calls before submit never overwrite an earlier pass's
+/// stops; identical stop tables (such as split reader passes) share the same slot.
+struct StopsSlot {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    rows: u32,
+    last_stops: Vec<[f32; 4]>,
+    last_used: u64,
+}
+
+/// Reusable per-pipeline GPU buffers, stops textures, and bind groups so steady-state frames avoid
+/// per-pass `create_texture` / `create_buffer` / `create_bind_group` churn and explicitly destroy
+/// evicted resources on WebGPU.
 #[derive(Default)]
 struct QuadScratch {
     generation: u64,
@@ -172,6 +200,51 @@ struct QuadScratch {
     instances: StagingVertexBuffer,
     /// Cached `(size, uniform buffer, blank-stops bind group)` entries by pass target dimensions.
     frames: Vec<((u32, u32), wgpu::Buffer, wgpu::BindGroup)>,
+    /// Reusable stop-table textures pooled across submissions.
+    stops_slots: Vec<StopsSlot>,
+    /// Number of `stops_slots` claimed during the current submission.
+    stops_used: usize,
+    /// Cached `(target_size, stops_slot_index, bind_group)` entries.
+    stops_groups: Vec<((u32, u32), usize, wgpu::BindGroup)>,
+    /// Evicted frame uniform buffers waiting for `end_submission` before `.destroy()`.
+    retired_buffers: Vec<wgpu::Buffer>,
+    /// Replaced stops textures waiting for `end_submission` before `.destroy()`.
+    retired_textures: Vec<wgpu::Texture>,
+    /// Monotonic submission counter for idle-slot expiry.
+    submission: u64,
+}
+
+impl QuadScratch {
+    fn for_generation(generation: u64) -> Self {
+        Self {
+            generation,
+            instances: StagingVertexBuffer::default(),
+            frames: Vec::new(),
+            stops_slots: Vec::new(),
+            stops_used: 0,
+            stops_groups: Vec::new(),
+            retired_buffers: Vec::new(),
+            retired_textures: Vec::new(),
+            submission: 0,
+        }
+    }
+}
+
+impl Drop for QuadScratch {
+    fn drop(&mut self) {
+        for (_, buf, _) in self.frames.drain(..) {
+            buf.destroy();
+        }
+        for slot in self.stops_slots.drain(..) {
+            slot.texture.destroy();
+        }
+        for buf in self.retired_buffers.drain(..) {
+            buf.destroy();
+        }
+        for tex in self.retired_textures.drain(..) {
+            tex.destroy();
+        }
+    }
 }
 
 /// Lazy shader module and blend-mode pipelines for one focused quad shader variant.
@@ -224,14 +297,23 @@ pub struct QuadPipeline {
     pub image_layout: wgpu::BindGroupLayout,
     /// Layout of group 1: gradient stops and the frame uniform.
     pub frame_layout: wgpu::BindGroupLayout,
+    blank_texture: wgpu::Texture,
     image: wgpu::BindGroup,
-    /// A cached 1x1 blank stops texture view reused whenever a pass has no gradient stops.
+    /// A cached 1x1 blank stops texture reused whenever a pass has no gradient stops.
+    blank_stops_texture: wgpu::Texture,
     blank_stops: wgpu::TextureView,
     /// The trilinear sampler images are drawn with.
     pub sampler: wgpu::Sampler,
     /// The nearest-neighbour sampler for crisp pixel-art and sprite images, clamped to mip 0.
     pub nearest_sampler: wgpu::Sampler,
     scratch: Mutex<QuadScratch>,
+}
+
+impl Drop for QuadPipeline {
+    fn drop(&mut self) {
+        self.blank_texture.destroy();
+        self.blank_stops_texture.destroy();
+    }
 }
 
 fn image_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -484,12 +566,11 @@ impl QuadPipeline {
             frame_layout,
             sampler,
             nearest_sampler,
+            blank_texture: texture,
             image,
+            blank_stops_texture,
             blank_stops,
-            scratch: Mutex::new(QuadScratch {
-                generation: context.generation(),
-                ..QuadScratch::default()
-            }),
+            scratch: Mutex::new(QuadScratch::for_generation(context.generation())),
         }
     }
 
@@ -586,11 +667,35 @@ impl QuadPipeline {
         }
     }
 
-    /// Resets the per-submission instance buffer write cursor after the frame's command buffer has
-    /// been submitted so the next frame reuses the same GPU buffer from offset 0.
+    /// Resets per-submission staging cursors after the frame's command buffer has been submitted
+    /// and destroys any retired or idle excess resources so WebGPU frees VRAM immediately.
     pub(crate) fn end_submission(&self) {
         let mut scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
         scratch.instances.end_submission();
+        scratch.stops_used = 0;
+        scratch.submission += 1;
+
+        for buf in scratch.retired_buffers.drain(..) {
+            buf.destroy();
+        }
+        for tex in scratch.retired_textures.drain(..) {
+            tex.destroy();
+        }
+
+        let submission = scratch.submission;
+        while scratch.stops_slots.len() > KEEP_STOPS_SLOTS
+            && scratch.stops_slots.last().is_some_and(|slot| {
+                submission.saturating_sub(slot.last_used) > STOPS_IDLE_SUBMISSIONS
+            })
+        {
+            let removed_idx = scratch.stops_slots.len() - 1;
+            scratch
+                .stops_groups
+                .retain(|(_, idx, _)| *idx != removed_idx);
+            if let Some(slot) = scratch.stops_slots.pop() {
+                slot.texture.destroy();
+            }
+        }
     }
 
     /// Uploads `instances` into a disjoint slice of the reusable vertex buffer for the current
@@ -605,10 +710,7 @@ impl QuadPipeline {
 
         let mut scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
         if scratch.generation != context.generation() {
-            *scratch = QuadScratch {
-                generation: context.generation(),
-                ..QuadScratch::default()
-            };
+            *scratch = QuadScratch::for_generation(context.generation());
         }
 
         let (buffer, offset) =
@@ -622,8 +724,9 @@ impl QuadPipeline {
         (buffer, offset, len)
     }
 
-    /// Returns a cached frame uniform buffer + blank-stops bind group for `size`, or creates a
-    /// bind group pairing the cached uniform buffer with `stops`.
+    /// Returns a cached frame uniform buffer + stops bind group for `(size, stops)`, pooling
+    /// stops textures across submissions and deduplicating identical stop tables within one
+    /// submission.
     fn frame_group(
         &self,
         context: &GpuContext,
@@ -632,10 +735,7 @@ impl QuadPipeline {
     ) -> wgpu::BindGroup {
         let mut scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
         if scratch.generation != context.generation() {
-            *scratch = QuadScratch {
-                generation: context.generation(),
-                ..QuadScratch::default()
-            };
+            *scratch = QuadScratch::for_generation(context.generation());
         }
 
         let (frame_buffer, blank_group) =
@@ -672,19 +772,75 @@ impl QuadPipeline {
                         ],
                     });
                 if scratch.frames.len() >= CACHED_FRAME_SIZES {
-                    scratch.frames.remove(0);
+                    let (evicted_size, evicted_buf, _) = scratch.frames.remove(0);
+                    scratch.retired_buffers.push(evicted_buf);
+                    scratch.stops_groups.retain(|(s, _, _)| *s != evicted_size);
                 }
                 scratch.frames.push((size, buf.clone(), group.clone()));
                 (buf, group)
             };
-        drop(scratch);
 
         if stops.is_empty() {
             return blank_group;
         }
 
-        let stops_view = stops_texture(context, stops);
-        context
+        let submission = scratch.submission;
+        let slot_idx = if let Some(idx) = scratch.stops_slots[..scratch.stops_used]
+            .iter()
+            .position(|slot| slot.last_stops.as_slice() == stops)
+        {
+            scratch.stops_slots[idx].last_used = submission;
+            idx
+        } else {
+            let idx = scratch.stops_used;
+            scratch.stops_used += 1;
+            let rows = (stops.len() as u32).div_ceil(STOPS_WIDTH).max(1);
+
+            if idx < scratch.stops_slots.len() {
+                let needs_grow = scratch.stops_slots[idx].rows < rows;
+                if needs_grow {
+                    let (texture, view) = create_stops_texture(context, rows);
+                    let old_texture =
+                        std::mem::replace(&mut scratch.stops_slots[idx].texture, texture);
+                    scratch.stops_slots[idx].view = view;
+                    scratch.stops_slots[idx].rows = rows;
+                    scratch.stops_slots[idx].last_stops.clear();
+                    scratch.retired_textures.push(old_texture);
+                    scratch.stops_groups.retain(|(_, i, _)| *i != idx);
+                }
+                let slot = &mut scratch.stops_slots[idx];
+                if slot.last_stops.as_slice() != stops {
+                    upload_stops(context, &slot.texture, stops, rows);
+                    slot.last_stops.clear();
+                    slot.last_stops.extend_from_slice(stops);
+                }
+                slot.last_used = submission;
+            } else {
+                let (texture, view) = create_stops_texture(context, rows);
+                upload_stops(context, &texture, stops, rows);
+                scratch.stops_slots.push(StopsSlot {
+                    texture,
+                    view,
+                    rows,
+                    last_stops: stops.to_vec(),
+                    last_used: submission,
+                });
+            }
+            idx
+        };
+
+        if let Some(pos) = scratch
+            .stops_groups
+            .iter()
+            .position(|(s, i, _)| *s == size && *i == slot_idx)
+        {
+            let last = scratch.stops_groups.len() - 1;
+            scratch.stops_groups.swap(pos, last);
+            return scratch.stops_groups[last].2.clone();
+        }
+
+        let stops_view = &scratch.stops_slots[slot_idx].view;
+        let group = context
             .device
             .create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("quad frame"),
@@ -692,14 +848,19 @@ impl QuadPipeline {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&stops_view),
+                        resource: wgpu::BindingResource::TextureView(stops_view),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
                         resource: frame_buffer.as_entire_binding(),
                     },
                 ],
-            })
+            });
+        if scratch.stops_groups.len() >= CACHED_STOPS_GROUPS {
+            scratch.stops_groups.remove(0);
+        }
+        scratch.stops_groups.push((size, slot_idx, group.clone()));
+        group
     }
 
     /// Records a quad pass into `encoder`, clearing `target` to `clear` (linear, premultiplied)
@@ -852,5 +1013,62 @@ impl LazyQuadPipeline {
     /// Whether the pipeline has been created yet.
     pub fn is_created(&self) -> bool {
         self.0.get().is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpu::GpuOptions;
+
+    #[test]
+    fn stops_slots_are_deduplicated_within_a_submission_reused_across_frames_and_trimmed_when_idle()
+    {
+        let Ok(context) = GpuContext::new(GpuOptions::from_env()) else {
+            return;
+        };
+        let pipeline = QuadPipeline::new(&context);
+
+        let stops_a = [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 0.0]];
+        let stops_b = [[0.0, 1.0, 0.0, 1.0], [1.0, 0.0, 0.0, 0.0]];
+
+        // Repeated passes sharing identical stops within one submission claim a single slot;
+        // distinct stops in the same submission claim separate slots so uploads cannot collide.
+        for _ in 0..8 {
+            let _ = pipeline.frame_group(&context, (256, 256), &stops_a);
+        }
+        let _ = pipeline.frame_group(&context, (128, 128), &stops_b);
+        {
+            let scratch = pipeline.scratch.lock().unwrap();
+            assert_eq!(scratch.stops_used, 2);
+            assert_eq!(scratch.stops_slots.len(), 2);
+        }
+        pipeline.end_submission();
+
+        // Subsequent submissions reuse the same pooled slots without allocating new textures.
+        for _ in 0..5 {
+            let _ = pipeline.frame_group(&context, (256, 256), &stops_a);
+            let _ = pipeline.frame_group(&context, (128, 128), &stops_b);
+            pipeline.end_submission();
+        }
+        assert_eq!(pipeline.scratch.lock().unwrap().stops_slots.len(), 2);
+
+        // A burst of distinct stop tables grows the pool temporarily, and idle tail slots above
+        // `KEEP_STOPS_SLOTS` are destroyed and trimmed once idle past `STOPS_IDLE_SUBMISSIONS`.
+        for i in 0..8_u32 {
+            let unique = [[i as f32 / 10.0, 0.5, 0.2, 1.0], [0.0, 0.0, 0.0, 0.0]];
+            let _ = pipeline.frame_group(&context, (256, 256), &unique);
+        }
+        assert_eq!(pipeline.scratch.lock().unwrap().stops_slots.len(), 8);
+        pipeline.end_submission();
+
+        for _ in 0..=STOPS_IDLE_SUBMISSIONS {
+            pipeline.end_submission();
+        }
+        assert_eq!(
+            pipeline.scratch.lock().unwrap().stops_slots.len(),
+            KEEP_STOPS_SLOTS
+        );
+        assert_eq!(context.errors().count(), 0);
     }
 }

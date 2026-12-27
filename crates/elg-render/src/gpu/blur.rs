@@ -111,7 +111,9 @@ impl Blur {
         if self.generation != context.generation() {
             self.shared = None;
             self.pipelines.clear();
-            self.params_slots.clear();
+            for (uniform, _) in self.params_slots.drain(..) {
+                uniform.destroy();
+            }
             self.params_cursor = 0;
             self.source_groups.clear();
             self.generation = context.generation();
@@ -235,7 +237,7 @@ impl Blur {
         pipeline
     }
 
-    /// Records one blur step into `encoder`: reads `source`, writes `target`.
+    /// Records one blur step into `encoder`: reads `source`, writes `target` within `scissor`.
     #[allow(clippy::too_many_arguments)]
     fn step(
         &mut self,
@@ -247,6 +249,7 @@ impl Blur {
         format: wgpu::TextureFormat,
         downsample: bool,
         params: Params,
+        scissor: (u32, u32),
     ) {
         let pipeline = self.pipeline(context, format, downsample);
         let shared = self.shared.as_ref().expect("created by the caller");
@@ -312,6 +315,7 @@ impl Blur {
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        pass.set_scissor_rect(0, 0, scissor.0, scissor.1);
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &source_group, &[]);
         pass.set_bind_group(1, params_group, &[]);
@@ -373,6 +377,7 @@ impl Blur {
                 format,
                 true,
                 params(region, [0.0; 2], 0.0, mode, factor as f32),
+                reduced,
             );
             source_view = view.clone();
             keep.push((texture, view));
@@ -391,11 +396,19 @@ impl Blur {
             format,
             false,
             params(region, [1.0, 0.0], reduced_sigma, mode, 1.0),
+            reduced,
         );
         let middle_src = middle_view.clone();
         keep.push((middle, middle_view));
-        let (texture, view) =
-            pool.acquire(context, "blur result", reduced.0, reduced.1, format, usage);
+        let (texture, view) = if channels == Channels::InverseAlpha {
+            pool.acquire_exact(context, "blur result", reduced.0, reduced.1, format, usage)
+        } else {
+            pool.acquire(context, "blur result", reduced.0, reduced.1, format, usage)
+        };
+        let result_scissor = (
+            (reduced.0 + 1).min(texture.width()),
+            (reduced.1 + 1).min(texture.height()),
+        );
         self.step(
             context,
             encoder,
@@ -405,6 +418,7 @@ impl Blur {
             format,
             false,
             params(region, [0.0, 1.0], reduced_sigma, later_mode, 1.0),
+            result_scissor,
         );
         let result = view.clone();
         keep.push((texture, view));
@@ -457,11 +471,22 @@ impl Blur {
         self.end_submission();
         context.checkpoint(format_args!("a blur into {:?}", channels.format()));
         let (texture, view) = keep.pop().expect("blur result");
+        for (unused, _) in keep {
+            unused.destroy();
+        }
         Blurred {
             texture,
             view,
             size: reduced,
             factor,
+        }
+    }
+}
+
+impl Drop for Blur {
+    fn drop(&mut self) {
+        for (uniform, _) in self.params_slots.drain(..) {
+            uniform.destroy();
         }
     }
 }

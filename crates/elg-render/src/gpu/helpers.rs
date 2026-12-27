@@ -9,12 +9,18 @@ use crate::gpu::GpuContext;
 pub(crate) struct StagingVertexBuffer {
     buffer: Option<(wgpu::Buffer, u64)>,
     cursor: u64,
+    /// Replaced buffers kept alive until the current submission finishes encoding, then destroyed.
+    retired: Vec<wgpu::Buffer>,
 }
 
 impl StagingVertexBuffer {
-    /// Resets the write cursor so the next submission reuses the buffer from offset 0.
+    /// Resets the write cursor so the next submission reuses the buffer from offset 0, and
+    /// destroys any smaller buffers replaced during the submitted commands.
     pub(crate) fn end_submission(&mut self) {
         self.cursor = 0;
+        for buffer in self.retired.drain(..) {
+            buffer.destroy();
+        }
     }
 
     /// Reserves an aligned slice of `len` bytes, growing the backing buffer when needed, and
@@ -45,7 +51,9 @@ impl StagingVertexBuffer {
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            self.buffer = Some((buffer, new_cap));
+            if let Some((old, _)) = self.buffer.replace((buffer, new_cap)) {
+                self.retired.push(old);
+            }
             self.cursor = 0;
         }
 
@@ -70,6 +78,17 @@ impl StagingVertexBuffer {
         context.queue.write_buffer(&buffer, offset, bytes);
 
         (buffer, offset, len)
+    }
+}
+
+impl Drop for StagingVertexBuffer {
+    fn drop(&mut self) {
+        if let Some((buffer, _)) = self.buffer.take() {
+            buffer.destroy();
+        }
+        for buffer in self.retired.drain(..) {
+            buffer.destroy();
+        }
     }
 }
 

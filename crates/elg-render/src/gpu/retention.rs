@@ -51,11 +51,34 @@ pub fn evict<K: Clone + Eq + Hash, V>(
     now: f64,
     limits: Limits,
 ) -> usize {
-    let before = map.len();
-    map.retain(|_, entry| {
-        let stamp = stamp(entry);
-        stamp.frame == frame || now - stamp.last_used <= limits.max_age
-    });
+    evict_with(map, stamp, frame, now, limits, |_| {})
+}
+
+/// Like [`evict`], passing each released value to `on_evict` so GPU resources can be explicitly
+/// destroyed instead of waiting on garbage collection.
+pub(crate) fn evict_with<K: Clone + Eq + Hash, V>(
+    map: &mut HashMap<K, V>,
+    stamp: impl Fn(&V) -> Stamp,
+    frame: u64,
+    now: f64,
+    limits: Limits,
+    mut on_evict: impl FnMut(V),
+) -> usize {
+    let expired: Vec<K> = map
+        .iter()
+        .filter(|(_, entry)| {
+            let stamp = stamp(entry);
+            stamp.frame != frame && now - stamp.last_used > limits.max_age
+        })
+        .map(|(k, _)| k.clone())
+        .collect();
+    let mut released = 0;
+    for key in expired {
+        if let Some(value) = map.remove(&key) {
+            on_evict(value);
+            released += 1;
+        }
+    }
     let mut idle: Vec<(K, Stamp)> = map
         .iter()
         .filter(|(_, v)| stamp(v).frame != frame)
@@ -67,10 +90,13 @@ pub fn evict<K: Clone + Eq + Hash, V>(
         if held <= limits.budget {
             break;
         }
-        map.remove(&key);
+        if let Some(value) = map.remove(&key) {
+            on_evict(value);
+            released += 1;
+        }
         held -= entry.bytes;
     }
-    before - map.len()
+    released
 }
 
 /// An entry that the frame being drawn does not need, as a shared budget sees it.
@@ -280,6 +306,14 @@ impl<K: Eq + Hash + Copy, V> FrameBudgetCache<K, V> {
                 on_evict(entry.value);
             }
         }
+    }
+
+    /// Removes every entry and passes its value to `on_evict`.
+    pub(crate) fn clear(&mut self, mut on_evict: impl FnMut(V)) {
+        for (_, entry) in self.entries.drain() {
+            on_evict(entry.value);
+        }
+        self.total_bytes = 0;
     }
 
     #[cfg(test)]

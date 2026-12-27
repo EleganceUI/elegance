@@ -118,16 +118,21 @@ impl Target {
         };
 
         if !mapped_ok {
+            buffer.destroy();
             return blank();
         }
 
         let Ok(mapped) = slice.get_mapped_range() else {
+            buffer.destroy();
             return blank();
         };
         let mut pixels = Vec::with_capacity(row_bytes * self.height as usize);
         for row in mapped.chunks(padded).take(self.height as usize) {
             pixels.extend_from_slice(&row[..row_bytes]);
         }
+        drop(mapped);
+        buffer.unmap();
+        buffer.destroy();
         pixels
     }
 }

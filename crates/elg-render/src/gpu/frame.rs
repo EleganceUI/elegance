@@ -93,7 +93,9 @@ impl FrameRenderer {
     /// Forgets the previous frame, so the next one draws the whole window. Call it after the surface
     /// or device is replaced.
     pub fn invalidate(&mut self) {
-        self.image = None;
+        if let Some(old) = self.image.take() {
+            old.texture.destroy();
+        }
         self.previous = None;
     }
 
@@ -370,8 +372,12 @@ impl FrameRenderer {
 
             return FrameOutcome::NoDamage;
         }
-        if !image_fits {
-            self.image = Some(Target::offscreen(context, size.0, size.1));
+        if !image_fits
+            && let Some(old) = self
+                .image
+                .replace(Target::offscreen(context, size.0, size.1))
+        {
+            old.texture.destroy();
         }
         let image = self.image.as_ref().expect("made above");
         if damage.rects.len() == 1 && damage.area() >= u64::from(size.0) * u64::from(size.1) {
@@ -402,6 +408,14 @@ impl FrameRenderer {
         }
 
         FrameOutcome::Drawn(damage)
+    }
+}
+
+impl Drop for FrameRenderer {
+    fn drop(&mut self) {
+        if let Some(old) = self.image.take() {
+            old.texture.destroy();
+        }
     }
 }
 

@@ -590,10 +590,11 @@ impl Renderer {
         context: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
-        size: (u32, u32),
+        content_size: (u32, u32),
+        viewport_size: (u32, u32),
         mask: &wgpu::BindGroup,
     ) {
-        let everything = [0.0, 0.0, size.0 as f32, size.1 as f32];
+        let everything = [0.0, 0.0, content_size.0 as f32, content_size.1 as f32];
         let quad = QuadInstance {
             rect: everything,
             shape: everything,
@@ -618,7 +619,7 @@ impl Renderer {
         };
         self.quads
             .get(context)
-            .draw_into(context, encoder, view, size, None, &draw);
+            .draw_into(context, encoder, view, viewport_size, None, &draw);
     }
 
     /// Draws all of `scene` into `target`, clearing it to the scene's background first.
@@ -1137,12 +1138,13 @@ impl Renderer {
                 )
             };
             let layer_size = (pass.size.0.max(1), pass.size.1.max(1));
+            let layer_alloc = (layer_texture.width(), layer_texture.height());
             self.render_pass(
                 context,
                 encoder,
                 &layer_texture,
                 &layer_view,
-                layer_size,
+                layer_alloc,
                 [0.0; 4],
                 None,
                 &mut pass.batch,
@@ -1150,7 +1152,14 @@ impl Renderer {
                 keep,
             );
             if let Some(mask) = pass.mask.and_then(|id| done.layers.get(&id)).cloned() {
-                self.apply_mask(context, encoder, &layer_view, layer_size, &mask);
+                self.apply_mask(
+                    context,
+                    encoder,
+                    &layer_view,
+                    layer_size,
+                    layer_alloc,
+                    &mask,
+                );
             }
             let layout = self.quads.get(context).image_layout.clone();
             // A blurred layer is sampled from its blurred image instead.
@@ -1266,6 +1275,12 @@ impl Renderer {
             keep.push((layer_texture, layer_view));
         }
         RenderReport { unsupported }
+    }
+}
+
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        self.blurred_layers.clear(|entry| entry.texture.destroy());
     }
 }
 
