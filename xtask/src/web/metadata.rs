@@ -59,6 +59,7 @@ impl ExampleMeta {
         Ok(Meta {
             title: text("title").unwrap_or_else(|| capitalised(&self.example)),
             lang: text("lang").unwrap_or_else(|| "en".to_owned()),
+            base: text("base"),
             icon: text("icon"),
             background_light,
             background_dark,

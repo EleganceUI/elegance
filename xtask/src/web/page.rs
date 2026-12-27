@@ -17,6 +17,8 @@ pub struct Build {
 pub struct Meta {
     pub title: String,
     pub lang: String,
+    /// Optional `<base href="..." />` so relative asset/wasm URLs resolve cleanly on deep SPA routes.
+    pub base: Option<String>,
     /// The icon of the page, as a path from it; none is an empty one.
     pub icon: Option<String>,
     /// The background of the app in each scheme, as `#rrggbb` or `#rrggbbaa`.
@@ -28,6 +30,9 @@ pub struct Meta {
 /// `early` are the files that the program needs for its first frame (fonts): the page fetches them at once, while
 /// the program downloads, and the program takes them from the page (`elg_net::take_early`) before it lays out.
 pub fn page(meta: &Meta, gpu: &Build, webgl: Option<&Build>, early: &[String]) -> String {
+    let base_tag = meta.base.as_deref().map_or_else(String::new, |href| {
+        format!("\n    <base href=\"{}\" />", escape(href))
+    });
     let icon = meta.icon.as_deref().map_or_else(
         || "data:,".to_owned(),
         |icon| escape(&format!("./{}", icon.trim_start_matches("./"))),
@@ -39,7 +44,7 @@ pub fn page(meta: &Meta, gpu: &Build, webgl: Option<&Build>, early: &[String]) -
         r##"<!doctype html>
 <html lang="{lang}">
   <head>
-    <meta charset="utf-8" />
+    <meta charset="utf-8" />{base_tag}
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="{light}" media="(prefers-color-scheme: light)" />
@@ -165,6 +170,7 @@ mod tests {
         Meta {
             title: "A <b>\"title\"</b> & more".to_owned(),
             lang: "en".to_owned(),
+            base: None,
             icon: None,
             background_light: "#F5F5F7".to_owned(),
             background_dark: "#1C1C1E".to_owned(),
@@ -225,5 +231,11 @@ mod tests {
         assert!(html.contains(r##"content="#1C1C1E" media="(prefers-color-scheme: dark)""##));
         assert!(html.contains("--background: #1C1C1E;"));
         assert!(html.contains("<title>A &lt;b&gt;&quot;title&quot;&lt;/b&gt; &amp; more</title>"));
+        assert!(!html.contains("<base "));
+
+        let mut with_base = meta();
+        with_base.base = Some("/".to_owned());
+        let html_with_base = page(&with_base, &build("gpu", 1), None, &[]);
+        assert!(html_with_base.contains("<base href=\"/\" />"));
     }
 }
