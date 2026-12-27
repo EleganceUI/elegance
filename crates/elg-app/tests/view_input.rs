@@ -443,7 +443,7 @@ fn the_selected_text_of_a_window_is_put_on_the_clipboard_by_the_key_for_copying(
         _ => handle.quit(),
     });
 
-    assert_eq!(*h.control.clipboard.borrow(), ["Hello world"]);
+    assert_eq!(h.control.clipboard.written(), ["Hello world"]);
 }
 
 #[test]
@@ -457,7 +457,7 @@ fn a_focused_text_field_starts_the_platforms_text_input_tells_it_where_the_caret
     let view = TextField::new("", content).into_view();
     let (_, h) = run_with(
         view,
-        |control| *control.clipboard_now.borrow_mut() = Some("XY".to_owned()),
+        |control| control.clipboard.set_text("XY"),
         |number, send, handle| match number {
             1 => {
                 send(tab());
@@ -498,7 +498,7 @@ fn a_focused_secure_field_starts_a_secure_text_input_and_gives_the_clipboard_not
         h.control.log(WindowId(1)).text_input.borrow()[0],
         "start true"
     );
-    assert!(h.control.clipboard.borrow().is_empty());
+    assert!(h.control.clipboard.written().is_empty());
 }
 
 #[test]
