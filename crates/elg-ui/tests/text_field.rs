@@ -485,7 +485,7 @@ fn copy_cut_and_paste_go_through_the_clipboard_of_the_window() {
 
     window.press(Key::Tab);
     primary(&mut window, 'C');
-    assert_eq!(window.pad.written.borrow().as_slice(), ["hello world"]);
+    assert_eq!(window.clipboard().written(), ["hello world"]);
 
     primary(&mut window, 'X');
     assert_eq!(content.get(), "");
@@ -493,7 +493,7 @@ fn copy_cut_and_paste_go_through_the_clipboard_of_the_window() {
     primary(&mut window, 'V');
     assert_eq!(content.get(), "hello world");
 
-    *window.pad.content.borrow_mut() = Some("a\nb".to_owned());
+    window.clipboard().set_text("a\nb");
     primary(&mut window, 'V');
     assert_eq!(content.get(), "hello worlda b");
 }
@@ -577,7 +577,7 @@ fn a_secure_field_shows_bullets_gives_nothing_away_and_asks_the_platform_for_a_s
     primary(&mut window, 'A');
     primary(&mut window, 'C');
     primary(&mut window, 'X');
-    assert!(window.pad.written.borrow().is_empty());
+    assert!(window.clipboard().written().is_empty());
     assert_eq!(content.get(), "hunter2");
 
     let state = window.focus.text_input().expect("it takes text");
@@ -960,7 +960,7 @@ fn read_only_field_and_area_allow_focus_selection_and_copy_and_expose_accessibil
     // Selection and Copy work, while edits, paste, cut, IME, and undo are blocked.
     primary(&mut window, 'A');
     primary(&mut window, 'C');
-    assert_eq!(window.pad.written.borrow().as_slice(), ["initial"]);
+    assert_eq!(window.clipboard().written(), ["initial"]);
 
     type_(&mut window, "typed");
     window.events.text_input(&TextInputEvent::Composition {
@@ -971,7 +971,7 @@ fn read_only_field_and_area_allow_focus_selection_and_copy_and_expose_accessibil
     key(&mut window, Key::Backspace, none());
     key(&mut window, Key::Delete, none());
     primary(&mut window, 'X');
-    *window.pad.content.borrow_mut() = Some("paste".to_owned());
+    window.clipboard().set_text("paste");
     primary(&mut window, 'V');
     primary(&mut window, 'Z');
     assert_eq!(content.get(), "initial");
@@ -982,7 +982,7 @@ fn read_only_field_and_area_allow_focus_selection_and_copy_and_expose_accessibil
     primary(&mut window, 'A');
     primary(&mut window, 'C');
     assert_eq!(
-        window.pad.written.borrow().last().map(String::as_str),
+        window.clipboard().written().last().map(String::as_str),
         Some("from app")
     );
 
@@ -1029,10 +1029,7 @@ fn read_only_field_and_area_allow_focus_selection_and_copy_and_expose_accessibil
     primary(&mut area_window, 'A');
     primary(&mut area_window, 'C');
     assert_eq!(area_text.get(), "line1\nline2");
-    assert_eq!(
-        area_window.pad.written.borrow().as_slice(),
-        ["line1\nline2"]
-    );
+    assert_eq!(area_window.clipboard().written(), ["line1\nline2"]);
 
     let area_access = access_of(&area_window, 200.0, 100.0);
     let area_node = area_access
@@ -1076,7 +1073,7 @@ fn selection_binding_tracks_user_edits_and_supports_programmatic_caret_and_selec
     window.frame();
     assert_eq!(selection.get(), TextSelection::range(0, "hi world".len()));
     primary(&mut window, 'C');
-    assert_eq!(window.pad.written.borrow().as_slice(), ["hi world"]);
+    assert_eq!(window.clipboard().written(), ["hi world"]);
 
     // Programmatic caret + text update in the same frame applies selection to the new text.
     selection.set(TextSelection::range(3, 7));
@@ -1136,7 +1133,7 @@ fn max_length_and_input_filter_apply_to_typing_paste_ime_and_accessibility() {
     assert_eq!(content.get(), "12");
 
     // Pasting filters out non-digits and truncates to max_length 5.
-    *window.pad.content.borrow_mut() = Some("x3y4z567".to_owned());
+    window.clipboard().set_text("x3y4z567");
     primary(&mut window, 'V');
     assert_eq!(content.get(), "12345");
 
@@ -1251,7 +1248,7 @@ fn builtin_context_menu_supports_standard_edit_actions_and_respects_modes_and_cu
 
     // Click "Copy" (row index 1).
     click_menu_row(&mut window, 1);
-    assert_eq!(window.pad.written.borrow().as_slice(), ["hello world"]);
+    assert_eq!(window.clipboard().written(), ["hello world"]);
     assert_eq!(content.get(), "hello world");
 
     // Reopen via right-click: now Cut, Copy, Paste, Select All are all enabled. Click "Cut" (0).
@@ -1300,7 +1297,7 @@ fn builtin_context_menu_supports_standard_edit_actions_and_respects_modes_and_cu
         400.0,
         300.0,
     );
-    *secure_window.pad.content.borrow_mut() = Some("!".to_owned());
+    secure_window.clipboard().set_text("!");
     secure_window.frame();
     secure_window.relayout();
     right_click(&mut secure_window, 40.0, 16.0);
@@ -1341,7 +1338,7 @@ fn builtin_context_menu_supports_standard_edit_actions_and_respects_modes_and_cu
         vec![("Copy".to_owned(), false), ("Select All".to_owned(), false)]
     );
     click_menu_row(&mut readonly_window, 0);
-    assert_eq!(readonly_window.pad.written.borrow().as_slice(), ["read me"]);
+    assert_eq!(readonly_window.clipboard().written(), ["read me"]);
 
     // 4. Explicit user `.context_menu(...)` outside TextField is NOT clobbered.
     let custom_ran = Rc::new(Cell::new(false));

@@ -13,6 +13,7 @@ members = [
     "crates/elg-platform",
     "crates/elg-ui",
     "crates/elg-app",
+    "crates/elg-test",
     "crates/eleganceui-macros",
     "crates/eleganceui",
     "crates/eleganceui-wgpu",
@@ -50,6 +51,7 @@ elg-render = { version = "0.1.0", path = "crates/elg-render" }
 elg-platform = { version = "0.1.0", path = "crates/elg-platform" }
 elg-ui = { version = "0.1.0", path = "crates/elg-ui" }
 elg-app = { version = "0.1.0", path = "crates/elg-app", default-features = false }
+elg-test = { version = "0.1.0", path = "crates/elg-test", default-features = false }
 eleganceui-macros = { version = "0.1.0", path = "crates/eleganceui-macros" }
 eleganceui-wgpu = { version = "0.1.0", path = "crates/eleganceui-wgpu" }
 

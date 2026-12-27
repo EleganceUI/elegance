@@ -19,6 +19,7 @@ elg-paint.workspace = true
 elg-platform.workspace = true
 elg-reactive.workspace = true
 elg-ui.workspace = true
+elg-test = { workspace = true, features = ["app"], optional = true }
 eleganceui-macros.workspace = true
 
 [features]
@@ -54,6 +55,9 @@ dxc = ["elg-app/dxc"]
 # another size unstretched, and the renderer's shaders come compiled. The feature says that the patch is there; it does
 # not make it, and an app that turns it on without the patch fails to build on Windows.
 patched-wgpu-hal = ["elg-app/patched-wgpu-hal"]
+# Headless testing helpers (`eleganceui::test`, re-exporting `elg-test`) for testing views and apps
+# without a display.
+test-utils = ["dep:elg-test"]
 
 [lints]
 workspace = true

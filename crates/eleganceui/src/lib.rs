@@ -63,6 +63,39 @@ mod layout;
 pub mod prelude;
 mod shapes;
 
+/// Headless helpers for testing views and apps without a display (`TestWindow`, `TestClock`,
+/// `FakeClipboard`, `FakeDesktop`, `FakePlatform`, `AppHarness`, and optional offscreen pixels).
+///
+/// Available behind the `test-utils` feature (or by depending on `elg-test` directly in
+/// `[dev-dependencies]`).
+///
+/// ```
+/// use eleganceui::prelude::*;
+/// use eleganceui::test::TestWindow;
+///
+/// #[component]
+/// fn Counter() -> impl IntoView {
+///     let mut count = State::new(0);
+///
+///     elg! {
+///         VStack(spacing: 8) {
+///             Text("Count: {count}")
+///             Button("+", move || count += 1)
+///         }
+///     }
+/// }
+///
+/// let mut window = TestWindow::sized(elg! { Counter() }, 240.0, 160.0);
+///
+/// assert_eq!(window.text_labels(), ["Count: 0"]);
+/// assert!(window.press_by_label("+"));
+/// assert_eq!(window.text_labels(), ["Count: 1"]);
+/// ```
+#[cfg(feature = "test-utils")]
+pub mod test {
+    pub use elg_test::*;
+}
+
 /// The system's dialogs, notifications, badge and tray icon, as `eleganceui::desktop::TrayMenuItem`. What
 /// a platform implements (`DesktopBackend` and its parts) is not for apps, and is not here.
 pub mod desktop {

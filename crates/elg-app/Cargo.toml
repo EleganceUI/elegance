@@ -55,6 +55,9 @@ patched-wgpu-hal = ["elg-render/patched-wgpu-hal", "elg-platform/patched-wgpu-ha
 [lints]
 workspace = true
 
+[dev-dependencies]
+elg-test = { workspace = true, features = ["app"] }
+
 # winit allows one event loop to a process, on its main thread: one program that goes through the
 # real entry point, not a test harness.
 [[test]]

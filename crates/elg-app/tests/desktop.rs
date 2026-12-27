@@ -245,12 +245,12 @@ fn rich_clipboard_round_trips_through_window_handle_and_view_environment() {
             assert_eq!(win.clipboard_files(), Some(files_for_test.clone()));
 
             // Error injection degrades gracefully to None without panicking.
-            control.clipboard_fails.set(true);
+            control.clipboard.set_fails(true);
             assert_eq!(win.clipboard_html(), None);
             assert_eq!(win.clipboard_image(), None);
             assert_eq!(win.clipboard_files(), None);
             win.set_clipboard_html("<p>fail</p>", None);
-            control.clipboard_fails.set(false);
+            control.clipboard.set_fails(false);
 
             win.clear_clipboard();
             assert_eq!(win.clipboard_files(), None);

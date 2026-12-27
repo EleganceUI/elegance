@@ -1,0 +1,34 @@
+[package]
+name = "elg-test"
+description = "Headless testing helpers for Elegance views and apps without a display"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+elg-animation.workspace = true
+elg-app = { workspace = true, optional = true }
+elg-core.workspace = true
+elg-geometry.workspace = true
+elg-paint.workspace = true
+elg-platform.workspace = true
+elg-reactive.workspace = true
+elg-render.workspace = true
+elg-text.workspace = true
+elg-ui.workspace = true
+
+[dev-dependencies]
+eleganceui = { workspace = true, default-features = false }
+
+[features]
+default = ["app"]
+# Full app-loop harness (`AppHarness`, `Counting`, `Seen`) on top of `elg-app`. Turning this off lets
+# view-layer tests use `TestWindow`, `FakeClipboard`, `FakeDesktop`, and `TestClock` without building `elg-app`.
+app = ["dep:elg-app"]
+
+[lints]
+workspace = true
