@@ -1,8 +1,8 @@
-//! What views can read of the state of a window: whether it is maximized, whether it is the window
-//! that has the focus, and where it is.
+//! What views can read of the state of a window: whether it is maximized, whether it has the
+//! focus, whether external files are being dragged over it, and where it is.
 
 use elg_geometry::Rect;
-use elg_platform::{MonitorInfo, TitleBar};
+use elg_platform::{DropEvent, MonitorInfo, TitleBar};
 use elg_reactive::{State, without_scope};
 
 /// The facts of one window, which the platform reports. They belong to the UI thread, and are states
@@ -10,6 +10,8 @@ use elg_reactive::{State, without_scope};
 pub(crate) struct WindowFacts {
     maximized: State<bool>,
     active: State<bool>,
+    /// Whether external files are currently being dragged over this window.
+    dragging_files: State<bool>,
     /// Where the controls that the window system draws over the content are, in points from the top
     /// left corner of the content. Empty where there are none.
     controls: State<Rect>,
@@ -23,6 +25,7 @@ impl Drop for WindowFacts {
     fn drop(&mut self) {
         self.maximized.dispose();
         self.active.dispose();
+        self.dragging_files.dispose();
         self.controls.dispose();
         self.current_monitor.dispose();
         self.position.dispose();
@@ -34,6 +37,7 @@ impl WindowFacts {
         Self {
             maximized: without_scope(|| State::new(false)),
             active: without_scope(|| State::new(false)),
+            dragging_files: without_scope(|| State::new(false)),
             controls: without_scope(|| State::new(Rect::default())),
             current_monitor: without_scope(|| State::new(None)),
             position: without_scope(|| State::new(None)),
@@ -50,6 +54,11 @@ impl WindowFacts {
     /// read.
     pub fn active(&self) -> bool {
         self.active.get()
+    }
+
+    /// Whether external files are currently being dragged over the window. A tracked read.
+    pub fn dragging_files(&self) -> bool {
+        self.dragging_files.get()
     }
 
     pub fn title_bar(&self) -> TitleBar {
@@ -88,10 +97,12 @@ impl WindowFacts {
         }
     }
 
-    /// The window is gone: it is not maximized, has no focus and is nowhere. Handles that outlive it read that.
+    /// The window is gone: it is not maximized, has no focus, has no active drag and is nowhere. Handles
+    /// that outlive it read that.
     pub fn gone(&self) {
         self.maximized.set(false);
         self.active.set(false);
+        self.dragging_files.set(false);
         self.controls.set(Rect::default());
         self.current_monitor.set(None);
         self.position.set(None);
@@ -103,5 +114,15 @@ impl WindowFacts {
 
     pub fn set_active(&self, active: bool) {
         self.active.set(active);
+    }
+
+    /// Updates [`dragging_files`](Self::dragging_files) from a platform [`DropEvent`].
+    pub fn note_drop(&self, event: &DropEvent) {
+        match event {
+            DropEvent::File(_) => self.dragging_files.set(true),
+            DropEvent::Kinds { files, .. } => self.dragging_files.set(*files),
+            DropEvent::Cancelled | DropEvent::Complete => self.dragging_files.set(false),
+            DropEvent::Begin | DropEvent::Position(_) | DropEvent::Text(_) => {}
+        }
     }
 }
