@@ -40,7 +40,7 @@ constructor!(Svg for elg_ui::Svg; source: A);
 constructor!(RoundedRectangle for crate::shapes::RoundedRectangle; radii: A);
 constructor!(Canvas for crate::controls::Canvas; draw: A);
 constructor!(Label for elg_ui::Label; title: A, icon: B);
-constructor!(Submenu for elg_ui::Submenu; title: A, menu: B);
+constructor!(Submenu for elg_ui::Submenu; label: A, menu: B);
 constructor!(PathShape for crate::shapes::PathShape; path: A, options: B);
 constructor!(CustomShape for crate::shapes::CustomShape; path: A, fill_rule: B);
 

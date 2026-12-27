@@ -7,9 +7,10 @@ use elg_platform::{Key, Modifiers, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
     AccessNode, AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind, Button,
-    ControlStyleExt, EffectsExt, EventExt, ForEach, HStack, IntoView, KeyKind, LazyVStack,
-    PlainRowStyle, PointerKind, RowConfiguration, RowSelectedKey, RowStyle, ScrollView,
-    SelectionExt, VStack, View, ViewExt, build_accessibility_tree, perform_access_request,
+    ControlStyleExt, EffectsExt, EventExt, ForEach, HStack, If, IntoView, KeyKind, LazyVStack,
+    PlainRowStyle, PointerKind, RowConfiguration, RowSelectedKey, RowStyle, ScrollPosition,
+    ScrollView, SelectionController, SelectionExt, Text, TextArea, TextField, TextInputEvent,
+    TextSelection, VStack, View, ViewExt, build_accessibility_tree, perform_access_request,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
@@ -730,4 +731,464 @@ fn a_hovered_row_is_filled_with_the_outline_at_half_strength_and_a_selected_one_
 
     assert_eq!(rings.len(), 3);
     assert!(rings.iter().all(|ring| *ring == elg_paint::Color::CLEAR));
+}
+
+fn type_text(window: &mut Window, text: &str) {
+    window
+        .events
+        .text_input(&TextInputEvent::Commit(text.to_owned()));
+    flush(window);
+}
+
+#[test]
+fn a_text_field_drives_selection_and_activation_while_keeping_focus_and_caret() {
+    elg_animation::set_frame_time(100.0);
+
+    let query = State::new(String::new());
+    let caret = State::new(TextSelection::default());
+    let chosen = State::new(None::<i32>);
+    let controller = SelectionController::new();
+    let activated = Rc::new(RefCell::new(Vec::new()));
+    let submitted = Rc::new(Cell::new(0));
+    let items: Vec<i32> = (0..25).collect();
+
+    let heard = activated.clone();
+    let count_submit = submitted.clone();
+    let mut window = Window::sized(
+        VStack::new()
+            .spacing(0.0)
+            .child(
+                TextField::new("Search", query)
+                    .selection(caret)
+                    .selection_controller(controller.clone())
+                    .on_submit(move || count_submit.set(count_submit.get() + 1))
+                    .frame(200.0, 30.0),
+            )
+            .child(
+                ScrollView::new(
+                    VStack::new()
+                        .spacing(0.0)
+                        .child(ForEach::new(
+                            State::new(items),
+                            |item| *item,
+                            |item| Text::new(format!("Row {item}")).frame(200.0, 20.0),
+                        ))
+                        .selection_with(chosen, move |options| {
+                            options
+                                .controller(controller.clone())
+                                .row_style(PlainRowStyle)
+                                .on_activate(move |key: &i32| heard.borrow_mut().push(*key))
+                        }),
+                )
+                .frame(200.0, 100.0),
+            ),
+        200.0,
+        140.0,
+    );
+
+    flush(&mut window);
+
+    // Focus the text field by clicking into it, type "hello", and place caret at byte 3 ("hel|lo").
+    window.click(20.0, 15.0);
+    flush(&mut window);
+    let field_focus = window.focus.focused().expect("text field focused");
+
+    type_text(&mut window, "hello");
+    press(&mut window, Key::Left, Modifiers::default());
+    press(&mut window, Key::Left, Modifiers::default());
+    assert_eq!(query.get(), "hello");
+    assert_eq!(caret.get(), TextSelection::caret(3));
+
+    // Down / Up / PageDown / PageUp / Enter act on the list without moving focus or caret.
+    press(&mut window, Key::Down, Modifiers::default());
+    assert_eq!(chosen.get(), Some(0));
+    assert_eq!(window.focus.focused(), Some(field_focus));
+    assert_eq!(caret.get(), TextSelection::caret(3));
+
+    press(&mut window, Key::Down, Modifiers::default());
+    press(&mut window, Key::Down, Modifiers::default());
+    assert_eq!(chosen.get(), Some(2));
+    assert_eq!(window.focus.focused(), Some(field_focus));
+    assert_eq!(caret.get(), TextSelection::caret(3));
+
+    press(&mut window, Key::Up, Modifiers::default());
+    assert_eq!(chosen.get(), Some(1));
+    assert_eq!(window.focus.focused(), Some(field_focus));
+    assert_eq!(caret.get(), TextSelection::caret(3));
+
+    // Viewport is 100pt and rows are 20pt -> page step is 5 rows (1 -> 6).
+    press(&mut window, Key::PageDown, Modifiers::default());
+    assert_eq!(chosen.get(), Some(6));
+    assert_eq!(window.focus.focused(), Some(field_focus));
+    assert_eq!(caret.get(), TextSelection::caret(3));
+
+    press(&mut window, Key::PageUp, Modifiers::default());
+    assert_eq!(chosen.get(), Some(1));
+    assert_eq!(window.focus.focused(), Some(field_focus));
+    assert_eq!(caret.get(), TextSelection::caret(3));
+
+    // Enter activates the selected row rather than submitting the field.
+    press(&mut window, Key::Enter, Modifiers::default());
+    assert_eq!(*activated.borrow(), [1]);
+    assert_eq!(submitted.get(), 0);
+    assert_eq!(window.focus.focused(), Some(field_focus));
+    assert_eq!(caret.get(), TextSelection::caret(3));
+
+    // Other keys (typing, Left, Right, Home, End, Backspace) still go to the field.
+    type_text(&mut window, "X");
+    assert_eq!(query.get(), "helXlo");
+    assert_eq!(caret.get(), TextSelection::caret(4));
+    assert_eq!(chosen.get(), Some(1));
+
+    press(&mut window, Key::Home, Modifiers::default());
+    assert_eq!(caret.get(), TextSelection::caret(0));
+    assert_eq!(chosen.get(), Some(1));
+
+    press(&mut window, Key::End, Modifiers::default());
+    assert_eq!(caret.get(), TextSelection::caret(6));
+    assert_eq!(chosen.get(), Some(1));
+
+    press(&mut window, Key::Backspace, Modifiers::default());
+    assert_eq!(query.get(), "helXl");
+    assert_eq!(chosen.get(), Some(1));
+
+    elg_animation::set_frame_time(0.0);
+}
+
+#[test]
+fn a_detached_or_disabled_list_lets_keys_pass_through_to_the_text_field() {
+    let query = State::new("abc".to_owned());
+    let caret = State::new(TextSelection::default());
+    let chosen = State::new(None::<i32>);
+    let show_list = State::new(false);
+    let list_disabled = State::new(false);
+    let controller = SelectionController::new();
+    let submitted = Rc::new(Cell::new(0));
+    let activated = Rc::new(RefCell::new(Vec::new()));
+
+    let count_submit = submitted.clone();
+    let list_controller = controller.clone();
+    let heard = activated.clone();
+    let mut window = Window::sized(
+        VStack::new()
+            .spacing(0.0)
+            .child(
+                TextField::new("Search", query)
+                    .selection(caret)
+                    .selection_controller(controller.clone())
+                    .on_submit(move || count_submit.set(count_submit.get() + 1))
+                    .frame(200.0, 30.0),
+            )
+            .child(If::new(
+                show_list,
+                VStack::new()
+                    .spacing(0.0)
+                    .child(list(&[10, 20, 30]))
+                    .selection_with(chosen, move |options| {
+                        options
+                            .controller(list_controller)
+                            .row_style(PlainRowStyle)
+                            .on_activate(move |key: &i32| heard.borrow_mut().push(*key))
+                    })
+                    .disabled(list_disabled),
+            )),
+        200.0,
+        140.0,
+    );
+
+    flush(&mut window);
+    assert!(!controller.is_attached());
+
+    // Focus the field; with no list mounted, Enter submits and Up moves caret to start.
+    window.click(180.0, 15.0);
+    flush(&mut window);
+    assert_eq!(caret.get(), TextSelection::caret(3));
+
+    press(&mut window, Key::Up, Modifiers::default());
+    assert_eq!(caret.get(), TextSelection::caret(0));
+
+    press(&mut window, Key::Enter, Modifiers::default());
+    assert_eq!(submitted.get(), 1);
+    assert!(activated.borrow().is_empty());
+
+    // Mounting the list attaches the controller so Down and Enter act on it.
+    show_list.set(true);
+    flush(&mut window);
+    assert!(controller.is_attached());
+
+    press(&mut window, Key::Down, Modifiers::default());
+    press(&mut window, Key::Enter, Modifiers::default());
+    assert_eq!(chosen.get(), Some(10));
+    assert_eq!(*activated.borrow(), [10]);
+    assert_eq!(submitted.get(), 1);
+
+    // Disabling the list lets keys fall through to the field again.
+    list_disabled.set(true);
+    flush(&mut window);
+
+    press(&mut window, Key::Down, Modifiers::default());
+    assert_eq!(chosen.get(), Some(10));
+    assert_eq!(caret.get(), TextSelection::caret(3));
+
+    // Unmounting detaches the controller.
+    list_disabled.set(false);
+    show_list.set(false);
+    flush(&mut window);
+    assert!(!controller.is_attached());
+
+    press(&mut window, Key::Enter, Modifiers::default());
+    assert_eq!(submitted.get(), 2);
+}
+
+#[test]
+fn setting_selection_externally_scrolls_the_row_into_view_in_vstack_and_lazy_vstack() {
+    elg_animation::set_frame_time(100.0);
+
+    // 1. Eager VStack inside a ScrollView.
+    let chosen = State::new(None::<i32>);
+    let position = ScrollPosition::new();
+    let items: Vec<i32> = (0..50).collect();
+    let mut window = Window::fill(
+        ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .child(ForEach::new(
+                    State::new(items),
+                    |item| *item,
+                    |_| square().frame(100.0, 20.0),
+                ))
+                .selection(chosen)
+                .control_style(PlainRowStyle),
+        )
+        .position(position.clone()),
+    );
+
+    flush(&mut window);
+    assert_eq!(position.offset().y, 0.0);
+
+    // Row 40 sits at y = 800..820 in a 100pt viewport.
+    chosen.set(Some(40));
+
+    for step in 0..20 {
+        elg_animation::set_frame_time(100.0 + f64::from(step) * 0.05);
+        flush(&mut window);
+    }
+
+    let scrolled_down = position.offset().y;
+    assert!(
+        scrolled_down <= 800.0 && scrolled_down + 100.0 >= 820.0,
+        "row 40 (800..820) should be visible in viewport at offset {scrolled_down}"
+    );
+
+    // Setting selection back near the top scrolls back up.
+    chosen.set(Some(2));
+
+    for step in 20..40 {
+        elg_animation::set_frame_time(100.0 + f64::from(step) * 0.05);
+        flush(&mut window);
+    }
+
+    let scrolled_up = position.offset().y;
+    assert!(
+        scrolled_up <= 40.0 && scrolled_up + 100.0 >= 60.0,
+        "row 2 (40..60) should be visible in viewport at offset {scrolled_up}"
+    );
+
+    // 2. LazyVStack with unmaterialized rows of varying heights.
+    elg_animation::set_frame_time(200.0);
+
+    let lazy_chosen = State::new(None::<i32>);
+    let lazy_position = ScrollPosition::new();
+    let lazy_items: Vec<i32> = (0..1000).collect();
+    let mut lazy_window = Window::fill(
+        ScrollView::new(
+            LazyVStack::new(ForEach::new(
+                State::new(lazy_items),
+                |item| *item,
+                |item| square().frame(100.0, if *item < 500 { 20.0 } else { 60.0 }),
+            ))
+            .spacing(0.0)
+            .selection(lazy_chosen)
+            .control_style(PlainRowStyle),
+        )
+        .position(lazy_position.clone()),
+    );
+
+    flush(&mut lazy_window);
+    assert_eq!(lazy_position.offset().y, 0.0);
+
+    // Row 999 is far outside the materialized window and taller than early rows.
+    lazy_chosen.set(Some(999));
+
+    for step in 0..80 {
+        elg_animation::set_frame_time(200.0 + f64::from(step) * 0.05);
+        flush(&mut lazy_window);
+    }
+
+    assert!(
+        lazy_position.offset().y > 30_000.0,
+        "lazy stack should have scrolled near row 999, offset={}",
+        lazy_position.offset().y
+    );
+
+    // Clicking the bottom of the viewport hits materialized row 999, and Up moves to 998.
+    lazy_window.click(50.0, 90.0);
+    flush(&mut lazy_window);
+    assert_eq!(lazy_chosen.get(), Some(999));
+
+    press(&mut lazy_window, Key::Up, Modifiers::default());
+    assert_eq!(lazy_chosen.get(), Some(998));
+
+    elg_animation::set_frame_time(0.0);
+}
+
+#[test]
+fn a_text_field_driving_a_lazy_list_exposes_active_descendant_in_accessibility_tree() {
+    elg_animation::set_frame_time(100.0);
+
+    let query = State::new(String::new());
+    let chosen = State::new(None::<i32>);
+    let controller = SelectionController::new();
+    let items: Vec<i32> = (0..100).collect();
+    let mut window = Window::sized(
+        VStack::new()
+            .spacing(0.0)
+            .child(
+                TextField::new("Command", query)
+                    .selection_controller(controller.clone())
+                    .frame(200.0, 30.0),
+            )
+            .child(
+                ScrollView::new(
+                    LazyVStack::new(ForEach::new(
+                        State::new(items),
+                        |item| *item,
+                        |item| Text::new(format!("Item {item}")).frame(200.0, 20.0),
+                    ))
+                    .spacing(0.0)
+                    .selection_with(chosen, move |options| {
+                        options
+                            .controller(controller.clone())
+                            .row_style(PlainRowStyle)
+                    }),
+                )
+                .frame(200.0, 100.0),
+            ),
+        200.0,
+        140.0,
+    );
+
+    let access_at = |window: &Window| {
+        build_accessibility_tree(
+            &window.tree,
+            window.root,
+            "Palette",
+            elg_geometry::Size::new(200.0, 140.0),
+            window.focus.focused(),
+        )
+    };
+    let active_label = |tree: &AccessTree| -> Option<String> {
+        let field = nodes_with(tree, AccessRole::TextField).into_iter().next()?;
+        let active_id = field.info.active_descendant?;
+        let active_node = tree.nodes.iter().find(|node| node.id == active_id)?;
+
+        assert_eq!(active_node.info.role, AccessRole::ListBoxOption);
+        assert!(active_node.info.selected);
+
+        Some(active_node.info.label.clone())
+    };
+
+    flush(&mut window);
+
+    // Nothing selected yet -> no active descendant.
+    let initial_tree = access_at(&window);
+    assert_eq!(active_label(&initial_tree), None);
+
+    // Focus the field and move down through the list.
+    window.click(20.0, 15.0);
+    flush(&mut window);
+
+    press(&mut window, Key::Down, Modifiers::default());
+    let tree = access_at(&window);
+    let field_node_id = nodes_with(&tree, AccessRole::TextField)[0].id;
+    assert_eq!(tree.focus, field_node_id);
+    assert_eq!(active_label(&tree).as_deref(), Some("Item 0"));
+
+    press(&mut window, Key::Down, Modifiers::default());
+    assert_eq!(active_label(&access_at(&window)).as_deref(), Some("Item 1"));
+
+    // Page Down advances by a page (5 rows) and updates active_descendant.
+    press(&mut window, Key::PageDown, Modifiers::default());
+    assert_eq!(chosen.get(), Some(6));
+    assert_eq!(active_label(&access_at(&window)).as_deref(), Some("Item 6"));
+
+    // Setting selection externally to an unmaterialized row scrolls, materializes it, and
+    // points active_descendant to that option.
+    chosen.set(Some(80));
+
+    for step in 0..40 {
+        elg_animation::set_frame_time(100.0 + f64::from(step) * 0.05);
+        flush(&mut window);
+    }
+
+    let settled = access_at(&window);
+    assert_eq!(settled.focus, field_node_id);
+    assert_eq!(active_label(&settled).as_deref(), Some("Item 80"));
+
+    // Clearing selection clears active_descendant.
+    chosen.set(None);
+    flush(&mut window);
+    assert_eq!(active_label(&access_at(&window)), None);
+
+    elg_animation::set_frame_time(0.0);
+}
+
+#[test]
+fn a_text_area_drives_a_selectable_list_while_keeping_focus_and_caret() {
+    let draft = State::new(String::new());
+    let caret = State::new(TextSelection::default());
+    let chosen = State::new(None::<i32>);
+    let controller = SelectionController::new();
+    let activated = Rc::new(RefCell::new(Vec::new()));
+    let heard = activated.clone();
+    let mut window = Window::sized(
+        VStack::new()
+            .spacing(0.0)
+            .child(
+                TextArea::new("Message", draft)
+                    .selection(caret)
+                    .selection_controller(controller.clone())
+                    .frame(200.0, 50.0),
+            )
+            .child(
+                VStack::new()
+                    .spacing(0.0)
+                    .child(list(&[10, 20, 30]))
+                    .selection_with(chosen, move |options| {
+                        options
+                            .controller(controller.clone())
+                            .row_style(PlainRowStyle)
+                            .on_activate(move |key: &i32| heard.borrow_mut().push(*key))
+                    }),
+            ),
+        200.0,
+        140.0,
+    );
+
+    flush(&mut window);
+    window.click(20.0, 15.0);
+    flush(&mut window);
+    let area_focus = window.focus.focused().expect("text area focused");
+
+    type_text(&mut window, "@al");
+    assert_eq!(caret.get(), TextSelection::caret(3));
+
+    press(&mut window, Key::Down, Modifiers::default());
+    press(&mut window, Key::Down, Modifiers::default());
+    press(&mut window, Key::Enter, Modifiers::default());
+
+    assert_eq!(window.focus.focused(), Some(area_focus));
+    assert_eq!(caret.get(), TextSelection::caret(3));
+    assert_eq!(chosen.get(), Some(20));
+    assert_eq!(*activated.borrow(), [20]);
 }

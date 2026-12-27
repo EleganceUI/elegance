@@ -23,7 +23,7 @@ use elg_core::{AppCode, run_app_code, throw_usage};
 use elg_geometry::{Alignment, Axis, CornerRadii, Edges, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{PointerButton, PointerSource};
-use elg_reactive::{Binding, Tracker, tracker};
+use elg_reactive::{Binding, Tracker, tracker, untrack};
 use elg_render::display::{Clip, Command, RectCommand};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -104,22 +104,78 @@ struct Limits {
     ideal: f32,
 }
 
+/// Which pane beside the dragged divider was closed during the current drag.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CollapsedSide {
+    First,
+    Second,
+}
+
+/// What a drag remembers across frames while the pointer is held, including across collapse and
+/// reopen of either pane beside the divider.
+struct ActiveDrag {
+    first_pane: ElementId,
+    second_pane: ElementId,
+    first_slot: ElementId,
+    second_slot: ElementId,
+    first_start: f32,
+    second_start: f32,
+    first_limits: Limits,
+    second_limits: Limits,
+    first_given: Option<Binding<Option<f32>>>,
+    second_given: Option<Binding<Option<f32>>>,
+    first_given_start: Option<f32>,
+    second_given_start: Option<f32>,
+    first_visible: Option<Binding<bool>>,
+    second_visible: Option<Binding<bool>>,
+    collapsed: Option<CollapsedSide>,
+}
+
+/// What `read_bindings` gathers for one layout pass.
+struct PaneBindings {
+    open: Vec<ElementId>,
+    hidden: Vec<ElementId>,
+    given_sizes: Vec<(ElementId, Option<f32>)>,
+}
+
+/// What a drag move asks the divider handler to write once the borrow of `SplitState` ends.
+enum DragStep {
+    None,
+    Resize(Vec<(Binding<Option<f32>>, Option<f32>)>),
+    Collapse {
+        side: CollapsedSide,
+        target: Binding<bool>,
+        reopen: Option<Binding<bool>>,
+        restore_sizes: Vec<(Binding<Option<f32>>, Option<f32>)>,
+    },
+    Reopen {
+        target: Binding<bool>,
+    },
+}
+
 /// What the split view and its dividers share.
 struct SplitState {
     axis: Axis,
     look: DividerLook,
-    /// The panes, as layouts around them see them, and the dividers between them.
+    /// The open panes, as layouts around them see them, and the dividers between them.
     panes: Vec<ElementId>,
+    /// Closable panes whose `pane_visible` binding is currently false.
+    hidden: Vec<ElementId>,
     dividers: Vec<ElementId>,
     /// The size each pane keeps unless the room says otherwise: where it started or was dragged.
     preferred: HashMap<ElementId, f32>,
+    /// Saved sizes of closable panes keyed by their persistent slot, so reopening restores the size
+    /// from before closing even when an `If` (such as `NavigationSplitView`'s sidebar) remounts it.
+    remembered: HashMap<ElementId, f32>,
     /// The sizes of the panes that were given one with [`PaneExt::pane_size`].
     given: HashMap<ElementId, Binding<Option<f32>>>,
-    /// Tells when what was read of the sizes that were given changes.
+    /// The visibility bindings of panes made closable with [`PaneExt::pane_visible`].
+    closable: HashMap<ElementId, Binding<bool>>,
+    /// Tells when what was read of the given sizes or visibility bindings changes.
     reads: Tracker,
     sizes: Vec<f32>,
-    /// The sizes when the divider that is dragged was pressed.
-    drag_sizes: Vec<f32>,
+    /// The active divider drag, if any.
+    active_drag: Option<ActiveDrag>,
     across: f32,
     /// What the split view is, for the layout that a drag changes.
     id: Option<ElementId>,
@@ -161,6 +217,47 @@ fn limits(layout: &mut Layout<'_>, axis: Axis, pane: ElementId, across: Option<f
     let ideal = fit(layout, None).clamp(min, max);
 
     Limits { min, max, ideal }
+}
+
+fn read_visible(binding: Binding<bool>) -> bool {
+    let mut visible = true;
+
+    // The binding is the app's: one that panics is reported and counts as visible.
+    run_app_code(AppCode::Layout, || visible = binding.get());
+
+    visible
+}
+
+fn read_given_size(binding: Binding<Option<f32>>) -> Option<f32> {
+    let mut size = None;
+
+    // The binding is the app's: one that panics is reported and counts as none.
+    run_app_code(AppCode::Layout, || size = binding.get());
+
+    size.filter(|size| size.is_finite())
+}
+
+/// Whether dragging a closable pane to `proposed` size closes it.
+fn should_collapse(proposed: f32, min: f32) -> bool {
+    if min > 0.0 {
+        proposed < min * 0.5
+    } else {
+        proposed <= 0.0
+    }
+}
+
+/// The element whose identity persists while a closable pane is hidden and shown again:
+/// if the pane is directly inside an `If` branch (as `NavigationSplitView`'s sidebar is),
+/// that branch element; otherwise the pane element itself.
+fn pane_slot(layout: &Layout<'_>, split_id: ElementId, pane: ElementId) -> ElementId {
+    if let Some(parent) = layout.parent_of(pane)
+        && parent != split_id
+        && layout.with_kind(parent, |kind| kind.name()) == Some("If")
+    {
+        return parent;
+    }
+
+    pane
 }
 
 impl SplitState {
@@ -227,23 +324,178 @@ impl SplitState {
         sizes
     }
 
-    /// The divider `index`, between that pane and the next, was dragged by `offset` from where the
-    /// press began. Only the two panes next to it change. Returns the sizes to write for those that were
-    /// given one.
-    fn drag(
-        &mut self,
-        layout: &mut Layout<'_>,
-        divider: usize,
-        offset: f32,
-    ) -> Vec<(Binding<Option<f32>>, f32)> {
-        if divider + 1 >= self.panes.len() || self.drag_sizes.len() != self.panes.len() {
-            return Vec::new();
+    /// Starts dragging `divider`, recording the two panes beside it and their sizes and limits.
+    fn start_drag(&mut self, layout: &mut Layout<'_>, id: ElementId, divider: usize) {
+        if divider + 1 >= self.panes.len() || self.sizes.len() != self.panes.len() {
+            self.active_drag = None;
+
+            return;
         }
 
+        let first_pane = self.panes[divider];
+        let second_pane = self.panes[divider + 1];
+        let first_slot = pane_slot(layout, id, first_pane);
+        let second_slot = pane_slot(layout, id, second_pane);
         let across = Some(self.across);
-        let first = limits(layout, self.axis, self.panes[divider], across);
-        let second = limits(layout, self.axis, self.panes[divider + 1], across);
-        let (a, b) = (self.drag_sizes[divider], self.drag_sizes[divider + 1]);
+        let first_limits = limits(layout, self.axis, first_pane, across);
+        let second_limits = limits(layout, self.axis, second_pane, across);
+        let first_given = self.given.get(&first_pane).copied();
+        let second_given = self.given.get(&second_pane).copied();
+        let first_given_start =
+            first_given.and_then(|binding| untrack(|| read_given_size(binding)));
+        let second_given_start =
+            second_given.and_then(|binding| untrack(|| read_given_size(binding)));
+
+        self.active_drag = Some(ActiveDrag {
+            first_pane,
+            second_pane,
+            first_slot,
+            second_slot,
+            first_start: self.sizes[divider],
+            second_start: self.sizes[divider + 1],
+            first_limits,
+            second_limits,
+            first_given,
+            second_given,
+            first_given_start,
+            second_given_start,
+            first_visible: self.closable.get(&first_pane).copied(),
+            second_visible: self.closable.get(&second_pane).copied(),
+            collapsed: None,
+        });
+    }
+
+    /// Decides whether dragging the active divider by `offset` resizes, collapses, or reopens a
+    /// pane beside it.
+    fn plan_drag(&mut self, layout: &mut Layout<'_>, offset: f32) -> DragStep {
+        let Some(drag) = self.active_drag.as_mut() else {
+            return DragStep::None;
+        };
+
+        if drag.collapsed.is_none()
+            && self.panes.contains(&drag.first_pane)
+            && self.panes.contains(&drag.second_pane)
+        {
+            let across = Some(self.across);
+
+            drag.first_limits = limits(layout, self.axis, drag.first_pane, across);
+            drag.second_limits = limits(layout, self.axis, drag.second_pane, across);
+        }
+
+        let raw_first = drag.first_start + offset;
+        let raw_second = drag.second_start - offset;
+        let want_collapse = if drag.first_visible.is_some()
+            && offset < 0.0
+            && should_collapse(raw_first, drag.first_limits.min)
+        {
+            Some(CollapsedSide::First)
+        } else if drag.second_visible.is_some()
+            && offset > 0.0
+            && should_collapse(raw_second, drag.second_limits.min)
+        {
+            Some(CollapsedSide::Second)
+        } else {
+            None
+        };
+
+        match (drag.collapsed, want_collapse) {
+            (Some(current), Some(wanted)) if current == wanted => DragStep::None,
+            (previous, Some(wanted)) => {
+                let target = match wanted {
+                    CollapsedSide::First => drag.first_visible,
+                    CollapsedSide::Second => drag.second_visible,
+                };
+                let Some(target) = target else {
+                    return DragStep::Resize(self.drag_clamped(layout, offset));
+                };
+                let reopen = previous.and_then(|side| match side {
+                    CollapsedSide::First => drag.first_visible,
+                    CollapsedSide::Second => drag.second_visible,
+                });
+                let mut restore_sizes = Vec::new();
+
+                if let Some(given) = drag.first_given {
+                    restore_sizes.push((given, drag.first_given_start));
+                }
+
+                if let Some(given) = drag.second_given {
+                    restore_sizes.push((given, drag.second_given_start));
+                }
+
+                DragStep::Collapse {
+                    side: wanted,
+                    target,
+                    reopen,
+                    restore_sizes,
+                }
+            }
+            (Some(previous), None) => {
+                let target = match previous {
+                    CollapsedSide::First => drag.first_visible,
+                    CollapsedSide::Second => drag.second_visible,
+                };
+
+                match target {
+                    Some(target) => DragStep::Reopen { target },
+                    None => {
+                        drag.collapsed = None;
+
+                        DragStep::Resize(self.drag_clamped(layout, offset))
+                    }
+                }
+            }
+            (None, None) => DragStep::Resize(self.drag_clamped(layout, offset)),
+        }
+    }
+
+    /// Commits a collapse after the visibility binding accepted `false`, restoring the pre-drag
+    /// sizes so reopening later brings the pane back at the size it had before closing.
+    fn commit_collapse(&mut self, side: CollapsedSide) {
+        let Some(drag) = self.active_drag.as_mut() else {
+            return;
+        };
+
+        drag.collapsed = Some(side);
+        self.preferred.insert(drag.first_pane, drag.first_start);
+        self.preferred.insert(drag.second_pane, drag.second_start);
+
+        if drag.first_visible.is_some() {
+            self.remembered.insert(drag.first_slot, drag.first_start);
+        }
+
+        if drag.second_visible.is_some() {
+            self.remembered.insert(drag.second_slot, drag.second_start);
+        }
+    }
+
+    /// Clears the collapsed state of the active drag after its visibility binding accepted `true`.
+    fn commit_reopen(&mut self) {
+        if let Some(drag) = self.active_drag.as_mut() {
+            drag.collapsed = None;
+        }
+    }
+
+    /// Resizes the two panes beside the active divider within their limits. Returns the sizes to
+    /// write for those that were given a `pane_size`.
+    fn drag_clamped(
+        &mut self,
+        layout: &mut Layout<'_>,
+        offset: f32,
+    ) -> Vec<(Binding<Option<f32>>, Option<f32>)> {
+        let Some(drag) = self.active_drag.as_mut() else {
+            return Vec::new();
+        };
+
+        if self.panes.contains(&drag.first_pane) && self.panes.contains(&drag.second_pane) {
+            let across = Some(self.across);
+
+            drag.first_limits = limits(layout, self.axis, drag.first_pane, across);
+            drag.second_limits = limits(layout, self.axis, drag.second_pane, across);
+        }
+
+        let first = drag.first_limits;
+        let second = drag.second_limits;
+        let (a, b) = (drag.first_start, drag.second_start);
         let lowest = (first.min - a).max(b - second.max);
         let highest = (first.max - a).min(b - second.min);
         let delta = if lowest <= highest {
@@ -251,50 +503,112 @@ impl SplitState {
         } else {
             0.0
         };
+        let next_first = a + delta;
+        let next_second = b - delta;
+        let first_pane = drag.first_pane;
+        let second_pane = drag.second_pane;
+        let first_slot = drag.first_slot;
+        let second_slot = drag.second_slot;
+        let first_closable = drag.first_visible.is_some();
+        let second_closable = drag.second_visible.is_some();
+        let first_given = drag.first_given;
+        let second_given = drag.second_given;
+
+        self.preferred.insert(first_pane, next_first);
+        self.preferred.insert(second_pane, next_second);
+
+        if first_closable {
+            self.remembered.insert(first_slot, next_first);
+        }
+
+        if second_closable {
+            self.remembered.insert(second_slot, next_second);
+        }
 
         let mut written = Vec::new();
 
-        for (pane, size) in [
-            (self.panes[divider], a + delta),
-            (self.panes[divider + 1], b - delta),
-        ] {
-            self.preferred.insert(pane, size);
+        if let Some(given) = first_given {
+            written.push((given, Some(next_first)));
+        }
 
-            if let Some(given) = self.given.get(&pane) {
-                written.push((*given, size));
-            }
+        if let Some(given) = second_given {
+            written.push((given, Some(next_second)));
         }
 
         written
     }
 
-    /// Takes the sizes that panes were given, and is told when they change. A pane whose size is none, or no
-    /// size, is at its ideal one.
-    fn read_given(&mut self, layout: &mut Layout<'_>, across: f32) {
-        self.given = self
-            .panes
+    /// Resets the two panes beside `divider` to their ideal sizes, returning any `pane_size`
+    /// bindings to write back to `None`.
+    fn reset_divider(
+        &mut self,
+        layout: &Layout<'_>,
+        id: ElementId,
+        divider: usize,
+    ) -> Vec<Binding<Option<f32>>> {
+        if divider + 1 >= self.panes.len() {
+            return Vec::new();
+        }
+
+        let mut cleared = Vec::new();
+
+        for pane in [self.panes[divider], self.panes[divider + 1]] {
+            let slot = pane_slot(layout, id, pane);
+
+            self.preferred.remove(&pane);
+            self.remembered.remove(&slot);
+
+            if let Some(given) = self.given.get(&pane) {
+                cleared.push(*given);
+            }
+        }
+
+        cleared
+    }
+
+    /// Reads the `pane_visible` and `pane_size` bindings for all panes, subscribing to changes.
+    /// Returns the open panes, hidden closable panes, and given sizes for all panes.
+    fn read_bindings(&mut self, layout: &mut Layout<'_>, all_panes: &[ElementId]) -> PaneBindings {
+        self.closable = all_panes
+            .iter()
+            .filter_map(|pane| Some((*pane, layout.pane_visible(*pane)?)))
+            .collect();
+        self.given = all_panes
             .iter()
             .filter_map(|pane| Some((*pane, layout.pane_size(*pane)?)))
             .collect();
 
-        let sizes: Vec<(ElementId, Option<f32>)> = self.reads.track(|| {
-            self.given
+        let mut visibility = HashMap::new();
+        let mut given_sizes = Vec::new();
+
+        self.reads.track(|| {
+            visibility = self
+                .closable
                 .iter()
-                .map(|(pane, given)| {
-                    let mut size = None;
-
-                    // The binding is the app's: one that panics is reported and counts as none.
-                    run_app_code(AppCode::Layout, || size = given.get());
-
-                    (*pane, size.filter(|size| size.is_finite()))
-                })
-                .collect()
+                .map(|(pane, binding)| (*pane, read_visible(*binding)))
+                .collect();
+            given_sizes = self
+                .given
+                .iter()
+                .map(|(pane, given)| (*pane, read_given_size(*given)))
+                .collect();
         });
 
-        for (pane, size) in sizes {
-            let size = size.unwrap_or_else(|| limits(layout, self.axis, pane, Some(across)).ideal);
+        let mut open = Vec::with_capacity(all_panes.len());
+        let mut hidden = Vec::new();
 
-            self.preferred.insert(pane, size);
+        for &pane in all_panes {
+            if visibility.get(&pane).copied().unwrap_or(true) {
+                open.push(pane);
+            } else {
+                hidden.push(pane);
+            }
+        }
+
+        PaneBindings {
+            open,
+            hidden,
+            given_sizes,
         }
     }
 }
@@ -322,6 +636,99 @@ impl DividerHandler {
             Axis::Vertical => point.y,
         }
     }
+
+    fn tree_and_id(&self) -> Option<(TreeRef, ElementId)> {
+        let state = self.shared.borrow();
+
+        state
+            .tree
+            .as_ref()
+            .and_then(|tree| tree.upgrade())
+            .zip(state.id)
+    }
+
+    fn begin_drag(&mut self, start_along: f32) {
+        self.flags.dragging.set(true);
+        self.start = start_along;
+
+        if let Some((tree, id)) = self.tree_and_id() {
+            let shared = self.shared.clone();
+            let index = self.index;
+
+            tree.layout(|layout| shared.borrow_mut().start_drag(layout, id, index));
+        }
+    }
+
+    fn apply_drag_move(&self, tree: &TreeRef, id: ElementId, offset: f32) {
+        let shared = self.shared.clone();
+        let step = tree.layout(|layout| shared.borrow_mut().plan_drag(layout, offset));
+
+        // The app hears of changes with nothing borrowed, as what it does may come back here.
+        match step {
+            DragStep::None => {}
+            DragStep::Resize(written) => {
+                tree.invalidate_layout(id);
+
+                for (given, size) in written {
+                    given.set(size);
+                }
+            }
+            DragStep::Collapse {
+                side,
+                target,
+                reopen,
+                restore_sizes,
+            } => {
+                if let Some(other) = reopen {
+                    other.set(true);
+                }
+
+                target.set(false);
+
+                if !untrack(|| read_visible(target)) {
+                    shared.borrow_mut().commit_collapse(side);
+                    tree.invalidate_layout(id);
+
+                    for (given, size) in restore_sizes {
+                        given.set(size);
+                    }
+                } else {
+                    if let Some(other) = reopen
+                        && untrack(|| read_visible(other))
+                    {
+                        shared.borrow_mut().commit_reopen();
+                    }
+
+                    let written =
+                        tree.layout(|layout| shared.borrow_mut().drag_clamped(layout, offset));
+
+                    tree.invalidate_layout(id);
+
+                    for (given, size) in written {
+                        given.set(size);
+                    }
+                }
+            }
+            DragStep::Reopen { target } => {
+                target.set(true);
+
+                if untrack(|| read_visible(target)) {
+                    let written = tree.layout(|layout| {
+                        let mut state = shared.borrow_mut();
+
+                        state.commit_reopen();
+                        state.drag_clamped(layout, offset)
+                    });
+
+                    tree.invalidate_layout(id);
+
+                    for (given, size) in written {
+                        given.set(size);
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl EventHandler for DividerHandler {
@@ -338,6 +745,28 @@ impl EventHandler for DividerHandler {
 
         match event.kind {
             PointerKind::Down => {
+                // A double click resets the panes beside the divider to their ideal sizes.
+                if event.click_count >= 2 && event.click_count.is_multiple_of(2) {
+                    self.flags.dragging.set(false);
+                    self.touch.take_pending();
+                    self.shared.borrow_mut().active_drag = None;
+
+                    if let Some((tree, id)) = self.tree_and_id() {
+                        let shared = self.shared.clone();
+                        let index = self.index;
+                        let cleared = tree
+                            .layout(|layout| shared.borrow_mut().reset_divider(layout, id, index));
+
+                        tree.invalidate_layout(id);
+
+                        for given in cleared {
+                            given.set(None);
+                        }
+                    }
+
+                    return redraw;
+                }
+
                 // On touch, defer locking the divider drag until finger motion moves along the
                 // split axis, so perpendicular touch scrolling over a divider can still scroll.
                 if event.source == PointerSource::Touch {
@@ -350,12 +779,7 @@ impl EventHandler for DividerHandler {
                     };
                 }
 
-                self.flags.dragging.set(true);
-                self.start = self.along(event.location);
-
-                let mut state = self.shared.borrow_mut();
-
-                state.drag_sizes = state.sizes.clone();
+                self.begin_drag(self.along(event.location));
 
                 redraw
             }
@@ -374,12 +798,7 @@ impl EventHandler for DividerHandler {
                         };
                     }
                     AxisDragUpdate::Locked(_, start_local) => {
-                        self.flags.dragging.set(true);
-                        self.start = self.along(start_local);
-
-                        let mut state = self.shared.borrow_mut();
-
-                        state.drag_sizes = state.sizes.clone();
+                        self.begin_drag(self.along(start_local));
                     }
                     AxisDragUpdate::Idle => {}
                 }
@@ -389,26 +808,9 @@ impl EventHandler for DividerHandler {
                 }
 
                 let offset = self.along(event.location) - self.start;
-                let (tree, id) = {
-                    let state = self.shared.borrow();
 
-                    (state.tree.clone(), state.id)
-                };
-
-                // The drag is a change of what the panes prefer, which the layout picks up.
-                if let (Some(tree), Some(id)) = (tree.and_then(|tree| tree.upgrade()), id) {
-                    let shared = self.shared.clone();
-                    let index = self.index;
-
-                    let written =
-                        tree.layout(|layout| shared.borrow_mut().drag(layout, index, offset));
-
-                    tree.invalidate_layout(id);
-
-                    // The app hears of it with nothing borrowed, as what it does may come back here.
-                    for (given, size) in written {
-                        given.set(Some(size));
-                    }
+                if let Some((tree, id)) = self.tree_and_id() {
+                    self.apply_drag_move(&tree, id, offset);
                 }
 
                 redraw
@@ -416,6 +818,14 @@ impl EventHandler for DividerHandler {
             PointerKind::Up | PointerKind::Cancel => {
                 let was_dragging = self.flags.dragging.replace(false);
                 let was_pending = self.touch.take_pending().is_some();
+
+                if was_dragging {
+                    self.shared.borrow_mut().active_drag = None;
+
+                    if let Some((tree, id)) = self.tree_and_id() {
+                        tree.invalidate_layout(id);
+                    }
+                }
 
                 if was_dragging || was_pending {
                     redraw
@@ -539,6 +949,20 @@ impl ElementKind for SplitElement {
         "Split"
     }
 
+    fn active_children(&self, children: &[ElementId]) -> Vec<ElementId> {
+        let state = self.shared.borrow();
+
+        if state.hidden.is_empty() {
+            children.to_vec()
+        } else {
+            children
+                .iter()
+                .copied()
+                .filter(|child| !state.hidden.contains(child))
+                .collect()
+        }
+    }
+
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, offered: ProposedSize) -> Size {
         let (axis, dividers) = {
             let state = self.shared.borrow();
@@ -549,6 +973,11 @@ impl ElementKind for SplitElement {
             .layout_children(id)
             .into_iter()
             .filter(|child| !dividers.contains(child))
+            .filter(|pane| {
+                layout
+                    .pane_visible(*pane)
+                    .is_none_or(|binding| untrack(|| read_visible(binding)))
+            })
             .collect();
         let (offered_along, offered_across) = match axis {
             Axis::Horizontal => (offered.width, offered.height),
@@ -605,7 +1034,7 @@ impl ElementKind for SplitElement {
     fn arrange(&mut self, layout: &mut Layout<'_>, id: ElementId, bounds: Rect, _: ProposedSize) {
         let axis = self.shared.borrow().axis;
         let dividers = self.shared.borrow().dividers.clone();
-        let panes: Vec<ElementId> = layout
+        let all_panes: Vec<ElementId> = layout
             .layout_children(id)
             .into_iter()
             .filter(|child| !dividers.contains(child))
@@ -618,24 +1047,78 @@ impl ElementKind for SplitElement {
             bounds.size(),
         );
 
-        // A pane that goes is forgotten, and one that comes starts at its ideal size.
         let mut state = self.shared.borrow_mut();
+        let PaneBindings {
+            open: open_panes,
+            hidden: hidden_panes,
+            given_sizes,
+        } = state.read_bindings(layout, &all_panes);
 
-        state.preferred.retain(|pane, _| panes.contains(pane));
-        state.panes = panes;
+        // A pane that goes is forgotten unless it is closable (its persistent slot keeps its size);
+        // a hidden closable pane stays in `all_panes` so it keeps its preferred size too.
+        state.preferred.retain(|pane, _| all_panes.contains(pane));
+        state.remembered.retain(|slot, _| layout.contains(*slot));
+        state.panes = open_panes;
+        state.hidden = hidden_panes;
         state.across = across;
 
-        state.read_given(layout, across);
-
         for pane in state.panes.clone() {
-            if let std::collections::hash_map::Entry::Vacant(entry) = state.preferred.entry(pane) {
-                entry.insert(limits(layout, axis, pane, Some(across)).ideal);
+            let slot = pane_slot(layout, id, pane);
+
+            // If an `If`-wrapped closable pane remounted during an active drag, refresh its handles.
+            let given = state.given.get(&pane).copied();
+            let closable = state.closable.get(&pane).copied();
+
+            if let Some(drag) = state.active_drag.as_mut() {
+                if drag.first_slot == slot {
+                    drag.first_pane = pane;
+                    drag.first_given = given;
+                    drag.first_visible = closable;
+                } else if drag.second_slot == slot {
+                    drag.second_pane = pane;
+                    drag.second_given = given;
+                    drag.second_visible = closable;
+                }
             }
+
+            if !state.preferred.contains_key(&pane) {
+                let initial = if closable.is_some()
+                    && let Some(&saved) = state.remembered.get(&slot)
+                {
+                    saved
+                } else {
+                    limits(layout, axis, pane, Some(across)).ideal
+                };
+
+                state.preferred.insert(pane, initial);
+            }
+        }
+
+        for (pane, size) in given_sizes {
+            if !state.panes.contains(&pane) {
+                continue;
+            }
+
+            let size = size.unwrap_or_else(|| limits(layout, axis, pane, Some(across)).ideal);
+
+            state.preferred.insert(pane, size);
         }
 
         let room = along(axis, bounds.size()) - state.lines();
         let sizes = state.resolve(layout, room, Some(across));
+
+        for pane in state.panes.clone() {
+            if state.closable.contains_key(&pane)
+                && let Some(&size) = state.preferred.get(&pane)
+            {
+                let slot = pane_slot(layout, id, pane);
+
+                state.remembered.insert(slot, size);
+            }
+        }
+
         let thickness = state.look.thickness;
+        let needed = state.panes.len().saturating_sub(1);
         let mut position = match axis {
             Axis::Horizontal => bounds.x,
             Axis::Vertical => bounds.y,
@@ -655,7 +1138,9 @@ impl ElementKind for SplitElement {
 
             position += size;
 
-            if let Some(divider) = state.dividers.get(index) {
+            if index < needed
+                && let Some(divider) = state.dividers.get(index)
+            {
                 let start = position - GRAB;
                 let origin = match axis {
                     Axis::Horizontal => Point::new(start, bounds.y),
@@ -672,11 +1157,30 @@ impl ElementKind for SplitElement {
             }
         }
 
+        // Extra dividers kept alive during an active drag collapse to zero size so they stay out of
+        // painting and hit testing without losing pointer capture.
+        for divider in state.dividers.iter().skip(needed) {
+            layout.place(
+                *divider,
+                Point::default(),
+                ProposedSize {
+                    width: Some(0.0),
+                    height: Some(0.0),
+                },
+            );
+        }
+
         state.sizes = sizes;
 
-        // There is a divider between each two panes: the dividers are made and ended outside the
-        // layout.
-        if state.dividers.len() != state.panes.len().saturating_sub(1) {
+        // There is a divider between each two visible panes: dividers are made and ended outside
+        // the layout, except removals wait while a drag is active so capture is never dropped.
+        let needs_sync = if state.active_drag.is_some() {
+            state.dividers.len() < needed
+        } else {
+            state.dividers.len() != needed
+        };
+
+        if needs_sync {
             drop(state);
             layout.request_sync(id);
         }
@@ -789,12 +1293,15 @@ impl ViewNode for SplitNode {
             axis: self.axis,
             look,
             panes: Vec::new(),
+            hidden: Vec::new(),
             dividers: Vec::new(),
             preferred: HashMap::new(),
+            remembered: HashMap::new(),
             given: HashMap::new(),
+            closable: HashMap::new(),
             reads,
             sizes: Vec::new(),
-            drag_sizes: Vec::new(),
+            active_drag: None,
             across: 0.0,
             id: None,
             tree: Some(context.tree().downgrade()),
@@ -954,6 +1461,28 @@ impl ViewNode for SplitNode {
                 if let Some(size) = s.preferred.remove(&pane_el) {
                     s.preferred.insert(next_el, size);
                 }
+
+                if let Some(size) = s.remembered.remove(&pane_el) {
+                    s.remembered.insert(next_el, size);
+                }
+
+                if let Some(drag) = s.active_drag.as_mut() {
+                    if drag.first_pane == pane_el {
+                        drag.first_pane = next_el;
+                    }
+
+                    if drag.first_slot == pane_el {
+                        drag.first_slot = next_el;
+                    }
+
+                    if drag.second_pane == pane_el {
+                        drag.second_pane = next_el;
+                    }
+
+                    if drag.second_slot == pane_el {
+                        drag.second_slot = next_el;
+                    }
+                }
             }
         }
 
@@ -963,12 +1492,19 @@ impl ViewNode for SplitNode {
 
 /// Makes or ends dividers until there is one between each two panes.
 fn fit_dividers(tree: &TreeRef, id: ElementId, shared: &Shared, environment: &EnvironmentValues) {
-    let wanted = shared.borrow().panes.len().saturating_sub(1);
+    let (wanted, dragging) = {
+        let state = shared.borrow();
+
+        (
+            state.panes.len().saturating_sub(1),
+            state.active_drag.is_some(),
+        )
+    };
 
     loop {
         let have = shared.borrow().dividers.len();
 
-        if have == wanted {
+        if have == wanted || (dragging && have > wanted) {
             break;
         }
 
@@ -1036,6 +1572,34 @@ impl LayoutModifier for PaneSizeModifier {
     }
 }
 
+/// Says whether a view shows as a closable pane.
+struct PaneVisibleModifier(Binding<bool>);
+
+impl LayoutModifier for PaneVisibleModifier {
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) -> Size {
+        content.size_that_fits(layout, proposal)
+    }
+
+    fn place(
+        &self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) {
+        content.place(layout, Point::new(bounds.x, bounds.y), proposal);
+    }
+
+    fn pane_visible(&self) -> Option<Binding<bool>> {
+        Some(self.0)
+    }
+}
+
 /// The modifiers that say what a split view is to do with a pane.
 #[crate::dot_helpers]
 pub trait PaneExt: IntoView + Sized {
@@ -1048,6 +1612,16 @@ pub trait PaneExt: IntoView + Sized {
     /// an `If` and shown again has the size that it had.
     fn pane_size(self, size: impl IntoBinding<Option<f32>>) -> View {
         self.layout_modifier(PaneSizeModifier(size.into_binding()))
+    }
+
+    /// Whether the view shows as a pane of an [`HSplitView`] or a [`VSplitView`], making it closable
+    /// by dragging a divider beside it well below its least size. Dragging back in the same drag
+    /// opens it again, and opening a closed pane restores the size it had before it closed.
+    ///
+    /// While `visible` is false, the pane is hidden and the other panes take its room. The divider
+    /// writes `visible` and follows it.
+    fn pane_visible(self, visible: impl IntoBinding<bool>) -> View {
+        self.layout_modifier(PaneVisibleModifier(visible.into_binding()))
     }
 }
 
@@ -1136,8 +1710,10 @@ impl ColumnWidth {
 /// How a navigation split view is made.
 #[derive(Clone)]
 pub struct NavigationSplitViewOptions {
-    /// Whether the sidebar shows; unset, it always does.
-    pub sidebar_visible: Option<Prop<bool>>,
+    /// Whether the sidebar shows; unset, it always does. When set, dragging the sidebar divider
+    /// well below the sidebar's least width closes it, dragging back opens it again, and reopening
+    /// restores its previous width.
+    pub sidebar_visible: Option<Binding<bool>>,
     /// How the sidebar comes and goes, when `sidebar_visible` changes inside `with_animation`:
     /// by default it slides out to the leading edge and in from it.
     pub sidebar_transition: Transition,
@@ -1192,11 +1768,13 @@ fn sidebar_column(sidebar: View, options: &NavigationSplitViewOptions) -> View {
     let column =
         column(sidebar, options.sidebar_width).background(options.sidebar_background.clone());
 
-    match &options.sidebar_visible {
+    match options.sidebar_visible {
         // Hidden: the other columns have its width.
         Some(visible) => crate::view::branch::If::new(
-            visible.clone(),
-            column.transition(options.sidebar_transition),
+            visible,
+            column
+                .pane_visible(visible)
+                .transition(options.sidebar_transition),
         )
         .into_view(),
         None => column,
@@ -1259,10 +1837,11 @@ impl NavigationSplitView {
         self
     }
 
-    /// Shows the sidebar while `visible` is true and hides it, with the other columns taking its width,
-    /// while it is false.
-    pub fn sidebar_visible(mut self, visible: impl IntoProp<bool>) -> Self {
-        self.options.sidebar_visible = Some(visible.into_prop());
+    /// Shows the sidebar while `visible` is true and hides it, with the other columns taking its
+    /// width, while it is false. Dragging the sidebar divider well below its least width closes the
+    /// sidebar and writes `visible`; reopening restores its previous width.
+    pub fn sidebar_visible(mut self, visible: impl IntoBinding<bool>) -> Self {
+        self.options.sidebar_visible = Some(visible.into_binding());
 
         self
     }

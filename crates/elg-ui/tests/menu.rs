@@ -4,12 +4,14 @@
 mod common;
 
 use common::Window;
-use elg_geometry::Rect;
+use elg_geometry::{Rect, Size};
 use elg_platform::{Key, PointerButton};
+use elg_reactive::State;
 use elg_ui::{
-    AnyMenuStyle, ContextMenuExt, ControlStyleExt, ElementId, EventExt, IntoView, KeyEvent,
-    KeyKind, Menu, MenuButton, MenuItem, PointerKind, ShapeExt, Submenu, View, ViewExt,
-    window_layer,
+    AccessRole, AccessibilityExt, AnyMenuStyle, ContextMenuExt, ControlStyleExt, ElementId,
+    EventExt, HStack, IntoView, KeyEvent, KeyKind, Menu, MenuButton, MenuItem,
+    MenuItemDestructiveKey, MenuItemHighlightedKey, PointerKind, Prop, Rectangle, ShapeExt, Spacer,
+    Submenu, Text, View, ViewExt, build_accessibility_tree, window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -665,4 +667,472 @@ fn what_is_in_front_of_an_item_is_an_image_of_16_a_check_mark_of_14_or_both_8_ap
 
     // A check mark, 8 points and the image: 38 wide in all.
     assert!(near(xs[2] - xs[0], 19.0), "{xs:?}");
+}
+
+#[test]
+fn custom_view_menu_items_and_submenus_work_with_pointer_keyboard_disabled_destructive_and_checked()
+{
+    let log: Rc<RefCell<Vec<&'static str>>> = Rc::default();
+    let (run, disabled_act, delete, inner) = (log.clone(), log.clone(), log.clone(), log.clone());
+    let button = MenuButton::new("Actions", move || {
+        let (run, disabled_act, delete, inner) = (
+            run.clone(),
+            disabled_act.clone(),
+            delete.clone(),
+            inner.clone(),
+        );
+
+        Menu::new()
+            .child(MenuItem::new(
+                HStack::new()
+                    .child(Text::new("Run tests"))
+                    .child(Spacer::new())
+                    .child(Text::new("Ctrl+R")),
+                move || run.borrow_mut().push("run"),
+            ))
+            .child(
+                MenuItem::new(HStack::new().child(Text::new("Locked")), move || {
+                    disabled_act.borrow_mut().push("locked")
+                })
+                .into_view()
+                .disabled(true),
+            )
+            .child(
+                MenuItem::new(HStack::new().child(Text::new("Delete all")), move || {
+                    delete.borrow_mut().push("delete")
+                })
+                .destructive(true)
+                .checked(true),
+            )
+            .child(Submenu::new(
+                HStack::new()
+                    .child(Text::new("Export"))
+                    .child(Spacer::new())
+                    .child(Text::new("3")),
+                move || {
+                    let inner = inner.clone();
+
+                    Menu::new()
+                        .child(MenuItem::new(
+                            HStack::new().child(Text::new("JSON")),
+                            move || inner.borrow_mut().push("json"),
+                        ))
+                        .into_view()
+                },
+            ))
+            .into_view()
+    })
+    .into_view();
+    let mut window = Window::sized(
+        window_layer(
+            elg_ui::ZStack::new()
+                .alignment(elg_geometry::Alignment::TOP_LEADING)
+                .child(common::square().frame(400.0, 300.0))
+                .child(button),
+        ),
+        400.0,
+        300.0,
+    );
+
+    layout(&mut window);
+
+    // Click the custom MenuItem row: action runs and menu closes.
+    window.click(20.0, 15.0);
+    layout(&mut window);
+    assert_eq!(rows(&window).len(), 4);
+
+    click_row(&mut window, 0);
+    assert_eq!(*log.borrow(), ["run"]);
+    assert!(rows(&window).is_empty());
+
+    // Clicking the disabled custom row does not run its action or close the menu.
+    window.click(20.0, 15.0);
+    layout(&mut window);
+    click_row(&mut window, 1);
+    assert_eq!(*log.borrow(), ["run"]);
+    assert_eq!(rows(&window).len(), 4);
+
+    // Down goes to row 0, then skips disabled row 1 to land on destructive+checked row 2.
+    key(&mut window, Key::Down);
+    key(&mut window, Key::Down);
+    key(&mut window, Key::Enter);
+    assert_eq!(*log.borrow(), ["run", "delete"]);
+    assert!(rows(&window).is_empty());
+
+    // Up lands on the custom Submenu row, Right opens it, Down + Enter picks its custom item.
+    window.click(20.0, 15.0);
+    layout(&mut window);
+    key(&mut window, Key::Up);
+    key(&mut window, Key::Right);
+    assert_eq!(rows(&window).len(), 5);
+
+    key(&mut window, Key::Down);
+    key(&mut window, Key::Enter);
+    assert_eq!(*log.borrow(), ["run", "delete", "json"]);
+    assert!(rows(&window).is_empty());
+}
+
+#[test]
+fn views_inside_menu_items_and_submenus_read_highlighted_and_destructive_from_environment() {
+    let destructive_flag = State::new(true);
+    let normal_state = Rc::new(Cell::new((false, false)));
+    let danger_state = Rc::new(Cell::new((false, false)));
+    let disabled_highlighted = Rc::new(Cell::new(false));
+    let submenu_state = Rc::new(Cell::new((false, false)));
+    let child_highlighted = Rc::new(Cell::new(false));
+
+    let probe = |slot: Rc<Cell<(bool, bool)>>| {
+        Rectangle
+            .fill(Prop::from_environment(move |env| {
+                slot.set((
+                    env.get::<MenuItemHighlightedKey>(),
+                    env.get::<MenuItemDestructiveKey>(),
+                ));
+
+                elg_paint::ShapeStyle::Color(elg_paint::Color::new(0.0, 0.0, 0.0, 1.0))
+            }))
+            .frame(80.0, 16.0)
+    };
+
+    let (n, d, dis, sub, child) = (
+        normal_state.clone(),
+        danger_state.clone(),
+        disabled_highlighted.clone(),
+        submenu_state.clone(),
+        child_highlighted.clone(),
+    );
+    let button = MenuButton::new("File", move || {
+        let (n, d, dis, sub, child) = (
+            n.clone(),
+            d.clone(),
+            dis.clone(),
+            sub.clone(),
+            child.clone(),
+        );
+
+        Menu::new()
+            .child(MenuItem::new(probe(n), || {}))
+            .child(MenuItem::new(probe(d), || {}).destructive(destructive_flag))
+            .child(
+                MenuItem::new(
+                    Rectangle
+                        .fill(Prop::from_environment(move |env| {
+                            dis.set(env.get::<MenuItemHighlightedKey>());
+
+                            elg_paint::ShapeStyle::Color(elg_paint::Color::new(0.0, 0.0, 0.0, 1.0))
+                        }))
+                        .frame(80.0, 16.0),
+                    || {},
+                )
+                .into_view()
+                .disabled(true),
+            )
+            .child(Submenu::new(probe(sub), move || {
+                let child = child.clone();
+
+                Menu::new()
+                    .child(MenuItem::new(
+                        Rectangle
+                            .fill(Prop::from_environment(move |env| {
+                                child.set(env.get::<MenuItemHighlightedKey>());
+
+                                elg_paint::ShapeStyle::Color(elg_paint::Color::new(
+                                    0.0, 0.0, 0.0, 1.0,
+                                ))
+                            }))
+                            .frame(80.0, 16.0),
+                        || {},
+                    ))
+                    .into_view()
+            }))
+            .into_view()
+    });
+    let mut window = Window::sized(
+        window_layer(
+            elg_ui::ZStack::new()
+                .alignment(elg_geometry::Alignment::TOP_LEADING)
+                .child(common::square().frame(400.0, 300.0))
+                .child(button),
+        ),
+        400.0,
+        300.0,
+    );
+
+    layout(&mut window);
+    window.click(20.0, 15.0);
+    layout(&mut window);
+
+    assert_eq!(normal_state.get(), (false, false));
+    assert_eq!(danger_state.get(), (false, true));
+    assert!(!disabled_highlighted.get());
+    assert_eq!(submenu_state.get(), (false, false));
+
+    // Reactive destructive flag updates MenuItemDestructiveKey inside the label.
+    destructive_flag.set(false);
+    layout(&mut window);
+    assert_eq!(danger_state.get(), (false, false));
+    destructive_flag.set(true);
+    layout(&mut window);
+    assert_eq!(danger_state.get(), (false, true));
+
+    // Hovering item 0 highlights it via MenuItemHighlightedKey.
+    let shown = rows(&window);
+    window.move_to(shown[0].1.x + 10.0, shown[0].1.y + 5.0);
+    layout(&mut window);
+    assert_eq!(normal_state.get(), (true, false));
+    assert_eq!(danger_state.get(), (false, true));
+
+    // Hovering the disabled item does not set MenuItemHighlightedKey.
+    let disabled_frame = rows(&window)[2].1;
+    window.move_to(disabled_frame.x + 10.0, disabled_frame.y + 5.0);
+    layout(&mut window);
+    assert_eq!(normal_state.get(), (false, false));
+    assert!(!disabled_highlighted.get());
+
+    // Moving the pointer away and navigating with Down moves MenuItemHighlightedKey through
+    // enabled items, skipping the disabled item and reaching the submenu label.
+    window.move_to(350.0, 250.0);
+    layout(&mut window);
+
+    key(&mut window, Key::Down);
+    assert_eq!(normal_state.get(), (true, false));
+
+    key(&mut window, Key::Down);
+    assert_eq!(normal_state.get(), (false, false));
+    assert_eq!(danger_state.get(), (true, true));
+
+    key(&mut window, Key::Down);
+    assert_eq!(danger_state.get(), (false, true));
+    assert_eq!(submenu_state.get(), (true, false));
+
+    key(&mut window, Key::Right);
+    assert_eq!(rows(&window).len(), 5);
+    assert!(
+        !child_highlighted.get(),
+        "submenu child must not inherit parent row highlight"
+    );
+}
+
+#[test]
+fn a_menu_sizes_to_its_widest_custom_view_item_and_custom_row_spacers_fill_the_width() {
+    let red = elg_paint::Color::new(1.0, 0.0, 0.0, 1.0);
+    let button = MenuButton::new("Wide", move || {
+        Menu::new()
+            .child(MenuItem::new("Short", || {}))
+            .child(MenuItem::new(Rectangle.frame(280.0, 36.0), || {}))
+            .child(MenuItem::new(
+                HStack::new()
+                    .child(Text::new("Run tests"))
+                    .child(Spacer::new())
+                    .child(Rectangle.fill(red).frame(12.0, 12.0)),
+                || {},
+            ))
+            .into_view()
+    });
+    let mut window = Window::sized(
+        window_layer(
+            elg_ui::ZStack::new()
+                .alignment(elg_geometry::Alignment::TOP_LEADING)
+                .child(common::square().frame(500.0, 300.0))
+                .child(button),
+        ),
+        500.0,
+        300.0,
+    );
+
+    layout(&mut window);
+    window.click(20.0, 15.0);
+    layout(&mut window);
+
+    let shown = rows(&window);
+    assert_eq!(shown.len(), 3);
+
+    // The 280pt custom item plus 10pt horizontal padding on each side gives a 300pt row width,
+    // and every row stretches to match the widest item.
+    assert!(
+        near(shown[1].1.width, 300.0),
+        "expected 300.0, got {:?}",
+        shown[1].1
+    );
+    assert!(near(shown[0].1.width, shown[1].1.width), "{shown:?}");
+    assert!(near(shown[2].1.width, shown[1].1.width), "{shown:?}");
+
+    // The taller 36pt custom view gives a 48pt row height (36 + 6 top + 6 bottom padding).
+    assert!(near(shown[1].1.height, 48.0), "{:?}", shown[1].1);
+
+    // The trailing 12x12 red marker inside the custom HStack sits flush against the 10pt right padding.
+    fn find_marker(window: &Window, id: ElementId) -> Option<Rect> {
+        if let Some(frame) = window.tree.frame(id)
+            && near(frame.width, 12.0)
+            && near(frame.height, 12.0)
+        {
+            return Some(frame);
+        }
+
+        for child in window.tree.children(id) {
+            if let Some(found) = find_marker(window, child) {
+                return Some(found);
+            }
+        }
+
+        None
+    }
+
+    let marker = find_marker(&window, shown[2].0).expect("the 12x12 marker is placed");
+
+    assert!(
+        near(marker.max_x(), shown[2].1.max_x() - 10.0),
+        "marker {marker:?} should sit flush against right padding of row {:?}",
+        shown[2].1
+    );
+}
+
+#[test]
+fn a_menu_sizes_to_a_wide_custom_submenu_label() {
+    let button = MenuButton::new("File", || {
+        Menu::new()
+            .child(MenuItem::new("Short", || {}))
+            .child(Submenu::new(Rectangle.frame(260.0, 20.0), || {
+                Menu::new().into_view()
+            }))
+            .into_view()
+    });
+    let mut window = Window::sized(
+        window_layer(
+            elg_ui::ZStack::new()
+                .alignment(elg_geometry::Alignment::TOP_LEADING)
+                .child(common::square().frame(500.0, 300.0))
+                .child(button),
+        ),
+        500.0,
+        300.0,
+    );
+
+    layout(&mut window);
+    window.click(20.0, 15.0);
+    layout(&mut window);
+
+    let shown = rows(&window);
+    assert_eq!(shown.len(), 2);
+    assert!(
+        shown[1].1.width > 280.0,
+        "submenu row should widen menu past default 200pt: {:?}",
+        shown[1].1
+    );
+    assert!(near(shown[0].1.width, shown[1].1.width), "{shown:?}");
+}
+
+#[test]
+fn custom_view_menu_items_and_submenus_get_their_accessibility_name_from_inside() {
+    let title_state = State::new(String::from("Build"));
+    let button = MenuButton::new("Actions", move || {
+        Menu::new()
+            .child(MenuItem::new(
+                HStack::new()
+                    .child(Text::new("Run tests"))
+                    .child(Spacer::new())
+                    .child(Text::new("Ctrl+R")),
+                || {},
+            ))
+            .child(MenuItem::new(
+                Rectangle
+                    .frame(20.0, 20.0)
+                    .accessibility_label("Accent swatch"),
+                || {},
+            ))
+            .child(MenuItem::new(title_state, || {}))
+            .child(Submenu::new(
+                HStack::new()
+                    .child(Text::new("Export"))
+                    .child(Text::new("3")),
+                || Menu::new().into_view(),
+            ))
+            .into_view()
+    });
+    let mut window = Window::sized(
+        window_layer(
+            elg_ui::ZStack::new()
+                .alignment(elg_geometry::Alignment::TOP_LEADING)
+                .child(common::square().frame(400.0, 300.0))
+                .child(button),
+        ),
+        400.0,
+        300.0,
+    );
+
+    layout(&mut window);
+    window.click(20.0, 15.0);
+    layout(&mut window);
+
+    let access = build_accessibility_tree(
+        &window.tree,
+        window.root,
+        "Test",
+        Size::new(400.0, 300.0),
+        window.focus.focused(),
+    );
+    let labels: Vec<&str> = access
+        .nodes
+        .iter()
+        .filter(|node| node.info.role == AccessRole::Button)
+        .map(|node| node.info.label.as_str())
+        .collect();
+
+    assert_eq!(
+        labels,
+        ["Run tests Ctrl+R", "Accent swatch", "Build", "Export 3"]
+    );
+
+    // Updating the reactive State<String> updates the item's accessible name.
+    title_state.set(String::from("Rebuild"));
+    layout(&mut window);
+
+    let updated = build_accessibility_tree(
+        &window.tree,
+        window.root,
+        "Test",
+        Size::new(400.0, 300.0),
+        window.focus.focused(),
+    );
+    let updated_labels: Vec<&str> = updated
+        .nodes
+        .iter()
+        .filter(|node| node.info.role == AccessRole::Button)
+        .map(|node| node.info.label.as_str())
+        .collect();
+
+    assert_eq!(
+        updated_labels,
+        ["Run tests Ctrl+R", "Accent swatch", "Rebuild", "Export 3"]
+    );
+}
+
+#[test]
+fn menu_item_and_submenu_accept_all_string_label_types() {
+    let owned = String::from("Owned");
+    let prop = Prop::Value(String::from("Prop"));
+    let state = State::new(String::from("State"));
+    let sub_owned = String::from("SubOwned");
+    let sub_prop = Prop::Value(String::from("SubProp"));
+    let sub_state = State::new(String::from("SubState"));
+
+    let window = Window::sized(
+        elg_ui::ZStack::new()
+            .alignment(elg_geometry::Alignment::TOP_LEADING)
+            .child(
+                Menu::new()
+                    .child(MenuItem::new("Static", || {}))
+                    .child(MenuItem::new(owned, || {}))
+                    .child(MenuItem::new(prop, || {}))
+                    .child(MenuItem::new(state, || {}))
+                    .child(Submenu::new("SubStatic", || Menu::new().into_view()))
+                    .child(Submenu::new(sub_owned, || Menu::new().into_view()))
+                    .child(Submenu::new(sub_prop, || Menu::new().into_view()))
+                    .child(Submenu::new(sub_state, || Menu::new().into_view())),
+            ),
+        240.0,
+        400.0,
+    );
+
+    assert_eq!(rows(&window).len(), 8);
 }

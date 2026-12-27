@@ -5,12 +5,13 @@ mod common;
 use common::{Window, square};
 use elg_geometry::Rect;
 use elg_paint::ShapeStyle;
+use elg_platform::PointerButton;
 use elg_reactive::{Binding, State};
 use elg_render::display::{Clip, Command};
 use elg_ui::FlexibleFrameOptions;
 use elg_ui::{
-    HSplitView, If, IntoView, NavigationSplitView, PaneExt, SplitViewOptions, Text, VSplitView,
-    View, ViewExt,
+    HSplitView, If, IntoView, NavigationSplitView, PaneExt, PointerKind, SplitViewOptions, Text,
+    VSplitView, View, ViewExt,
 };
 
 fn near(a: f32, b: f32) -> bool {
@@ -454,7 +455,7 @@ fn the_sidebar_slides_in_while_the_detail_gives_up_its_width_when_it_is_shown_in
 }
 
 #[test]
-fn a_sidebar_that_was_dragged_and_is_shown_again_has_its_ideal_width() {
+fn a_sidebar_that_was_dragged_and_is_shown_again_keeps_its_width() {
     let shown = elg_reactive::State::new(true);
     let mut window = toggled_split(&shown);
 
@@ -480,7 +481,7 @@ fn a_sidebar_that_was_dragged_and_is_shown_again_has_its_ideal_width() {
     window.relayout();
 
     assert!(
-        near(clips(&window)[0].rect.width, 240.0),
+        near(clips(&window)[0].rect.width, 300.0),
         "{:?}",
         clips(&window)[0].rect
     );
@@ -659,4 +660,431 @@ fn a_column_of_a_navigation_split_view_has_the_size_it_is_given_as_its_width_all
     drag_first_divider(&mut window, 500.0);
     assert_eq!(widths(&window), [360.0, 340.0]);
     assert_eq!(size.get(), Some(360.0));
+}
+
+/// The heights of the panes, from the top.
+fn heights(window: &Window) -> Vec<f32> {
+    clips(window).iter().map(|clip| clip.rect.height).collect()
+}
+
+/// A horizontal pane with fixed min, ideal, and max widths.
+fn h_pane(name: &str, min: f32, ideal: f32, max: f32) -> View {
+    side(name).frame_flexible(
+        FlexibleFrameOptions::default()
+            .min_width(min)
+            .ideal_width(ideal)
+            .max_width(max)
+            .max_height(f32::INFINITY),
+    )
+}
+
+/// A vertical pane with fixed min, ideal, and max heights.
+fn v_pane(name: &str, min: f32, ideal: f32, max: f32) -> View {
+    side(name).frame_flexible(
+        FlexibleFrameOptions::default()
+            .min_height(min)
+            .ideal_height(ideal)
+            .max_height(max)
+            .max_width(f32::INFINITY),
+    )
+}
+
+/// Presses the divider after the top pane, moves it vertically by `offset`, and lets go.
+fn drag_first_v_divider(window: &mut Window, offset: f32) {
+    let start = clips(window)[0].rect.max_y() + 0.5;
+
+    window.move_to(50.0, start);
+    window.down(50.0, start);
+    window.move_to(50.0, start + offset);
+    window.up(50.0, start + offset);
+    settle(window);
+}
+
+#[test]
+fn dragging_a_horizontal_divider_well_below_min_closes_the_pane_and_restores_its_size_on_reopen() {
+    let shown = State::new(true);
+    let size = State::new(None);
+    let mut window = Window::sized(
+        HSplitView::new()
+            .pane(
+                h_pane("Left", 100.0, 200.0, 320.0)
+                    .pane_size(size)
+                    .pane_visible(shown),
+            )
+            .pane(h_pane("Right", 100.0, 200.0, f32::INFINITY))
+            .into_view()
+            .frame(501.0, 120.0),
+        501.0,
+        120.0,
+    );
+
+    // Resize the pane from 200 to 260 first.
+    drag_first_divider(&mut window, 60.0);
+    assert_eq!(widths(&window), [260.0, 240.0]);
+    assert_eq!(size.get(), Some(260.0));
+
+    // Drag past min (100) to 70 (still above collapse threshold 50): pane stays open at min.
+    window.move_to(260.5, 60.0);
+    window.down(260.5, 60.0);
+    window.move_to(70.5, 60.0);
+    settle(&mut window);
+
+    assert!(shown.get());
+    assert_eq!(widths(&window), [100.0, 400.0]);
+
+    // Continue dragging well past min to 40 (below threshold 50): pane closes.
+    window.move_to(40.5, 60.0);
+    settle(&mut window);
+
+    assert!(!shown.get());
+    assert_eq!(widths(&window), [501.0]);
+    assert!(lines(&window).is_empty());
+
+    // Releasing keeps it closed and preserves its pre-drag size (260, not min 100).
+    window.up(40.5, 60.0);
+    settle(&mut window);
+
+    assert!(!shown.get());
+    assert_eq!(widths(&window), [501.0]);
+    assert_eq!(size.get(), Some(260.0));
+
+    // Reopening restores the 260 width it had before it closed.
+    shown.set(true);
+    settle(&mut window);
+
+    assert_eq!(widths(&window), [260.0, 240.0]);
+}
+
+#[test]
+fn dragging_a_horizontal_divider_back_in_the_same_drag_reopens_the_pane() {
+    let shown = State::new(true);
+    let mut window = Window::sized(
+        HSplitView::new()
+            .pane(h_pane("Left", 100.0, 200.0, 320.0).pane_visible(shown))
+            .pane(h_pane("Right", 100.0, 200.0, f32::INFINITY))
+            .into_view()
+            .frame(501.0, 120.0),
+        501.0,
+        120.0,
+    );
+
+    window.move_to(200.5, 60.0);
+    window.down(200.5, 60.0);
+    window.move_to(30.5, 60.0);
+    settle(&mut window);
+
+    assert!(!shown.get());
+    assert_eq!(widths(&window), [501.0]);
+
+    // Drag back above the threshold during the same press: pane reopens smoothly.
+    window.move_to(140.5, 60.0);
+    settle(&mut window);
+
+    assert!(shown.get());
+    assert_eq!(widths(&window), [140.0, 360.0]);
+
+    window.up(140.5, 60.0);
+    settle(&mut window);
+
+    assert!(shown.get());
+    assert_eq!(widths(&window), [140.0, 360.0]);
+}
+
+#[test]
+fn dragging_a_vertical_divider_closes_reopens_in_same_drag_and_restores_size() {
+    let shown = State::new(true);
+    let mut window = Window::sized(
+        VSplitView::new()
+            .pane(v_pane("Top", 100.0, 200.0, 320.0).pane_visible(shown))
+            .pane(v_pane("Bottom", 100.0, 200.0, f32::INFINITY))
+            .into_view()
+            .frame(120.0, 501.0),
+        120.0,
+        501.0,
+    );
+
+    // Drag top pane from 200 to 250 first.
+    drag_first_v_divider(&mut window, 50.0);
+    assert_eq!(heights(&window), [250.0, 250.0]);
+
+    // Drag past threshold (50) to close, then back in the same drag to reopen at 160.
+    window.move_to(60.0, 250.5);
+    window.down(60.0, 250.5);
+    window.move_to(60.0, 30.5);
+    settle(&mut window);
+
+    assert!(!shown.get());
+    assert_eq!(heights(&window), [501.0]);
+
+    window.move_to(60.0, 160.5);
+    settle(&mut window);
+
+    assert!(shown.get());
+    assert_eq!(heights(&window), [160.0, 340.0]);
+
+    // Collapse again in the same drag and release.
+    window.move_to(60.0, 20.5);
+    settle(&mut window);
+    window.up(60.0, 20.5);
+    settle(&mut window);
+
+    assert!(!shown.get());
+    assert_eq!(heights(&window), [501.0]);
+
+    // Reopening restores the 250 height from before the closing drag.
+    shown.set(true);
+    settle(&mut window);
+
+    assert_eq!(heights(&window), [250.0, 250.0]);
+}
+
+#[test]
+fn dragging_toward_a_trailing_closable_pane_closes_and_reopens_it_on_both_axes() {
+    // Trailing (right) pane in an HSplitView.
+    let right_shown = State::new(true);
+    let mut h_window = Window::sized(
+        HSplitView::new()
+            .pane(h_pane("Left", 100.0, 200.0, f32::INFINITY))
+            .pane(h_pane("Right", 100.0, 200.0, 320.0).pane_visible(right_shown))
+            .into_view()
+            .frame(501.0, 120.0),
+        501.0,
+        120.0,
+    );
+
+    // Drag right pane to 240 (left = 260).
+    drag_first_divider(&mut h_window, 60.0);
+    assert_eq!(widths(&h_window), [260.0, 240.0]);
+
+    // Drag right to x = 470.5 (right pane proposed = 30 < 50): closes right pane.
+    window_drag_horizontal(&mut h_window, 260.5, 470.5);
+    assert!(!right_shown.get());
+    assert_eq!(widths(&h_window), [501.0]);
+
+    // Reopen: restores right pane's 240 width.
+    right_shown.set(true);
+    settle(&mut h_window);
+    assert_eq!(widths(&h_window), [260.0, 240.0]);
+
+    // Trailing (bottom) pane in a VSplitView.
+    let bottom_shown = State::new(true);
+    let mut v_window = Window::sized(
+        VSplitView::new()
+            .pane(v_pane("Top", 100.0, 200.0, f32::INFINITY))
+            .pane(v_pane("Bottom", 100.0, 200.0, 320.0).pane_visible(bottom_shown))
+            .into_view()
+            .frame(120.0, 501.0),
+        120.0,
+        501.0,
+    );
+
+    // Drag bottom pane to 220 (top = 280).
+    drag_first_v_divider(&mut v_window, 80.0);
+    assert_eq!(heights(&v_window), [280.0, 220.0]);
+
+    // Drag down to y = 470.5 (bottom proposed = 30 < 50): closes bottom pane.
+    v_window.move_to(60.0, 280.5);
+    v_window.down(60.0, 280.5);
+    v_window.move_to(60.0, 470.5);
+    settle(&mut v_window);
+    assert!(!bottom_shown.get());
+    assert_eq!(heights(&v_window), [501.0]);
+
+    // Drag back up in the same drag to y = 320.5 (bottom = 180): reopens.
+    v_window.move_to(60.0, 320.5);
+    settle(&mut v_window);
+    assert!(bottom_shown.get());
+    assert_eq!(heights(&v_window), [320.0, 180.0]);
+    v_window.up(60.0, 320.5);
+    settle(&mut v_window);
+}
+
+fn window_drag_horizontal(window: &mut Window, from: f32, to: f32) {
+    window.move_to(from, 60.0);
+    window.down(from, 60.0);
+    window.move_to(to, 60.0);
+    settle(window);
+    window.up(to, 60.0);
+    settle(window);
+}
+
+#[test]
+fn read_only_pane_visible_binding_stays_open_at_minimum_when_dragged_past_threshold() {
+    let readonly = Binding::read_only(|| true);
+    let mut window = Window::sized(
+        HSplitView::new()
+            .pane(h_pane("Left", 100.0, 200.0, 320.0).pane_visible(readonly))
+            .pane(h_pane("Right", 100.0, 200.0, f32::INFINITY))
+            .into_view()
+            .frame(501.0, 120.0),
+        501.0,
+        120.0,
+    );
+
+    window_drag_horizontal(&mut window, 200.5, 20.5);
+
+    assert_eq!(widths(&window), [100.0, 400.0]);
+}
+
+#[test]
+fn non_closable_panes_still_stop_at_minimum_when_dragged_far_past_it() {
+    let mut window = Window::sized(
+        HSplitView::new()
+            .pane(h_pane("Left", 100.0, 200.0, 320.0))
+            .pane(h_pane("Right", 100.0, 200.0, f32::INFINITY))
+            .into_view()
+            .frame(501.0, 120.0),
+        501.0,
+        120.0,
+    );
+
+    window_drag_horizontal(&mut window, 200.5, 10.5);
+
+    assert_eq!(widths(&window), [100.0, 400.0]);
+}
+
+#[test]
+fn a_navigation_split_view_sidebar_can_be_closed_and_reopened_by_dragging_its_divider() {
+    let shown = State::new(true);
+    let mut window = toggled_split(&shown);
+
+    // Drag sidebar from ideal 240 to 290.
+    window.move_to(240.5, 50.0);
+    window.down(240.5, 50.0);
+    window.move_to(290.5, 50.0);
+    window.up(290.5, 50.0);
+    settle(&mut window);
+    assert_eq!(widths(&window), [290.0, 229.0]);
+
+    // Drag past half of sidebar's min (180 / 2 = 90) to 60: closes sidebar.
+    window.move_to(290.5, 50.0);
+    window.down(290.5, 50.0);
+    window.move_to(60.5, 50.0);
+    settle(&mut window);
+
+    assert!(!shown.get());
+    assert_eq!(widths(&window), [520.0]);
+
+    // Drag back in the same drag to 210: reopens sidebar.
+    window.move_to(210.5, 50.0);
+    settle(&mut window);
+
+    assert!(shown.get());
+    assert_eq!(widths(&window), [210.0, 309.0]);
+
+    // Collapse again and release.
+    window.move_to(50.5, 50.0);
+    settle(&mut window);
+    window.up(50.5, 50.0);
+    settle(&mut window);
+
+    assert!(!shown.get());
+    assert_eq!(widths(&window), [520.0]);
+
+    // Reopen via binding: restores the 290 width from before the closing drag.
+    shown.set(true);
+    settle(&mut window);
+
+    assert_eq!(widths(&window), [290.0, 229.0]);
+}
+
+#[test]
+fn double_clicking_a_divider_resets_the_panes_beside_it_to_their_ideal_sizes_on_both_axes() {
+    // Horizontal split with three panes: double-clicking the first divider resets panes 0 and 1,
+    // leaving pane 2 untouched.
+    let sizes = [State::new(None), State::new(None), State::new(Some(140.0))];
+    let mut h_window = Window::sized(
+        HSplitView::new()
+            .pane(h_pane("A", 60.0, 120.0, 300.0).pane_size(sizes[0]))
+            .pane(h_pane("B", 60.0, 140.0, 300.0).pane_size(sizes[1]))
+            .pane(h_pane("C", 60.0, 100.0, f32::INFINITY).pane_size(sizes[2]))
+            .into_view()
+            .frame(402.0, 100.0),
+        402.0,
+        100.0,
+    );
+
+    assert_eq!(widths(&h_window), [120.0, 140.0, 140.0]);
+
+    // Drag the first divider +40: A = 160, B = 100, C stays 140.
+    drag_first_divider(&mut h_window, 40.0);
+    assert_eq!(widths(&h_window), [160.0, 100.0, 140.0]);
+    assert_eq!(
+        sizes.map(|s| s.get()),
+        [Some(160.0), Some(100.0), Some(140.0)]
+    );
+
+    // Double-click the first divider at x = 160.5.
+    h_window.move_to(160.5, 50.0);
+    h_window.button(PointerKind::Down, 160.5, 50.0, PointerButton::Left, 2);
+    h_window.button(PointerKind::Up, 160.5, 50.0, PointerButton::Left, 2);
+    settle(&mut h_window);
+
+    assert_eq!(sizes.map(|s| s.get()), [None, None, Some(140.0)]);
+    assert_eq!(widths(&h_window), [120.0, 140.0, 140.0]);
+
+    // Vertical split: double-click resets both panes to their ideal heights.
+    let v_sizes = [State::new(None), State::new(None)];
+    let mut v_window = Window::sized(
+        VSplitView::new()
+            .pane(v_pane("Top", 60.0, 150.0, 300.0).pane_size(v_sizes[0]))
+            .pane(v_pane("Bottom", 60.0, 150.0, f32::INFINITY).pane_size(v_sizes[1]))
+            .into_view()
+            .frame(100.0, 401.0),
+        100.0,
+        401.0,
+    );
+
+    assert_eq!(heights(&v_window), [150.0, 250.0]);
+
+    drag_first_v_divider(&mut v_window, 60.0);
+    assert_eq!(heights(&v_window), [210.0, 190.0]);
+    assert_eq!(v_sizes.map(|s| s.get()), [Some(210.0), Some(190.0)]);
+
+    v_window.move_to(50.0, 210.5);
+    v_window.button(PointerKind::Down, 50.0, 210.5, PointerButton::Left, 2);
+    v_window.button(PointerKind::Up, 50.0, 210.5, PointerButton::Left, 2);
+    settle(&mut v_window);
+
+    assert_eq!(v_sizes.map(|s| s.get()), [None, None]);
+    assert_eq!(heights(&v_window), [150.0, 250.0]);
+}
+
+#[test]
+fn a_closed_pane_is_excluded_from_hit_testing_and_accessibility() {
+    let shown = State::new(true);
+    let mut window = Window::sized(
+        HSplitView::new()
+            .pane(h_pane("HiddenPane", 100.0, 200.0, 300.0).pane_visible(shown))
+            .pane(h_pane("VisiblePane", 100.0, 200.0, f32::INFINITY))
+            .into_view()
+            .frame(401.0, 100.0),
+        401.0,
+        100.0,
+    );
+
+    let names = |window: &Window| -> Vec<String> {
+        let access = elg_ui::build_accessibility_tree(
+            &window.tree,
+            window.root,
+            "",
+            elg_geometry::Size::new(401.0, 100.0),
+            None,
+        );
+        access
+            .nodes
+            .into_iter()
+            .map(|node| node.info.label)
+            .collect()
+    };
+
+    assert!(names(&window).iter().any(|l| l == "HiddenPane"));
+    assert!(names(&window).iter().any(|l| l == "VisiblePane"));
+
+    shown.set(false);
+    settle(&mut window);
+
+    assert!(!names(&window).iter().any(|l| l == "HiddenPane"));
+    assert!(names(&window).iter().any(|l| l == "VisiblePane"));
+    assert_eq!(widths(&window), [401.0]);
 }

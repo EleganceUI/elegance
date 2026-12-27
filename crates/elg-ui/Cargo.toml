@@ -26,6 +26,7 @@ image.workspace = true
 [dev-dependencies]
 # The tests decode JPEG, GIF, and WebP files.
 elg-media = { workspace = true, features = ["image-jpeg", "image-gif", "image-webp"] }
+elg-test.workspace = true
 
 [features]
 # Also embeds the thin, light and duotone faces of the Phosphor icons.

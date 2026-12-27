@@ -2,6 +2,7 @@
 //! A style draws the box around the text; the text and the editing are the field's own.
 
 use crate::controls::control::IntoBinding;
+use crate::controls::row_selection::SelectionController;
 use crate::controls::separator::Separator;
 use crate::environment::EnvironmentValues;
 use crate::environment::clipboard::ClipboardKey;
@@ -45,7 +46,7 @@ use elg_core::throw_usage;
 use elg_geometry::{EdgeInsets, Point, ProposedSize, Rect, Size};
 use elg_paint::ShapeStyle;
 use elg_platform::{Key, PointerButton, PointerSource};
-use elg_reactive::{Binding, State, untrack};
+use elg_reactive::{Binding, State, on_scope_end, untrack};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -128,6 +129,7 @@ pub struct TextField {
     max_length: Option<Prop<usize>>,
     on_submit: Option<Rc<dyn Fn()>>,
     on_key: Option<KeyFilter>,
+    selection_controller: Option<SelectionController>,
     on_input_filter: Option<InputFilter>,
     styler: Option<Styler>,
     area: bool,
@@ -148,6 +150,7 @@ impl TextField {
             max_length: None,
             on_submit: None,
             on_key: None,
+            selection_controller: None,
             on_input_filter: None,
             styler: None,
             area: false,
@@ -228,6 +231,15 @@ impl TextField {
         self
     }
 
+    /// Connects this field to a selectable stack via `controller`: while connected, Up, Down,
+    /// Page Up, Page Down, and Enter act on the list while this field keeps keyboard focus and its
+    /// caret, and screen readers receive the active row as `active_descendant`.
+    pub fn selection_controller(mut self, controller: SelectionController) -> Self {
+        self.selection_controller = Some(controller);
+
+        self
+    }
+
     /// Overrides the style of this text field.
     pub fn style(mut self, style: impl TextFieldStyle) -> Self {
         self.style = Some(AnyTextFieldStyle::new(style));
@@ -297,6 +309,14 @@ impl TextArea {
         self
     }
 
+    /// Connects this text area to a selectable stack via `controller` so Up, Down, Page Up,
+    /// Page Down, and Enter act on the list while the text area keeps focus and its caret.
+    pub fn selection_controller(mut self, controller: SelectionController) -> Self {
+        self.field = self.field.selection_controller(controller);
+
+        self
+    }
+
     /// As [`TextField::styler`].
     pub fn styler(mut self, styler: impl Fn(&str) -> Vec<TextSpan> + 'static) -> Self {
         self.field = self.field.styler(styler);
@@ -340,6 +360,7 @@ struct FieldRuntime {
     read_only: State<bool>,
     on_submit: RefCell<Option<Rc<dyn Fn()>>>,
     on_key: RefCell<Option<KeyFilter>>,
+    selection_controller: RefCell<Option<SelectionController>>,
 }
 
 /// State of the field's built-in context menu (Cut / Copy / Paste / Select All).
@@ -389,7 +410,18 @@ impl ViewNode for TextField {
             read_only,
             on_submit: RefCell::new(self.on_submit.clone()),
             on_key: RefCell::new(self.on_key.clone()),
+            selection_controller: RefCell::new(self.selection_controller.clone()),
         });
+
+        {
+            let cleanup_runtime = runtime.clone();
+
+            on_scope_end(move || {
+                if let Some(controller) = cleanup_runtime.selection_controller.borrow().clone() {
+                    controller.set_driver_focused(false);
+                }
+            });
+        }
         let enabled: Rc<dyn Fn() -> bool> = {
             let runtime = runtime.clone();
 
@@ -536,6 +568,36 @@ impl ViewNode for TextField {
         *runtime.environment.borrow_mut() = environment.clone();
         *runtime.on_submit.borrow_mut() = self.on_submit.clone();
         *runtime.on_key.borrow_mut() = self.on_key.clone();
+
+        let controller_changed = {
+            let current = runtime.selection_controller.borrow();
+
+            match (current.as_ref(), self.selection_controller.as_ref()) {
+                (Some(a), Some(b)) => !a.same(b),
+                (None, None) => false,
+                _ => true,
+            }
+        };
+
+        if controller_changed {
+            let was_focused = state.borrow().focused;
+            let prev = runtime.selection_controller.borrow_mut().take();
+
+            if let Some(prev) = prev
+                && was_focused
+            {
+                prev.set_driver_focused(false);
+            }
+
+            if let Some(next) = &self.selection_controller {
+                *runtime.selection_controller.borrow_mut() = Some(next.clone());
+
+                if was_focused {
+                    next.set_driver_focused(true);
+                }
+            }
+        }
+
         runtime.env_version.set(runtime.env_version.peek() + 1);
 
         if !context.rebind::<FieldElement, bool>(
@@ -653,6 +715,11 @@ impl ElementKind for FieldElement {
         info.read_only = state.editor.is_read_only();
         info.can_focus = state.enabled;
         info.can_set_value = state.enabled && !state.editor.is_read_only();
+        drop(state);
+
+        if let Some(controller) = self.runtime.selection_controller.borrow().clone() {
+            info.active_descendant = untrack(|| controller.active_descendant());
+        }
     }
 
     fn accessibility_action(
@@ -1677,6 +1744,9 @@ impl EventHandler for FieldHandler {
         }
 
         self.focused.set(focused);
+        if let Some(controller) = self.runtime.selection_controller.borrow().clone() {
+            controller.set_driver_focused(focused);
+        }
         sync_after_edit(&self.state, false);
 
         EventResult::NONE
@@ -1693,6 +1763,18 @@ impl EventHandler for FieldHandler {
             && filter(event)
         {
             return EventResult::consumed();
+        }
+
+        let controller = self.runtime.selection_controller.borrow().clone();
+
+        if let Some(controller) = controller
+            && controller.handle_key(event)
+        {
+            return EventResult {
+                consumed: true,
+                redraw: true,
+                cancellable: false,
+            };
         }
 
         let shift_f10 = event.key == Key::Function(10) && event.modifiers.shift;

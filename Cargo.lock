@@ -1112,6 +1112,7 @@ dependencies = [
  "elg-paint",
  "elg-platform",
  "elg-reactive",
+ "elg-test",
  "elg-ui",
 ]
 
@@ -1230,6 +1231,7 @@ dependencies = [
  "elg-platform",
  "elg-reactive",
  "elg-render",
+ "elg-test",
  "elg-text",
  "elg-ui",
  "puffin_http",
@@ -1355,6 +1357,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "elg-test"
+version = "0.1.0"
+dependencies = [
+ "eleganceui",
+ "elg-animation",
+ "elg-app",
+ "elg-core",
+ "elg-geometry",
+ "elg-paint",
+ "elg-platform",
+ "elg-reactive",
+ "elg-render",
+ "elg-text",
+ "elg-ui",
+]
+
+[[package]]
 name = "elg-text"
 version = "0.1.0"
 dependencies = [
@@ -1382,6 +1401,7 @@ dependencies = [
  "elg-platform",
  "elg-reactive",
  "elg-render",
+ "elg-test",
  "elg-text",
  "image",
 ]

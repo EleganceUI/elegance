@@ -432,7 +432,7 @@ fn a_window_puts_text_on_the_clipboard_and_reads_it_and_a_failure_is_not_fatal()
             if number == 1 {
                 control.send(input(1, key(Key::Tab)));
             } else if number == 2 {
-                control.clipboard_fails.set(true);
+                control.clipboard.set_fails(true);
                 control.send(input(1, key(Key::Tab)));
             } else {
                 handle.quit();
@@ -464,6 +464,6 @@ fn a_window_puts_text_on_the_clipboard_and_reads_it_and_a_failure_is_not_fatal()
 
     // What was put there is what is read, and a platform that cannot neither takes nor gives text
     // and does not end the run.
-    assert_eq!(*h.control.clipboard.borrow(), ["first", "copied"]);
+    assert_eq!(h.control.clipboard.written(), ["first", "copied"]);
     assert_eq!(*read.borrow(), [Some("copied".to_owned()), None]);
 }

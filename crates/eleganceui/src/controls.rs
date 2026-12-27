@@ -223,19 +223,35 @@ impl<P: IntoProp<String>, B: IntoBinding<String>> ElgNew<(P, B)> for TextArea {
     }
 }
 
-impl<S: IntoProp<String>, F: FnMut() + 'static> ElgNew<(S, F)> for MenuItem {
+impl ElgNew<()> for MenuItem {
     type Out = MenuItem;
 
-    fn elg_new((title, action): (S, F)) -> MenuItem {
-        MenuItem::new(title, action)
+    fn elg_new((): ()) -> MenuItem {
+        MenuItem::default()
     }
 }
 
-impl<S: IntoProp<String>, V: IntoView, F: Fn() -> V + 'static> ElgNew<(S, F)> for Submenu {
+impl<L: IntoLabel, F: FnMut() + 'static> ElgNew<(L, F)> for MenuItem {
+    type Out = MenuItem;
+
+    fn elg_new((label, action): (L, F)) -> MenuItem {
+        MenuItem::new(label, action)
+    }
+}
+
+impl ElgChildren for MenuItem {
+    type Out = MenuItem;
+
+    fn elg_children(self, children: Vec<View>) -> MenuItem {
+        self.label(single(children))
+    }
+}
+
+impl<L: IntoLabel, V: IntoView, F: Fn() -> V + 'static> ElgNew<(L, F)> for Submenu {
     type Out = Submenu;
 
-    fn elg_new((title, menu): (S, F)) -> Submenu {
-        Submenu::new(title, move || menu().into_view())
+    fn elg_new((label, menu): (L, F)) -> Submenu {
+        Submenu::new(label, move || menu().into_view())
     }
 }
 

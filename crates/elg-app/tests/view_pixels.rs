@@ -3,12 +3,13 @@
 //! masks, clips and paths is checked on screen. It needs an adapter: run with `ELG_GPU_SOFTWARE=1`
 //! where there is none but the CPU one.
 
-use elg_geometry::{Alignment, FillRule, Path, Point, Size, StrokeStyle};
+use elg_geometry::{Alignment, FillRule, Path, Point, StrokeStyle};
 use elg_paint::{Color, linear_to_srgb, srgb_to_linear};
-use elg_render::gpu::{EffectsSetting, GpuContext, GpuOptions, Renderer, Target};
+use elg_render::gpu::{EffectsSetting, GpuContext, GpuOptions};
+use elg_test::{Pixels, TestWindow, TestWindowOptions};
 use elg_ui::{
-    DecorationExt, EffectsExt, EnvironmentValues, HStack, IntoShape, IntoView, Mount, Rectangle,
-    ScrollView, Shape, ShapeExt, ThemeColor, TreeRef, VStack, View, ViewExt, build_frame,
+    DecorationExt, EffectsExt, EnvironmentValues, HStack, IntoShape, IntoView, Rectangle,
+    ScrollView, Shape, ShapeExt, VStack, View, ViewExt,
 };
 
 mod common;
@@ -40,23 +41,6 @@ fn context_with(effects: EffectsSetting) -> Option<GpuContext> {
     }
 }
 
-struct Pixels {
-    data: Vec<u8>,
-}
-
-impl Pixels {
-    fn at(&self, x: usize, y: usize) -> [u8; 4] {
-        let i = (y * WIDTH as usize + x) * 4;
-
-        [
-            self.data[i],
-            self.data[i + 1],
-            self.data[i + 2],
-            self.data[i + 3],
-        ]
-    }
-}
-
 /// The view in a window of 64 by 48, on the theme's background, as the app draws it.
 fn render(context: &GpuContext, view: &View) -> Pixels {
     render_with(context, view, EnvironmentValues::new(), None)
@@ -68,40 +52,20 @@ fn render_with(
     environment: EnvironmentValues,
     fonts: Option<elg_ui::Fonts>,
 ) -> Pixels {
-    let tree = TreeRef::new();
-    let background = environment.color(ThemeColor::Background);
-    let mounted = Mount::new(&tree, view, environment);
-    let frame = build_frame(
-        &tree,
-        mounted.root(),
-        Size::new(WIDTH as f32, HEIGHT as f32),
-        1.0,
-        background,
-    );
-
-    let target = Target::offscreen(context, WIDTH, HEIGHT);
-    let mut renderer = Renderer::new();
+    let mut options = TestWindowOptions::new()
+        .size(WIDTH as f32, HEIGHT as f32)
+        .floating_layer(false)
+        .environment(environment);
 
     if let Some(fonts) = fonts {
-        renderer.set_fonts(fonts.library().clone());
+        options = options.fonts(fonts);
     }
 
-    let report = renderer.render(context, &frame.scene, &target);
+    let mut window = TestWindow::with_options(view.clone(), options);
 
-    assert_eq!(report.unsupported, 0);
-
-    let pixels = Pixels {
-        data: target.read_pixels(context),
-    };
-
-    assert_eq!(
-        context.errors().count(),
-        0,
-        "the device reported {:?}",
-        context.errors().first()
-    );
-
-    pixels
+    window
+        .render_pixels(context)
+        .expect("offscreen render succeeded")
 }
 
 fn rgb(color: Color) -> [u8; 3] {
@@ -114,7 +78,7 @@ fn rgb(color: Color) -> [u8; 3] {
 
 #[track_caller]
 fn assert_colour(pixels: &Pixels, x: usize, y: usize, expected: [u8; 3], what: &str) {
-    let got = pixels.at(x, y);
+    let got = pixels.at(x as u32, y as u32).expect("pixel in bounds");
 
     assert!(
         (0..3).all(|i| got[i].abs_diff(expected[i]) <= 4),
@@ -227,7 +191,7 @@ fn a_mask_of_text_shows_the_content_where_the_glyphs_are() {
     let reds = (0..WIDTH as usize)
         .flat_map(|x| (0..HEIGHT as usize).map(move |y| (x, y)))
         .filter(|(x, y)| {
-            let pixel = pixels.at(*x, *y);
+            let pixel = pixels.at(*x as u32, *y as u32).unwrap();
 
             pixel[0] > 200 && pixel[1] < 120 && pixel[2] < 120
         })
@@ -308,7 +272,11 @@ fn a_shadow_darkens_beneath_a_shape_and_leaves_the_far_background() {
     // The shape is from (17, 14) to (47, 34): white inside; just below it the shadow darkens the
     // background, and far from it the background is untouched.
     assert_colour(&pixels, 32, 24, [255, 255, 255], "the shape");
-    assert!(pixels.at(32, 37)[0] < 220, "{:?}", pixels.at(32, 37));
+    assert!(
+        pixels.at(32, 37).unwrap()[0] < 220,
+        "{:?}",
+        pixels.at(32, 37)
+    );
     assert_colour(&pixels, 2, 2, background(), "far away");
 }
 
@@ -414,7 +382,7 @@ fn a_filter_changes_the_colour_of_what_is_drawn_and_not_what_is_behind() {
         .compositing_group()
         .grayscale(1.0);
     let pixels = render(&context, &view);
-    let middle = pixels.at(32, 24);
+    let middle = pixels.at(32, 24).unwrap();
 
     assert!(middle[0].abs_diff(middle[1]) <= 6 && middle[1].abs_diff(middle[2]) <= 6);
 }
@@ -451,9 +419,9 @@ fn a_blur_spreads_a_shape_past_its_edge_and_softens_it() {
     let pixels = render(&context, &view);
 
     // The shape is from (17, 14) to (47, 34). Past its edge there is some of it now.
-    assert!(pixels.at(15, 24)[0] < background()[0] - 4);
+    assert!(pixels.at(15, 24).unwrap()[0] < background()[0] - 4);
     assert!(
-        pixels.at(32, 24)[0] > 0,
+        pixels.at(32, 24).unwrap()[0] > 0,
         "the middle is no longer black through"
     );
     assert_colour(&pixels, 2, 24, background(), "far away");
@@ -518,7 +486,7 @@ fn text_is_drawn_in_the_foreground_colour_where_its_glyphs_are() {
     let reds = (0..WIDTH as usize)
         .flat_map(|x| (0..HEIGHT as usize).map(move |y| (x, y)))
         .filter(|(x, y)| {
-            let pixel = pixels.at(*x, *y);
+            let pixel = pixels.at(*x as u32, *y as u32).unwrap();
 
             pixel[0] > 200 && pixel[1] < 120 && pixel[2] < 120
         })
@@ -548,7 +516,7 @@ fn a_button_is_drawn_as_a_rounded_fill_with_its_label_on_it() {
 
     let whites = (8..56_usize)
         .flat_map(|x| (14..34_usize).map(move |y| (x, y)))
-        .filter(|(x, y)| pixels.at(*x, *y)[0] > 230)
+        .filter(|(x, y)| pixels.at(*x as u32, *y as u32).unwrap()[0] > 230)
         .count();
 
     assert!(whites > 40, "only {whites} pixels of the label are light");

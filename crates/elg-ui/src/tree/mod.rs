@@ -75,7 +75,7 @@ pub trait ElementKind: Any {
 
     /// If this element transparently wraps a single child without altering its layout proposal or
     /// position, returns that child so propagated layout queries (`z_index`, `layout_priority`,
-    /// `pane_size`, `grid_cell`, `is_spacer`, `text_baseline`) forward automatically.
+    /// `pane_size`, `pane_visible`, `grid_cell`, `is_spacer`, `text_baseline`) forward automatically.
     fn wrapped_child(&self, _layout: &Layout<'_>, _element: ElementId) -> Option<ElementId> {
         None
     }
@@ -109,6 +109,17 @@ pub trait ElementKind: Any {
     ) -> Option<elg_reactive::Binding<Option<f32>>> {
         self.wrapped_child(layout, element)
             .and_then(|child| layout.pane_size(child))
+    }
+
+    /// Whether the view in this place shows as a pane of a split view, where it was made closable.
+    /// An element that wraps a view says what the view does.
+    fn pane_visible(
+        &mut self,
+        layout: &mut Layout<'_>,
+        element: ElementId,
+    ) -> Option<elg_reactive::Binding<bool>> {
+        self.wrapped_child(layout, element)
+            .and_then(|child| layout.pane_visible(child))
     }
 
     /// What a grid reads of the view in this place: how many columns it spans, how it is aligned in
@@ -1487,6 +1498,43 @@ impl TreeRef {
             Some(frame) => self.reveal_rect(id, frame),
             None => false,
         }
+    }
+
+    /// Scrolls only `scroll_id` far enough that `id` is in sight where it is drawn now, leaving
+    /// any outer scroll views above `scroll_id` untouched.
+    pub(crate) fn reveal_in(&self, scroll_id: ElementId, id: ElementId) -> bool {
+        let Some(frame) = self.frame(id) else {
+            return false;
+        };
+        let shift = self.drawn_shift(id);
+        let drawn = frame.translated(shift.x, shift.y);
+        let outer = self.drawn_shift(scroll_id);
+        let rect = drawn.translated(-outer.x, -outer.y);
+
+        let mut tree = self.borrow_mut();
+        let mut scrolled = false;
+        let mut lists = Vec::new();
+
+        if let Some(kind) = tree
+            .get_mut(scroll_id)
+            .and_then(|content| content.kind.as_mut())
+            && kind.reveal(rect)
+        {
+            scrolled = true;
+            lists = kind.lists();
+        }
+
+        drop(tree);
+
+        for list in lists {
+            self.invalidate_layout(list);
+        }
+
+        if scrolled {
+            self.borrow_mut().changed = true;
+        }
+
+        scrolled
     }
 
     /// The same for `frame`, a rectangle in the space that the element is laid out in, which need
