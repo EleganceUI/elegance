@@ -620,7 +620,7 @@ impl ControlMotion {
 pub(crate) struct IndexedSelection {
     selected: Rc<dyn Fn() -> Option<usize>>,
     select: Rc<dyn Fn(usize)>,
-    len: usize,
+    len: Rc<dyn Fn() -> usize>,
 }
 
 impl IndexedSelection {
@@ -648,7 +648,7 @@ impl IndexedSelection {
         Self {
             selected,
             select,
-            len,
+            len: Rc::new(move || len),
         }
     }
 
@@ -657,9 +657,11 @@ impl IndexedSelection {
     }
 
     pub(crate) fn select(&self, index: usize) {
-        if index < self.len {
-            (self.select)(index);
-        }
+        (self.select)(index);
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        (self.len)()
     }
 
     pub(crate) fn selected_fn(&self) -> Rc<dyn Fn() -> Option<usize>> {
@@ -687,8 +689,8 @@ impl LiveIndexedSelection {
     pub(crate) fn as_selection(&self) -> IndexedSelection {
         let inner_read = self.inner.clone();
         let inner_write = self.inner.clone();
+        let inner_len = self.inner.clone();
         let version = self.version;
-        let len = self.inner.borrow().len;
 
         IndexedSelection {
             selected: Rc::new(move || {
@@ -703,7 +705,7 @@ impl LiveIndexedSelection {
 
                 current.select(index);
             }),
-            len,
+            len: Rc::new(move || inner_len.borrow().len()),
         }
     }
 
