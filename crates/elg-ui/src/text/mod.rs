@@ -21,17 +21,19 @@ use crate::events::target::EventBinding;
 use crate::events::{EventHandler, EventResult, PointerEvent, PointerKind, PointerStyle, contains};
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
+use crate::styles::redacted::{RedactedKey, paint_text_placeholder, redaction_prop};
 use crate::styles::theme::ForegroundKey;
 use crate::text::font::{Font, Fonts, FontsKey, Weight};
 use crate::text::selection::{Selectable, SelectionSlot, selection_color};
 use crate::text::typography::{
-    FontOverrides, LayoutCache, LayoutCacheKey, LineHeight, TextStyle, TextStyleOverrides,
+    FontOverrides, LayoutCache, LayoutCacheKey, LineHeight, TextShadowOptions, TextStyle,
+    TextStyleOverrides, text_stroke_prop,
 };
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::Animated;
 use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
-use elg_paint::{Color, ShapeStyle};
+use elg_paint::{Color, ShapeStyle, TextShadow};
 use elg_platform::{PointerButton, PointerSource};
 use elg_reactive::untrack;
 use elg_render::display::{Command, GlyphRun, RectCommand, TextLook, run_lines};
@@ -138,6 +140,33 @@ impl Text {
         self.style.strikethrough = Some(strikethrough.into_prop());
 
         self
+    }
+
+    /// Draws a shadow behind the glyphs of this text.
+    pub fn text_shadow(mut self, shadow: impl IntoProp<TextShadow>) -> Self {
+        self.style.shadow = Some(shadow.into_prop());
+
+        self
+    }
+
+    /// Draws a shadow behind the glyphs of this text configured from [`TextShadowOptions`].
+    pub fn text_shadow_with(
+        self,
+        options: impl FnOnce(TextShadowOptions) -> TextShadowOptions,
+    ) -> Self {
+        self.text_shadow(options(TextShadowOptions::default()).shadow)
+    }
+
+    /// Draws an outline of `color` and `width` points around the glyphs of this text.
+    pub fn text_stroke(mut self, color: impl IntoProp<Color>, width: impl IntoProp<f32>) -> Self {
+        self.style.stroke = Some(text_stroke_prop(color, width));
+
+        self
+    }
+
+    /// Alias for [`text_stroke`](Self::text_stroke).
+    pub fn text_outline(self, color: impl IntoProp<Color>, width: impl IntoProp<f32>) -> Self {
+        self.text_stroke(color, width)
     }
 
     /// At most this many lines, cut with an ellipsis when there is more. 0 is no limit.
@@ -249,6 +278,8 @@ struct TextData {
     /// The layouts made lately, newest first: measuring, placing and painting ask for the same text at the
     /// same width again and again.
     layouts: LayoutCache,
+    /// When redacted, the fill used to draw rounded skeleton bars instead of glyphs.
+    redacted: Option<ShapeStyle>,
 }
 
 impl TextData {
@@ -385,6 +416,17 @@ impl ElementKind for TextElement {
         if data.style.truncation_mode != TruncationMode::Tail {
             out.property("truncation", format!("{:?}", data.style.truncation_mode));
         }
+        if let Some(shadow) = data.style.shadow {
+            out.property(
+                "text shadow",
+                format!("r {:.1} ({:.1}, {:.1})", shadow.radius, shadow.x, shadow.y),
+            );
+            out.swatch("text shadow color", shadow.color);
+        }
+        if let Some(stroke) = data.style.stroke {
+            out.property("text stroke", format!("{:.1}", stroke.width));
+            out.swatch("text stroke color", stroke.color);
+        }
         out.swatch("color", color);
         if data.color.animating() {
             out.badges.animating = true;
@@ -394,8 +436,11 @@ impl ElementKind for TextElement {
     fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
         let data = self.data.borrow();
 
-        // Icons are for the eye, and what is empty has nothing to read.
-        if data.content.is_empty() || data.font.family().starts_with("elg.icons.") {
+        // Icons are for the eye, and what is empty or redacted has nothing to read.
+        if data.content.is_empty()
+            || data.redacted.is_some()
+            || data.font.family().starts_with("elg.icons.")
+        {
             info.hidden = true;
 
             return;
@@ -438,6 +483,12 @@ impl ElementKind for TextElement {
             return;
         };
 
+        if let Some(fill) = &data.redacted {
+            paint_text_placeholder(&text, frame, data.style.alignment, fill, list);
+
+            return;
+        }
+
         if data.selectable
             && let Some((start, end)) = data.range()
         {
@@ -464,9 +515,11 @@ impl ElementKind for TextElement {
         let color = data.color.current();
         let origin = Point::new(frame.x, frame.y);
 
-        if data.style.underline || data.style.strikethrough {
-            let look = TextLook::decorated(color, data.style.underline, data.style.strikethrough);
+        let look = TextLook::decorated(color, data.style.underline, data.style.strikethrough)
+            .with_shadow(data.style.shadow)
+            .with_stroke(data.style.stroke);
 
+        if data.style.underline || data.style.strikethrough {
             list.commands.extend(run_lines(
                 &text,
                 &look,
@@ -477,12 +530,12 @@ impl ElementKind for TextElement {
             ));
         }
 
-        let drawn = GlyphRun::from_layout(
+        let drawn = GlyphRun::from_layout_with(
             fonts.library(),
             &text,
             FieldKind::Multi,
             data.font.size(),
-            color,
+            &look,
             origin,
             frame.width,
             data.style.alignment,
@@ -689,6 +742,7 @@ impl ViewNode for Text {
             id: None,
             slot,
             layouts: LayoutCache::default(),
+            redacted: None,
         }));
         let handler: crate::events::target::HandlerRef =
             Rc::new(RefCell::new(TextSelector { data: data.clone() }));
@@ -765,6 +819,23 @@ impl ViewNode for Text {
 
         self.bind_selection(context, id);
 
+        context.bind_as(
+            id,
+            "redacted",
+            redaction_prop(),
+            |text: &mut TextElement, redacted| {
+                let mut data = text.data.borrow_mut();
+
+                if data.redacted == redacted {
+                    return Change::None;
+                }
+
+                data.redacted = redacted;
+
+                Change::Paint
+            },
+        );
+
         id
     }
 
@@ -812,6 +883,9 @@ impl ViewNode for Text {
             updated &= context.rebind::<TextElement, bool>(id, "selectable", selectable_prop(own));
         }
 
+        updated &=
+            context.rebind::<TextElement, Option<ShapeStyle>>(id, "redacted", redaction_prop());
+
         updated
     }
 }
@@ -824,6 +898,7 @@ fn selectable_prop(own: &Prop<bool>) -> Prop<bool> {
         own.get(environment)
             && !environment.get::<DisabledKey>()
             && !environment.get::<InControlKey>()
+            && !environment.get::<RedactedKey>()
     })
 }
 

@@ -113,6 +113,13 @@ impl EventDispatcher {
     }
 
     pub(super) fn key_now(&mut self, event: &KeyEvent) -> bool {
+        if event.kind == KeyKind::Down && event.key == Key::Escape && self.in_app_drag.is_some() {
+            self.end_press();
+            self.consumed = true;
+
+            return true;
+        }
+
         let menus = FloatingLayer::of_window(&self.tree, self.root)
             .filter(|layer| event.kind == KeyKind::Down && layer.has_menu());
         if let Some(keymap) = &self.keymap {
@@ -315,7 +322,7 @@ impl EventDispatcher {
             None => self.scroll_path_at(location),
         };
 
-        self.offer_along(&path, |this, target| {
+        let redraw = self.offer_along(&path, |this, target| {
             let local = this.local_scroll(&event, target);
             let result = target.scroll(&local, this.frame_of(target));
 
@@ -324,15 +331,19 @@ impl EventDispatcher {
             }
 
             result
-        })
+        });
+
+        if redraw && self.in_app_drag.is_some() {
+            self.retarget_in_app_drag(location);
+        }
+
+        redraw
     }
 
     /// The scroll as the view sees it, where it was laid out.
     pub(super) fn local_scroll(&self, event: &ScrollEvent, target: &EventTarget) -> ScrollEvent {
-        let shift = self.tree.drawn_shift(target.id());
-
         ScrollEvent {
-            location: Point::new(event.location.x - shift.x, event.location.y - shift.y),
+            location: self.tree.map_to_local(target.id(), event.location),
             ..*event
         }
     }

@@ -332,6 +332,21 @@ impl TouchTranslator {
     }
 }
 
+/// Classifies browser `DataTransfer.types` and `DataTransfer.items` (`(kind, mime)`) into whether
+/// a drag carries files and/or plain text before the drop payload becomes readable.
+pub fn drop_kinds_from_dom(types: &[&str], items: &[(&str, &str)]) -> (bool, bool) {
+    let files = types
+        .iter()
+        .any(|ty| *ty == "Files" || *ty == "application/x-moz-file")
+        || items.iter().any(|(kind, _)| *kind == "file");
+    let text = types.iter().any(|ty| *ty == "text/plain" || *ty == "Text")
+        || items
+            .iter()
+            .any(|(kind, mime)| *kind == "string" && (*mime == "text/plain" || mime.is_empty()));
+
+    (files, text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -617,6 +632,33 @@ mod tests {
                 button: PointerButton::Left,
                 source: PointerSource::Touch,
             }]
+        );
+    }
+
+    #[test]
+    fn browser_drag_types_and_items_identify_files_and_text_before_drop() {
+        assert_eq!(drop_kinds_from_dom(&["Files"], &[]), (true, false));
+        assert_eq!(
+            drop_kinds_from_dom(&["application/x-moz-file"], &[]),
+            (true, false)
+        );
+        assert_eq!(
+            drop_kinds_from_dom(&[], &[("file", "image/png")]),
+            (true, false)
+        );
+        assert_eq!(drop_kinds_from_dom(&["text/plain"], &[]), (false, true));
+        assert_eq!(drop_kinds_from_dom(&["Text"], &[]), (false, true));
+        assert_eq!(
+            drop_kinds_from_dom(&[], &[("string", "text/plain")]),
+            (false, true)
+        );
+        assert_eq!(
+            drop_kinds_from_dom(&["Files", "text/plain"], &[]),
+            (true, true)
+        );
+        assert_eq!(
+            drop_kinds_from_dom(&["text/html"], &[("string", "text/html")]),
+            (false, false)
         );
     }
 }

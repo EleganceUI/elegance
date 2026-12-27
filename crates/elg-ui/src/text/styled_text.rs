@@ -7,16 +7,18 @@ use crate::events::target::EventBinding;
 use crate::events::{EventHandler, EventResult, PointerEvent, PointerKind, contains};
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
+use crate::styles::redacted::{paint_text_placeholder, redaction_prop};
 use crate::styles::theme::ForegroundKey;
 use crate::text::font::{Font, Fonts, FontsKey, Weight};
 use crate::text::run_style::TextRun;
 use crate::text::typography::{
-    FontOverrides, LayoutCache, LayoutCacheKey, LineHeight, TextStyle, TextStyleOverrides,
+    FontOverrides, LayoutCache, LayoutCacheKey, LineHeight, TextShadowOptions, TextStyle,
+    TextStyleOverrides, text_stroke_prop,
 };
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
-use elg_paint::Color;
+use elg_paint::{Color, ShapeStyle, TextShadow};
 use elg_platform::PointerButton;
 use elg_reactive::untrack;
 use elg_render::display::{GlyphRun, RunLook, TextLook, run_backgrounds, run_lines};
@@ -117,6 +119,33 @@ impl StyledText {
         self
     }
 
+    /// Draws a shadow behind the glyphs of this styled text.
+    pub fn text_shadow(mut self, shadow: impl IntoProp<TextShadow>) -> Self {
+        self.style.shadow = Some(shadow.into_prop());
+
+        self
+    }
+
+    /// Draws a shadow behind the glyphs of this styled text configured from [`TextShadowOptions`].
+    pub fn text_shadow_with(
+        self,
+        options: impl FnOnce(TextShadowOptions) -> TextShadowOptions,
+    ) -> Self {
+        self.text_shadow(options(TextShadowOptions::default()).shadow)
+    }
+
+    /// Draws an outline of `color` and `width` points around the glyphs of this styled text.
+    pub fn text_stroke(mut self, color: impl IntoProp<Color>, width: impl IntoProp<f32>) -> Self {
+        self.style.stroke = Some(text_stroke_prop(color, width));
+
+        self
+    }
+
+    /// Alias for [`text_stroke`](Self::text_stroke).
+    pub fn text_outline(self, color: impl IntoProp<Color>, width: impl IntoProp<f32>) -> Self {
+        self.text_stroke(color, width)
+    }
+
     /// At most this many lines, cut with an ellipsis when there is more. 0 is no limit.
     pub fn line_limit(mut self, lines: impl IntoProp<usize>) -> Self {
         self.style.line_limit = Some(lines.into_prop());
@@ -195,6 +224,8 @@ struct StyledData {
     layouts: LayoutCache,
     /// The run a tap began on.
     pressed: Option<usize>,
+    /// When redacted, the fill used to draw rounded skeleton bars instead of glyphs.
+    redacted: Option<ShapeStyle>,
 }
 
 impl StyledData {
@@ -219,6 +250,7 @@ impl StyledData {
             fonts,
             layouts: LayoutCache::default(),
             pressed: None,
+            redacted: None,
         }
     }
 
@@ -292,6 +324,12 @@ impl Tapper {
 
 impl EventHandler for Tapper {
     fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
+        if self.data.borrow().redacted.is_some() {
+            self.data.borrow_mut().pressed = None;
+
+            return EventResult::NONE;
+        }
+
         match event.kind {
             PointerKind::Down if event.button == PointerButton::Left => {
                 let run = self.run_at(event.location, frame);
@@ -348,7 +386,7 @@ impl ElementKind for StyledElement {
     fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
         let data = self.data.borrow();
 
-        if data.text.is_empty() {
+        if data.text.is_empty() || data.redacted.is_some() {
             info.hidden = true;
 
             return;
@@ -387,6 +425,13 @@ impl ElementKind for StyledElement {
         let Some(text) = data.layout(Some(frame.width)) else {
             return;
         };
+
+        if let Some(fill) = &data.redacted {
+            paint_text_placeholder(&text, frame, data.style.alignment, fill, list);
+
+            return;
+        }
+
         let Some(fonts) = &data.fonts else {
             return;
         };
@@ -396,6 +441,8 @@ impl ElementKind for StyledElement {
             runs: &looks,
             underline: data.style.underline,
             strikethrough: data.style.strikethrough,
+            shadow: data.style.shadow,
+            stroke: data.style.stroke,
         };
         let origin = Point::new(frame.x, frame.y);
         let alignment = data.style.alignment;
@@ -652,6 +699,23 @@ impl ViewNode for StyledText {
             },
         );
 
+        context.bind_as(
+            id,
+            "redacted",
+            redaction_prop(),
+            |element: &mut StyledElement, redacted| {
+                let mut data = element.data.borrow_mut();
+
+                if data.redacted == redacted {
+                    Change::None
+                } else {
+                    data.redacted = redacted;
+
+                    Change::Paint
+                }
+            },
+        );
+
         id
     }
 
@@ -801,6 +865,7 @@ impl ViewNode for StyledText {
         if self.foreground != old.foreground {
             ok &= context.rebind::<StyledElement, Color>(id, "color", self.color_prop());
         }
+        ok &= context.rebind::<StyledElement, Option<ShapeStyle>>(id, "redacted", redaction_prop());
 
         ok
     }

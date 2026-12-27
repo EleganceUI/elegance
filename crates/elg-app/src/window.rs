@@ -231,6 +231,11 @@ pub struct Built {
 /// What a window shows. This stands in for a view tree until there is one: the app builds a scene for
 /// each frame the window needs.
 pub trait WindowContent {
+    /// Advances frame-clock driven views (`TimelineView`, `PhaseAnimator`, `ValueKeyframeAnimator`)
+    /// for the current `frame_time()` and flushes their effects before a frame is laid out and
+    /// painted.
+    fn tick_frame(&mut self) {}
+
     /// Builds the scene of a frame, which is asked for when the window is made, when it changes size
     /// or scale or needs showing again, when [`WindowHandle::request_frame`] asks, and while the last
     /// frame said it animates.
@@ -592,6 +597,15 @@ impl WindowHandle {
         self.state
             .as_ref()
             .is_some_and(|state| state.facts.active())
+    }
+
+    /// Whether files from outside the app are currently being dragged over this window. False for
+    /// a handle to no window or a window that has closed. Effects and computed values that read it
+    /// run again when files enter, leave, are cancelled, or are dropped.
+    pub fn is_dragging_files(&self) -> bool {
+        self.state
+            .as_ref()
+            .is_some_and(|state| state.facts.dragging_files())
     }
 
     /// What the frame of the window is, as the window was asked for.

@@ -40,6 +40,8 @@ pub(super) struct State {
     pub(super) field: TextField,
     /// Something is dragged over the canvas from outside the page.
     pub(super) dragging: Cell<bool>,
+    /// Payload kinds last announced for the active drag (`files`, `text`).
+    pub(super) drag_kinds: Cell<(bool, bool)>,
     pub(super) clicks: RefCell<Clicks>,
     /// Active touch contacts and 2-finger pinch/rotate gesture synthesis.
     pub(super) touches: RefCell<TouchTranslator>,
@@ -200,6 +202,7 @@ impl State {
             text_input: Cell::new(false),
             field,
             dragging: Cell::new(false),
+            drag_kinds: Cell::new((false, false)),
             clicks: RefCell::new(Clicks::default()),
             touches: RefCell::new(TouchTranslator::new(id)),
             active_button: Cell::new(None),

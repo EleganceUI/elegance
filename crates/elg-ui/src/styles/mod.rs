@@ -11,5 +11,6 @@
 //!   mount with the control's environment active; dynamic visual state is read inside reactive
 //!   [`Prop`](crate::Prop) closures so only affected properties update when state changes.
 
+pub(crate) mod redacted;
 pub(crate) mod theme;
 pub(crate) mod tokens;

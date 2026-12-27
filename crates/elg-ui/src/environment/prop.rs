@@ -4,12 +4,12 @@ use crate::environment::EnvironmentValues;
 use crate::events::focus_ring::FocusRingStyle;
 use crate::events::{HoverDelay, PointerStyle};
 use crate::styles::theme::{ColorScheme, Theme, ThemeColor};
-use crate::styles::tokens::TokenSet;
+use crate::styles::tokens::{ShadowToken, TokenSet};
 use crate::text::font::{Font, Weight};
-use elg_geometry::{EdgeInsets, Size, Transform2D};
+use elg_geometry::{CornerRadii, EdgeInsets, Size, Transform2D};
 use elg_paint::{
     AngularGradient, BackdropFill, Color, EllipticalGradient, LinearGradient, RadialGradient,
-    ShapeStyle,
+    Shadow, ShapeStyle, TextShadow, TextStroke,
 };
 use elg_reactive::{Binding, Computed, Signal, State};
 use elg_text::{FontFeature, TextAlignment, TruncationMode};
@@ -27,6 +27,16 @@ pub enum Prop<T: 'static> {
     Reactive(Rc<dyn Fn() -> T>),
     /// Read in the environment where the prop is used, as a tracked read.
     FromEnvironment(Rc<dyn Fn(&EnvironmentValues) -> T>),
+}
+
+impl<T: std::fmt::Debug + 'static> std::fmt::Debug for Prop<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Value(value) => f.debug_tuple("Value").field(value).finish(),
+            Self::Reactive(_) => f.write_str("Reactive(..)"),
+            Self::FromEnvironment(_) => f.write_str("FromEnvironment(..)"),
+        }
+    }
 }
 
 impl<T: Clone + 'static> Clone for Prop<T> {
@@ -194,6 +204,7 @@ closure_props!(
     PointerStyle,
     TokenSet,
     Transform2D,
+    TextStroke,
     Option<f32>,
 );
 
@@ -289,9 +300,98 @@ impl IntoProp<ShapeStyle> for State<Color> {
     }
 }
 
+impl IntoProp<ShapeStyle> for Computed<Color> {
+    fn into_prop(self) -> Prop<ShapeStyle> {
+        Prop::from_fn(move || ShapeStyle::Color(self.get()))
+    }
+}
+
+impl IntoProp<ShapeStyle> for Binding<Color> {
+    fn into_prop(self) -> Prop<ShapeStyle> {
+        Prop::from_fn(move || ShapeStyle::Color(self.get()))
+    }
+}
+
+impl IntoProp<ShapeStyle> for Signal<Color> {
+    fn into_prop(self) -> Prop<ShapeStyle> {
+        Prop::from_fn(move || ShapeStyle::Color(self.get()))
+    }
+}
+
 impl IntoProp<ShapeStyle> for Color {
     fn into_prop(self) -> Prop<ShapeStyle> {
         Prop::Value(ShapeStyle::Color(self))
+    }
+}
+
+/// A value that becomes a [`Shadow`] in an environment: a [`Shadow`] or a [`ShadowToken`].
+pub trait ResolveShadow: 'static {
+    fn resolve_shadow(self, environment: &EnvironmentValues) -> Shadow;
+}
+
+impl ResolveShadow for Shadow {
+    fn resolve_shadow(self, _: &EnvironmentValues) -> Shadow {
+        self
+    }
+}
+
+impl ResolveShadow for ShadowToken {
+    fn resolve_shadow(self, _: &EnvironmentValues) -> Shadow {
+        self.into()
+    }
+}
+
+impl IntoProp<Shadow> for ShadowToken {
+    fn into_prop(self) -> Prop<Shadow> {
+        Prop::Value(self.into())
+    }
+}
+
+impl<F: Fn() -> R + 'static, R: ResolveShadow> IntoProp<Shadow> for F {
+    fn into_prop(self) -> Prop<Shadow> {
+        Prop::from_environment(move |environment| self().resolve_shadow(environment))
+    }
+}
+
+/// A value that becomes a [`TextShadow`] in an environment: a [`TextShadow`], a [`Shadow`], or a
+/// [`ShadowToken`].
+pub trait ResolveTextShadow: 'static {
+    fn resolve_text_shadow(self, environment: &EnvironmentValues) -> TextShadow;
+}
+
+impl ResolveTextShadow for TextShadow {
+    fn resolve_text_shadow(self, _: &EnvironmentValues) -> TextShadow {
+        self
+    }
+}
+
+impl ResolveTextShadow for Shadow {
+    fn resolve_text_shadow(self, _: &EnvironmentValues) -> TextShadow {
+        self.into()
+    }
+}
+
+impl ResolveTextShadow for ShadowToken {
+    fn resolve_text_shadow(self, _: &EnvironmentValues) -> TextShadow {
+        self.into()
+    }
+}
+
+impl IntoProp<TextShadow> for Shadow {
+    fn into_prop(self) -> Prop<TextShadow> {
+        Prop::Value(self.into())
+    }
+}
+
+impl IntoProp<TextShadow> for ShadowToken {
+    fn into_prop(self) -> Prop<TextShadow> {
+        Prop::Value(self.into())
+    }
+}
+
+impl<F: Fn() -> R + 'static, R: ResolveTextShadow> IntoProp<TextShadow> for F {
+    fn into_prop(self) -> Prop<TextShadow> {
+        Prop::from_environment(move |environment| self().resolve_text_shadow(environment))
     }
 }
 
@@ -354,6 +454,79 @@ fraction_props!(f32, f64);
 impl IntoProp<EdgeInsets> for f32 {
     fn into_prop(self) -> Prop<EdgeInsets> {
         Prop::Value(EdgeInsets::all(self))
+    }
+}
+
+/// What is a rounding of the corners of a rectangle: one radius for all of them, or the radius of
+/// each.
+pub trait IntoRadii {
+    fn into_radii(self) -> CornerRadii;
+}
+
+impl IntoRadii for CornerRadii {
+    fn into_radii(self) -> CornerRadii {
+        self
+    }
+}
+
+macro_rules! radii_of_numbers {
+    ($($t:ty),*) => {$(
+        impl IntoRadii for $t {
+            fn into_radii(self) -> CornerRadii {
+                CornerRadii::all(self as f32)
+            }
+        }
+
+        impl IntoProp<CornerRadii> for $t {
+            fn into_prop(self) -> Prop<CornerRadii> {
+                Prop::Value(CornerRadii::all(self as f32))
+            }
+        }
+    )*};
+}
+
+radii_of_numbers!(f32, f64, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+
+impl IntoProp<CornerRadii> for Prop<f32> {
+    fn into_prop(self) -> Prop<CornerRadii> {
+        match self {
+            Prop::Value(radius) => Prop::Value(CornerRadii::all(radius)),
+            Prop::Reactive(function) => Prop::from_fn(move || CornerRadii::all(function())),
+            Prop::FromEnvironment(function) => {
+                Prop::from_environment(move |environment| CornerRadii::all(function(environment)))
+            }
+        }
+    }
+}
+
+impl IntoProp<CornerRadii> for State<f32> {
+    fn into_prop(self) -> Prop<CornerRadii> {
+        Prop::from_fn(move || CornerRadii::all(self.get()))
+    }
+}
+
+impl IntoProp<CornerRadii> for Computed<f32> {
+    fn into_prop(self) -> Prop<CornerRadii> {
+        Prop::from_fn(move || CornerRadii::all(self.get()))
+    }
+}
+
+impl IntoProp<CornerRadii> for Binding<f32> {
+    fn into_prop(self) -> Prop<CornerRadii> {
+        Prop::from_fn(move || CornerRadii::all(self.get()))
+    }
+}
+
+impl IntoProp<CornerRadii> for Signal<f32> {
+    fn into_prop(self) -> Prop<CornerRadii> {
+        Prop::from_fn(move || CornerRadii::all(self.get()))
+    }
+}
+
+/// A closure that returns a uniform radius or per-corner [`CornerRadii`].
+impl<F: Fn() -> R + 'static, R: IntoRadii> IntoProp<CornerRadii> for F {
+    fn into_prop(self) -> Prop<CornerRadii> {
+        Prop::from_fn(move || self().into_radii())
     }
 }
 

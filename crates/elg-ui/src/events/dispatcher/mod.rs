@@ -25,6 +25,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 mod drag;
 mod drops;
 mod hover;
+mod in_app_drag;
 mod keys;
 mod press;
 mod route;
@@ -105,11 +106,16 @@ pub struct EventDispatcher {
     copied: Option<String>,
     /// The drag from outside the app that is over the window.
     dropping: DropSession,
+    /// The in-app drag session that is active in this window, if any.
+    in_app_drag: Option<in_app_drag::InAppDragSession>,
 }
 
 /// What is dragged over the window from outside, and the view it would land on.
 #[derive(Default)]
 struct DropSession {
+    active: bool,
+    expect_files: bool,
+    expect_text: bool,
     files: Vec<std::path::PathBuf>,
     text: Option<String>,
     location: Point,
@@ -162,6 +168,7 @@ impl EventDispatcher {
             rotate_degrees: 0.0,
             copied: None,
             dropping: DropSession::default(),
+            in_app_drag: None,
         }
     }
 
@@ -189,6 +196,14 @@ impl EventDispatcher {
     /// The shape of the pointer where it is: that of the innermost view under it with one, or
     /// along the view a press is captured by while it is.
     pub fn pointer_style(&self) -> PointerStyle {
+        if let Some(drag) = &self.in_app_drag {
+            return if drag.target.is_some() {
+                PointerStyle::Move
+            } else {
+                PointerStyle::NotAllowed
+            };
+        }
+
         let targets = match &self.captured {
             Some(captor) => self.chain_to(captor.id()),
             None => self.path_at(self.last_location),
@@ -200,7 +215,8 @@ impl EventDispatcher {
             .map(|target| {
                 let mut style = PointerStyle::Automatic;
                 run_app_code(AppCode::EventHandler, || {
-                    style = target.pointer_style(self.last_location);
+                    let local = self.tree.map_to_local(target.id(), self.last_location);
+                    style = target.pointer_style(local);
                 });
                 style
             })
@@ -322,7 +338,10 @@ impl EventDispatcher {
         self.entry(false, |this| {
             this.pointer_inside = false;
 
-            this.update_hover(&[], false)
+            let hover = this.update_hover(&[], false);
+            let drag = this.untarget_in_app_drag();
+
+            hover | drag
         })
     }
 
@@ -567,6 +586,21 @@ impl EventDispatcher {
         path
     }
 
+    /// The element `id` and its ancestors up to the tree root, outermost first.
+    pub(super) fn ancestor_ids(&self, id: ElementId) -> Vec<ElementId> {
+        let mut chain = Vec::new();
+        let mut next = Some(id);
+
+        while let Some(id) = next {
+            chain.push(id);
+            next = self.tree.parent(id);
+        }
+
+        chain.reverse();
+
+        chain
+    }
+
     /// The handlers of the element and of what is above it, outermost first.
     fn chain_to(&self, id: ElementId) -> Vec<EventTarget> {
         let mut chain = Vec::new();
@@ -590,12 +624,10 @@ impl EventDispatcher {
     }
 
     /// The event as the element sees it: where the element was laid out, which differs from where
-    /// it is drawn and hit below what was offset.
+    /// it is drawn and hit below what was offset or transformed with opt-in hit testing.
     fn local(&self, event: &PointerEvent, target: &EventTarget) -> PointerEvent {
-        let shift = self.tree.drawn_shift(target.id());
-
         PointerEvent {
-            location: Point::new(event.location.x - shift.x, event.location.y - shift.y),
+            location: self.tree.map_to_local(target.id(), event.location),
             ..*event
         }
     }

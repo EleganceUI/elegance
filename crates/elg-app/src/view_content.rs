@@ -102,6 +102,10 @@ impl WindowHost for WindowHandle {
         WindowHandle::is_active(self)
     }
 
+    fn is_dragging_files(&self) -> bool {
+        WindowHandle::is_dragging_files(self)
+    }
+
     fn title_bar(&self) -> TitleBar {
         WindowHandle::title_bar(self)
     }
@@ -530,6 +534,12 @@ impl ViewContent {
 }
 
 impl WindowContent for ViewContent {
+    fn tick_frame(&mut self) {
+        if self.tree.tick_frame() {
+            flush_effects();
+        }
+    }
+
     fn build(&mut self, request: &FrameRequest) -> Built {
         elg_core::elg_zone!("content build (mount, update, layout, paint)");
 
@@ -559,9 +569,11 @@ impl WindowContent for ViewContent {
         // Mounted here, inside the run, so that what its bodies and effects throw is the app's.
         let root = {
             elg_core::elg_zone!("mount");
+            let _defer = elg_reactive::DeferEffects::new();
 
             self.mount(request.fonts.clone(), &request.window)
         };
+        flush_effects();
         let background = if let Some(own) = request.background {
             own
         } else if self.transparent || request.see_through {

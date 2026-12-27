@@ -1,6 +1,5 @@
 //! A frame of a window: its root laid out and painted.
 
-use crate::layout::aligned_position;
 use crate::tree::{ElementId, TreeRef};
 use elg_geometry::{Alignment, ProposedSize, Rect, Size};
 use elg_paint::Color;
@@ -23,6 +22,15 @@ pub fn build_frame(
     scale: f32,
     background: Color,
 ) -> Frame {
+    let _tick_layout = if tree.tick_frame() {
+        elg_reactive::flush_effects();
+
+        elg_animation::take_flush_animation()
+            .map(|animation| elg_animation::LayoutAnimationScope::new(Some(animation)))
+    } else {
+        None
+    };
+
     let proposal = ProposedSize {
         width: Some(size.width),
         height: Some(size.height),
@@ -32,20 +40,17 @@ pub fn build_frame(
     {
         elg_core::elg_zone!("layout");
 
-        let fitted = {
+        {
             elg_core::elg_zone!("measure");
 
-            tree.size_that_fits(root, proposal)
-        };
+            let _ = tree.size_that_fits(root, proposal);
+        }
 
         elg_core::elg_zone!("place");
 
-        // Laid out again while elements that make their children as they are laid out ask to.
-        tree.place_settled(
-            root,
-            aligned_position(window, fitted, Alignment::CENTER),
-            proposal,
-        );
+        // Laid out again while elements that make their children as they are laid out ask to,
+        // re-centring `root` whenever settling changes its size.
+        tree.place_settled_in(root, window, Alignment::CENTER, proposal);
     }
 
     let list = {

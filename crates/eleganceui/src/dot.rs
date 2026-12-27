@@ -26,17 +26,20 @@
 #![allow(non_camel_case_types)]
 
 use eleganceui_macros::dots;
-use elg_animation::{Animation, KeyframeProperty, Spring, Transition};
+use elg_animation::{
+    Animation, KeyframeProperty, ReducedMotionPolicy, Spring, TimelineSchedule, Transition,
+};
 use elg_geometry::{
     Alignment, Axis, Edges, FillRule, HorizontalAlignment, LineCap, LineJoin, VerticalAlignment,
 };
 use elg_media::PixelFormat;
-use elg_paint::{BlendMode, Color, ShapeStyle, UnitPoint};
+use elg_paint::{BlendMode, Color, ColorSpace, ShapeStyle, SpreadMode, UnitPoint};
 use elg_platform::{AccessRole, Key, PointerButton, TitleBar};
 use elg_ui::{
-    ColorScheme, ContentMode, FloatingAlignment, FloatingBoundary, FloatingEdge, FloatingOverflow,
-    Font, GesturePriority, IntoProp, PageTransition, PointerStyle, Prop, ScrollAxes, TabPlacement,
-    TextAlignment, ThemeBlur, ThemeColor, TruncationMode, Weight, WindowControlsStyle,
+    ColorScheme, ContentMode, CoordinateSpace, DragActivation, FloatingAlignment, FloatingBoundary,
+    FloatingEdge, FloatingOverflow, Font, GesturePriority, ImageInterpolation, ImageRenderingMode,
+    LayoutAxes, PageTransition, PointerStyle, Prop, ScrollAxes, TabPlacement, TextAlignment,
+    ThemeBlur, ThemeColor, TruncationMode, Weight, WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -200,14 +203,19 @@ dots! {
         Axis => Axis::Horizontal,
         Edges => Edges::HORIZONTAL,
         ScrollAxes => ScrollAxes::Horizontal,
+        LayoutAxes => LayoutAxes::Horizontal,
     }
     vertical {
         Axis => Axis::Vertical,
         Edges => Edges::VERTICAL,
         ScrollAxes => ScrollAxes::Vertical,
+        LayoutAxes => LayoutAxes::Vertical,
     }
     all { Edges => Edges::ALL }
-    both { ScrollAxes => ScrollAxes::Both }
+    both {
+        ScrollAxes => ScrollAxes::Both,
+        LayoutAxes => LayoutAxes::Both,
+    }
     // Also a number, so a length: `.frame(max_width: .infinity)`.
     infinity { f32 => f32::INFINITY }
 
@@ -222,7 +230,12 @@ dots! {
     end { FloatingAlignment => FloatingAlignment::End, Key => Key::End }
     clamp { FloatingOverflow => FloatingOverflow::Clamp }
     flip { FloatingOverflow => FloatingOverflow::Flip }
-    window { FloatingBoundary => FloatingBoundary::Window, AccessRole => AccessRole::Window }
+    window {
+        FloatingBoundary => FloatingBoundary::Window,
+        AccessRole => AccessRole::Window,
+        CoordinateSpace => CoordinateSpace::Window,
+    }
+    local { CoordinateSpace => CoordinateSpace::Local }
     container { FloatingBoundary => FloatingBoundary::Container }
 
     // Navigation stacks.
@@ -239,6 +252,9 @@ dots! {
 
     fit { ContentMode => ContentMode::Fit }
     fill { ContentMode => ContentMode::Fill }
+    nearest { ImageInterpolation => ImageInterpolation::Nearest }
+    original { ImageRenderingMode => ImageRenderingMode::Original }
+    template { ImageRenderingMode => ImageRenderingMode::Template }
 
     // Colours.
     background { ThemeColor => ThemeColor::Background }
@@ -289,7 +305,10 @@ dots! {
     caption2 { Font => Font::caption2() }
 
     // Animations and transitions.
-    linear { Animation => Animation::linear(0.25) }
+    linear {
+        Animation => Animation::linear(0.25),
+        ImageInterpolation => ImageInterpolation::Linear,
+    }
     ease_in { Animation => Animation::ease_in(0.25) }
     ease_out { Animation => Animation::ease_out(0.25) }
     ease_in_out { Animation => Animation::ease_in_out(0.35) }
@@ -309,6 +328,10 @@ dots! {
     skew_y { KeyframeProperty => KeyframeProperty::SkewY }
     blur { KeyframeProperty => KeyframeProperty::Blur }
     slide { Transition => Transition::slide(), PageTransition => PageTransition::Slide }
+    animation { TimelineSchedule => TimelineSchedule::animation() }
+    pause_animation { ReducedMotionPolicy => ReducedMotionPolicy::PauseAnimation }
+    pause_all { ReducedMotionPolicy => ReducedMotionPolicy::PauseAll }
+    run_normally { ReducedMotionPolicy => ReducedMotionPolicy::RunNormally }
 
     // Blend modes.
     normal { BlendMode => BlendMode::Normal, GesturePriority => GesturePriority::Normal }
@@ -337,7 +360,7 @@ dots! {
     glass_thick { ThemeColor => ThemeColor::GlassThick }
     glass_ultra_thick { ThemeColor => ThemeColor::GlassUltraThick }
 
-    // Paths and strokes.
+    // Paths, strokes, and gradients.
     non_zero { FillRule => FillRule::NonZero }
     even_odd { FillRule => FillRule::EvenOdd }
     butt { LineCap => LineCap::Butt }
@@ -345,9 +368,17 @@ dots! {
     bevel { LineJoin => LineJoin::Bevel }
     round { LineCap => LineCap::Round, LineJoin => LineJoin::Round }
     square { LineCap => LineCap::Square }
+    pad { SpreadMode => SpreadMode::Pad }
+    repeat { SpreadMode => SpreadMode::Repeat }
+    reflect { SpreadMode => SpreadMode::Reflect }
+    srgb { ColorSpace => ColorSpace::Srgb }
+    oklab { ColorSpace => ColorSpace::Oklab }
+    oklch { ColorSpace => ColorSpace::Oklch }
 
     // Pointer shapes and accessibility roles; the names several of them have are in one place.
-    automatic { PointerStyle => PointerStyle::Automatic, WindowControlsStyle => WindowControlsStyle::Automatic }
+    automatic { PointerStyle => PointerStyle::Automatic, WindowControlsStyle => WindowControlsStyle::Automatic, DragActivation => DragActivation::Automatic }
+    immediate { DragActivation => DragActivation::Immediate }
+    long_press { DragActivation => DragActivation::LongPress }
     traffic_lights { WindowControlsStyle => WindowControlsStyle::TrafficLights }
     system { TitleBar => TitleBar::System }
     hidden { TitleBar => TitleBar::Hidden }
@@ -466,6 +497,7 @@ dots! {
 
     // Existing blanket and reactive conversions, without new From implementations.
     namespaces {
+        Prop<f32> => [f32, ThemeBlur],
         Prop<Color> => [Color, ThemeColor],
         Prop<ShapeStyle> => [Color, ThemeColor],
         Prop<Font> => [Font],
@@ -482,16 +514,3 @@ impl elg_ui::Number for infinity {
         f32::INFINITY
     }
 }
-
-/// A blur radius of the theme as a number: `.backdrop_blur(.xl)`, where the radius is a length.
-macro_rules! blur_radii {
-    ($($name:ident),*) => {$(
-        impl IntoProp<f32> for $name {
-            fn into_prop(self) -> Prop<f32> {
-                ThemeBlur::from(self).into_prop()
-            }
-        }
-    )*};
-}
-
-blur_radii!(xs, sm, md, lg, xl, xxl, xxxl);
