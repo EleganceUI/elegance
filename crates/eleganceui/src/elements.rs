@@ -5,8 +5,8 @@ use crate::dsl::{ElgChildren, ElgNew};
 use elg_reactive::{Binding, Computed, State};
 use elg_ui::{
     Button, ForEach, GeometryProxy, GeometryReader, Grid, GridRow, HFlow, HStack, IntoItemKey,
-    IntoLabel, IntoProp, IntoView, LayoutAxes, Prop, Rectangle, RunStyle, Spacer, StyledText, Svg,
-    SvgSource, Text, TextRun, VFlow, VStack, View, ViewThatFits, ZStack,
+    IntoLabel, IntoProp, IntoView, LayoutAxes, Prop, Rectangle, RunStyle, Section, Spacer,
+    StyledText, Svg, SvgSource, Text, TextRun, VFlow, VStack, View, ViewThatFits, ZStack,
 };
 use std::rc::Rc;
 
@@ -126,6 +126,7 @@ container_views!(
     VFlow,
     Grid,
     GridRow,
+    Section,
     ViewThatFits
 );
 

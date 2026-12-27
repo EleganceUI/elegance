@@ -37,11 +37,11 @@ use elg_media::PixelFormat;
 use elg_paint::{BlendMode, Color, ColorSpace, ShapeStyle, SpreadMode, UnitPoint};
 use elg_platform::{AccessRole, Key, PointerButton, TitleBar};
 use elg_ui::{
-    ColorScheme, ContentMode, CoordinateSpace, DragActivation, FloatingAlignment, FloatingBoundary,
-    FloatingEdge, FloatingOverflow, Font, GesturePriority, ImageInterpolation, ImageRenderingMode,
-    LayoutAxes, MatchedGeometryProperties, PageTransition, PointerStyle, Prop, ScrollAxes,
-    TabPlacement, TextAlignment, ThemeBlur, ThemeColor, TruncationMode, Weight,
-    WindowControlsStyle,
+    ColorScheme, ContentMode, CoordinateSpace, DragActivation, DragAxis, FloatingAlignment,
+    FloatingBoundary, FloatingEdge, FloatingOverflow, Font, GesturePriority, ImageInterpolation,
+    ImageRenderingMode, LayoutAxes, MatchedGeometryProperties, PageTransition, PointerStyle, Prop,
+    ScrollAxes, ScrollSnapBehavior, TabPlacement, TextAlignment, ThemeBlur, ThemeColor,
+    TruncationMode, Weight, WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -203,12 +203,14 @@ dots! {
     bottom_trailing { Alignment => Alignment::BOTTOM_TRAILING, UnitPoint => UnitPoint::BOTTOM_TRAILING }
     horizontal {
         Axis => Axis::Horizontal,
+        DragAxis => DragAxis::Horizontal,
         Edges => Edges::HORIZONTAL,
         ScrollAxes => ScrollAxes::Horizontal,
         LayoutAxes => LayoutAxes::Horizontal,
     }
     vertical {
         Axis => Axis::Vertical,
+        DragAxis => DragAxis::Vertical,
         Edges => Edges::VERTICAL,
         ScrollAxes => ScrollAxes::Vertical,
         LayoutAxes => LayoutAxes::Vertical,
@@ -218,6 +220,8 @@ dots! {
         ScrollAxes => ScrollAxes::Both,
         LayoutAxes => LayoutAxes::Both,
     }
+    paging { ScrollSnapBehavior => ScrollSnapBehavior::Paging }
+    view_aligned { ScrollSnapBehavior => ScrollSnapBehavior::ViewAligned }
     // Also a number, so a length: `.frame(max_width: .infinity)`.
     infinity { f32 => f32::INFINITY }
 
@@ -405,7 +409,11 @@ dots! {
     resize_nwse { PointerStyle => PointerStyle::ResizeNwse }
     resize_nesw { PointerStyle => PointerStyle::ResizeNesw }
     not_allowed { PointerStyle => PointerStyle::NotAllowed }
-    none { AccessRole => AccessRole::None, PageTransition => PageTransition::None }
+    none {
+        AccessRole => AccessRole::None,
+        PageTransition => PageTransition::None,
+        ScrollSnapBehavior => ScrollSnapBehavior::None,
+    }
     group { AccessRole => AccessRole::Group }
     label { AccessRole => AccessRole::Label }
     heading { AccessRole => AccessRole::Heading }
