@@ -3,11 +3,13 @@
 //! Escape closes, Left leaves a submenu and Right enters one.
 
 use crate::accessibility::AccessibilityExt;
-use crate::controls::button::{AnyButtonStyle, ButtonConfiguration, ButtonStyle, ButtonStyleKey};
+use crate::controls::button::{
+    AnyButtonStyle, ButtonConfiguration, ButtonStyle, ButtonStyleKey, IntoLabel,
+};
 use crate::controls::control::{ControlOptions, lower_control_with};
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
-use crate::environment::{EnvironmentScope, EnvironmentValues};
+use crate::environment::{EnvironmentKey, EnvironmentScope, EnvironmentValues};
 use crate::events::callback;
 use crate::events::event_element::{DisabledKey, handled, handler_ref};
 use crate::events::focus::FocusKey;
@@ -28,6 +30,7 @@ use crate::graphics::icon::{Icon, icon};
 use crate::graphics::shapes::Shape;
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
 use crate::stacks::{HStack, Spacer, VStack};
+use crate::styles::redacted::RedactedKey;
 use crate::styles::theme::ThemeColor;
 use crate::text::Text;
 use crate::text::font::{Font, FontExt, Weight};
@@ -67,6 +70,7 @@ pub struct MenuItemConfiguration {
 }
 
 impl MenuItemConfiguration {
+    /// The label of the item: text or any view.
     pub fn title(&self) -> View {
         self.title.clone()
     }
@@ -115,9 +119,9 @@ pub trait MenuStyle: 'static {
         }
 
         parts.push(item.title());
-        parts.push(Spacer::new().min_length(24.0).into_view());
 
         if !item.trailing().is_empty() {
+            parts.push(Spacer::new().min_length(24.0).into_view());
             parts.push(item.trailing());
         }
 
@@ -166,6 +170,33 @@ crate::environment::define_style_key! {
     default = DefaultMenuStyle,
     any_doc = "A style of menus as the environment holds it.",
     key_doc = "The style of the menus below.",
+}
+
+/// Whether the menu item or submenu row that a view is in is highlighted (hovered or focused,
+/// while enabled).
+pub struct MenuItemHighlightedKey;
+
+impl EnvironmentKey for MenuItemHighlightedKey {
+    type Value = bool;
+
+    const NAME: &'static str = "elg.menu_item_highlighted";
+
+    fn default_value(_: &EnvironmentValues) -> bool {
+        false
+    }
+}
+
+/// Whether the menu item that a view is in is marked destructive.
+pub struct MenuItemDestructiveKey;
+
+impl EnvironmentKey for MenuItemDestructiveKey {
+    type Value = bool;
+
+    const NAME: &'static str = "elg.menu_item_destructive";
+
+    fn default_value(_: &EnvironmentValues) -> bool {
+        false
+    }
 }
 
 /// A raised panel with rounded corners, an outline and a shadow, at least 200 points wide, the
@@ -417,7 +448,34 @@ impl ViewNode for MenuRowNode {
 
         let id = lower_control_with(context, "MenuItem", action, options, move |state| {
             let (hovered, focused) = (state.hovered, state.focused);
+            let enabled_shared = for_body.clone();
             let destructive_shared = for_body.clone();
+            let highlighted: Rc<dyn Fn() -> bool> = Rc::new(move || hovered.get() || focused.get());
+            let enabled: Rc<dyn Fn() -> bool> = Rc::new(move || {
+                enabled_shared.swapped.get();
+
+                let env = enabled_shared.environment.borrow();
+
+                !env.get::<DisabledKey>() && !env.get::<RedactedKey>()
+            });
+            let destructive: Rc<dyn Fn() -> bool> = Rc::new(move || {
+                destructive_shared.swapped.get();
+
+                let env = destructive_shared.environment.borrow();
+
+                destructive_shared.destructive.borrow().get(&env)
+            });
+            let is_highlighted = {
+                let highlighted = highlighted.clone();
+                let enabled = enabled.clone();
+
+                Prop::from_fn(move || enabled() && highlighted())
+            };
+            let is_destructive = {
+                let destructive = destructive.clone();
+
+                Prop::from_fn(move || destructive())
+            };
             let configuration = MenuItemConfiguration {
                 title: for_body.title.view(),
                 leading: for_body
@@ -428,19 +486,22 @@ impl ViewNode for MenuRowNode {
                     .trailing
                     .as_ref()
                     .map_or_else(View::empty, crate::view::update::ViewSlot::view),
-                highlighted: Rc::new(move || hovered.get() || focused.get()),
-                enabled: state.enabled.clone(),
-                destructive: Rc::new(move || {
-                    destructive_shared.swapped.get();
-
-                    let env = destructive_shared.environment.borrow();
-
-                    destructive_shared.destructive.borrow().get(&env)
-                }),
+                highlighted,
+                enabled,
+                destructive,
             };
-            let _environment = EnvironmentScope::enter(&environment);
+            let mut inside = environment.clone();
 
-            style.0.make_item(configuration)
+            inside.set::<MenuItemHighlightedKey>(is_highlighted.clone());
+            inside.set::<MenuItemDestructiveKey>(is_destructive.clone());
+
+            let _environment = EnvironmentScope::enter(&inside);
+
+            style
+                .0
+                .make_item(configuration)
+                .environment::<MenuItemHighlightedKey>(is_highlighted)
+                .environment::<MenuItemDestructiveKey>(is_destructive)
         });
 
         context.tree().keep_binding(id, "menu_row", shared);
@@ -521,10 +582,11 @@ fn menu_row(
     })
 }
 
-/// An item of a menu: a title that runs an action when it is chosen, by a click, or by Enter or
-/// Space while it has focus. The menus close first. Disable it with `disabled`.
+/// An item of a menu: a label (text or any view) that runs an action when it is chosen, by a
+/// click, or by Enter or Space while it has focus. The menus close first. Disable it with
+/// `disabled`.
 pub struct MenuItem {
-    title: Prop<String>,
+    label: View,
     action: Rc<dyn Fn()>,
     shortcut: Prop<String>,
     destructive: Prop<bool>,
@@ -532,17 +594,38 @@ pub struct MenuItem {
     image: Option<crate::graphics::image::Image>,
 }
 
+impl Default for MenuItem {
+    /// A menu item with no label that does nothing: `label` and `action` give it both.
+    fn default() -> Self {
+        Self::new(View::empty(), || {})
+    }
+}
+
 #[crate::dot_helpers]
 impl MenuItem {
-    pub fn new(title: impl IntoProp<String>, action: impl FnMut() + 'static) -> Self {
+    pub fn new(label: impl IntoLabel, action: impl FnMut() + 'static) -> Self {
         Self {
-            title: title.into_prop(),
+            label: label.into_label(),
             action: callback::action(action),
             shortcut: String::new().into_prop(),
             destructive: false.into_prop(),
             checked: None,
             image: None,
         }
+    }
+
+    /// What it shows: a title or any view.
+    pub fn label(mut self, label: impl IntoLabel) -> Self {
+        self.label = label.into_label();
+
+        self
+    }
+
+    /// What it does when it is chosen.
+    pub fn action(mut self, action: impl FnMut() + 'static) -> Self {
+        self.action = callback::action(action);
+
+        self
     }
 
     /// A hint at the end of the row, such as "Ctrl+R". It binds no keys.
@@ -552,7 +635,8 @@ impl MenuItem {
         self
     }
 
-    /// The title in the colour of danger.
+    /// Marks the item as destructive, colouring it in the colour of danger and setting
+    /// [`MenuItemDestructiveKey`] for views inside its label.
     pub fn destructive(mut self, destructive: impl IntoProp<bool>) -> Self {
         self.destructive = destructive.into_prop();
 
@@ -617,12 +701,12 @@ impl IntoView for MenuItem {
             }
         };
         let action = self.action.clone();
-        let title = Text::new(self.title).into_view();
+        let label = self.label;
         let destructive = self.destructive;
 
         // The menus close, then the action runs.
         menu_row(
-            title,
+            label,
             leading,
             trailing,
             destructive,
@@ -669,14 +753,14 @@ impl EventHandler for DelayedHover {
 /// A row of a menu that opens a menu beside it: by a click, Enter, Space or Right, or after the
 /// pointer rests on it.
 pub struct Submenu {
-    title: Prop<String>,
+    label: View,
     menu: Rc<dyn Fn() -> View>,
 }
 
 impl Submenu {
-    pub fn new(title: impl IntoProp<String>, menu: impl Fn() -> View + 'static) -> Self {
+    pub fn new(label: impl IntoLabel, menu: impl Fn() -> View + 'static) -> Self {
         Self {
-            title: title.into_prop(),
+            label: label.into_label(),
             menu: Rc::new(menu),
         }
     }
@@ -688,14 +772,14 @@ struct SubmenuShared {
 }
 
 struct SubmenuNode {
-    title: Prop<String>,
+    label: View,
     menu: Rc<dyn Fn() -> View>,
 }
 
 impl SubmenuNode {
     fn build(&self, open: State<bool>) -> View {
         let row = menu_row(
-            Text::new(self.title.clone()).into_view(),
+            self.label.clone(),
             View::empty(),
             icon(Icon::ChevronRight, 12.0, Weight::Regular),
             false.into_prop(),
@@ -796,7 +880,7 @@ impl ViewNode for SubmenuNode {
 impl IntoView for Submenu {
     fn into_view(self) -> View {
         View::new(SubmenuNode {
-            title: self.title,
+            label: self.label,
             menu: self.menu,
         })
     }
@@ -846,10 +930,7 @@ type MenuButtonLook = Rc<dyn Fn(ButtonConfiguration, State<bool>) -> View>;
 
 #[crate::dot_helpers]
 impl MenuButton {
-    pub fn new(
-        label: impl crate::controls::button::IntoLabel,
-        menu: impl Fn() -> View + 'static,
-    ) -> Self {
+    pub fn new(label: impl IntoLabel, menu: impl Fn() -> View + 'static) -> Self {
         Self {
             label: label.into_label(),
             menu: Rc::new(menu),
