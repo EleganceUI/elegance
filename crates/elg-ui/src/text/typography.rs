@@ -1,12 +1,13 @@
 //! Typography environment keys, view modifiers, and shared layout caching for `Text` and
 //! `StyledText`.
 
-use crate::environment::prop::{IntoProp, Prop};
+use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::environment::system::{DynamicTypeScaleKey, LayoutDirectionKey, sanitize_text_scale};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::text::font::Font;
 use crate::view::{IntoView, View};
 use elg_geometry::LayoutDirection;
+use elg_paint::{Color, TextShadow, TextStroke};
 use elg_text::{
     FontFeature, FontId, LayoutOptions, TextAlignment, TextDirection, TextLayout, TruncationMode,
 };
@@ -152,6 +153,81 @@ impl EnvironmentKey for StrikethroughKey {
     }
 }
 
+/// Optional shadow drawn behind text views below.
+pub struct TextShadowKey;
+
+impl EnvironmentKey for TextShadowKey {
+    type Value = Option<TextShadow>;
+
+    const NAME: &'static str = "elg.text_shadow";
+
+    fn default_value(_: &EnvironmentValues) -> Option<TextShadow> {
+        None
+    }
+}
+
+/// Optional outline drawn around text views below.
+pub struct TextStrokeKey;
+
+impl EnvironmentKey for TextStrokeKey {
+    type Value = Option<TextStroke>;
+
+    const NAME: &'static str = "elg.text_stroke";
+
+    fn default_value(_: &EnvironmentValues) -> Option<TextStroke> {
+        None
+    }
+}
+
+/// A text shadow made by naming what differs from the default.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TextShadowOptions {
+    pub shadow: TextShadow,
+}
+
+#[crate::dot_helpers]
+impl TextShadowOptions {
+    pub fn color(mut self, color: impl Into<Color>) -> Self {
+        self.shadow.color = color.into();
+
+        self
+    }
+
+    /// The blur radius, in points.
+    pub fn radius(mut self, radius: impl Number) -> Self {
+        self.shadow.radius = radius.to_f32();
+
+        self
+    }
+
+    pub fn x(mut self, x: impl Number) -> Self {
+        self.shadow.x = x.to_f32();
+
+        self
+    }
+
+    pub fn y(mut self, y: impl Number) -> Self {
+        self.shadow.y = y.to_f32();
+
+        self
+    }
+}
+
+pub(crate) fn text_stroke_prop(
+    color: impl IntoProp<Color>,
+    width: impl IntoProp<f32>,
+) -> Prop<TextStroke> {
+    let color = color.into_prop();
+    let width = width.into_prop();
+
+    match (color.static_value(), width.static_value()) {
+        (Some(&color), Some(&width)) => Prop::Value(TextStroke::new(color, width)),
+        _ => Prop::from_environment(move |environment| {
+            TextStroke::new(color.get(environment), width.get(environment))
+        }),
+    }
+}
+
 /// Typography modifiers that apply to `Text` and `StyledText` views inside any subtree via the
 /// environment.
 #[crate::dot_helpers]
@@ -240,6 +316,43 @@ pub trait TextExt: IntoView + Sized {
     fn text_scale(self, scale: impl IntoProp<f32>) -> View {
         self.dynamic_type_scale(scale)
     }
+
+    /// Draws a shadow behind text glyphs.
+    fn text_shadow(self, shadow: impl IntoProp<TextShadow>) -> View {
+        use crate::environment::environment_ext::EnvironmentExt;
+
+        let shadow = shadow.into_prop();
+
+        self.environment::<TextShadowKey>(match shadow.static_value() {
+            Some(&value) => Prop::Value(Some(value)),
+            None => Prop::from_environment(move |environment| Some(shadow.get(environment))),
+        })
+    }
+
+    /// Draws a shadow behind text glyphs configured from [`TextShadowOptions`].
+    fn text_shadow_with(
+        self,
+        options: impl FnOnce(TextShadowOptions) -> TextShadowOptions,
+    ) -> View {
+        self.text_shadow(options(TextShadowOptions::default()).shadow)
+    }
+
+    /// Draws an outline of `color` and `width` points around text glyphs.
+    fn text_stroke(self, color: impl IntoProp<Color>, width: impl IntoProp<f32>) -> View {
+        use crate::environment::environment_ext::EnvironmentExt;
+
+        let stroke = text_stroke_prop(color, width);
+
+        self.environment::<TextStrokeKey>(match stroke.static_value() {
+            Some(&value) => Prop::Value(Some(value)),
+            None => Prop::from_environment(move |environment| Some(stroke.get(environment))),
+        })
+    }
+
+    /// Alias for [`text_stroke`](Self::text_stroke).
+    fn text_outline(self, color: impl IntoProp<Color>, width: impl IntoProp<f32>) -> View {
+        self.text_stroke(color, width)
+    }
 }
 
 impl<V: IntoView> TextExt for V {}
@@ -256,6 +369,8 @@ pub(crate) struct TextStyle {
     pub underline: bool,
     pub strikethrough: bool,
     pub layout_direction: LayoutDirection,
+    pub shadow: Option<TextShadow>,
+    pub stroke: Option<TextStroke>,
 }
 
 impl Default for TextStyle {
@@ -270,6 +385,8 @@ impl Default for TextStyle {
             underline: false,
             strikethrough: false,
             layout_direction: LayoutDirection::LeftToRight,
+            shadow: None,
+            stroke: None,
         }
     }
 }
@@ -365,6 +482,8 @@ pub(crate) struct TextStyleOverrides {
     pub truncation_mode: Option<Prop<TruncationMode>>,
     pub underline: Option<Prop<bool>>,
     pub strikethrough: Option<Prop<bool>>,
+    pub shadow: Option<Prop<TextShadow>>,
+    pub stroke: Option<Prop<TextStroke>>,
 }
 
 impl TextStyleOverrides {
@@ -405,6 +524,14 @@ impl TextStyleOverrides {
                 None => environment.get::<StrikethroughKey>(),
             },
             layout_direction: environment.get::<LayoutDirectionKey>(),
+            shadow: match &own.shadow {
+                Some(p) => Some(p.get(environment)),
+                None => environment.get::<TextShadowKey>(),
+            },
+            stroke: match &own.stroke {
+                Some(p) => Some(p.get(environment)),
+                None => environment.get::<TextStrokeKey>(),
+            },
         })
     }
 }
