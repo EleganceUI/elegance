@@ -11,6 +11,7 @@ use elg_paint::{
     AngularGradient, BackdropFill, Color, EllipticalGradient, LinearGradient, RadialGradient,
     Shadow, ShapeStyle, TextShadow, TextStroke,
 };
+use elg_platform::LiveRegion;
 use elg_reactive::{Binding, Computed, Signal, State};
 use elg_text::{FontFeature, TextAlignment, TruncationMode};
 use std::rc::Rc;
@@ -207,6 +208,7 @@ closure_props!(
     TextStroke,
     Option<f32>,
     BorderWidth,
+    LiveRegion,
 );
 
 /// A closure that returns anything that is text: `Text(move || if on { "on" } else { "off" })`.

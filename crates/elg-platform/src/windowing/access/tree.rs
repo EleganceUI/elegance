@@ -2,10 +2,10 @@
 
 use crate::{
     AccessNode, AccessRole, AccessSnapshot, AccessibilityAction, AccessibilityActionKind,
-    ToggleState,
+    LiveRegion, ToggleState,
 };
 use accesskit::{
-    Action, ActionData, ActionRequest, Node, NodeId, Rect, Role, Toggled, TreeId, TreeInfo,
+    Action, ActionData, ActionRequest, Live, Node, NodeId, Rect, Role, Toggled, TreeId, TreeInfo,
     TreeUpdate,
 };
 
@@ -127,6 +127,14 @@ fn convert_node(node: &AccessNode, scale: f32, is_root: bool) -> Node {
 
     if let Some(value) = info.step {
         out.set_numeric_value_step(value);
+    }
+
+    if let Some(live) = info.live {
+        out.set_live(match live {
+            LiveRegion::Off => Live::Off,
+            LiveRegion::Polite => Live::Polite,
+            LiveRegion::Assertive => Live::Assertive,
+        });
     }
 
     if info.can_click {
@@ -390,5 +398,120 @@ mod tests {
             (AccessibilityActionKind::SetNumeric, 3.5)
         );
         assert!(action_of(&request(Action::ShowContextMenu, None)).is_none());
+    }
+
+    #[test]
+    fn live_regions_map_off_polite_and_assertive_and_leave_unset_nodes_inheriting() {
+        let plain = convert_node(
+            &node(
+                2,
+                AccessibilityInfo {
+                    role: AccessRole::Label,
+                    label: "Plain".into(),
+                    ..Default::default()
+                },
+                vec![],
+            ),
+            1.0,
+            false,
+        );
+        let off = convert_node(
+            &node(
+                3,
+                AccessibilityInfo {
+                    role: AccessRole::Label,
+                    label: "Muted".into(),
+                    live: Some(LiveRegion::Off),
+                    ..Default::default()
+                },
+                vec![],
+            ),
+            1.0,
+            false,
+        );
+        let polite = convert_node(
+            &node(
+                4,
+                AccessibilityInfo {
+                    role: AccessRole::Label,
+                    label: "Saved".into(),
+                    live: Some(LiveRegion::Polite),
+                    ..Default::default()
+                },
+                vec![],
+            ),
+            1.0,
+            false,
+        );
+        let assertive = convert_node(
+            &node(
+                5,
+                AccessibilityInfo {
+                    role: AccessRole::Label,
+                    label: "Connection lost".into(),
+                    live: Some(LiveRegion::Assertive),
+                    ..Default::default()
+                },
+                vec![],
+            ),
+            1.0,
+            false,
+        );
+
+        assert_eq!(plain.live(), None);
+        assert_eq!(off.live(), Some(Live::Off));
+        assert_eq!(polite.live(), Some(Live::Polite));
+        assert_eq!(assertive.live(), Some(Live::Assertive));
+    }
+
+    #[test]
+    fn converting_a_live_region_update_keeps_focus_on_the_focused_control() {
+        let tree = AccessSnapshot {
+            nodes: vec![
+                node(
+                    1,
+                    AccessibilityInfo {
+                        role: AccessRole::Window,
+                        label: "App".into(),
+                        ..Default::default()
+                    },
+                    vec![2, 3],
+                ),
+                node(
+                    2,
+                    AccessibilityInfo {
+                        role: AccessRole::Button,
+                        label: "Save".into(),
+                        can_click: true,
+                        can_focus: true,
+                        ..Default::default()
+                    },
+                    vec![],
+                ),
+                node(
+                    3,
+                    AccessibilityInfo {
+                        role: AccessRole::Label,
+                        label: "Saved".into(),
+                        live: Some(LiveRegion::Polite),
+                        ..Default::default()
+                    },
+                    vec![],
+                ),
+            ],
+            focus: 2,
+        };
+        let update = convert(&tree, 1.0);
+
+        assert_eq!(update.focus, NodeId(2));
+
+        let (_, status) = update
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == NodeId(3))
+            .unwrap();
+
+        assert_eq!(status.live(), Some(Live::Polite));
+        assert_eq!(status.value(), Some("Saved"));
     }
 }

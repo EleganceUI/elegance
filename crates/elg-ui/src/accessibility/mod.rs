@@ -16,7 +16,7 @@ use std::rc::Rc;
 
 pub use elg_platform::{
     AccessNode, AccessRole, AccessSnapshot, AccessibilityAction, AccessibilityActionKind,
-    AccessibilityInfo, ToggleState,
+    AccessibilityInfo, LiveRegion, ToggleState,
 };
 
 /// What can be done for a node besides what its element does.
@@ -91,6 +91,7 @@ pub struct AccessibilitySpec {
     pub value: Option<Prop<String>>,
     pub hint: Option<Prop<String>>,
     pub role: Option<AccessRole>,
+    pub live: Option<Prop<LiveRegion>>,
     pub hidden: Option<bool>,
     pub combine: bool,
     /// What a click does, for a custom control.
@@ -110,6 +111,7 @@ pub(crate) struct ResolvedSpec {
     value: Option<String>,
     hint: Option<String>,
     role: Option<AccessRole>,
+    live: Option<LiveRegion>,
     pub(crate) hidden: bool,
     combine: bool,
     action: Option<Rc<dyn Fn()>>,
@@ -141,6 +143,15 @@ impl AccessibilitySpec {
                 value
             })
         };
+        let live = self.live.as_ref().and_then(|prop| {
+            let mut value = None;
+
+            elg_core::run_app_code(elg_core::AppCode::Body, || {
+                value = Some(untrack(|| prop.get(&environment)));
+            });
+
+            value
+        });
         let mut action_disabled = false;
 
         elg_core::run_app_code(elg_core::AppCode::Body, || {
@@ -152,6 +163,7 @@ impl AccessibilitySpec {
             value: read(&self.value),
             hint: read(&self.hint),
             role: self.role,
+            live,
             hidden: self.hidden.unwrap_or(false),
             combine: self.combine,
             action: self.action.clone(),
@@ -188,6 +200,7 @@ struct Pending {
     value: Option<String>,
     hint: Option<String>,
     role: Option<AccessRole>,
+    live: Option<LiveRegion>,
     combine: bool,
     action: Option<Rc<dyn Fn()>>,
     action_disabled: bool,
@@ -202,6 +215,7 @@ impl Pending {
             || self.value.is_some()
             || self.hint.is_some()
             || self.role.is_some()
+            || self.live.is_some()
             || self.combine
             || self.action.is_some()
             || self.toggled.is_some()
@@ -222,6 +236,10 @@ impl Pending {
 
         if self.role.is_none() {
             self.role = spec.role;
+        }
+
+        if self.live.is_none() {
+            self.live = spec.live;
         }
 
         self.combine |= spec.combine;
@@ -253,6 +271,10 @@ impl Pending {
 
         if let Some(role) = self.role {
             info.role = role;
+        }
+
+        if let Some(live) = self.live {
+            info.live = Some(live);
         }
 
         if let Some(label) = &self.label {
@@ -763,6 +785,17 @@ pub trait AccessibilityExt: IntoView + Sized {
             self.into_view(),
             AccessibilitySpec {
                 role: Some(role.into()),
+                ..AccessibilitySpec::default()
+            },
+        )
+    }
+
+    /// Marks the view as a live region so screen readers announce changes without moving focus.
+    fn accessibility_live_region(self, live: impl IntoProp<LiveRegion>) -> View {
+        with_accessibility(
+            self.into_view(),
+            AccessibilitySpec {
+                live: Some(live.into_prop()),
                 ..AccessibilitySpec::default()
             },
         )

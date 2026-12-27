@@ -35,7 +35,7 @@ use elg_geometry::{
 };
 use elg_media::PixelFormat;
 use elg_paint::{BlendMode, Color, ColorSpace, ShapeStyle, SpreadMode, UnitPoint};
-use elg_platform::{AccessRole, Key, PointerButton, TitleBar};
+use elg_platform::{AccessRole, Key, LiveRegion, PointerButton, TitleBar};
 use elg_ui::{
     ColorScheme, ContentMode, CoordinateSpace, DragActivation, DragAxis, FloatingAlignment,
     FloatingBoundary, FloatingEdge, FloatingOverflow, Font, GesturePriority, ImageInterpolation,
@@ -446,6 +446,11 @@ dots! {
     menu { AccessRole => AccessRole::Menu, Key => Key::Menu }
     tab { AccessRole => AccessRole::Tab, Key => Key::Tab }
 
+    // Accessibility live regions.
+    off { LiveRegion => LiveRegion::Off }
+    polite { LiveRegion => LiveRegion::Polite }
+    assertive { LiveRegion => LiveRegion::Assertive }
+
     // Keys, for `on_key_press(.enter, ..)`.
     a { Key => Key::Letter('A') }
     b { Key => Key::Letter('B') }
@@ -532,6 +537,7 @@ dots! {
         Prop<TruncationMode> => [TruncationMode],
         Prop<LayoutDirection> => [LayoutDirection],
         Prop<BorderWidth> => [BorderWidth],
+        Prop<LiveRegion> => [LiveRegion],
     }
 }
 

@@ -17,7 +17,7 @@ use super::listen::Listener;
 use super::shared::Shared;
 use crate::web::aria::{
     aria_attributes, aria_element_id, aria_role, element_text, field_attributes,
-    focus_announcement, takes_text,
+    focus_announcement, live_mount_announcements, takes_text,
 };
 use crate::{
     AccessNode, AccessSnapshot, AccessibilityAction, AccessibilityActionKind, Event, WindowId,
@@ -56,8 +56,12 @@ pub(super) struct PageAccess {
 struct Mirror {
     root: HtmlElement,
     live: HtmlElement,
+    live_polite: HtmlElement,
+    live_assertive: HtmlElement,
     /// The element of each node that is shown, and the node and the corner of its parent as they were given last.
     elements: HashMap<u64, Shown>,
+    /// The last tree given, used to announce newly mounted live regions without moving focus.
+    previous: Option<AccessSnapshot>,
     field: HtmlElement,
     /// The node that has the focus, as the tree said last or as an element took it.
     focus: Rc<Cell<u64>>,
@@ -102,16 +106,22 @@ impl PageAccess {
         }
     }
 
-    /// Makes the elements of the tree that was asked for, and the region that says where the focus is.
+    /// Makes the elements of the tree that was asked for, and the regions that announce focus and live updates.
     fn make_mirror(&self) -> Result<Mirror, Error> {
         let root = element("div", ROOT_STYLE)?;
         let live = element("div", UNSEEN)?;
+        let live_polite = element("div", UNSEEN)?;
+        let live_assertive = element("div", UNSEEN)?;
         let parent = self
             .canvas
             .parent_node()
             .ok_or_else(|| Error::new(ErrorKind::Platform, "the canvas is not in the page"))?;
 
         let _ = live.set_attribute("aria-live", "polite");
+        let _ = live_polite.set_attribute("aria-live", "polite");
+        let _ = live_polite.set_attribute("aria-atomic", "true");
+        let _ = live_assertive.set_attribute("aria-live", "assertive");
+        let _ = live_assertive.set_attribute("aria-atomic", "true");
         let _ = root.set_attribute(ROOT, &self.id.0.to_string());
 
         let (id, shared) = (self.id, self.shared.clone());
@@ -146,19 +156,27 @@ impl PageAccess {
             js_error("the tree for screen readers was not put in the page", error)
         })?;
 
-        if let Err(error) = parent.append_child(&live) {
-            root.remove();
+        for region in [&live, &live_polite, &live_assertive] {
+            if let Err(error) = parent.append_child(region) {
+                root.remove();
+                live.remove();
+                live_polite.remove();
+                live_assertive.remove();
 
-            return Err(js_error(
-                "the tree for screen readers was not put in the page",
-                error,
-            ));
+                return Err(js_error(
+                    "the tree for screen readers was not put in the page",
+                    error,
+                ));
+            }
         }
 
         Ok(Mirror {
             root,
             live,
+            live_polite,
+            live_assertive,
             elements: HashMap::new(),
+            previous: None,
             field: self.field.clone(),
             focus,
             _click: click,
@@ -285,7 +303,26 @@ impl Mirror {
         }
 
         self.order(tree, &shown);
+        self.tell_live(tree);
         self.tell_focus(tree);
+    }
+
+    /// Announces live regions that newly appeared or updated outside DOM text content, without
+    /// touching focus or the focus announcer.
+    fn tell_live(&mut self, tree: &AccessSnapshot) {
+        if let Some(previous) = &self.previous {
+            let (polite, assertive) = live_mount_announcements(previous, tree);
+
+            if let Some(said) = polite {
+                announce_live(&self.live_polite, &said);
+            }
+
+            if let Some(said) = assertive {
+                announce_live(&self.live_assertive, &said);
+            }
+        }
+
+        self.previous = Some(tree.clone());
     }
 
     /// Makes or changes the element of `node`, placed from `origin`, the corner of its parent.
@@ -489,6 +526,16 @@ impl Drop for PageAccess {
         if let Some(mirror) = self.mirror.borrow_mut().take() {
             mirror.root.remove();
             mirror.live.remove();
+            mirror.live_polite.remove();
+            mirror.live_assertive.remove();
         }
     }
+}
+
+fn announce_live(element: &HtmlElement, said: &str) {
+    if element.text_content().as_deref() == Some(said) {
+        element.set_text_content(Some(""));
+    }
+
+    element.set_text_content(Some(said));
 }
