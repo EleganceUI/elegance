@@ -5,6 +5,7 @@ pub(crate) mod access;
 pub mod controls;
 pub(crate) mod edges;
 pub(crate) mod event;
+pub(crate) mod history;
 pub(crate) mod host;
 pub(crate) mod input;
 pub(crate) mod menus;
@@ -19,6 +20,10 @@ pub use access::{
 };
 pub use edges::{RESIZE_MARGIN, ResizeEdge, resize_edge_at};
 pub use event::{Event, NextTurn};
+pub use history::{
+    HistoryBackend, HistoryDirection, HistoryEvent, HistoryListener, HistoryMode,
+    HistorySubscription, MemoryHistory, normalize_app_url, normalize_base_path,
+};
 pub use host::{Host, HostStep, SystemLoop};
 pub use input::{
     DropEvent, GesturePhase, InputEvent, Key, Modifiers, PointerButton, PointerSource, apple_keys,

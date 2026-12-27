@@ -21,8 +21,9 @@ use windows::core::BOOL;
 /// The distance that one notch of the wheel is.
 const WHEEL_DELTA: i32 = 120;
 
-/// The first of the extra buttons of a mouse.
+/// The first and second extra buttons of a mouse (Back and Forward).
 const XBUTTON1: u32 = 1;
+const XBUTTON2: u32 = 2;
 
 pub(super) struct Input;
 
@@ -70,8 +71,10 @@ impl Input {
             (PointerButton::Middle, false) => (MOUSEEVENTF_MIDDLEUP, 0),
             (PointerButton::Right, true) => (MOUSEEVENTF_RIGHTDOWN, 0),
             (PointerButton::Right, false) => (MOUSEEVENTF_RIGHTUP, 0),
-            (PointerButton::Other, true) => (MOUSEEVENTF_XDOWN, XBUTTON1),
-            (PointerButton::Other, false) => (MOUSEEVENTF_XUP, XBUTTON1),
+            (PointerButton::Back | PointerButton::Other, true) => (MOUSEEVENTF_XDOWN, XBUTTON1),
+            (PointerButton::Back | PointerButton::Other, false) => (MOUSEEVENTF_XUP, XBUTTON1),
+            (PointerButton::Forward, true) => (MOUSEEVENTF_XDOWN, XBUTTON2),
+            (PointerButton::Forward, false) => (MOUSEEVENTF_XUP, XBUTTON2),
         };
 
         self.mouse(flags, data)

@@ -517,6 +517,7 @@ pub fn build_accessibility_tree(
         valid_text(&mut node.info.value);
         valid_text(&mut node.info.hint);
         valid_text(&mut node.info.placeholder);
+        valid_text(&mut node.info.url);
     }
 
     // Focus: the node of the focused element, or of the nearest one around it that has one.

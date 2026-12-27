@@ -68,6 +68,8 @@ fn button_of(button: MouseButton) -> PointerButton {
         MouseButton::Left => PointerButton::Left,
         MouseButton::Middle => PointerButton::Middle,
         MouseButton::Right => PointerButton::Right,
+        MouseButton::Back => PointerButton::Back,
+        MouseButton::Forward => PointerButton::Forward,
         _ => PointerButton::Other,
     }
 }
@@ -567,6 +569,22 @@ mod tests {
 
         let InputEvent::PointerButton { button, .. } =
             one(&mut t, 1.0, &pressed(MouseButton::Back), 5.0)
+        else {
+            panic!("a button")
+        };
+
+        assert_eq!(button, PointerButton::Back);
+
+        let InputEvent::PointerButton { button, .. } =
+            one(&mut t, 1.0, &pressed(MouseButton::Forward), 6.0)
+        else {
+            panic!("a button")
+        };
+
+        assert_eq!(button, PointerButton::Forward);
+
+        let InputEvent::PointerButton { button, .. } =
+            one(&mut t, 1.0, &pressed(MouseButton::Other(99)), 7.0)
         else {
             panic!("a button")
         };

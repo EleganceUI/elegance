@@ -150,6 +150,7 @@ impl Run<'_> {
         let bar = &self.app.menu_bar;
 
         queued.content.attach_events(&self.app.events);
+        queued.content.attach_deep_links(&self.app.deep_links);
         queued
             .content
             .attach_menu_bar(bar, &self.app.handle(), bar.is_in_window(native_menus));

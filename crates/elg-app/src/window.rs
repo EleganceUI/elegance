@@ -352,6 +352,10 @@ pub trait WindowContent {
     /// like), before the window opens. Content that is made of views puts it around them.
     fn attach_events(&mut self, _events: &crate::AppEvents) {}
 
+    /// Gives the content the app's deep-link broadcast channel for `Router` handoff on
+    /// `App::on_open_urls`.
+    fn attach_deep_links(&mut self, _deep_links: &elg_ui::DeepLinkChannel) {}
+
     /// Who took the last key: a view, a shortcut or the app itself.
     fn key_taken(&self) -> elg_ui::KeyTaken {
         elg_ui::KeyTaken::ByView

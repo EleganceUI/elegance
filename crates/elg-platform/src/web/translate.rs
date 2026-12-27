@@ -133,6 +133,8 @@ pub fn button_from_dom(button: i16) -> PointerButton {
         0 => PointerButton::Left,
         1 => PointerButton::Middle,
         2 => PointerButton::Right,
+        3 => PointerButton::Back,
+        4 => PointerButton::Forward,
         _ => PointerButton::Other,
     }
 }
@@ -500,7 +502,9 @@ mod tests {
         assert_eq!(button_from_dom(0), PointerButton::Left);
         assert_eq!(button_from_dom(1), PointerButton::Middle);
         assert_eq!(button_from_dom(2), PointerButton::Right);
-        assert_eq!(button_from_dom(3), PointerButton::Other);
+        assert_eq!(button_from_dom(3), PointerButton::Back);
+        assert_eq!(button_from_dom(4), PointerButton::Forward);
+        assert_eq!(button_from_dom(5), PointerButton::Other);
         assert_eq!(button_from_dom(-1), PointerButton::Other);
     }
 

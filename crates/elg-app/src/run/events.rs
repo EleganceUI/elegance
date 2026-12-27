@@ -132,6 +132,12 @@ impl Run<'_> {
                 }
             });
         }
+
+        for url in urls {
+            run_app_code(AppCode::EventHandler, || {
+                self.app.deep_links.dispatch(url);
+            });
+        }
     }
 
     fn deliver_open_files(&self, paths: &[std::path::PathBuf]) {

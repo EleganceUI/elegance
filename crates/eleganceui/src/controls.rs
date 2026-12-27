@@ -17,13 +17,13 @@ use elg_ui::GraphicsContext;
 use elg_ui::{
     AnimationValue, CameraView, Capsule, Checkbox, Circle, ColorPicker, ComboBox, CubicKeyframe,
     DisclosureGroup, GridItem, HGrid, HSplitView, Image, IntoBinding, IntoItemKey, IntoLabel,
-    IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack, LinearKeyframe, Link, Menu,
-    MenuBarView, MenuButton, MenuItem, MoveKeyframe, NavigationSplitView, NavigationStack, Number,
-    NumberInput, PhaseAnimator, Picker, Progress, Prop, RangeSlider, ScrollView, Separator, Slider,
-    SpringKeyframe, StackSeparators, Stepper, Submenu, Tab, TabView, Table, TableColumn, TextArea,
-    TextField, TimelineContext, TimelineView, Toggle, VGrid, VSplitView, ValueKeyframeAnimator,
-    VideoControls, VideoFeedView, VideoView, View, WindowControls, canvas,
-    keyframe_tracks_from_views,
+    IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack, LinearKeyframe, Link,
+    LinkStyle, Menu, MenuBarView, MenuButton, MenuItem, MoveKeyframe, NavigationSplitView,
+    NavigationStack, Number, NumberInput, PhaseAnimator, Picker, Progress, Prop, RangeSlider,
+    Routable, Router, ScrollView, Separator, Slider, Slot, SpringKeyframe, StackSeparators,
+    Stepper, Submenu, Tab, TabView, Table, TableColumn, TextArea, TextField, TimelineContext,
+    TimelineView, Toggle, UrlPath, VGrid, VSplitView, ValueKeyframeAnimator, VideoControls,
+    VideoFeedView, VideoView, View, WindowControls, canvas, keyframe_tracks_from_views,
 };
 use std::ops::RangeInclusive;
 
@@ -563,12 +563,111 @@ impl<C: IntoProp<bool>, T: IntoView, E: IntoView> ElgNew<(C, T, E)> for elg_ui::
     }
 }
 
-/// `Link(action: ..) { .. }` of the DSL.
-impl ElgNew<()> for Link {
-    type Out = Link;
+/// `Slot()` of the DSL: route layout outlet.
+impl ElgNew<()> for Slot {
+    type Out = Slot;
 
-    fn elg_new((): ()) -> Link {
-        Link::default()
+    fn elg_new((): ()) -> Slot {
+        Slot::new()
+    }
+}
+
+/// `Router::<AppRoute>()` and `Router::<AppRoute> { route in ... }` of the DSL.
+impl<R: Routable> ElgNew<()> for Router<R> {
+    type Out = Router<R>;
+
+    fn elg_new((): ()) -> Router<R> {
+        Router::new()
+    }
+}
+
+/// Builder returned by `Link(...)` in `elg!` so `Link("Settings", to: AppRoute::Settings)` and
+/// `Link(to: AppRoute::Settings) { Text("Settings") }` coexist with the static `Link::to(...)`
+/// constructor.
+pub struct LinkBuilder(Link);
+
+#[eleganceui_macros::dot_helpers]
+impl LinkBuilder {
+    pub fn label(mut self, label: impl IntoLabel) -> Self {
+        self.0 = self.0.label(label);
+
+        self
+    }
+
+    pub fn action(mut self, action: impl FnMut() + 'static) -> Self {
+        self.0 = self.0.action(action);
+
+        self
+    }
+
+    pub fn destination(mut self, url: impl Into<String>) -> Self {
+        self.0 = self.0.destination(url);
+
+        self
+    }
+
+    /// Sets a typed router destination: `elg! { Link("Settings", to: AppRoute::Settings) }`.
+    pub fn to<R: Routable>(mut self, route: R) -> Self {
+        self.0 = self.0.route(route);
+
+        self
+    }
+
+    /// Sets an untyped URL path destination: `elg! { Link("Settings", path: "/settings") }`.
+    pub fn path(mut self, path: impl Into<UrlPath>) -> Self {
+        self.0 = self.0.route(elg_ui::UntypedRoute::new(path));
+
+        self
+    }
+
+    pub fn route<R: Routable>(mut self, route: R) -> Self {
+        self.0 = self.0.route(route);
+
+        self
+    }
+
+    pub fn replace(mut self, replace: bool) -> Self {
+        self.0 = self.0.replace(replace);
+
+        self
+    }
+
+    pub fn style(mut self, style: impl LinkStyle) -> Self {
+        self.0 = self.0.style(style);
+
+        self
+    }
+}
+
+impl IntoView for LinkBuilder {
+    fn into_view(self) -> View {
+        self.0.into_view()
+    }
+}
+
+impl ElgChildren for LinkBuilder {
+    type Out = LinkBuilder;
+
+    fn elg_children(self, children: Vec<View>) -> LinkBuilder {
+        self.label(single(children))
+    }
+}
+
+/// `Link(action: ..) { .. }` and `Link(to: ..) { .. }` of the DSL.
+impl ElgNew<()> for Link {
+    type Out = LinkBuilder;
+
+    fn elg_new((): ()) -> LinkBuilder {
+        LinkBuilder(Link::default())
+    }
+}
+
+/// `Link("Settings", to: AppRoute::Settings)` and `Link("Docs", destination: "https://...")`.
+impl<L: IntoLabel> ElgNew<(L,)> for Link {
+    type Out = LinkBuilder;
+
+    fn elg_new((label,): (L,)) -> LinkBuilder {
+        LinkBuilder(Link::default().label(label))
     }
 }
 

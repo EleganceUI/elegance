@@ -79,6 +79,10 @@ fn convert_node(node: &AccessNode, scale: f32, is_root: bool) -> Node {
         out.set_placeholder(info.placeholder.clone());
     }
 
+    if !info.url.is_empty() {
+        out.set_url(info.url.clone());
+    }
+
     if info.disabled {
         out.set_disabled();
     }

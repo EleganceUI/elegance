@@ -91,7 +91,15 @@ pub fn aria_attributes(info: &AccessibilityInfo) -> Vec<(&'static str, String)> 
     }
 
     if info.selected {
-        add("aria-selected", "true".to_owned());
+        if info.role == AccessRole::Link {
+            add("aria-current", "page".to_owned());
+        } else {
+            add("aria-selected", "true".to_owned());
+        }
+    }
+
+    if !info.url.is_empty() {
+        add("data-href", info.url.clone());
     }
 
     if info.multiselectable {

@@ -27,11 +27,13 @@ pub(crate) use api::translate;
 pub use api::{
     AccessNode, AccessRole, AccessSnapshot, AccessibilityAction, AccessibilityActionKind,
     AccessibilityInfo, Clipboard, ClipboardImage, Cursor, DropEvent, Event, GesturePhase, Handles,
-    Host, HostStep, InputEvent, Key, MAX_CLIPBOARD_IMAGE_BYTES, MenuEntry, MenuShortcut, Modifiers,
-    MonitorInfo, NextTurn, Platform, PointerButton, PointerSource, PopupSpec, QuitQuery,
-    RESIZE_MARGIN, ResizeEdge, SystemLoop, SystemMenuRole, TitleBar, ToggleState, Waker, Window,
-    WindowDesc, WindowId, WindowMaterial, app_item_title, apple_keys, primary_modifier,
-    resize_edge_at, word_modifier,
+    HistoryBackend, HistoryDirection, HistoryEvent, HistoryListener, HistoryMode,
+    HistorySubscription, Host, HostStep, InputEvent, Key, MAX_CLIPBOARD_IMAGE_BYTES, MemoryHistory,
+    MenuEntry, MenuShortcut, Modifiers, MonitorInfo, NextTurn, Platform, PointerButton,
+    PointerSource, PopupSpec, QuitQuery, RESIZE_MARGIN, ResizeEdge, SystemLoop, SystemMenuRole,
+    TitleBar, ToggleState, Waker, Window, WindowDesc, WindowId, WindowMaterial, app_item_title,
+    apple_keys, normalize_app_url, normalize_base_path, primary_modifier, resize_edge_at,
+    word_modifier,
 };
 pub use elg_geometry::SafeAreaInsets;
 pub use probe::{
@@ -40,6 +42,6 @@ pub use probe::{
     request_system_accent_color, system_font_candidates, system_font_file, warn_no_system_font,
 };
 pub use system::{
-    system_desktop, system_desktop_backend, system_has_display, system_media_backend,
-    system_platform,
+    system_desktop, system_desktop_backend, system_has_display, system_history,
+    system_media_backend, system_platform,
 };

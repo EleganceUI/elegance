@@ -19,6 +19,9 @@ pub trait WindowHost {
     /// Brings the window to the front and requests keyboard focus.
     fn focus(&self) {}
 
+    /// Sets the window title (or browser tab title on the Web).
+    fn set_title(&self, _title: &str) {}
+
     fn is_maximized(&self) -> bool;
 
     fn is_fullscreen(&self) -> bool {
@@ -80,6 +83,13 @@ impl WindowRef {
     pub fn focus(&self) {
         if let Some(host) = &self.0 {
             host.focus();
+        }
+    }
+
+    /// Sets the window title (or browser tab title on the Web). Does nothing outside a window.
+    pub fn set_title(&self, title: impl AsRef<str>) {
+        if let Some(host) = &self.0 {
+            host.set_title(title.as_ref());
         }
     }
 

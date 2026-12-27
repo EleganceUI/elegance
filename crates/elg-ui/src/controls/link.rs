@@ -1,9 +1,9 @@
 //! The link: a clickable label that navigates or opens a destination, announced with the Link
 //! accessibility role. A style draws it; the default tints it and underlines on hover.
 
-use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
+use crate::accessibility::{AccessRole, AccessibilitySpec, wrap_element};
 use crate::controls::button::IntoLabel;
-use crate::controls::control::{ControlOptions, ControlState, lower_control, update_control};
+use crate::controls::control::{ControlOptions, ControlState, lower_control_with, update_control};
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
 use crate::environment::{EnvironmentKey, EnvironmentValues};
@@ -13,6 +13,7 @@ use crate::events::handlers::EventExt;
 use crate::graphics::decoration::DecorationExt;
 use crate::graphics::shapes::{Rectangle, ShapeExt};
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::router::{OpenInNewWindowHandler, OpenInNewWindowKey, Routable, RouterKey, UrlPath};
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::text::font::FontExt;
 use crate::tree::ElementId;
@@ -20,7 +21,8 @@ use crate::view::update::ViewSlot;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::Alignment;
 use elg_paint::{Color, ShapeStyle};
-use elg_reactive::untrack;
+use elg_reactive::{State, untrack};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// What a [`LinkStyle`] draws a link from: its label and interaction state. The state reads are
@@ -29,6 +31,8 @@ use std::rc::Rc;
 pub struct LinkConfiguration {
     label: View,
     state: ControlState,
+    active: Rc<dyn Fn() -> bool>,
+    url: Rc<dyn Fn() -> Option<String>>,
 }
 
 impl LinkConfiguration {
@@ -54,6 +58,20 @@ impl LinkConfiguration {
     /// Has keyboard focus.
     pub fn is_focused(&self) -> bool {
         self.state.focused.get()
+    }
+
+    /// Whether this link's destination route matches the active route of the enclosing
+    /// [`Router`](crate::Router). Always `false` for callback links, external URL links, or links
+    /// outside any router. This is a tracked reactive read.
+    pub fn is_active(&self) -> bool {
+        (self.active)()
+    }
+
+    /// Resolved destination URL of this link (external URL for [`Link::url`], or the router's
+    /// external URL including `base_path` / hash prefix for [`Link::to`]). `None` for plain
+    /// callback links.
+    pub fn url(&self) -> Option<String> {
+        (self.url)()
     }
 }
 
@@ -100,14 +118,30 @@ pub trait LinkExt: IntoView + Sized {
 
         self.environment::<OpenUrlKey>(Some(handler))
     }
+
+    /// Overrides how modifier-clicked router links (`Cmd+Click`, `Ctrl+Click`, middle-click on
+    /// [`Link::to`]) open a destination URL in a new window on Desktop.
+    fn open_in_new_window_handler(self, handler: impl Fn(&str) + 'static) -> View {
+        let handler: OpenInNewWindowHandler = Rc::new(handler);
+
+        self.environment::<OpenInNewWindowKey>(Some(handler))
+    }
 }
 
 impl<V: IntoView> LinkExt for V {}
 
 #[derive(Clone)]
+struct RouteTarget {
+    url: UrlPath,
+    is_active: Rc<dyn Fn(&crate::router::Navigator) -> bool>,
+    replace: bool,
+}
+
+#[derive(Clone)]
 enum LinkAction {
     Callback(Rc<dyn Fn()>),
     Url(String),
+    Route(RouteTarget),
 }
 
 /// A clickable link control: runs an action or opens a URL on click or Space/Enter while focused,
@@ -144,6 +178,44 @@ impl Link {
         }
     }
 
+    /// Creates a router link that navigates to typed `route` via the enclosing
+    /// [`Router`](crate::Router), exposing [`LinkConfiguration::is_active`] and the resolved URL
+    /// for styling, accessibility, and modifier-click (new tab / new window).
+    pub fn to<R: Routable>(label: impl IntoLabel, route: R) -> Self {
+        let url = route.to_url();
+        let is_active: Rc<dyn Fn(&crate::router::Navigator) -> bool> =
+            Rc::new(move |nav| nav.is_active(&route));
+
+        Self {
+            label: label.into_label(),
+            action: LinkAction::Route(RouteTarget {
+                url,
+                is_active,
+                replace: false,
+            }),
+            style: None,
+        }
+    }
+
+    /// Creates a router link that navigates to an untyped application URL path (for example
+    /// `"/settings?tab=audio"`).
+    pub fn to_path(label: impl IntoLabel, path: impl Into<UrlPath>) -> Self {
+        let url = path.into();
+        let match_url = url.clone();
+        let is_active: Rc<dyn Fn(&crate::router::Navigator) -> bool> =
+            Rc::new(move |nav| nav.is_url_active(&match_url));
+
+        Self {
+            label: label.into_label(),
+            action: LinkAction::Route(RouteTarget {
+                url,
+                is_active,
+                replace: false,
+            }),
+            style: None,
+        }
+    }
+
     /// Replaces the label shown by the link.
     pub fn label(mut self, label: impl IntoLabel) -> Self {
         self.label = label.into_label();
@@ -165,6 +237,32 @@ impl Link {
         self
     }
 
+    /// Sets a typed router destination, replacing any previous action.
+    pub fn route<R: Routable>(mut self, route: R) -> Self {
+        let url = route.to_url();
+        let is_active: Rc<dyn Fn(&crate::router::Navigator) -> bool> =
+            Rc::new(move |nav| nav.is_active(&route));
+        let replace = matches!(&self.action, LinkAction::Route(target) if target.replace);
+
+        self.action = LinkAction::Route(RouteTarget {
+            url,
+            is_active,
+            replace,
+        });
+
+        self
+    }
+
+    /// When `true` on a router link, clicking replaces the current history entry instead of
+    /// pushing a new one.
+    pub fn replace(mut self, replace: bool) -> Self {
+        if let LinkAction::Route(target) = &mut self.action {
+            target.replace = replace;
+        }
+
+        self
+    }
+
     /// Overrides the style of this link.
     pub fn style(mut self, style: impl LinkStyle) -> Self {
         self.style = Some(AnyLinkStyle::new(style));
@@ -175,19 +273,11 @@ impl Link {
 
 impl IntoView for Link {
     fn into_view(self) -> View {
-        let control = View::new(LinkNode {
+        View::new(LinkNode {
             label: self.label,
             action: self.action,
             style: self.style,
-        });
-
-        with_accessibility(
-            control,
-            AccessibilitySpec {
-                role: Some(AccessRole::Link),
-                ..AccessibilitySpec::default()
-            },
-        )
+        })
     }
 }
 
@@ -195,6 +285,48 @@ struct LinkNode {
     label: View,
     action: LinkAction,
     style: Option<AnyLinkStyle>,
+}
+
+struct LiveLinkState {
+    action: RefCell<LinkAction>,
+    environment: RefCell<EnvironmentValues>,
+    version: State<u64>,
+}
+
+impl LiveLinkState {
+    fn is_active(&self) -> bool {
+        self.version.get();
+
+        let action = self.action.borrow().clone();
+        let env = self.environment.borrow().clone();
+
+        match action {
+            LinkAction::Route(target) => {
+                let nav = untrack(|| env.get::<RouterKey>());
+
+                nav.is_connected() && (target.is_active)(&nav)
+            }
+            _ => false,
+        }
+    }
+
+    fn resolved_url(&self) -> Option<String> {
+        self.version.get();
+
+        let action = self.action.borrow().clone();
+        let env = self.environment.borrow().clone();
+
+        match action {
+            LinkAction::Callback(_) => None,
+            LinkAction::Url(url) => Some(url),
+            LinkAction::Route(target) => {
+                let nav = untrack(|| env.get::<RouterKey>());
+                let app_url = target.url.to_string();
+
+                Some(nav.external_url(&app_url))
+            }
+        }
+    }
 }
 
 impl LinkNode {
@@ -213,6 +345,55 @@ impl LinkNode {
                     }
                 })
             }
+            LinkAction::Route(target) => {
+                let nav = untrack(|| environment.get::<RouterKey>());
+                let url = target.url.clone();
+                let replace = target.replace;
+
+                Rc::new(move || {
+                    if replace {
+                        nav.replace_url(url.clone());
+                    } else {
+                        nav.push_url(url.clone());
+                    }
+                })
+            }
+        }
+    }
+
+    fn control_options(&self, environment: &EnvironmentValues) -> ControlOptions {
+        let on_modified_click = match &self.action {
+            LinkAction::Route(target) => {
+                let nav = untrack(|| environment.get::<RouterKey>());
+                let override_handler = untrack(|| environment.get::<OpenInNewWindowKey>());
+                let app_url = target.url.to_string();
+
+                Some(Rc::new(move |_: elg_platform::Modifiers| {
+                    if let Some(handler) = override_handler.as_ref() {
+                        handler(&app_url);
+                    } else {
+                        nav.open_in_new_target(&app_url);
+                    }
+                }) as Rc<dyn Fn(elg_platform::Modifiers)>)
+            }
+            LinkAction::Url(url) => {
+                let url = url.clone();
+                let opener = untrack(|| environment.get::<OpenUrlKey>());
+
+                Some(Rc::new(move |_: elg_platform::Modifiers| {
+                    if let Some(open) = opener.as_ref() {
+                        open(&url);
+                    } else if let Err(error) = elg_platform::desktop::open_url(&url) {
+                        elg_core::log_warning(&format!("could not open link URL: {error}"));
+                    }
+                }) as Rc<dyn Fn(elg_platform::Modifiers)>)
+            }
+            LinkAction::Callback(_) => None,
+        };
+
+        ControlOptions {
+            on_modified_click,
+            ..ControlOptions::default()
         }
     }
 }
@@ -230,16 +411,55 @@ impl ViewNode for LinkNode {
         let label_slot = ViewSlot::new(self.label.clone());
         let label = label_slot.view();
         let action = self.resolved_action(context.environment());
+        let options = self.control_options(context.environment());
 
-        let id = lower_control(context, "Link", action, |state| {
-            style.0.make_body(LinkConfiguration { label, state })
+        let live = Rc::new(LiveLinkState {
+            action: RefCell::new(self.action.clone()),
+            environment: RefCell::new(context.environment().clone()),
+            version: State::new(0),
         });
+
+        let active_fn: Rc<dyn Fn() -> bool> = {
+            let live = live.clone();
+            Rc::new(move || live.is_active())
+        };
+        let url_fn: Rc<dyn Fn() -> Option<String>> = {
+            let live = live.clone();
+            Rc::new(move || live.resolved_url())
+        };
+
+        let control_id = lower_control_with(context, "Link", action, options, |state| {
+            style.0.make_body(LinkConfiguration {
+                label,
+                state,
+                active: active_fn,
+                url: url_fn,
+            })
+        });
+
+        let describe_live = live.clone();
+        let selected_live = live.clone();
+        let wrapper_id = wrap_element(
+            context,
+            control_id,
+            AccessibilitySpec {
+                role: Some(AccessRole::Link),
+                selected: Some(Rc::new(move || untrack(|| selected_live.is_active()))),
+                describe: Some(Rc::new(move |info| {
+                    if let Some(url) = untrack(|| describe_live.resolved_url()) {
+                        info.url = url;
+                    }
+                })),
+                ..AccessibilitySpec::default()
+            },
+        );
 
         context
             .tree()
-            .keep_binding(id, "link_label", Rc::new(label_slot));
+            .keep_binding(wrapper_id, "link_label", Rc::new(label_slot));
+        context.tree().keep_binding(wrapper_id, "link_live", live);
 
-        id
+        wrapper_id
     }
 
     fn update(
@@ -265,11 +485,29 @@ impl ViewNode for LinkNode {
             return false;
         };
 
-        let action = self.resolved_action(context.environment());
+        let Some(live) = context
+            .tree()
+            .binding(id, "link_live")
+            .and_then(|entry| entry.downcast::<LiveLinkState>().ok())
+        else {
+            return false;
+        };
 
-        if !update_control(context, id, "Link", action, ControlOptions::default()) {
+        let children = context.tree().children(id);
+        let [control_id] = children[..] else {
+            return false;
+        };
+
+        let action = self.resolved_action(context.environment());
+        let options = self.control_options(context.environment());
+
+        if !update_control(context, control_id, "Link", action, options) {
             return false;
         }
+
+        *live.action.borrow_mut() = self.action.clone();
+        *live.environment.borrow_mut() = context.environment().clone();
+        live.version.set(live.version.peek().wrapping_add(1));
 
         label_slot.update(&self.label);
 

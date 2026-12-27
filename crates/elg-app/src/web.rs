@@ -26,6 +26,7 @@ impl App {
             shared: self.shared.clone(),
             closing: self.closing.clone(),
             open_urls_handlers: self.open_urls_handlers.clone(),
+            deep_links: self.deep_links.clone(),
             open_files_handlers: self.open_files_handlers.clone(),
             fonts: RefCell::new(self.fonts.take()),
             menu_bar: self.menu_bar.clone(),
