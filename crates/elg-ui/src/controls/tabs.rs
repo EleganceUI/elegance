@@ -6,6 +6,7 @@ use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle, IntoLabe
 use crate::controls::control::{IndexedSelection, IntoBinding, LiveIndexedSelection};
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::Prop;
+use crate::events::focus::{FocusKey, FocusManager};
 use crate::events::handlers::EventExt;
 use crate::events::{KeyKind, PointerStyle};
 use crate::graphics::decoration::DecorationExt;
@@ -13,12 +14,13 @@ use crate::graphics::effects::EffectsExt;
 use crate::graphics::paint::DisplayList;
 use crate::graphics::shapes::{Rectangle, Shape, ShapeExt};
 use crate::layout::Layout;
-use crate::layout::container::{ContainerLayout, container};
-use crate::layout::modifiers::{FlexibleFrameOptions, LayoutChild, ViewExt};
-use crate::stacks::{HStack, Spacer, VStack};
+use crate::layout::container::ContainerLayout;
+use crate::layout::modifiers::{FlexibleFrameOptions, LayoutChild, LayoutModifier, ViewExt};
+use crate::scroll::{ScrollAxes, ScrollInfoKey, ScrollPosition, ScrollView};
+use crate::stacks::{HStack, HStackLayout, VStack};
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::text::font::{Font, FontExt, Weight};
-use crate::tree::{ElementId, ElementKind};
+use crate::tree::{ElementId, ElementKind, TreeRef};
 use crate::view::update::{UpdateOutcome, ViewSlot};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::throw_usage;
@@ -31,6 +33,9 @@ use elg_reactive::{Binding, Scope, effect, on_scope_end, untrack};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+/// Extra margin kept around a tab button when scrolling it into sight.
+const TAB_REVEAL_MARGIN: f32 = 8.0;
 
 /// Which side of the content the tab bar is placed on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -49,6 +54,31 @@ impl TabPlacement {
     }
 }
 
+/// Type-erased equality token for a tab's selection value `T: PartialEq + 'static`.
+#[derive(Clone)]
+struct TabValue {
+    value: Rc<dyn Any>,
+    eq: fn(&dyn Any, &dyn Any) -> bool,
+}
+
+impl TabValue {
+    fn new<T: PartialEq + 'static>(value: T) -> Self {
+        Self {
+            value: Rc::new(value),
+            eq: |a, b| match (a.downcast_ref::<T>(), b.downcast_ref::<T>()) {
+                (Some(a), Some(b)) => a == b,
+                _ => false,
+            },
+        }
+    }
+}
+
+impl PartialEq for TabValue {
+    fn eq(&self, other: &Self) -> bool {
+        (self.eq)(self.value.as_ref(), other.value.as_ref())
+    }
+}
+
 /// What a [`TabViewStyle`] draws a tab view from: the tab labels, the active tab index, selection
 /// callback, placement, and the lazily mounted active content view.
 #[derive(Clone)]
@@ -58,6 +88,7 @@ pub struct TabViewConfiguration {
     selection: IndexedSelection,
     content: View,
     enabled: Rc<dyn Fn() -> bool>,
+    strip: Option<Rc<DynamicStripHost>>,
 }
 
 impl TabViewConfiguration {
@@ -223,10 +254,12 @@ impl<T: PartialEq + Clone + 'static> TabView<T> {
 impl<T: PartialEq + Clone + 'static> IntoView for TabView<T> {
     fn into_view(self) -> View {
         let mut values = Vec::with_capacity(self.tabs.len());
+        let mut erased_values = Vec::with_capacity(self.tabs.len());
         let mut labels = Vec::with_capacity(self.tabs.len());
         let mut contents = Vec::with_capacity(self.tabs.len());
 
         for (value, label, content) in self.tabs {
+            erased_values.push(TabValue::new(value.clone()));
             values.push(value);
             labels.push(label);
             contents.push(content);
@@ -235,6 +268,7 @@ impl<T: PartialEq + Clone + 'static> IntoView for TabView<T> {
         let selection = IndexedSelection::new(self.selection, values);
 
         View::new(TabViewNode {
+            values: erased_values,
             labels,
             contents,
             placement: self.placement,
@@ -244,15 +278,41 @@ impl<T: PartialEq + Clone + 'static> IntoView for TabView<T> {
     }
 }
 
+/// Bridge between [`TabViewNode`] and [`UnderlineTabViewStyle`]'s dynamic strip so tab additions,
+/// removals, and reorders update the strip in place without re-running `make_body`.
+struct DynamicStripHost {
+    initial_values: Vec<TabValue>,
+    initial_labels: Vec<View>,
+    attached: RefCell<Option<Rc<DynamicStripShared>>>,
+}
+
 struct TabViewShared {
+    style: AnyTabViewStyle,
     selection: LiveIndexedSelection,
-    label_slots: Vec<ViewSlot>,
+    label_slots: RefCell<Vec<ViewSlot>>,
+    strip_host: Rc<DynamicStripHost>,
+    body: RefCell<View>,
     active_tab: Rc<ActiveTabShared>,
     environment: RefCell<EnvironmentValues>,
     version: elg_reactive::State<u64>,
 }
 
+impl TabViewShared {
+    fn enabled_fn(self: &Rc<Self>) -> Rc<dyn Fn() -> bool> {
+        let shared = self.clone();
+
+        Rc::new(move || {
+            shared.version.get();
+
+            let environment = shared.environment.borrow().clone();
+
+            !environment.get::<crate::events::event_element::DisabledKey>()
+        })
+    }
+}
+
 struct TabViewNode {
+    values: Vec<TabValue>,
     labels: Vec<View>,
     contents: Vec<View>,
     placement: TabPlacement,
@@ -273,62 +333,68 @@ impl ViewNode for TabViewNode {
         let live_selection = LiveIndexedSelection::new(self.selection.clone());
         let selection = live_selection.as_selection();
         let label_slots: Vec<ViewSlot> = self.labels.iter().cloned().map(ViewSlot::new).collect();
+        let strip_host = Rc::new(DynamicStripHost {
+            initial_values: self.values.clone(),
+            initial_labels: self.labels.clone(),
+            attached: RefCell::new(None),
+        });
         let active_tab = Rc::new(ActiveTabShared {
             selected: selection.selected_fn(),
+            values: RefCell::new(self.values.clone()),
             contents: RefCell::new(self.contents.clone()),
             slot: RefCell::default(),
             host: Cell::new(None),
             context: RefCell::new(None),
         });
         let shared = Rc::new(TabViewShared {
+            style: style.clone(),
             selection: live_selection,
-            label_slots,
+            label_slots: RefCell::new(label_slots),
+            strip_host: strip_host.clone(),
+            body: RefCell::new(View::empty()),
             active_tab: active_tab.clone(),
             environment: RefCell::new(context.environment().clone()),
             version: elg_reactive::State::new(0_u64),
         });
-        let enabled: Rc<dyn Fn() -> bool> = {
-            let shared = shared.clone();
-
-            Rc::new(move || {
-                shared.version.get();
-
-                let environment = shared.environment.borrow().clone();
-
-                !environment.get::<crate::events::event_element::DisabledKey>()
-            })
-        };
         let config = TabViewConfiguration {
-            labels: shared.label_slots.iter().map(ViewSlot::view).collect(),
+            labels: shared
+                .label_slots
+                .borrow()
+                .iter()
+                .map(ViewSlot::view)
+                .collect(),
             placement: self.placement,
             selection,
             content: View::new(ActiveTabContent { shared: active_tab }),
-            enabled,
+            enabled: shared.enabled_fn(),
+            strip: Some(strip_host),
         };
+        let body = style.0.make_body(config);
+        *shared.body.borrow_mut() = body.clone();
 
-        let id = style.0.make_body(config).lower(context);
+        let id = body.lower(context);
 
         context.tree().keep_binding(id, "tab_view_shared", shared);
 
         id
     }
 
-    fn update(
+    fn update_outcome(
         &self,
         old: &dyn ViewNode,
         id: ElementId,
         _depth: usize,
         context: &LowerContext,
-    ) -> bool {
+    ) -> UpdateOutcome {
         let Some(old) = old
             .as_any()
             .and_then(|old| old.downcast_ref::<TabViewNode>())
         else {
-            return false;
+            return UpdateOutcome::Failed;
         };
 
-        if self.placement != old.placement || self.labels.len() != old.labels.len() {
-            return false;
+        if self.placement != old.placement {
+            return UpdateOutcome::Failed;
         }
 
         let Some(shared) = context
@@ -336,23 +402,71 @@ impl ViewNode for TabViewNode {
             .binding(id, "tab_view_shared")
             .and_then(|entry| entry.downcast::<TabViewShared>().ok())
         else {
-            return false;
+            return UpdateOutcome::Failed;
         };
 
-        for (slot, label) in shared.label_slots.iter().zip(&self.labels) {
-            slot.update(label);
-        }
-
+        *shared.active_tab.values.borrow_mut() = self.values.clone();
         *shared.active_tab.contents.borrow_mut() = self.contents.clone();
         *shared.environment.borrow_mut() = context.environment().clone();
         shared.version.set(shared.version.peek() + 1);
 
         let next_selected = untrack(|| self.selection.selected());
+        let next_value = next_selected.and_then(|idx| self.values.get(idx));
 
-        shared.active_tab.reconcile_if_same(next_selected);
+        shared
+            .active_tab
+            .reconcile_by_value(next_selected, next_value);
+
+        if let Some(strip) = shared.strip_host.attached.borrow().clone() {
+            strip.reconcile(&self.values, &self.labels, context.environment());
+            shared.selection.update(self.selection.clone());
+
+            return UpdateOutcome::Updated;
+        }
+
+        // Custom TabViewStyle path: keep existing body when tab values and order match; otherwise
+        // re-run `make_body` and update in place so `ActiveTabContent` stays mounted.
+        if self.values == old.values {
+            for (slot, label) in shared.label_slots.borrow().iter().zip(&self.labels) {
+                slot.update(label);
+            }
+
+            shared.selection.update(self.selection.clone());
+
+            return UpdateOutcome::Updated;
+        }
+
         shared.selection.update(self.selection.clone());
 
-        true
+        let next_slots: Vec<ViewSlot> = self.labels.iter().cloned().map(ViewSlot::new).collect();
+        *shared.label_slots.borrow_mut() = next_slots.clone();
+
+        let config = TabViewConfiguration {
+            labels: next_slots.iter().map(ViewSlot::view).collect(),
+            placement: self.placement,
+            selection: shared.selection.as_selection(),
+            content: View::new(ActiveTabContent {
+                shared: shared.active_tab.clone(),
+            }),
+            enabled: shared.enabled_fn(),
+            strip: None,
+        };
+        let next_body = shared.style.0.make_body(config);
+        let prev_body = shared.body.borrow().clone();
+        let outcome = next_body.update_outcome(&prev_body, id, 0, context);
+
+        match outcome {
+            UpdateOutcome::Updated => {
+                *shared.body.borrow_mut() = next_body;
+                UpdateOutcome::Updated
+            }
+            UpdateOutcome::Replaced(made) => {
+                *shared.body.borrow_mut() = next_body;
+                context.tree().keep_binding(made, "tab_view_shared", shared);
+                UpdateOutcome::Replaced(made)
+            }
+            UpdateOutcome::Failed => UpdateOutcome::Failed,
+        }
     }
 }
 
@@ -360,6 +474,7 @@ impl ViewNode for TabViewNode {
 /// the currently active tab's content in place without losing its mounted state.
 struct ActiveTabShared {
     selected: Rc<dyn Fn() -> Option<usize>>,
+    values: RefCell<Vec<TabValue>>,
     contents: RefCell<Vec<View>>,
     slot: RefCell<ActiveSlot>,
     host: Cell<Option<ElementId>>,
@@ -367,23 +482,29 @@ struct ActiveTabShared {
 }
 
 impl ActiveTabShared {
-    fn reconcile_if_same(&self, next_selected: Option<usize>) {
+    fn reconcile_by_value(&self, next_selected: Option<usize>, next_value: Option<&TabValue>) {
         let Some(host_id) = self.host.get() else {
             return;
         };
         let Some(host_ctx) = self.context.borrow().clone() else {
             return;
         };
+        let Some(next_idx) = next_selected else {
+            return;
+        };
+        let Some(next_val) = next_value.cloned() else {
+            return;
+        };
 
-        let Some((idx, child_id, prev_view, scope)) = ({
+        let Some((child_id, prev_view, scope)) = ({
             let mut active = self.slot.borrow_mut();
+            let same_tab = active.value.as_ref().is_some_and(|prev| *prev == next_val);
 
-            if active.index != next_selected {
+            if !same_tab {
                 None
-            } else if let (Some(idx), Some(child_id), Some(prev_view)) =
-                (active.index, active.element, active.view.clone())
+            } else if let (Some(child_id), Some(prev_view)) = (active.element, active.view.clone())
             {
-                Some((idx, child_id, prev_view, active.scope.take()))
+                Some((child_id, prev_view, active.scope.take()))
             } else {
                 None
             }
@@ -391,8 +512,7 @@ impl ActiveTabShared {
             return;
         };
 
-        let Some(next_view) = self.contents.borrow().get(idx).cloned() else {
-            // Put scope back so the selection effect cleans up cleanly if needed.
+        let Some(next_view) = self.contents.borrow().get(next_idx).cloned() else {
             self.slot.borrow_mut().scope = scope;
             return;
         };
@@ -406,6 +526,8 @@ impl ActiveTabShared {
         match outcome {
             UpdateOutcome::Updated => {
                 let mut active = self.slot.borrow_mut();
+                active.index = Some(next_idx);
+                active.value = Some(next_val);
                 active.scope = scope;
                 active.view = Some(next_view);
             }
@@ -415,6 +537,8 @@ impl ActiveTabShared {
                     .replace_child_and_keep_scope(host_id, child_id, made);
 
                 let mut active = self.slot.borrow_mut();
+                active.index = Some(next_idx);
+                active.value = Some(next_val);
                 active.scope = scope;
                 active.element = Some(made);
                 active.view = Some(next_view);
@@ -429,6 +553,8 @@ impl ActiveTabShared {
                 host_ctx.tree().invalidate_layout(host_id);
 
                 let mut active = self.slot.borrow_mut();
+                active.index = Some(next_idx);
+                active.value = Some(next_val);
                 active.scope = Some(fresh);
                 active.element = Some(child);
                 active.view = Some(next_view);
@@ -446,6 +572,7 @@ struct ActiveTabContent {
 #[derive(Default)]
 struct ActiveSlot {
     index: Option<usize>,
+    value: Option<TabValue>,
     view: Option<View>,
     scope: Option<Scope>,
     element: Option<ElementId>,
@@ -506,6 +633,17 @@ impl ElementKind for ActiveTabElement {
 }
 
 impl ViewNode for ActiveTabContent {
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
+
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        other
+            .as_any()
+            .and_then(|o| o.downcast_ref::<ActiveTabContent>())
+            .is_some_and(|o| Rc::ptr_eq(&self.shared, &o.shared))
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(ActiveTabElement);
         let shared = self.shared.clone();
@@ -520,13 +658,24 @@ impl ViewNode for ActiveTabContent {
             drop(slot.scope.take());
             slot.element = None;
             slot.view = None;
+            slot.index = None;
+            slot.value = None;
         });
 
         effect(move || {
             let next = (shared.selected)();
+            let next_value = next.and_then(|index| shared.values.borrow().get(index).cloned());
             let already_same = {
-                let active = shared.slot.borrow();
-                active.element.is_some() && active.index == next
+                let mut active = shared.slot.borrow_mut();
+                let same = match (&active.value, &next_value) {
+                    (Some(prev), Some(curr)) => active.element.is_some() && prev == curr,
+                    (None, None) => active.element.is_none(),
+                    _ => false,
+                };
+                if same {
+                    active.index = next;
+                }
+                same
             };
 
             if already_same {
@@ -537,6 +686,7 @@ impl ViewNode for ActiveTabContent {
             let (old_scope, old_element) = {
                 let mut active = shared.slot.borrow_mut();
                 active.index = next;
+                active.value = next_value;
                 active.view = None;
                 (active.scope.take(), active.element.take())
             };
@@ -730,6 +880,542 @@ impl ContainerLayout for VerticalTabStripLayout {
     }
 }
 
+/// Sizes a scrollable tab strip to its content's natural thickness on the cross axis while taking
+/// the offered length along the scrolling axis (and clamping a vertical sidebar's width to the
+/// offered width so it never overflows a narrow container).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TabStripCrossAxis {
+    horizontal: bool,
+}
+
+impl LayoutModifier for TabStripCrossAxis {
+    fn same_as(&self, other: &dyn Any) -> bool {
+        crate::view::same_value(self, other)
+    }
+
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) -> Size {
+        if self.horizontal {
+            content.size_that_fits(
+                layout,
+                ProposedSize {
+                    width: proposal.width,
+                    height: None,
+                },
+            )
+        } else {
+            let mut size = content.size_that_fits(
+                layout,
+                ProposedSize {
+                    width: None,
+                    height: proposal.height,
+                },
+            );
+
+            if let Some(limit) = proposal.width
+                && limit.is_finite()
+            {
+                size.width = size.width.min(limit.max(0.0));
+            }
+
+            size
+        }
+    }
+
+    fn place(
+        &self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        _proposal: ProposedSize,
+        content: LayoutChild,
+    ) {
+        content.place(
+            layout,
+            Point::new(bounds.x, bounds.y),
+            ProposedSize {
+                width: Some(bounds.width.max(0.0)),
+                height: Some(bounds.height.max(0.0)),
+            },
+        );
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RevealMode {
+    Immediate,
+    Animated,
+}
+
+struct MountedTab {
+    value: TabValue,
+    label_slot: ViewSlot,
+    index: Rc<Cell<usize>>,
+    element: ElementId,
+    scope: Scope,
+}
+
+struct DynamicStripState {
+    mounted: Vec<MountedTab>,
+    element: Option<ElementId>,
+    context: Option<LowerContext>,
+    laid_out: bool,
+    pending_reveal: Option<RevealMode>,
+    last_selected: Option<(usize, TabValue)>,
+}
+
+struct DynamicStripShared {
+    placement: TabPlacement,
+    selection: IndexedSelection,
+    scroll_position: ScrollPosition,
+    state: RefCell<DynamicStripState>,
+}
+
+impl DynamicStripShared {
+    fn new(
+        placement: TabPlacement,
+        selection: IndexedSelection,
+        scroll_position: ScrollPosition,
+    ) -> Self {
+        Self {
+            placement,
+            selection,
+            scroll_position,
+            state: RefCell::new(DynamicStripState {
+                mounted: Vec::new(),
+                element: None,
+                context: None,
+                laid_out: false,
+                pending_reveal: Some(RevealMode::Immediate),
+                last_selected: None,
+            }),
+        }
+    }
+
+    fn build_tab_button(
+        &self,
+        value: TabValue,
+        label: View,
+        index: usize,
+        context: &LowerContext,
+    ) -> MountedTab {
+        let label_slot = ViewSlot::new(label);
+        let index_cell = Rc::new(Cell::new(index));
+        let chosen = self.selection.clone();
+        let choose = self.selection.clone();
+        let is_selected_idx = index_cell.clone();
+        let select_idx = index_cell.clone();
+        let is_selected: Rc<dyn Fn() -> bool> =
+            Rc::new(move || chosen.selected() == Some(is_selected_idx.get()));
+        let button = Button::new(label_slot.view(), move || choose.select(select_idx.get()))
+            .style(UnderlineTabButtonStyle {
+                selected: is_selected.clone(),
+                placement: self.placement,
+            })
+            .into_view();
+        let accessible = with_accessibility(
+            button,
+            AccessibilitySpec {
+                role: Some(AccessRole::Tab),
+                selected: Some(is_selected),
+                ..AccessibilitySpec::default()
+            },
+        );
+        let scope = Scope::new();
+        let element = scope.run(|| untrack(|| accessible.lower(context)));
+
+        MountedTab {
+            value,
+            label_slot,
+            index: index_cell,
+            element,
+            scope,
+        }
+    }
+
+    fn button_at(&self, index: usize) -> Option<ElementId> {
+        self.state
+            .borrow()
+            .mounted
+            .get(index)
+            .map(|tab| tab.element)
+    }
+
+    fn focus_manager(&self) -> Option<FocusManager> {
+        let context = self.state.borrow().context.clone()?;
+
+        untrack(|| context.environment().get::<FocusKey>())
+    }
+
+    /// Reconciles the strip's tab buttons in place by [`TabValue`], preserving existing button
+    /// elements and label subtrees while adding, removing, and reordering as needed.
+    fn reconcile(&self, values: &[TabValue], labels: &[View], outer_env: &EnvironmentValues) {
+        let (strip_id, updated_ctx, mut remaining) = {
+            let mut state = self.state.borrow_mut();
+            let Some(strip_id) = state.element else {
+                return;
+            };
+            let Some(prev_ctx) = state.context.clone() else {
+                return;
+            };
+
+            let mut env = outer_env.clone();
+            let scroll_info = untrack(|| prev_ctx.environment().get::<ScrollInfoKey>());
+            env.set::<ScrollInfoKey>(scroll_info);
+            let updated_ctx = prev_ctx.with_environment(env);
+
+            state.context = Some(updated_ctx.clone());
+
+            let remaining: Vec<Option<MountedTab>> = std::mem::take(&mut state.mounted)
+                .into_iter()
+                .map(Some)
+                .collect();
+
+            (strip_id, updated_ctx, remaining)
+        };
+
+        let tree = updated_ctx.tree();
+        let mut next_mounted = Vec::with_capacity(values.len());
+        let mut structure_changed = false;
+
+        for (new_idx, (value, label)) in values.iter().zip(labels).enumerate() {
+            let matched = remaining
+                .iter_mut()
+                .find(|slot| slot.as_ref().is_some_and(|tab| tab.value == *value))
+                .and_then(Option::take);
+
+            if let Some(tab) = matched {
+                tab.index.set(new_idx);
+                tab.label_slot.update(label);
+                next_mounted.push(tab);
+            } else {
+                let tab =
+                    self.build_tab_button(value.clone(), label.clone(), new_idx, &updated_ctx);
+                tree.attach(strip_id, tab.element);
+                next_mounted.push(tab);
+                structure_changed = true;
+            }
+        }
+
+        for removed in remaining.into_iter().flatten() {
+            // End each removed tab's scope before removing its element subtree.
+            drop(removed.scope);
+            tree.remove(removed.element);
+            structure_changed = true;
+        }
+
+        let order: Vec<ElementId> = next_mounted.iter().map(|tab| tab.element).collect();
+        let prev_children = tree.children(strip_id);
+
+        if prev_children != order {
+            tree.set_child_order(strip_id, &order);
+            structure_changed = true;
+        }
+
+        self.state.borrow_mut().mounted = next_mounted;
+
+        if structure_changed {
+            tree.invalidate_layout(strip_id);
+        }
+    }
+
+    fn finish_reveal(&self) {
+        let (mode, strip_id, tree, button_id) = {
+            let mut state = self.state.borrow_mut();
+            let Some(mode) = state.pending_reveal.take() else {
+                return;
+            };
+            let Some(strip_id) = state.element else {
+                return;
+            };
+            let Some(tree) = state.context.as_ref().map(|ctx| ctx.tree().clone()) else {
+                return;
+            };
+            let selected = untrack(|| self.selection.selected());
+            let button_id = selected.and_then(|idx| state.mounted.get(idx).map(|tab| tab.element));
+
+            (mode, strip_id, tree, button_id)
+        };
+
+        let Some(button_id) = button_id else {
+            return;
+        };
+        let Some(scroll_id) = find_scroll_ancestor(&tree, strip_id) else {
+            return;
+        };
+
+        match mode {
+            RevealMode::Immediate => {
+                let Some(button_frame) = tree.frame(button_id) else {
+                    return;
+                };
+                let Some(viewport) = tree.frame(scroll_id) else {
+                    return;
+                };
+                let current = untrack(|| self.scroll_position.offset());
+                let target = compute_reveal_offset(
+                    self.placement.is_horizontal(),
+                    button_frame,
+                    viewport,
+                    current,
+                );
+
+                if target != current {
+                    self.scroll_position.scroll_to_offset(target, false);
+                }
+            }
+            RevealMode::Animated => {
+                tree.reveal_in(scroll_id, button_id);
+            }
+        }
+    }
+}
+
+fn find_scroll_ancestor(tree: &TreeRef, start: ElementId) -> Option<ElementId> {
+    let mut above = tree.parent(start);
+
+    while let Some(ancestor) = above {
+        if tree.scrolls_content(ancestor) {
+            return Some(ancestor);
+        }
+
+        above = tree.parent(ancestor);
+    }
+
+    None
+}
+
+fn compute_reveal_offset(horizontal: bool, button: Rect, viewport: Rect, current: Point) -> Point {
+    let fit = |start: f32, length: f32, view: f32, current: f32| {
+        let start = start - TAB_REVEAL_MARGIN;
+        let length = length + 2.0 * TAB_REVEAL_MARGIN;
+
+        if start < current || length > view {
+            start.max(0.0)
+        } else if start + length > current + view {
+            (start + length - view).max(0.0)
+        } else {
+            current
+        }
+    };
+    let mut target = current;
+
+    if horizontal {
+        target.x = fit(
+            button.x - viewport.x,
+            button.width,
+            viewport.width,
+            current.x,
+        );
+    } else {
+        target.y = fit(
+            button.y - viewport.y,
+            button.height,
+            viewport.height,
+            current.y,
+        );
+    }
+
+    target
+}
+
+struct TabStripElement {
+    placement: TabPlacement,
+    shared: Rc<DynamicStripShared>,
+}
+
+impl TabStripElement {
+    fn layout_children(layout: &Layout<'_>, id: ElementId) -> Vec<LayoutChild> {
+        layout
+            .layout_children(id)
+            .into_iter()
+            .map(LayoutChild::new)
+            .collect()
+    }
+}
+
+impl ElementKind for TabStripElement {
+    fn name(&self) -> &'static str {
+        "TabStrip"
+    }
+
+    fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
+        let children = Self::layout_children(layout, id);
+
+        if self.placement.is_horizontal() {
+            HStackLayout {
+                alignment: VerticalAlignment::Center,
+                spacing: Some(2.0),
+            }
+            .size_that_fits(layout, proposal, &children)
+        } else {
+            VerticalTabStripLayout { spacing: 2.0 }.size_that_fits(layout, proposal, &children)
+        }
+    }
+
+    fn arrange(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        bounds: Rect,
+        proposal: ProposedSize,
+    ) {
+        let children = Self::layout_children(layout, id);
+
+        if self.placement.is_horizontal() {
+            HStackLayout {
+                alignment: VerticalAlignment::Center,
+                spacing: Some(2.0),
+            }
+            .place_children(layout, bounds, proposal, &children);
+        } else {
+            VerticalTabStripLayout { spacing: 2.0 }
+                .place_children(layout, bounds, proposal, &children);
+        }
+
+        let needs_sync = {
+            let mut state = self.shared.state.borrow_mut();
+            let first = !state.laid_out;
+            state.laid_out = true;
+            first || state.pending_reveal.is_some()
+        };
+
+        if needs_sync {
+            layout.request_sync(id);
+        }
+    }
+
+    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        let begin = list.mark();
+
+        for child in layout.paint_order(id) {
+            let before = list.mark();
+
+            layout.paint(child, list);
+            list.draw_rings_behind(begin, before);
+        }
+    }
+
+    fn hit(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        point: Point,
+        path: &mut Vec<ElementId>,
+    ) -> bool {
+        let mut order: Vec<(f32, ElementId)> = layout
+            .layout_children(id)
+            .into_iter()
+            .map(|child| (layout.z_index(child), child))
+            .collect();
+
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        order
+            .into_iter()
+            .rev()
+            .any(|(_, child)| layout.hit_test(child, point, path))
+    }
+}
+
+struct DynamicTabStrip {
+    shared: Rc<DynamicStripShared>,
+    initial_values: Vec<TabValue>,
+    initial_labels: Vec<View>,
+}
+
+impl ViewNode for DynamicTabStrip {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let id = context.tree().insert(TabStripElement {
+            placement: self.shared.placement,
+            shared: self.shared.clone(),
+        });
+
+        let mut mounted = Vec::with_capacity(self.initial_values.len());
+
+        for (index, (value, label)) in self
+            .initial_values
+            .iter()
+            .zip(&self.initial_labels)
+            .enumerate()
+        {
+            let tab = self
+                .shared
+                .build_tab_button(value.clone(), label.clone(), index, context);
+            context.tree().attach(id, tab.element);
+            mounted.push(tab);
+        }
+
+        {
+            let mut state = self.shared.state.borrow_mut();
+            state.mounted = mounted;
+            state.element = Some(id);
+            state.context = Some(context.clone());
+        }
+
+        let syncing = self.shared.clone();
+        context
+            .tree()
+            .register_sync(id, Rc::new(move || syncing.finish_reveal()));
+
+        let cleanup = self.shared.clone();
+        on_scope_end(move || {
+            let mut state = cleanup.state.borrow_mut();
+            let mounted = std::mem::take(&mut state.mounted);
+            drop(mounted);
+            state.element = None;
+            state.context = None;
+        });
+
+        let shared = self.shared.clone();
+        let tree = context.tree().clone();
+        effect(move || {
+            let next_index = shared.selection.selected();
+            let (should_reveal, button_id, laid_out) = {
+                let mut state = shared.state.borrow_mut();
+                let next_pair = next_index
+                    .and_then(|idx| state.mounted.get(idx).map(|tab| (idx, tab.value.clone())));
+
+                if state.last_selected == next_pair {
+                    return;
+                }
+
+                state.last_selected = next_pair;
+
+                let button_id =
+                    next_index.and_then(|idx| state.mounted.get(idx).map(|tab| tab.element));
+
+                if !state.laid_out {
+                    state.pending_reveal = Some(RevealMode::Immediate);
+                    return;
+                }
+
+                (button_id.is_some(), button_id, state.laid_out)
+            };
+
+            if !should_reveal || !laid_out {
+                return;
+            }
+
+            let Some(button_id) = button_id else {
+                return;
+            };
+
+            if tree.needs_arrange(id) || tree.frame(button_id).is_none() {
+                shared.state.borrow_mut().pending_reveal = Some(RevealMode::Animated);
+                tree.request_sync(id);
+            } else if let Some(scroll_id) = find_scroll_ancestor(&tree, id) {
+                tree.reveal_in(scroll_id, button_id);
+            }
+        });
+
+        id
+    }
+}
+
 /// The default tab view look: a tab strip with an accent indicator bar along the active tab,
 /// separated from the content by a thin hairline.
 #[derive(Debug, Clone, Copy, Default)]
@@ -737,62 +1423,79 @@ pub struct UnderlineTabViewStyle;
 
 impl TabViewStyle for UnderlineTabViewStyle {
     fn make_body(&self, tabs: TabViewConfiguration) -> View {
-        let count = tabs.labels().len();
         let placement = tabs.placement();
+        let horizontal = placement.is_horizontal();
+        let scroll_position = ScrollPosition::new();
+        let strip_shared = Rc::new(DynamicStripShared::new(
+            placement,
+            tabs.selection.clone(),
+            scroll_position.clone(),
+        ));
 
-        let buttons: Vec<View> = tabs
-            .labels()
-            .iter()
-            .enumerate()
-            .map(|(index, label)| {
-                let (chosen, choose) = (tabs.clone(), tabs.clone());
-                let is_selected: Rc<dyn Fn() -> bool> =
-                    Rc::new(move || chosen.selected() == Some(index));
-                let button = Button::new(label.clone(), move || choose.select(index))
-                    .style(UnderlineTabButtonStyle {
-                        selected: is_selected.clone(),
-                        placement,
-                    })
-                    .into_view();
-
-                with_accessibility(
-                    button,
-                    AccessibilitySpec {
-                        role: Some(AccessRole::Tab),
-                        selected: Some(is_selected),
-                        ..AccessibilitySpec::default()
-                    },
-                )
-            })
-            .collect();
-
-        let strip = if placement.is_horizontal() {
-            HStack::new()
-                .alignment(VerticalAlignment::Center)
-                .spacing(2.0)
-                .children(buttons)
-                .child(Spacer::new())
-                .into_view()
+        let (initial_values, initial_labels) = if let Some(host) = &tabs.strip {
+            *host.attached.borrow_mut() = Some(strip_shared.clone());
+            (host.initial_values.clone(), host.initial_labels.clone())
         } else {
-            container(VerticalTabStripLayout { spacing: 2.0 }, buttons)
+            let values = (0..tabs.labels().len()).map(TabValue::new).collect();
+            (values, tabs.labels().to_vec())
         };
 
+        let strip_view = View::new(DynamicTabStrip {
+            shared: strip_shared.clone(),
+            initial_values,
+            initial_labels,
+        });
+
         let nav = tabs.clone();
-        let horizontal = placement.is_horizontal();
-        let strip = strip.on_key(move |event| {
-            if event.kind != KeyKind::Down || count == 0 {
+        let nav_strip = strip_shared;
+        // Handle tab arrow keys inside the ScrollView so it does not consume them for scrolling.
+        let strip_with_keys = strip_view.on_key(move |event| {
+            if event.kind != KeyKind::Down || !untrack(|| nav.is_enabled()) {
                 return false;
             }
-            let step = match (horizontal, event.key) {
-                (true, Key::Right) | (false, Key::Down) => 1isize,
-                (true, Key::Left) | (false, Key::Up) => -1isize,
+
+            let count = nav.selection.len();
+
+            if count == 0 {
+                return false;
+            }
+
+            let next = match (horizontal, event.key) {
+                (true, Key::Right) | (false, Key::Down) => {
+                    let current = untrack(|| nav.selected()).unwrap_or(0) as isize;
+                    (current + 1).rem_euclid(count as isize) as usize
+                }
+                (true, Key::Left) | (false, Key::Up) => {
+                    let current = untrack(|| nav.selected()).unwrap_or(0) as isize;
+                    (current - 1).rem_euclid(count as isize) as usize
+                }
+                (_, Key::Home) => 0,
+                (_, Key::End) => count - 1,
                 _ => return false,
             };
-            let current = untrack(|| nav.selected()).unwrap_or(0) as isize;
-            let next = (current + step).rem_euclid(count as isize) as usize;
+
             nav.select(next);
+
+            if untrack(|| nav.selected()) == Some(next)
+                && let (Some(focus), Some(button_id)) =
+                    (nav_strip.focus_manager(), nav_strip.button_at(next))
+                && let Some(target) = focus.first_focusable(button_id)
+            {
+                focus.focus(Some(target), true, true);
+            }
+
             true
         });
+
+        let scroll_axes = if horizontal {
+            ScrollAxes::Horizontal
+        } else {
+            ScrollAxes::Vertical
+        };
+        let strip = ScrollView::new(strip_with_keys)
+            .axes(scroll_axes)
+            .position(scroll_position)
+            .layout_modifier(TabStripCrossAxis { horizontal });
 
         let divider = if horizontal {
             Rectangle.fill(ThemeColor::Outline).frame_flexible(

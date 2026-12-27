@@ -81,6 +81,8 @@ pub struct AccessibilityInfo {
     pub expanded: Option<bool>,
     pub selected: bool,
     pub multiselectable: bool,
+    /// The node id of the active descendant (for example, the active row of a list driven by a text field).
+    pub active_descendant: Option<u64>,
     pub numeric: Option<f64>,
     pub minimum: Option<f64>,
     pub maximum: Option<f64>,

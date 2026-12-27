@@ -1,44 +1,36 @@
-//! A window to put a view in, as the C++ tests of events do: a white 100 by 100 window with the
-//! view in it.
-#![allow(dead_code)]
+//! Shared fixtures for `elg-ui` integration tests, built on the public [`elg_test`] helpers.
+#![allow(dead_code, unused_imports)]
 
-use elg_geometry::{Point, ProposedSize, Rect};
+use elg_geometry::Rect;
 use elg_paint::Color;
-use elg_platform::{Modifiers, PointerButton};
+use elg_platform::{Key, Modifiers, PointerButton};
+use elg_test::{TestWindow, TestWindowOptions};
 use elg_ui::{
-    ElementId, EnvironmentValues, EventDispatcher, EventTarget, FocusKey, FocusManager, IntoView,
-    Mount, PointerKind, Rectangle, ShapeExt, TreeRef, View, ViewExt, ZStack,
+    EnvironmentValues, EventExt, EventHandler, EventResult, IntoView, KeyEvent, KeyKind,
+    PointerKind, Rectangle, ShapeExt, View, ViewExt, ZStack,
 };
-use elg_ui::{EventExt, EventHandler, EventResult};
 use std::cell::{Cell, RefCell};
+use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
-/// A clipboard that holds a text, and records what was put on it.
-#[derive(Default)]
-pub struct Pad {
-    pub content: RefCell<Option<String>>,
-    pub written: RefCell<Vec<String>>,
-}
+pub use elg_test::TestClock as Clock;
 
-impl elg_ui::ClipboardBackend for Pad {
-    fn text(&self) -> Option<String> {
-        self.content.borrow().clone()
-    }
+/// Thin wrapper around [`TestWindow`] providing `elg-ui`'s historical raw test constructors and
+/// unstepped input shorthands so existing unit tests control effect flushing and layout explicitly.
+pub struct Window(pub TestWindow);
 
-    fn set_text(&self, text: &str) {
-        self.written.borrow_mut().push(text.to_owned());
-        *self.content.borrow_mut() = Some(text.to_owned());
+impl Deref for Window {
+    type Target = TestWindow;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
 }
 
-pub struct Window {
-    pub pad: Rc<Pad>,
-    pub tree: TreeRef,
-    pub focus: FocusManager,
-    pub events: EventDispatcher,
-    pub root: ElementId,
-    mount: Mount,
-    proposal: ProposedSize,
+impl DerefMut for Window {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
 
 fn white() -> Color {
@@ -54,6 +46,11 @@ pub fn square() -> View {
     Rectangle.fill(black()).into_view()
 }
 
+/// A 20 by 20 square, which is what a focus stop is made of.
+pub fn small_square() -> View {
+    Rectangle.fill(black()).frame(20.0, 20.0).into_view()
+}
+
 impl Window {
     /// The view at (25, 25), 50 by 50, over a view that hears nothing.
     pub fn new(view: impl IntoView) -> Self {
@@ -64,89 +61,6 @@ impl Window {
         Self::fill(content)
     }
 
-    /// `view` as the window's content, laid out from its top left corner.
-    pub fn fill(view: impl IntoView) -> Self {
-        Self::sized(view, 100.0, 100.0)
-    }
-
-    pub fn sized(view: impl IntoView, width: f32, height: f32) -> Self {
-        let tree = TreeRef::new();
-        let focus = FocusManager::new(&tree);
-        let mut environment = EnvironmentValues::new();
-
-        environment.set::<FocusKey>(Some(focus.clone()));
-        environment.set::<elg_ui::FontsKey>(Some(test_fonts()));
-
-        let pad = Rc::new(Pad::default());
-        let clipboard = elg_ui::ClipboardHandle::new();
-
-        clipboard.connect(pad.clone());
-        environment.set::<elg_ui::ClipboardKey>(clipboard);
-
-        let mount = Mount::new(&tree, &view.into_view(), environment);
-        let root = mount.root();
-        let proposal = ProposedSize {
-            width: Some(width),
-            height: Some(height),
-        };
-
-        tree.place_settled(root, Point::default(), proposal);
-
-        let events = EventDispatcher::new(&tree, root, focus.clone());
-
-        Self {
-            pad,
-            tree,
-            focus,
-            events,
-            root,
-            mount,
-            proposal,
-        }
-    }
-
-    /// Lays the window's content out again, as the app does before each frame.
-    pub fn relayout(&self) {
-        self.tree
-            .place_settled(self.root, Point::default(), self.proposal);
-    }
-
-    pub fn path_at(&self, x: f32, y: f32) -> Vec<ElementId> {
-        self.tree.hit_test(self.root, Point::new(x, y))
-    }
-
-    /// The handlers of events under a point, outermost first.
-    pub fn targets_at(&self, x: f32, y: f32) -> Vec<EventTarget> {
-        self.path_at(x, y)
-            .into_iter()
-            .filter_map(|id| self.tree.event_target(id))
-            .collect()
-    }
-
-    pub fn mount(&self) -> &Mount {
-        &self.mount
-    }
-
-    /// Where what opened last in the layer of the window is.
-    pub fn floats_at(&self) -> Rect {
-        fn layer(tree: &TreeRef, id: ElementId) -> Option<ElementId> {
-            if tree.name(id) == Some("FloatingLayer") {
-                return Some(id);
-            }
-
-            tree.children(id)
-                .into_iter()
-                .find_map(|child| layer(tree, child))
-        }
-
-        let layer = layer(&self.tree, self.root).expect("the window has a layer");
-        let panel = *self.tree.children(layer).last().expect("it is open");
-
-        self.tree.frame(panel).expect("it is placed")
-    }
-}
-
-impl Window {
     /// The view in the top left corner, 50 by 50, over a view that hears nothing.
     pub fn top_leading(view: impl IntoView) -> Self {
         let content = ZStack::new()
@@ -157,64 +71,59 @@ impl Window {
         Self::fill(content)
     }
 
-    pub fn move_to(&mut self, x: f32, y: f32) {
-        self.events.pointer_moved(Point::new(x, y));
+    /// `view` as the window's content, laid out from its top left corner in 100 by 100 points.
+    pub fn fill(view: impl IntoView) -> Self {
+        Self::sized(view, 100.0, 100.0)
+    }
+
+    pub fn sized(view: impl IntoView, width: f32, height: f32) -> Self {
+        let options = TestWindowOptions::raw(width, height).fonts(test_fonts());
+
+        Self(TestWindow::with_options(view, options))
+    }
+
+    /// Where what opened last in the floating layer of the window is.
+    pub fn floats_at(&self) -> Rect {
+        self.0.floats_at().expect("a floating panel is open")
     }
 
     pub fn button(&mut self, kind: PointerKind, x: f32, y: f32, button: PointerButton, count: u32) {
-        self.events
-            .pointer_button(kind, Point::new(x, y), button, count, Modifiers::default());
+        self.0
+            .pointer_button(kind, x, y, button, count, Modifiers::default());
     }
 
     pub fn down(&mut self, x: f32, y: f32) {
-        self.button(PointerKind::Down, x, y, PointerButton::Left, 1);
+        self.0.pointer_down(x, y);
     }
 
     pub fn up(&mut self, x: f32, y: f32) {
-        self.button(PointerKind::Up, x, y, PointerButton::Left, 1);
+        self.0.pointer_up(x, y);
     }
 
-    /// Moves the pointer there and presses and releases the left button.
+    /// Moves the pointer there and presses and releases the left button without flushing effects.
     pub fn click(&mut self, x: f32, y: f32) {
-        self.move_to(x, y);
-        self.down(x, y);
-        self.up(x, y);
+        self.0.move_to(x, y);
+        self.0.pointer_down(x, y);
+        self.0.pointer_up(x, y);
     }
 
-    /// What the app does each frame: effects, then letting go of what became disabled, then the
-    /// effects that caused.
+    /// Flushes effects, releases disabled handlers, and flushes again, without relayout.
     pub fn frame(&mut self) {
-        elg_reactive::flush_effects();
-        self.events.release_disabled();
-        elg_reactive::flush_effects();
+        self.0.flush();
     }
 
-    /// What the app does after elements were added or removed.
-    pub fn changed(&mut self) {
-        self.events.revalidate();
-    }
-}
-
-/// Time that stands still until it is moved, for the tests of delays.
-pub struct Clock;
-
-impl Clock {
-    pub fn start() -> Self {
-        elg_core::set_time_override(Some(1000.0));
-
-        Self
+    /// A key going down and up without flushing effects.
+    pub fn press(&mut self, key: Key) {
+        self.press_with(key, Modifiers::default());
     }
 
-    pub fn advance(&self, seconds: f64) {
-        let now = elg_core::seconds_now();
+    pub fn press_with(&mut self, key: Key, modifiers: Modifiers) {
+        for kind in [KeyKind::Down, KeyKind::Up] {
+            let mut event = KeyEvent::new(kind, key);
 
-        elg_core::set_time_override(Some(now + seconds));
-    }
-}
-
-impl Drop for Clock {
-    fn drop(&mut self) {
-        elg_core::set_time_override(None);
+            event.modifiers = modifiers;
+            self.0.key_event(event);
+        }
     }
 }
 
@@ -267,31 +176,6 @@ impl Stops {
 
     pub fn log(&self) -> Vec<String> {
         self.log.borrow().clone()
-    }
-}
-
-/// A 20 by 20 square, which is what a stop is made of.
-pub fn small_square() -> View {
-    Rectangle.fill(black()).frame(20.0, 20.0).into_view()
-}
-
-impl Window {
-    pub fn key(&mut self, kind: elg_ui::KeyKind, key: elg_platform::Key) -> bool {
-        self.events.key(elg_ui::KeyEvent::new(kind, key))
-    }
-
-    /// A key going down and up.
-    pub fn press(&mut self, key: elg_platform::Key) {
-        self.press_with(key, Modifiers::default());
-    }
-
-    pub fn press_with(&mut self, key: elg_platform::Key, modifiers: Modifiers) {
-        for kind in [elg_ui::KeyKind::Down, elg_ui::KeyKind::Up] {
-            let mut event = elg_ui::KeyEvent::new(kind, key);
-
-            event.modifiers = modifiers;
-            self.events.key(event);
-        }
     }
 }
 

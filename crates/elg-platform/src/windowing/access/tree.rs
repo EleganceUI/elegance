@@ -109,6 +109,10 @@ fn convert_node(node: &AccessNode, scale: f32, is_root: bool) -> Node {
         out.set_multiselectable();
     }
 
+    if let Some(active) = info.active_descendant {
+        out.set_active_descendant(NodeId(active));
+    }
+
     if let Some(value) = info.numeric {
         out.set_numeric_value(value);
     }
@@ -346,6 +350,7 @@ mod tests {
                 AccessibilityInfo {
                     role: AccessRole::TextField,
                     read_only: true,
+                    active_descendant: Some(9),
                     ..Default::default()
                 },
                 vec![],
@@ -355,6 +360,8 @@ mod tests {
         );
 
         assert!(readonly.is_read_only());
+        assert_eq!(readonly.active_descendant(), Some(NodeId(9)));
+        assert_eq!(field.active_descendant(), None);
     }
 
     #[test]

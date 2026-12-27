@@ -1,0 +1,400 @@
+//! End-to-end headless tests for `elg-test`: every test here runs with no display server and no
+//! GPU adapter.
+
+use eleganceui::prelude::*;
+use elg_platform::desktop::{
+    ChooseFolderOptions, DialogKind, Notification, NotificationOutcome, OpenFilesOptions,
+    ProgressState, SaveFileOptions, choose_files, choose_folders, choose_save_file, notify,
+    open_path, open_url, reveal_in_file_manager, set_badge, set_progress,
+};
+use elg_platform::primary_modifier;
+use elg_test::{FakeClipboard, FakeDesktop, Pixels, TestClock, TestWindow, TestWindowOptions};
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+
+#[component]
+fn Counter(initial: i32) -> impl IntoView {
+    let mut count = State::new(initial);
+
+    elg! {
+        VStack(spacing: 8) {
+            Text("Count: {count}")
+            Button("Increment", move || count += 1)
+            Button("Reset", move || count.set(initial))
+        }
+    }
+}
+
+#[test]
+fn mounts_a_component_at_size_and_scale_and_presses_buttons_by_accessibility_label() {
+    let mut window = TestWindow::sized_with_scale(elg! { Counter(initial: 5) }, 320.0, 240.0, 2.0);
+    let frame = window.step();
+
+    assert_eq!(frame.scene.size, Size::new(320.0, 240.0));
+    assert_eq!(frame.scene.scale, 2.0);
+    assert_eq!(window.text_labels(), ["Count: 5"]);
+    assert!(window.find(AccessRole::Button, "Increment").is_some());
+
+    assert!(window.press_by_label("Increment"));
+    assert_eq!(window.text_labels(), ["Count: 6"]);
+
+    assert!(window.click_by_label("Increment"));
+    assert_eq!(window.text_labels(), ["Count: 7"]);
+
+    assert!(window.press(AccessRole::Button, "Reset"));
+    assert_eq!(window.text_labels(), ["Count: 5"]);
+
+    // Missing labels return false without panicking.
+    assert!(!window.press_by_label("Does Not Exist"));
+    assert!(!window.click_by_label("Does Not Exist"));
+    assert!(!window.focus_by_label("Does Not Exist"));
+
+    let resized = window.resize(400.0, 300.0);
+
+    assert_eq!(resized.scene.size, Size::new(400.0, 300.0));
+
+    let rescaled = window.set_scale(1.5);
+
+    assert_eq!(rescaled.scene.scale, 1.5);
+}
+
+#[test]
+fn disabled_controls_cannot_be_pressed_and_focus_is_readable_through_accessibility() {
+    let disabled = State::new(true);
+    let clicks = Rc::new(Cell::new(0));
+    let count = clicks.clone();
+    let name = State::new(String::new());
+    let view = VStack::new()
+        .child(
+            Button::new("Submit", move || count.set(count.get() + 1))
+                .into_view()
+                .disabled(disabled),
+        )
+        .child(TextField::new("Username", name.binding()));
+
+    let mut window = TestWindow::sized(view, 300.0, 200.0);
+
+    assert_eq!(window.focused_node(), None);
+    assert!(!window.press_by_label("Submit"));
+    assert_eq!(clicks.get(), 0);
+
+    disabled.set(false);
+    window.step();
+
+    assert!(window.press_by_label("Submit"));
+    assert_eq!(clicks.get(), 1);
+
+    assert!(window.find_by_placeholder("Username").is_some());
+    assert!(window.focus_by_label("Username"));
+
+    let focused = window.focused_node().expect("text field is focused");
+
+    assert_eq!(focused.info.role, AccessRole::TextField);
+    assert_eq!(focused.info.placeholder, "Username");
+
+    window.type_text("alice");
+    assert_eq!(name.get(), "alice");
+
+    assert!(window.set_value_by_label("Username", "bob"));
+    assert_eq!(name.get(), "bob");
+}
+
+#[test]
+fn advancing_the_test_clock_runs_timers_hover_delays_and_lifecycle_hooks() {
+    let events = Rc::new(RefCell::new(Vec::<&'static str>::new()));
+    let appear_log = events.clone();
+    let disappear_log = events.clone();
+    let timer_log = events.clone();
+    let hover_log = events.clone();
+    let visible = State::new(true);
+
+    let view = If::new(
+        visible,
+        Rectangle()
+            .fill(Color::hex(0x0A84FF))
+            .frame(80.0, 80.0)
+            .on_appear(move || {
+                appear_log.borrow_mut().push("appear");
+
+                let timer_log = timer_log.clone();
+
+                std::mem::forget(after(1.5, move || {
+                    timer_log.borrow_mut().push("timer");
+                }));
+            })
+            .on_disappear(move || {
+                disappear_log.borrow_mut().push("disappear");
+            })
+            .on_hover_change(move |inside| {
+                if inside {
+                    hover_log.borrow_mut().push("hover");
+                }
+            })
+            .hover_delay(HoverDelay {
+                enter: 0.5,
+                exit: 0.0,
+            }),
+    );
+
+    let mut window = TestWindow::with_options(
+        view,
+        TestWindowOptions::new().size(200.0, 200.0).time(100.0),
+    );
+
+    assert_eq!(*events.borrow(), ["appear"]);
+
+    window.move_to(100.0, 100.0);
+    window.advance(0.25);
+    assert_eq!(*events.borrow(), ["appear"]);
+
+    window.advance(0.35);
+    assert_eq!(*events.borrow(), ["appear", "hover"]);
+
+    window.advance(1.0);
+    assert_eq!(*events.borrow(), ["appear", "hover", "timer"]);
+
+    visible.set(false);
+    window.step();
+    assert_eq!(*events.borrow(), ["appear", "hover", "timer", "disappear"]);
+}
+
+#[test]
+fn pointer_drag_double_click_right_click_scroll_and_keys_reach_views() {
+    let log = Rc::new(RefCell::new(Vec::<String>::new()));
+    let dbl = log.clone();
+    let rclick = log.clone();
+    let dragged = log.clone();
+    let scrolled = log.clone();
+    let keyed = log.clone();
+
+    let view = VStack::new()
+        .child(
+            Rectangle()
+                .fill(Color::hex(0x34C759))
+                .frame(120.0, 60.0)
+                .on_double_click(move |_| dbl.borrow_mut().push("double".to_owned()))
+                .on_pointer(move |event| {
+                    if event.kind == PointerKind::Down && event.button == PointerButton::Right {
+                        rclick.borrow_mut().push("right".to_owned());
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .recognize(DragGesture::new().on_ended(move |event| {
+                    dragged
+                        .borrow_mut()
+                        .push(format!("drag:{:.0}", event.translation.x));
+                }))
+                .on_scroll(move |event| {
+                    scrolled
+                        .borrow_mut()
+                        .push(format!("scroll:{:.0}", event.dy));
+                    true
+                })
+                .focusable(true)
+                .on_key(move |event| {
+                    if event.kind == KeyKind::Down && event.key == Key::Enter {
+                        keyed.borrow_mut().push("enter".to_owned());
+                        true
+                    } else {
+                        false
+                    }
+                }),
+        )
+        .into_view();
+
+    let mut window = TestWindow::sized(view, 200.0, 200.0);
+
+    window.double_click(100.0, 100.0);
+    window.right_click(100.0, 100.0);
+    window.drag((80.0, 100.0), (120.0, 100.0), 4);
+    window.scroll(100.0, 100.0, 0.0, 24.0);
+    window.press_key(Key::Tab);
+    window.press_key(Key::Enter);
+
+    assert_eq!(
+        *log.borrow(),
+        ["double", "right", "drag:40", "scroll:24", "enter"]
+    );
+}
+
+#[test]
+fn fake_clipboard_supports_copy_paste_rich_formats_and_error_injection() {
+    let text = State::new("hello".to_owned());
+    let clipboard = Rc::new(FakeClipboard::new());
+    let view = TextField::new("Edit", text.binding());
+    let mut window = TestWindow::with_options(
+        view,
+        TestWindowOptions::new()
+            .size(240.0, 80.0)
+            .clipboard(clipboard.clone()),
+    );
+
+    assert!(window.focus_by_label("Edit"));
+    window.press_key_with(Key::Letter('A'), primary_modifier());
+    window.press_key_with(Key::Letter('C'), primary_modifier());
+
+    assert_eq!(clipboard.written(), ["hello"]);
+    assert_eq!(clipboard.text().as_deref(), Some("hello"));
+
+    clipboard.set_text("replaced");
+    window.press_key_with(Key::Letter('V'), primary_modifier());
+
+    assert_eq!(text.get(), "replaced");
+
+    // Rich formats and failure injection via elg_platform::Clipboard.
+    let img = ClipboardImage::new(1, 1, vec![10, 20, 30, 255]).unwrap();
+
+    elg_platform::Clipboard::set_html(clipboard.as_ref(), "<b>hi</b>", Some("hi")).unwrap();
+    assert_eq!(clipboard.html().as_deref(), Some("<b>hi</b>"));
+    assert_eq!(clipboard.text().as_deref(), Some("hi"));
+
+    elg_platform::Clipboard::set_image(clipboard.as_ref(), &img).unwrap();
+    assert_eq!(clipboard.image(), Some(img));
+
+    elg_platform::Clipboard::set_files(clipboard.as_ref(), &[PathBuf::from("/tmp/a.txt")]).unwrap();
+    assert_eq!(clipboard.files(), Some(vec![PathBuf::from("/tmp/a.txt")]));
+
+    clipboard.set_fails(true);
+    assert!(elg_platform::Clipboard::text(clipboard.as_ref()).is_err());
+    clipboard.set_fails(false);
+
+    clipboard.clear();
+    assert_eq!(clipboard.files(), None);
+}
+
+#[test]
+fn fake_desktop_handles_dialogs_notifications_badges_and_links_without_os_services() {
+    let desktop = FakeDesktop::new();
+
+    desktop.queue_dialog_response(["/tmp/opened.txt"]);
+    desktop.queue_dialog_response(["/tmp/saved.txt"]);
+    desktop.queue_dialog_response(["/tmp/folder"]);
+    desktop.set_notification_outcome(NotificationOutcome::Clicked);
+
+    let opened = Rc::new(RefCell::new(Vec::<PathBuf>::new()));
+    let saved = Rc::new(RefCell::new(None::<PathBuf>));
+    let folder = Rc::new(RefCell::new(Vec::<PathBuf>::new()));
+    let notified = Rc::new(Cell::new(false));
+
+    let opened_out = opened.clone();
+    let saved_out = saved.clone();
+    let folder_out = folder.clone();
+    let notified_out = notified.clone();
+
+    let view = VStack::new()
+        .child(Button::new("Ask", move || {
+            let opened_out = opened_out.clone();
+            let saved_out = saved_out.clone();
+            let folder_out = folder_out.clone();
+            let notified_out = notified_out.clone();
+
+            choose_files(OpenFilesOptions::default(), move |paths| {
+                *opened_out.borrow_mut() = paths;
+            });
+            choose_save_file(
+                SaveFileOptions {
+                    name: "draft.txt".to_owned(),
+                    ..SaveFileOptions::default()
+                },
+                move |path| {
+                    *saved_out.borrow_mut() = path;
+                },
+            );
+            choose_folders(ChooseFolderOptions::default(), move |paths| {
+                *folder_out.borrow_mut() = paths;
+            });
+            notify(Notification::new("Done", "Saved").on_click(move || {
+                notified_out.set(true);
+            }));
+            set_badge(Some("4"));
+            set_progress(Some(0.5), ProgressState::Normal);
+            open_path("/tmp/opened.txt").unwrap();
+            reveal_in_file_manager("/tmp/opened.txt").unwrap();
+        }))
+        .child(Link::url(
+            "Docs",
+            "https://eleganceui.github.io/elegance-docs/",
+        ));
+
+    let mut window = TestWindow::with_options(
+        view,
+        TestWindowOptions::new()
+            .size(300.0, 200.0)
+            .desktop(desktop.clone()),
+    );
+
+    assert!(window.press_by_label("Ask"));
+    assert!(window.press_by_label("Docs"));
+
+    assert_eq!(*opened.borrow(), [PathBuf::from("/tmp/opened.txt")]);
+    assert_eq!(*saved.borrow(), Some(PathBuf::from("/tmp/saved.txt")));
+    assert_eq!(*folder.borrow(), [PathBuf::from("/tmp/folder")]);
+    assert!(notified.get());
+    assert_eq!(desktop.dialog_requests().len(), 3);
+    assert!(matches!(
+        desktop.dialog_requests()[1].kind,
+        DialogKind::SaveFile { .. }
+    ));
+    assert_eq!(desktop.badges(), [Some("4".to_owned())]);
+    assert_eq!(desktop.progress(), [(Some(0.5), ProgressState::Normal)]);
+    assert_eq!(
+        desktop.opened_urls(),
+        ["https://eleganceui.github.io/elegance-docs/"]
+    );
+    assert_eq!(desktop.opened_paths(), [PathBuf::from("/tmp/opened.txt")]);
+    assert_eq!(desktop.revealed_paths(), [PathBuf::from("/tmp/opened.txt")]);
+
+    desktop.set_launcher_error(Some("blocked".to_owned()));
+    assert!(open_url("https://example.com").is_err());
+
+    drop(window);
+    assert_eq!(desktop.end_session_count(), 1);
+}
+
+#[test]
+fn popovers_open_in_the_default_floating_layer_and_clock_and_pixels_guard_bad_input() {
+    let open = State::new(false);
+    let view = Button::new("Menu", move || open.set(true))
+        .into_view()
+        .popover(open.binding(), || Text::new("Popover body"));
+
+    let mut window = TestWindow::with_options(
+        view,
+        TestWindowOptions::new().size(f32::NAN, -10.0).scale(0.0),
+    );
+
+    // Invalid size/scale fell back to safe defaults without panicking.
+    assert_eq!(window.size(), Size::new(800.0, 600.0));
+    assert_eq!(window.scale(), 1.0);
+
+    assert!(window.press_by_label("Menu"));
+    assert!(window.floats_at().is_some());
+    assert!(window.find_by_label("Popover body").is_some());
+
+    // Nested TestClock restores outer override on drop, and ignores negative/NaN advances.
+    {
+        let outer = TestClock::at(50.0);
+
+        outer.advance(-5.0);
+        outer.advance(f64::NAN);
+        assert_eq!(outer.now(), 50.0);
+
+        {
+            let inner = TestClock::at(200.0);
+
+            assert_eq!(inner.now(), 200.0);
+        }
+
+        assert_eq!(outer.now(), 50.0);
+    }
+
+    // Pixels checks bounds and dimensions without panicking.
+    assert!(Pixels::new(2, 2, vec![0; 3]).is_none());
+    let pixels = Pixels::new(1, 1, vec![1, 2, 3, 255]).unwrap();
+
+    assert_eq!(pixels.at(0, 0), Some([1, 2, 3, 255]));
+    assert_eq!(pixels.at(1, 0), None);
+}

@@ -76,7 +76,7 @@ pub use controls::range_slider::{
 };
 pub use controls::row_selection::{
     AnyRowStyle, HighlightRowStyle, PlainRowStyle, RowConfiguration, RowSelectedKey, RowStyle,
-    RowStyleKey, Selection, SelectionExt, SelectionKey, SelectionOptions,
+    RowStyleKey, Selection, SelectionController, SelectionExt, SelectionKey, SelectionOptions,
 };
 pub use controls::separator::Separator;
 pub use controls::slider::{
@@ -210,8 +210,8 @@ pub use layout::size_observer::SizeObserverExt;
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position, aligned_position_in};
 pub use menus::menu::{
     AnyMenuStyle, ContextMenuExt, ContextMenuOptions, DefaultMenuStyle, Menu, MenuButton,
-    MenuButtonOptions, MenuConfiguration, MenuItem, MenuItemConfiguration, MenuStyle, MenuStyleKey,
-    PlainMenuStyle, Submenu,
+    MenuButtonOptions, MenuConfiguration, MenuItem, MenuItemConfiguration, MenuItemDestructiveKey,
+    MenuItemHighlightedKey, MenuStyle, MenuStyleKey, PlainMenuStyle, Submenu,
 };
 pub use menus::menu_bar::{
     KeyboardShortcut, MenuBar, MenuBarItem, MenuBarKey, MenuBarPlacement, MenuBarView,

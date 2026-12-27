@@ -98,6 +98,64 @@ fn menus_are_made_of_items_and_a_button_that_opens_them() {
 }
 
 #[test]
+fn menu_items_and_submenus_accept_custom_views_and_expose_state_keys_in_the_dsl() {
+    let count = State::new(2);
+    let label_state = State::new(String::from("Live"));
+    let saw_destructive = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = saw_destructive.clone();
+
+    let menu = elg! {
+        Menu {
+            MenuItem("Plain", || {})
+            MenuItem("Count {count}", || {})
+            MenuItem(label_state, || {})
+            MenuItem(Label("Save", "floppy-disk"), || {})
+            MenuItem(elg! {
+                HStack {
+                    Text("Run tests")
+                    Spacer()
+                    Text("Ctrl+R")
+                }
+            }, || {})
+            MenuItem(action: || {}) {
+                HStack {
+                    Text("Delete")
+                    Spacer()
+                    Rectangle()
+                        .fill(Prop::from_environment(move |env| {
+                            let _ = env.get::<MenuItemHighlightedKey>();
+                            seen.set(env.get::<MenuItemDestructiveKey>());
+
+                            ShapeStyle::Color(Color::rgb(1.0, 0.0, 0.0))
+                        }))
+                        .frame(10, 10)
+                }
+            }
+            .destructive(true)
+            Submenu(Label("Recent", "clock"), || elg! { Menu { MenuItem("One", || {}) } })
+            Submenu(elg! {
+                HStack {
+                    Text("Export")
+                    Spacer()
+                    Text("3")
+                }
+            }, || elg! { Menu { MenuItem(elg! { Text("JSON") }, || {}) } })
+        }
+    };
+
+    let (width, height) = size_of(menu.into_view());
+
+    assert!(width >= 200.0 && height > 0.0, "{width} x {height}");
+    assert!(saw_destructive.get());
+
+    // The `Submenu(...)` constructor function also accepts any view label.
+    let sub = Submenu(Label("Tools", "wrench"), || {
+        elg! { Menu { MenuItem("Format", || {}) } }
+    });
+    let _ = sub.into_view();
+}
+
+#[test]
 fn split_views_take_their_panes_from_the_block_and_a_navigation_split_view_its_columns() {
     let panes = elg! {
         HSplitView {
@@ -110,9 +168,10 @@ fn split_views_take_their_panes_from_the_block_and_a_navigation_split_view_its_c
     assert_eq!(size_of(panes.into_view()), (200.0, 300.0));
 
     let width = State::new(Some(80.0));
+    let shown = State::new(true);
     let sized = elg! {
         HSplitView {
-            Rectangle().frame(50, 20).pane_size(width)
+            Rectangle().frame(50, 20).pane_size(width).pane_visible(shown)
             Rectangle().frame(50, 20)
         }
     };
@@ -506,4 +565,37 @@ fn accessibility_live_region_supports_leading_dot_and_reactive_values_in_elg() {
 
     assert_eq!(live_of("State live"), Some(LiveRegion::Assertive));
     assert_eq!(live_of("Closure live"), Some(LiveRegion::Assertive));
+}
+
+#[test]
+fn field_driven_selection_works_in_the_dsl() {
+    let query = State::new(String::new());
+    let chosen = State::new(None::<i32>);
+    let items = State::new(vec![1, 2, 3]);
+    let controller = SelectionController::new();
+    let list_controller = controller.clone();
+
+    let view = elg! {
+        VStack(spacing: 4) {
+            TextField("Search...", query)
+                .selection_controller(controller.clone())
+            ScrollView {
+                LazyVStack {
+                    ForEach(items, id: |item| *item) { item in
+                        Text(format!("Item {item}"))
+                    }
+                }
+                .selection_with(chosen, |options| {
+                    options
+                        .controller(list_controller)
+                        .on_activate(|_: &i32| {})
+                })
+            }
+            .frame(height: 100)
+        }
+    };
+
+    let (width, height) = size_of(view.into_view());
+    assert!(width > 0.0 && height > 0.0, "({width}, {height})");
+    assert!(!controller.is_attached(), "detached once unmounted");
 }
