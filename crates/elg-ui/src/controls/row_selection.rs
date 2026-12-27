@@ -1,13 +1,13 @@
 //! Rows of a stack over a `ForEach` that can be selected: by the pointer and by the keyboard, by
 //! their keys in the list, drawn by a style.
 
-use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
+use crate::accessibility::{AccessRole, AccessibilitySpec, access_id, with_accessibility};
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::callback;
-use crate::events::event_element::{DisabledKey, InControlKey, handled_then, handler_ref};
+use crate::events::event_element::{DisabledKey, InControlKey, handled, handler_ref};
 use crate::events::focus::{FocusKey, FocusManager};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
@@ -15,6 +15,7 @@ use crate::events::{
 use crate::graphics::decoration::DecorationExt;
 use crate::graphics::shapes::Shape;
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::scroll::ScrollInfoKey;
 use crate::styles::theme::{ForegroundKey, ThemeColor, TintKey};
 use crate::text::font::FontExt;
 use crate::tree::{ElementId, WeakTreeRef};
@@ -25,10 +26,10 @@ use elg_core::log_warning;
 use elg_geometry::{Alignment, Axis, EdgeInsets, Rect};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Key, Modifiers, PointerButton, PointerSource, primary_modifier};
-use elg_reactive::{Binding, Computed, State, on_scope_end, untrack};
+use elg_reactive::{Binding, Computed, State, effect, on_scope_end, untrack};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 /// What can be the key of a selectable row: what keys a `ForEach`, and can be made from the key
 /// again.
@@ -112,6 +113,116 @@ selections!(State, Binding);
 /// How many layouts are tried to bring a row into sight that was not made.
 const REVEAL_TRIES: u8 = 8;
 
+/// Fallback row jump for Page Up / Page Down when no enclosing scroll viewport is measured.
+const DEFAULT_PAGE_STEP: usize = 10;
+
+#[derive(Default)]
+struct SelectionControllerInner {
+    selection: Option<Weak<RowSelection>>,
+    driver_focused: bool,
+}
+
+/// Connects a selectable stack (via [`SelectionOptions::controller`]) with a
+/// [`TextField`](crate::TextField) or [`TextArea`](crate::TextArea) (via
+/// [`TextField::selection_controller`](crate::TextField::selection_controller) or
+/// [`TextArea::selection_controller`](crate::TextArea::selection_controller)).
+///
+/// While connected, Up, Down, Page Up, Page Down, and Enter act on the list while keyboard focus
+/// and the caret remain in the text field, and screen readers receive the active row via
+/// `active_descendant`.
+#[derive(Clone, Default)]
+pub struct SelectionController {
+    inner: Rc<RefCell<SelectionControllerInner>>,
+}
+
+impl SelectionController {
+    /// Creates an unbound controller to pass to a selectable stack and a text field.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether a mounted selectable stack is currently attached to this controller.
+    pub fn is_attached(&self) -> bool {
+        self.selection().is_some()
+    }
+
+    /// Routes Up, Down, Page Up, Page Down, and Enter to the attached selectable list.
+    /// Returns `true` if the list consumed the key.
+    pub fn handle_key(&self, event: &KeyEvent) -> bool {
+        let Some(selection) = self.selection() else {
+            return false;
+        };
+
+        selection.handle_driven_key(event)
+    }
+
+    /// Scrolls the attached list's active or selected row into view, if any.
+    pub fn reveal_selected(&self) {
+        if let Some(selection) = self.selection() {
+            selection.reveal_current();
+        }
+    }
+
+    fn selection(&self) -> Option<Rc<RowSelection>> {
+        self.inner
+            .borrow()
+            .selection
+            .as_ref()
+            .and_then(Weak::upgrade)
+    }
+
+    pub(crate) fn attach(&self, selection: &Rc<RowSelection>) {
+        let driver_focused = {
+            let mut inner = self.inner.borrow_mut();
+
+            inner.selection = Some(Rc::downgrade(selection));
+            inner.driver_focused
+        };
+
+        selection.set_driver_focused(driver_focused);
+    }
+
+    pub(crate) fn detach(&self, selection: &Rc<RowSelection>) {
+        let target = Rc::downgrade(selection);
+
+        {
+            let mut inner = self.inner.borrow_mut();
+
+            if inner
+                .selection
+                .as_ref()
+                .is_some_and(|current| current.ptr_eq(&target))
+            {
+                inner.selection = None;
+            }
+        }
+
+        selection.set_driver_focused(false);
+    }
+
+    pub(crate) fn set_driver_focused(&self, focused: bool) {
+        let selection = {
+            let mut inner = self.inner.borrow_mut();
+
+            inner.driver_focused = focused;
+            inner.selection.as_ref().and_then(Weak::upgrade)
+        };
+
+        if let Some(selection) = selection {
+            selection.set_driver_focused(focused);
+        }
+    }
+
+    pub(crate) fn active_descendant(&self) -> Option<u64> {
+        self.selection()
+            .and_then(|selection| selection.active_descendant())
+    }
+
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.inner, &other.inner)
+    }
+}
+
 /// What is done with the key of a row that is activated.
 type Activate = Rc<dyn Fn(&ItemKey)>;
 
@@ -180,6 +291,13 @@ pub(crate) struct RowSelection {
     focused: State<bool>,
     /// The stack itself has keyboard focus, and not something in a row.
     holds_focus: Cell<bool>,
+    /// A connected driving field (via [`SelectionController`]) currently holds keyboard focus.
+    driver_focused: Cell<bool>,
+    /// Controller currently attached to this list, if any.
+    controller: RefCell<Option<SelectionController>>,
+    /// Keys last written by this list itself, so the external-selection watcher does not
+    /// re-reveal clicks or `select_all`.
+    last_written: RefCell<Option<Vec<ItemKey>>>,
     claimed: Cell<bool>,
     axis: Cell<Axis>,
     rows: RefCell<HashMap<ItemKey, ElementId>>,
@@ -218,6 +336,9 @@ impl RowSelection {
             anchor: RefCell::default(),
             focused: State::new(false),
             holds_focus: Cell::new(false),
+            driver_focused: Cell::new(false),
+            controller: RefCell::default(),
+            last_written: RefCell::default(),
             claimed: Cell::new(false),
             axis: Cell::new(Axis::Vertical),
             rows: RefCell::default(),
@@ -278,6 +399,15 @@ impl RowSelection {
 
             *selection.keys.borrow_mut() = new_keys;
 
+            if let (Some((pending, _)), Some(list), Some(tree)) = (
+                selection.pending.borrow().as_ref(),
+                selection.list.get(),
+                selection.tree(),
+            ) && selection.keys.borrow().contains(pending)
+            {
+                tree.request_sync(list);
+            }
+
             list.into_iter()
                 .map(|item| selectable(&selection, item))
                 .collect()
@@ -296,10 +426,63 @@ impl RowSelection {
         self.selected_set.get().contains(key)
     }
 
+    fn selected_keys_tracked(&self) -> Vec<ItemKey> {
+        self.version.get();
+
+        let get = self.model.borrow().get.clone();
+
+        get()
+    }
+
+    fn first_in_list(&self, candidates: &[ItemKey]) -> Option<ItemKey> {
+        if candidates.is_empty() {
+            return None;
+        }
+
+        self.keys
+            .borrow()
+            .iter()
+            .find(|key| candidates.contains(key))
+            .cloned()
+    }
+
     fn select(&self, keys: Vec<ItemKey>) {
+        *self.last_written.borrow_mut() = Some(keys.clone());
+
         let set = self.model.borrow().set.clone();
 
         set(keys);
+    }
+
+    fn set_driver_focused(&self, focused: bool) {
+        self.driver_focused.set(focused);
+
+        if !focused && !self.holds_focus.get() {
+            self.focused.set(false);
+        }
+    }
+
+    fn active_key(&self) -> Option<ItemKey> {
+        let index = self.current_index()?;
+
+        self.keys.borrow().get(index).cloned()
+    }
+
+    pub(crate) fn active_descendant(&self) -> Option<u64> {
+        if !self.usable() {
+            return None;
+        }
+
+        let key = self.active_key()?;
+        let row = self.rows.borrow().get(&key).copied()?;
+
+        Some(access_id(row))
+    }
+
+    fn reveal_current(&self) {
+        if let Some(key) = self.active_key() {
+            self.reveal(&key);
+        }
     }
 
     /// The keys from `from` to `to`, in the order of the list; just `to` if either is not there.
@@ -383,7 +566,8 @@ impl RowSelection {
         }
 
         self.cursor.set(Some(key.clone()));
-        self.focused.set(true);
+        self.focused
+            .set(self.holds_focus.get() || self.driver_focused.get());
         self.reveal(key);
     }
 
@@ -404,25 +588,36 @@ impl RowSelection {
                 self.pending.borrow_mut().take();
                 tree.reveal(row);
             }
-            (_, Some(tree)) => {
+            (Some(_), Some(tree)) => {
                 *self.pending.borrow_mut() = Some((key.clone(), REVEAL_TRIES));
 
-                self.reveal_near(&tree, key);
+                if let Some(list) = self.list.get() {
+                    tree.request_sync(list);
+                }
+            }
+            (None, Some(tree)) => {
+                *self.pending.borrow_mut() = Some((key.clone(), REVEAL_TRIES));
+
+                if !self.reveal_near(&tree, key)
+                    && let Some(list) = self.list.get()
+                {
+                    tree.request_sync(list);
+                }
             }
             _ => {}
         }
     }
 
     /// Scrolls to where the item of the list is thought to be, and has the list made again.
-    fn reveal_near(&self, tree: &crate::tree::TreeRef, key: &ItemKey) {
+    fn reveal_near(&self, tree: &crate::tree::TreeRef, key: &ItemKey) -> bool {
         let Some(list) = self.list.get() else {
-            return;
+            return false;
         };
         let Some((lazy, axis, offset)) = tree.item_offset(list, key) else {
-            return;
+            return false;
         };
         let Some(frame) = tree.frame(lazy) else {
-            return;
+            return false;
         };
         let place = match axis {
             Axis::Vertical => Rect::new(frame.x, frame.y + offset, frame.width, 1.0),
@@ -431,6 +626,8 @@ impl RowSelection {
 
         tree.reveal_rect(lazy, place);
         tree.request_sync(list);
+
+        true
     }
 
     /// After a layout: the row that was to be brought into sight, made now or not yet.
@@ -439,8 +636,19 @@ impl RowSelection {
             return;
         };
 
-        if self.rows.borrow().contains_key(&key) {
-            self.reveal(&key);
+        if !self.keys.borrow().contains(&key) {
+            self.pending.borrow_mut().take();
+
+            return;
+        }
+
+        let row = self.rows.borrow().get(&key).copied();
+
+        if let (Some(row), Some(tree)) = (row, self.tree())
+            && tree.frame(row).is_some()
+        {
+            self.pending.borrow_mut().take();
+            tree.reveal(row);
 
             return;
         }
@@ -450,19 +658,92 @@ impl RowSelection {
         if tries > 0
             && let Some(tree) = self.tree()
         {
-            self.reveal_near(&tree, &key);
+            if row.is_some() {
+                if let Some(list) = self.list.get() {
+                    tree.request_sync(list);
+                }
+            } else {
+                self.reveal_near(&tree, &key);
+            }
         }
     }
 
-    /// A key that moves along the list: the arrows of the axis, Home and End. Returns whether it
-    /// was one.
+    /// Number of rows to jump on Page Up / Page Down, estimated from the enclosing scroll view's
+    /// viewport size and materialized row pitch along `self.axis`.
+    fn page_step(&self) -> usize {
+        let info = untrack(|| self.environment.borrow().get::<ScrollInfoKey>());
+        let Some(info) = info else {
+            return DEFAULT_PAGE_STEP;
+        };
+        let axis = self.axis.get();
+        let rect = info.visible_rect();
+        let viewport = match axis {
+            Axis::Vertical => rect.height,
+            Axis::Horizontal => rect.width,
+        };
+
+        if !viewport.is_finite() || viewport <= 0.0 {
+            return DEFAULT_PAGE_STEP;
+        }
+
+        let Some(pitch) = self.estimated_row_pitch(axis) else {
+            return DEFAULT_PAGE_STEP;
+        };
+
+        ((viewport / pitch).floor() as usize).max(1)
+    }
+
+    fn estimated_row_pitch(&self, axis: Axis) -> Option<f32> {
+        let tree = self.tree()?;
+        let rows = self.rows.borrow();
+        let keys = self.keys.borrow();
+        let mut prev: Option<(usize, f32)> = None;
+        let mut fallback_size: Option<f32> = None;
+
+        for (index, key) in keys.iter().enumerate() {
+            let Some(&row_id) = rows.get(key) else {
+                continue;
+            };
+            let Some(frame) = tree.frame(row_id) else {
+                continue;
+            };
+            let (origin, extent) = match axis {
+                Axis::Vertical => (frame.y, frame.height),
+                Axis::Horizontal => (frame.x, frame.width),
+            };
+
+            if fallback_size.is_none() && extent > 0.5 && extent.is_finite() {
+                fallback_size = Some(extent);
+            }
+
+            if let Some((prev_index, prev_origin)) = prev
+                && prev_index + 1 == index
+            {
+                let pitch = (origin - prev_origin).abs();
+
+                if pitch > 0.5 && pitch.is_finite() {
+                    return Some(pitch);
+                }
+            }
+
+            prev = Some((index, origin));
+        }
+
+        fallback_size
+    }
+
+    /// A key that moves along the list: the arrows of the axis, Page Up, Page Down, Home and End.
+    /// Returns whether it was one.
     fn step(&self, key: Key, extend: bool) -> bool {
         let (back, forward) = match self.axis.get() {
             Axis::Vertical => (Key::Up, Key::Down),
             Axis::Horizontal => (Key::Left, Key::Right),
         };
 
-        if !matches!(key, Key::Home | Key::End) && key != back && key != forward {
+        if !matches!(key, Key::Home | Key::End | Key::PageUp | Key::PageDown)
+            && key != back
+            && key != forward
+        {
             return false;
         }
 
@@ -480,8 +761,90 @@ impl RowSelection {
             let target = match key {
                 Key::Home => 0,
                 Key::End => last,
+                Key::PageDown => {
+                    let page = self.page_step();
+
+                    index.map_or(0, |index| (index + page).min(last))
+                }
+                Key::PageUp => {
+                    let page = self.page_step();
+
+                    index.map_or(last, |index| index.saturating_sub(page))
+                }
                 key if key == forward => index.map_or(0, |index| (index + 1).min(last)),
                 _ => index.map_or(last, |index| index.saturating_sub(1)),
+            };
+
+            self.keys.borrow().get(target).cloned()
+        };
+
+        if let Some(target_key) = target_key {
+            self.move_to(&target_key, extend);
+        }
+
+        true
+    }
+
+    /// Handles navigation and activation keys routed from a connected text field:
+    /// Up, Down, Page Up, Page Down, and Enter.
+    fn handle_driven_key(&self, event: &KeyEvent) -> bool {
+        if event.kind != KeyKind::Down || !self.usable() {
+            return false;
+        }
+
+        let modifiers = &event.modifiers;
+
+        if event.key == Key::Enter && *modifiers == Modifiers::default() {
+            let Some(target) = self.active_key() else {
+                return false;
+            };
+
+            if !event.repeat {
+                self.activate(&target);
+            }
+
+            return true;
+        }
+
+        let plain =
+            !has_primary(modifiers) && !modifiers.alt && (!modifiers.shift || self.multiple());
+
+        if !plain {
+            return false;
+        }
+
+        if !matches!(event.key, Key::Up | Key::Down | Key::PageUp | Key::PageDown) {
+            return false;
+        }
+
+        self.step_driven(event.key, modifiers.shift)
+    }
+
+    fn step_driven(&self, key: Key, extend: bool) -> bool {
+        let target_key = {
+            let keys = self.keys.borrow();
+
+            let Some(last) = keys.len().checked_sub(1) else {
+                return true;
+            };
+
+            drop(keys);
+
+            let index = self.current_index();
+            let target = match key {
+                Key::Down => index.map_or(0, |index| (index + 1).min(last)),
+                Key::Up => index.map_or(last, |index| index.saturating_sub(1)),
+                Key::PageDown => {
+                    let page = self.page_step();
+
+                    index.map_or(0, |index| (index + page).min(last))
+                }
+                Key::PageUp => {
+                    let page = self.page_step();
+
+                    index.map_or(last, |index| index.saturating_sub(page))
+                }
+                _ => return false,
             };
 
             self.keys.borrow().get(target).cloned()
@@ -832,56 +1195,22 @@ impl ViewNode for RowNode {
             })
         };
         let handler_shared = shared.clone();
-        let register_shared = shared.clone();
-        let row = handled_then(
-            body,
-            move |_| {
-                handler_ref(RowHandler {
-                    shared: handler_shared.clone(),
-                    hovered,
-                    enabled: enabled.clone(),
-                    pending_touch: None,
-                })
-            },
-            move |_, id| {
-                register_shared.row_element.set(Some(id));
-
-                let selection = register_shared.selection.borrow().clone();
-                let row_key = register_shared.key.borrow().clone();
-
-                selection.rows.borrow_mut().insert(row_key.clone(), id);
-
-                // A row that was to be brought into sight is in the tree: its place is known after
-                // the next layout.
-                if let (Some((pending, _)), Some(list), Some(tree)) = (
-                    selection.pending.borrow().as_ref(),
-                    selection.list.get(),
-                    selection.tree(),
-                ) && *pending == row_key
-                {
-                    tree.request_sync(list);
-                }
-
-                // A row that is made again for a key is in the map before the old one ends.
-                let cleanup = register_shared.clone();
-
-                on_scope_end(move || {
-                    let selection = cleanup.selection.borrow().clone();
-                    let key = cleanup.key.borrow().clone();
-                    let mut rows = selection.rows.borrow_mut();
-
-                    if rows.get(&key) == Some(&id) {
-                        rows.remove(&key);
-                    }
-                });
-            },
-        );
+        let row = handled(body, move |_| {
+            handler_ref(RowHandler {
+                shared: handler_shared.clone(),
+                hovered,
+                enabled: enabled.clone(),
+                pending_touch: None,
+            })
+        });
 
         let access_selected = shared.clone();
         let access_click = shared.clone();
         let spec = AccessibilitySpec {
-            role: Some(AccessRole::ListBoxOption),
             combine: true,
+            describe: Some(Rc::new(|info| {
+                info.role = AccessRole::ListBoxOption;
+            })),
             selected: Some(Rc::new(move || {
                 let selection = access_selected.selection.borrow().clone();
                 let key = access_selected.key.borrow().clone();
@@ -899,6 +1228,37 @@ impl ViewNode for RowNode {
 
         let id = with_accessibility(row, spec)
             .lower(&context.with_environment(inside).with_spacer_axis(None));
+
+        shared.row_element.set(Some(id));
+
+        let selection = shared.selection.borrow().clone();
+        let row_key = shared.key.borrow().clone();
+
+        selection.rows.borrow_mut().insert(row_key.clone(), id);
+
+        // A row that was to be brought into sight is in the tree: its place is known after
+        // the next layout.
+        if let (Some((pending, _)), Some(list), Some(tree)) = (
+            selection.pending.borrow().as_ref(),
+            selection.list.get(),
+            selection.tree(),
+        ) && *pending == row_key
+        {
+            tree.request_sync(list);
+        }
+
+        // A row that is made again for a key is in the map before the old one ends.
+        let cleanup = shared.clone();
+
+        on_scope_end(move || {
+            let selection = cleanup.selection.borrow().clone();
+            let key = cleanup.key.borrow().clone();
+            let mut rows = selection.rows.borrow_mut();
+
+            if rows.get(&key) == Some(&id) {
+                rows.remove(&key);
+            }
+        });
 
         context.tree().keep_binding(id, "row_shared", shared);
 
@@ -1167,6 +1527,7 @@ impl crate::tree::ElementKind for ListBoxElement {
             info.multiselectable = self.multiple;
             info.disabled = !self.selection.usable();
             info.can_focus = !info.disabled;
+            info.active_descendant = self.selection.active_descendant();
         });
     }
 
@@ -1238,6 +1599,7 @@ impl crate::tree::ElementKind for ListBoxElement {
 struct SelectionNode {
     content: View,
     make: Rc<dyn Fn(&EnvironmentValues) -> Model>,
+    controller: Option<SelectionController>,
 }
 
 impl ViewNode for SelectionNode {
@@ -1253,6 +1615,21 @@ impl ViewNode for SelectionNode {
         let multiple = selection.multiple();
 
         *selection.tree.borrow_mut() = Some(context.tree().downgrade());
+
+        if let Some(controller) = &self.controller {
+            *selection.controller.borrow_mut() = Some(controller.clone());
+            controller.attach(&selection);
+        }
+
+        {
+            let detaching = selection.clone();
+
+            on_scope_end(move || {
+                if let Some(controller) = detaching.controller.borrow_mut().take() {
+                    controller.detach(&detaching);
+                }
+            });
+        }
 
         let scoped = View::new(RowsScope {
             content: self.content.clone(),
@@ -1295,6 +1672,78 @@ impl ViewNode for SelectionNode {
             .tree()
             .register_sync(id, Rc::new(move || finishing.finish_reveal()));
 
+        // Watch external selection changes so setting the binding from outside scrolls the
+        // selected row into view (including unmaterialized rows in a lazy stack) and keeps
+        // cursor / active_descendant synchronized.
+        let watching = selection.clone();
+        let prev_selected: RefCell<Option<Vec<ItemKey>>> = RefCell::new(None);
+
+        effect(move || {
+            let current = watching.selected_keys_tracked();
+            let written = watching.last_written.borrow_mut().take();
+            let mut prev = prev_selected.borrow_mut();
+
+            let Some(previous) = prev.as_ref() else {
+                if let Some(target) = watching
+                    .first_in_list(&current)
+                    .or_else(|| current.first().cloned())
+                {
+                    watching.cursor.set(Some(target.clone()));
+                    *watching.anchor.borrow_mut() = Some(target.clone());
+                    watching.reveal(&target);
+                }
+
+                *prev = Some(current);
+
+                return;
+            };
+
+            if *previous == current {
+                return;
+            }
+
+            let is_internal = written.as_ref().is_some_and(|written| {
+                written.len() == current.len() && written.iter().all(|key| current.contains(key))
+            });
+
+            if !is_internal {
+                let added: Vec<ItemKey> = current
+                    .iter()
+                    .filter(|key| !previous.contains(key))
+                    .cloned()
+                    .collect();
+
+                if let Some(target) = watching
+                    .first_in_list(&added)
+                    .or_else(|| added.first().cloned())
+                {
+                    watching.cursor.set(Some(target.clone()));
+                    *watching.anchor.borrow_mut() = Some(target.clone());
+                    watching.reveal(&target);
+                } else if current.is_empty() {
+                    watching.cursor.set(None);
+                    *watching.anchor.borrow_mut() = None;
+                    watching.pending.borrow_mut().take();
+                } else {
+                    let cursor_still_selected = watching
+                        .cursor
+                        .peek()
+                        .as_ref()
+                        .is_some_and(|cursor| current.contains(cursor));
+
+                    if !cursor_still_selected {
+                        let fallback = watching
+                            .first_in_list(&current)
+                            .or_else(|| current.first().cloned());
+
+                        watching.cursor.set(fallback);
+                    }
+                }
+            }
+
+            *prev = Some(current);
+        });
+
         if !selection.claimed.get() {
             log_warning("selection(): there is no stack over a ForEach inside to take the rows");
         }
@@ -1333,6 +1782,29 @@ impl ViewNode for SelectionNode {
         let Some((selection, prev_child)) = parts else {
             return false;
         };
+
+        let controller_changed = {
+            let current = selection.controller.borrow();
+
+            match (current.as_ref(), self.controller.as_ref()) {
+                (Some(a), Some(b)) => !a.same(b),
+                (None, None) => false,
+                _ => true,
+            }
+        };
+
+        if controller_changed {
+            let prev = selection.controller.borrow_mut().take();
+
+            if let Some(prev) = prev {
+                prev.detach(&selection);
+            }
+
+            if let Some(next) = &self.controller {
+                *selection.controller.borrow_mut() = Some(next.clone());
+                next.attach(&selection);
+            }
+        }
 
         selection.update_model(next_model, &environment);
 
@@ -1407,18 +1879,24 @@ pub trait SelectionExt: IntoView + Sized {
     /// a click, and by Ctrl or Cmd with A. Put it on the stack that holds the `ForEach`, which is
     /// one stop of Tab; its other children are not rows. The rows are drawn by `row_style`.
     fn selection<S: Selection>(self, selection: S) -> View {
-        make_selection(self.into_view(), selection, None)
+        make_selection(self.into_view(), selection, None, None)
     }
 
     /// The same, with the options that `options` makes: `on_activate` is called with the key of the
-    /// row that Enter or a double click activates, and `row_style` overrides the row style.
+    /// row that Enter or a double click activates, `row_style` overrides the row style, and
+    /// `controller` connects the list to a text field that drives it while keeping focus.
     fn selection_with<S: Selection>(
         self,
         selection: S,
         options: impl FnOnce(SelectionOptions<S::Key>) -> SelectionOptions<S::Key>,
     ) -> View {
         let options = options(SelectionOptions::default());
-        let selected = make_selection(self.into_view(), selection, options.on_activate);
+        let selected = make_selection(
+            self.into_view(),
+            selection,
+            options.on_activate,
+            options.controller,
+        );
 
         match options.row_style {
             Some(style) => selected.environment::<RowStyleKey>(style),
@@ -1431,6 +1909,7 @@ pub trait SelectionExt: IntoView + Sized {
 pub struct SelectionOptions<K> {
     on_activate: Option<ActivateKey<K>>,
     row_style: Option<AnyRowStyle>,
+    controller: Option<SelectionController>,
 }
 
 impl<K> Default for SelectionOptions<K> {
@@ -1438,6 +1917,7 @@ impl<K> Default for SelectionOptions<K> {
         Self {
             on_activate: None,
             row_style: None,
+            controller: None,
         }
     }
 }
@@ -1457,6 +1937,14 @@ impl<K: 'static> SelectionOptions<K> {
 
         self
     }
+
+    /// Connects this selectable stack to `controller` so a [`TextField`](crate::TextField) or
+    /// [`TextArea`](crate::TextArea) can drive its selection and activation while keeping focus.
+    pub fn controller(mut self, controller: SelectionController) -> Self {
+        self.controller = Some(controller);
+
+        self
+    }
 }
 
 impl<V: IntoView> SelectionExt for V {}
@@ -1465,9 +1953,11 @@ fn make_selection<S: Selection>(
     content: View,
     selection: S,
     activate: Option<ActivateKey<S::Key>>,
+    controller: Option<SelectionController>,
 ) -> View {
     View::new(SelectionNode {
         content,
         make: Rc::new(move |_| Model::new(selection.clone(), activate.clone())),
+        controller,
     })
 }

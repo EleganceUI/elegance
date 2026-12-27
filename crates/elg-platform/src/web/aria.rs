@@ -51,6 +51,12 @@ fn number(value: f64) -> String {
     }
 }
 
+/// The DOM `id` of the element for accessibility node `id`, used by ARIA ID references such as
+/// `aria-activedescendant`.
+pub fn aria_element_id(id: u64) -> String {
+    format!("elg-access-{id}")
+}
+
 /// The ARIA attributes of a node, with their values; the name is among them where it is not the element's text.
 pub fn aria_attributes(info: &AccessibilityInfo) -> Vec<(&'static str, String)> {
     let mut attributes = Vec::new();
@@ -96,6 +102,10 @@ pub fn aria_attributes(info: &AccessibilityInfo) -> Vec<(&'static str, String)> 
 
     if info.multiselectable {
         add("aria-multiselectable", "true".to_owned());
+    }
+
+    if let Some(active) = info.active_descendant {
+        add("aria-activedescendant", aria_element_id(active));
     }
 
     if info.role == AccessRole::TextArea {
@@ -152,11 +162,16 @@ pub fn field_attributes(info: &AccessibilityInfo) -> Vec<(&'static str, String)>
         &info.label
     };
     let multiline = info.role == AccessRole::TextArea;
-
-    vec![
+    let mut attributes = vec![
         ("aria-label", name.clone()),
         ("aria-multiline", multiline.to_string()),
-    ]
+    ];
+
+    if let Some(active) = info.active_descendant {
+        attributes.push(("aria-activedescendant", aria_element_id(active)));
+    }
+
+    attributes
 }
 
 /// What is said when the focus moves to the node `focus` of `tree`: its name, and its value where it has one; none
@@ -239,10 +254,16 @@ mod tests {
 
         let readonly = AccessibilityInfo {
             read_only: true,
+            active_descendant: Some(42),
             ..info(AccessRole::TextField, "Code")
         };
+        let readonly_attrs = aria_attributes(&readonly);
 
-        assert!(aria_attributes(&readonly).contains(&("aria-readonly", "true".to_owned())));
+        assert!(readonly_attrs.contains(&("aria-readonly", "true".to_owned())));
+        assert!(readonly_attrs.contains(&("aria-activedescendant", aria_element_id(42))));
+        assert!(
+            field_attributes(&readonly).contains(&("aria-activedescendant", aria_element_id(42)))
+        );
     }
 
     #[test]

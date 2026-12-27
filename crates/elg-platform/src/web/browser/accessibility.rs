@@ -16,7 +16,8 @@ use super::dom::{self, js_error};
 use super::listen::Listener;
 use super::shared::Shared;
 use crate::web::aria::{
-    aria_attributes, aria_role, element_text, field_attributes, focus_announcement, takes_text,
+    aria_attributes, aria_element_id, aria_role, element_text, field_attributes,
+    focus_announcement, takes_text,
 };
 use crate::{
     AccessNode, AccessSnapshot, AccessibilityAction, AccessibilityActionKind, Event, WindowId,
@@ -303,6 +304,7 @@ impl Mirror {
                 let Ok(made) = element("div", NODE_STYLE) else {
                     return;
                 };
+                let _ = made.set_attribute("id", &aria_element_id(node.id));
                 let _ = made.set_attribute(ID, &node.id.to_string());
 
                 (made, None)
@@ -397,20 +399,36 @@ impl Mirror {
         }
     }
 
-    /// Gives the focus of the page to the node that has the app's, when it moved.
+    /// Gives the focus of the page to the node that has the app's, when it moved, and keeps the
+    /// hidden text field's ARIA attributes (including `aria-activedescendant`) in sync while a
+    /// text node holds focus.
     fn tell_focus(&mut self, tree: &AccessSnapshot) {
-        if self.focus.replace(tree.focus) == tree.focus {
+        let focus_changed = self.focus.replace(tree.focus) != tree.focus;
+        let node = tree.nodes.iter().find(|node| node.id == tree.focus);
+
+        // The window gives the field the keyboard as the app asks for text. Keep its attributes
+        // updated even when `tree.focus` stays on the same field (for example, as the active row
+        // of a field-driven list changes).
+        if let Some(node) = node.filter(|node| takes_text(node.info.role)) {
+            let attributes = field_attributes(&node.info);
+            let mut active = None;
+
+            for (name, value) in &attributes {
+                if *name == "aria-activedescendant" {
+                    active = Some(value.as_str());
+                } else {
+                    set_attribute(&self.field, name, Some(value));
+                }
+            }
+
+            set_attribute(&self.field, "aria-activedescendant", active);
+
             return;
         }
 
-        let node = tree.nodes.iter().find(|node| node.id == tree.focus);
+        set_attribute(&self.field, "aria-activedescendant", None);
 
-        // The window gives the field the keyboard as the app asks for text.
-        if let Some(node) = node.filter(|node| takes_text(node.info.role)) {
-            for (name, value) in field_attributes(&node.info) {
-                let _ = self.field.set_attribute(name, &value);
-            }
-
+        if !focus_changed {
             return;
         }
 
