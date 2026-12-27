@@ -16,7 +16,7 @@ pub(crate) mod window;
 
 pub use access::{
     AccessNode, AccessRole, AccessSnapshot, AccessibilityAction, AccessibilityActionKind,
-    AccessibilityInfo, ToggleState,
+    AccessibilityInfo, LiveRegion, ToggleState,
 };
 pub use edges::{RESIZE_MARGIN, ResizeEdge, resize_edge_at};
 pub use event::{Event, NextTurn};

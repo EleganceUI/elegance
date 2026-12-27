@@ -49,6 +49,18 @@ pub enum ToggleState {
     Mixed,
 }
 
+/// How changes to a node or its descendants are announced by a screen reader without moving focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LiveRegion {
+    /// Changes are not announced automatically.
+    #[default]
+    Off,
+    /// Changes are announced when the screen reader is idle.
+    Polite,
+    /// Changes are announced immediately, interrupting current speech.
+    Assertive,
+}
+
 /// What a node is to a screen reader.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AccessibilityInfo {
@@ -77,6 +89,8 @@ pub struct AccessibilityInfo {
     pub minimum: Option<f64>,
     pub maximum: Option<f64>,
     pub step: Option<f64>,
+    /// Live-region politeness when explicitly set on this node; `None` inherits from ancestors.
+    pub live: Option<LiveRegion>,
     /// The actions it takes, which its element does.
     pub can_click: bool,
     pub can_focus: bool,

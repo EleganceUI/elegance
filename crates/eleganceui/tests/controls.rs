@@ -507,6 +507,67 @@ fn range_slider_combo_box_color_picker_and_table_work_in_the_dsl() {
 }
 
 #[test]
+fn accessibility_live_region_supports_leading_dot_and_reactive_values_in_elg() {
+    let mode = State::new(LiveRegion::Polite);
+    let urgent = State::new(false);
+    let view = elg! {
+        VStack(spacing: 4) {
+            Text("Polite status").accessibility_live_region(.polite)
+            Text("Urgent alert").accessibility_live_region(.assertive)
+            Text("Muted text").accessibility_live_region(.off)
+            Text("State live").accessibility_live_region(mode)
+            Text("Closure live").accessibility_live_region(move || {
+                if urgent.get() {
+                    LiveRegion::Assertive
+                } else {
+                    LiveRegion::Off
+                }
+            })
+        }
+    }
+    .into_view();
+
+    let tree = TreeRef::new();
+    let mount = Mount::new(&tree, &view, EnvironmentValues::new());
+    let proposal = ProposedSize {
+        width: Some(200.0),
+        height: Some(300.0),
+    };
+
+    tree.place_settled(mount.root(), Point::default(), proposal);
+
+    let live_of = |label: &str| {
+        let access = elg_ui::build_accessibility_tree(
+            &tree,
+            mount.root(),
+            "Test",
+            Size::new(200.0, 300.0),
+            None,
+        );
+
+        access
+            .nodes
+            .iter()
+            .find(|node| node.info.role == AccessRole::Label && node.info.label == label)
+            .unwrap_or_else(|| panic!("missing label {label:?}"))
+            .info
+            .live
+    };
+
+    assert_eq!(live_of("Polite status"), Some(LiveRegion::Polite));
+    assert_eq!(live_of("Urgent alert"), Some(LiveRegion::Assertive));
+    assert_eq!(live_of("Muted text"), Some(LiveRegion::Off));
+    assert_eq!(live_of("State live"), Some(LiveRegion::Polite));
+    assert_eq!(live_of("Closure live"), Some(LiveRegion::Off));
+
+    mode.set(LiveRegion::Assertive);
+    urgent.set(true);
+
+    assert_eq!(live_of("State live"), Some(LiveRegion::Assertive));
+    assert_eq!(live_of("Closure live"), Some(LiveRegion::Assertive));
+}
+
+#[test]
 fn field_driven_selection_works_in_the_dsl() {
     let query = State::new(String::new());
     let chosen = State::new(None::<i32>);

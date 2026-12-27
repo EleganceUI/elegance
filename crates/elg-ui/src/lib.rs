@@ -31,7 +31,7 @@ pub use accessibility::inspect::{
 };
 pub use accessibility::{
     AccessNode, AccessRole, AccessTarget, AccessTree, AccessibilityAction, AccessibilityActionKind,
-    AccessibilityExt, AccessibilityInfo, AccessibilitySpec, ToggleState, access_id,
+    AccessibilityExt, AccessibilityInfo, AccessibilitySpec, LiveRegion, ToggleState, access_id,
     build_accessibility_tree, element_of_access_id, perform_access_request,
 };
 pub use controls::button::{
