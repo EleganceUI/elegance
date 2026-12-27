@@ -3,12 +3,11 @@
 
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::control::IntoBinding;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{Environment, EnvironmentValues};
 use crate::events::PointerKind;
 use crate::events::handlers::EventExt;
-use crate::floating::floating_view::{FloatingKind, floating_view};
+use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
 use crate::floating::popover::panel_shadow;
 use crate::floating::{
     FloatingBoundary, FloatingDismiss, FloatingOptions, FloatingPlacement, PopupMotion,
@@ -39,6 +38,8 @@ pub struct SheetOptions {
     pub scrim: Option<Color>,
     /// Enter/exit motion; unset uses the style's default, and `PopupMotion::none()` disables it.
     pub motion: Option<PopupMotion>,
+    /// Optional style override for this sheet; unset inherits [`SheetStyleKey`].
+    pub style: Option<AnySheetStyle>,
 }
 
 impl Default for SheetOptions {
@@ -49,6 +50,7 @@ impl Default for SheetOptions {
             padded: true.into_prop(),
             scrim: None,
             motion: None,
+            style: None,
         }
     }
 }
@@ -86,6 +88,13 @@ impl SheetOptions {
     /// Sets the sheet's enter/exit motion.
     pub fn motion(mut self, motion: PopupMotion) -> Self {
         self.motion = Some(motion);
+
+        self
+    }
+
+    /// Overrides the style of this sheet.
+    pub fn style(mut self, style: impl SheetStyle) -> Self {
+        self.style = Some(AnySheetStyle::new(style));
 
         self
     }
@@ -242,7 +251,7 @@ impl SheetStyle for PlainSheetStyle {
     }
 }
 
-/// Window-modal sheets presented over a view, and the style of sheets inside it.
+/// Window-modal sheets presented over a view.
 #[crate::dot_helpers]
 pub trait SheetExt: IntoView + Sized {
     /// Presents `content` as a window-modal sheet while `is_presented` is true.
@@ -267,8 +276,18 @@ pub trait SheetExt: IntoView + Sized {
         let dismiss_on_scrim = options.dismiss_on_scrim;
         let scrim = options.scrim;
 
+        let style_override = options.style;
+        let style_motion = match &style_override {
+            Some(style) => StyleMotion::Fixed(style.0.motion()),
+            None => StyleMotion::FromEnvironment(|environment| {
+                environment.get::<SheetStyleKey>().0.motion()
+            }),
+        };
+
         let panel = move |environment: &EnvironmentValues| {
-            let style = untrack(|| Environment::<SheetStyleKey>::new().get());
+            let style = style_override
+                .clone()
+                .unwrap_or_else(|| untrack(|| Environment::<SheetStyleKey>::new().get()));
             let dismiss: Rc<dyn Fn()> = Rc::new(move || binding.set(false));
 
             style.0.make_body(SheetConfiguration {
@@ -297,16 +316,11 @@ pub trait SheetExt: IntoView + Sized {
                 motion: options.motion,
             },
             FloatingKind {
-                style_motion: Some(|environment| environment.get::<SheetStyleKey>().0.motion()),
+                style_motion: Some(style_motion),
                 full_window: true,
                 ..FloatingKind::default()
             },
         )
-    }
-
-    /// Sets the style of sheets presented within this view.
-    fn sheet_style(self, style: impl SheetStyle) -> View {
-        self.environment::<SheetStyleKey>(AnySheetStyle::new(style))
     }
 }
 

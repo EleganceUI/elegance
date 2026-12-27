@@ -39,7 +39,7 @@ fn TodoRow(id: i64, title: String, todos: State<Vec<Todo>>) -> impl IntoView {
             Checkbox(title, done)
             Spacer()
             Button(Image("trash"), remove)
-                .button_style(PlainButtonStyle)
+                .style(PlainButtonStyle)
                 .foreground_style(.danger)
                 .accessibility_label("Delete")
         }

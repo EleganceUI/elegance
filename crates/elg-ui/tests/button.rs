@@ -11,7 +11,7 @@ use elg_platform::{Key, PointerButton};
 use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, RectCommand};
 use elg_ui::{
-    BorderedButtonStyle, Button, ButtonExt, ButtonStyle, ColorScheme, ColorSchemeKey,
+    BorderedButtonStyle, Button, ButtonStyle, ColorScheme, ColorSchemeKey, ControlStyleExt,
     EnvironmentExt, EventExt, IntoView, KeyKind, PlainButtonStyle, PointerKind,
     ProminentButtonStyle, Theme, ThemeKey, TintExt, View,
 };
@@ -41,7 +41,7 @@ fn rect(command: &Command) -> &RectCommand {
 }
 
 fn save(style: impl ButtonStyle) -> View {
-    Button::new("Save", || {}).into_view().button_style(style)
+    Button::new("Save", || {}).style(style).into_view()
 }
 
 /// A button in the window's corner, as the golden scenes have it, in the classic theme whose
@@ -637,8 +637,7 @@ fn the_highlight_follows_the_pointer_at_once_whatever_the_hover_delay() {
     }
 
     let view = Button::new("Save", || {})
-        .into_view()
-        .button_style(Recording(hovered.clone()))
+        .style(Recording(hovered.clone()))
         .hover_delay(HoverDelay {
             enter: 60.0,
             exit: 60.0,
@@ -722,8 +721,8 @@ fn a_custom_style_is_made_once_and_sees_the_state_through_reactive_reads() {
 
     let mut window = window(
         Button::new("Save", || {})
-            .into_view()
-            .button_style(Counting(made.clone())),
+            .style(Counting(made.clone()))
+            .into_view(),
     );
 
     assert!(colour_is(text_colour(&paint(&window)), 0.0, 0.0, 1.0, 1.0));
@@ -743,7 +742,7 @@ fn the_style_is_the_one_of_the_environment_where_the_button_is_and_the_nearest_w
     let view = elg_ui::VStack::new()
         .child(save(PlainButtonStyle))
         .child(Button::new("Save", || {}))
-        .button_style(BorderedButtonStyle);
+        .control_style(BorderedButtonStyle);
     let window = window(view);
     let rects = paint(&window)
         .iter()
@@ -759,8 +758,8 @@ fn a_title_that_follows_state_is_a_label_that_follows_it() {
     let title = State::new("Save".to_owned());
     let window = window(
         Button::new(title, || {})
-            .into_view()
-            .button_style(PlainButtonStyle),
+            .style(PlainButtonStyle)
+            .into_view(),
     );
     let before = window.tree.frame(window.root).expect("placed").width;
 
@@ -804,8 +803,7 @@ fn a_disabled_button_does_not_look_pressed_when_it_is_pressed() {
 
     let mut window = window(
         Button::new("Save", || {})
-            .into_view()
-            .button_style(Recording(seen.clone()))
+            .style(Recording(seen.clone()))
             .disabled(true),
     );
 

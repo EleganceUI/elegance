@@ -598,16 +598,6 @@ impl EnvironmentKey for RowSelectedKey {
     }
 }
 
-/// The style of the rows inside a view.
-#[crate::dot_helpers]
-pub trait RowStyleExt: IntoView + Sized {
-    fn row_style(self, style: impl RowStyle) -> View {
-        self.environment::<RowStyleKey>(AnyRowStyle::new(style))
-    }
-}
-
-impl<V: IntoView> RowStyleExt for V {}
-
 /// Just the content, for rows that show their state themselves, by `RowSelectedKey`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PlainRowStyle;
@@ -1421,26 +1411,34 @@ pub trait SelectionExt: IntoView + Sized {
     }
 
     /// The same, with the options that `options` makes: `on_activate` is called with the key of the
-    /// row that Enter or a double click activates.
+    /// row that Enter or a double click activates, and `row_style` overrides the row style.
     fn selection_with<S: Selection>(
         self,
         selection: S,
         options: impl FnOnce(SelectionOptions<S::Key>) -> SelectionOptions<S::Key>,
     ) -> View {
         let options = options(SelectionOptions::default());
+        let selected = make_selection(self.into_view(), selection, options.on_activate);
 
-        make_selection(self.into_view(), selection, options.on_activate)
+        match options.row_style {
+            Some(style) => selected.environment::<RowStyleKey>(style),
+            None => selected,
+        }
     }
 }
 
 /// What a selection does besides selecting.
 pub struct SelectionOptions<K> {
     on_activate: Option<ActivateKey<K>>,
+    row_style: Option<AnyRowStyle>,
 }
 
 impl<K> Default for SelectionOptions<K> {
     fn default() -> Self {
-        Self { on_activate: None }
+        Self {
+            on_activate: None,
+            row_style: None,
+        }
     }
 }
 
@@ -1449,6 +1447,13 @@ impl<K: 'static> SelectionOptions<K> {
     /// Called with the key of the row that Enter or a double click activates.
     pub fn on_activate(mut self, on_activate: impl FnMut(&K) + 'static) -> Self {
         self.on_activate = Some(callback::action_with(on_activate));
+
+        self
+    }
+
+    /// Overrides the style of rows in this selection.
+    pub fn row_style(mut self, style: impl RowStyle) -> Self {
+        self.row_style = Some(AnyRowStyle::new(style));
 
         self
     }

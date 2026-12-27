@@ -11,7 +11,7 @@ use elg_reactive::State;
 use elg_render::display::{BoxShadowCommand, Command, RectCommand};
 use elg_ui::{
     EnvironmentValues, EventExt, FontsKey, IntoView, KeyKind, Mount, SwitchToggleStyle, Text,
-    ThemeColor, TintKey, Toggle, ToggleConfiguration, ToggleExt, ToggleStyle, TreeRef, View,
+    ThemeColor, TintKey, Toggle, ToggleConfiguration, ToggleStyle, TreeRef, View,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -156,9 +156,7 @@ fn a_toggle_with_a_label_puts_the_switch_after_it_with_8_points_between() {
 #[test]
 fn a_switch_that_fills_the_width_has_the_label_at_one_edge_and_the_switch_at_the_other() {
     let window = Window::fill(
-        Toggle::new("Wi-Fi", State::new(false))
-            .into_view()
-            .toggle_style(SwitchToggleStyle::new().fills_width(true)),
+        Toggle::new("Wi-Fi", State::new(false)).style(SwitchToggleStyle::new().fills_width(true)),
     );
     let (track, _) = switch(&window);
 
@@ -274,11 +272,7 @@ impl ToggleStyle for Dots {
 fn a_style_of_the_environment_draws_the_toggle_and_is_made_once() {
     let made = Rc::new(Cell::new(0));
     let on = State::new(false);
-    let window = Window::fill(
-        Toggle::new("Wi-Fi", on)
-            .into_view()
-            .toggle_style(Dots(made.clone())),
-    );
+    let window = Window::fill(Toggle::new("Wi-Fi", on).style(Dots(made.clone())));
 
     on.set(true);
     elg_reactive::flush_effects();
@@ -306,15 +300,13 @@ fn a_selectable_text_in_the_label_of_a_toggle_does_not_select() {
 fn style_options_win_over_the_tokens() {
     let green = Color::new(0.0, 1.0, 0.0, 1.0);
     let window = Window::fill(
-        Toggle::unlabeled(State::new(true))
-            .into_view()
-            .toggle_style(
-                SwitchToggleStyle::new()
-                    .on(green)
-                    .width(60.0)
-                    .height(30.0)
-                    .knob_inset(5.0),
-            ),
+        Toggle::unlabeled(State::new(true)).style(
+            SwitchToggleStyle::new()
+                .on(green)
+                .width(60.0)
+                .height(30.0)
+                .knob_inset(5.0),
+        ),
     );
     let all = rects(&window);
     let track = all
@@ -356,7 +348,7 @@ fn flipped(style: SwitchToggleStyle) -> Window {
     elg_animation::set_frame_time(100.0);
 
     let on = State::new(false);
-    let mut window = Window::fill(Toggle::unlabeled(on).toggle_style(style));
+    let mut window = Window::fill(Toggle::unlabeled(on).style(style));
 
     frame(&mut window);
     window.click(10.0, 10.0);
@@ -470,7 +462,7 @@ fn a_style_flips_the_toggle_with_its_own_animation() {
 
     let kept = Rc::new(RefCell::new(None));
     let on = State::new(false);
-    let mut window = Window::fill(Toggle::unlabeled(on).toggle_style(Own(kept.clone())));
+    let mut window = Window::fill(Toggle::unlabeled(on).style(Own(kept.clone())));
 
     frame(&mut window);
     kept.borrow().as_ref().expect("the style was made").toggle();
@@ -511,7 +503,7 @@ fn a_style_that_says_nothing_of_animation_flips_smoothly_over_a_third_of_a_secon
     elg_animation::set_frame_time(100.0);
 
     let on = State::new(false);
-    let mut window = Window::fill(Toggle::unlabeled(on).toggle_style(Plain));
+    let mut window = Window::fill(Toggle::unlabeled(on).style(Plain));
 
     frame(&mut window);
     window.click(5.0, 5.0);

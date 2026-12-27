@@ -2,10 +2,9 @@
 //! the header and reveals the body; collapsed content is not mounted until expanded.
 
 use crate::accessibility::{AccessRole, AccessibilitySpec, ToggleState, with_accessibility};
-use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle, IntoLabel};
+use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle, IntoLabel};
 use crate::controls::control::{IntoBinding, enabled_cursor};
 use crate::environment::EnvironmentValues;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
 use crate::events::event_element::DisabledKey;
 use crate::events::handlers::EventExt;
@@ -114,16 +113,6 @@ crate::environment::define_style_key! {
     key_doc = "The style of the disclosure groups below, which is read when one is made.",
 }
 
-/// The style of the disclosure groups inside a view.
-#[crate::dot_helpers]
-pub trait DisclosureGroupExt: IntoView + Sized {
-    fn disclosure_group_style(self, style: impl DisclosureGroupStyle) -> View {
-        self.environment::<DisclosureGroupStyleKey>(AnyDisclosureGroupStyle::new(style))
-    }
-}
-
-impl<V: IntoView> DisclosureGroupExt for V {}
-
 /// A collapsible section with a header label and expandable content.
 ///
 /// May be controlled by an external `Binding<bool>` (via [`DisclosureGroup::new`]) or manage its
@@ -133,6 +122,7 @@ pub struct DisclosureGroup {
     is_expanded: Option<Binding<bool>>,
     initially_expanded: bool,
     content: View,
+    style: Option<AnyDisclosureGroupStyle>,
 }
 
 #[crate::dot_helpers]
@@ -144,6 +134,7 @@ impl DisclosureGroup {
             is_expanded: Some(is_expanded.into_binding()),
             initially_expanded: false,
             content: View::empty(),
+            style: None,
         }
     }
 
@@ -154,6 +145,7 @@ impl DisclosureGroup {
             is_expanded: None,
             initially_expanded: false,
             content: View::empty(),
+            style: None,
         }
     }
 
@@ -170,6 +162,13 @@ impl DisclosureGroup {
 
         self
     }
+
+    /// Overrides the style of this disclosure group.
+    pub fn style(mut self, style: impl DisclosureGroupStyle) -> Self {
+        self.style = Some(AnyDisclosureGroupStyle::new(style));
+
+        self
+    }
 }
 
 impl IntoView for DisclosureGroup {
@@ -179,6 +178,7 @@ impl IntoView for DisclosureGroup {
             is_expanded: self.is_expanded,
             initially_expanded: self.initially_expanded,
             content: self.content,
+            style: self.style,
         });
 
         with_accessibility(
@@ -196,6 +196,7 @@ struct DisclosureGroupNode {
     is_expanded: Option<Binding<bool>>,
     initially_expanded: bool,
     content: View,
+    style: Option<AnyDisclosureGroupStyle>,
 }
 
 impl ViewNode for DisclosureGroupNode {
@@ -204,7 +205,10 @@ impl ViewNode for DisclosureGroupNode {
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let style = untrack(|| context.environment().get::<DisclosureGroupStyleKey>());
+        let style = self
+            .style
+            .clone()
+            .unwrap_or_else(|| untrack(|| context.environment().get::<DisclosureGroupStyleKey>()));
         let environment = context.environment().clone();
         let is_expanded = self
             .is_expanded
@@ -358,8 +362,8 @@ impl DisclosureGroupStyle for DefaultDisclosureGroupStyle {
         let toggle_group = group.clone();
         let toggle_state = group.clone();
         let header = Button::new(header_row, move || toggle_group.toggle())
-            .into_view()
-            .button_style(DisclosureHeaderStyle);
+            .style(DisclosureHeaderStyle)
+            .into_view();
         let header = with_accessibility(
             header,
             AccessibilitySpec {

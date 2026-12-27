@@ -1,13 +1,12 @@
 //! The stepper: discrete increment and decrement buttons bound to a numeric value, with optional
 //! label, range clamping, wrap-around, and keyboard support.
 
-use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle, IntoLabel};
+use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle, IntoLabel};
 use crate::controls::control::{IntoBinding, enabled_cursor, enabled_foreground};
 use crate::controls::numeric::{
     NumericBounds, NumericValue, StepperAccessHooks, StepperAccessSnapshot, stepper_accessibility,
 };
 use crate::environment::EnvironmentValues;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{Number, Prop};
 use crate::events::KeyKind;
 use crate::events::event_element::DisabledKey;
@@ -91,21 +90,12 @@ crate::environment::define_style_key! {
     key_doc = "The style of the steppers below, which is read when a stepper is made.",
 }
 
-/// The style of the steppers inside a view.
-#[crate::dot_helpers]
-pub trait StepperExt: IntoView + Sized {
-    fn stepper_style(self, style: impl StepperStyle) -> View {
-        self.environment::<StepperStyleKey>(AnyStepperStyle::new(style))
-    }
-}
-
-impl<V: IntoView> StepperExt for V {}
-
 /// A discrete increment/decrement control bound to a numeric value.
 pub struct Stepper {
     label: Option<View>,
     value: NumericValue,
     bounds: NumericBounds,
+    style: Option<AnyStepperStyle>,
 }
 
 #[crate::dot_helpers]
@@ -116,6 +106,7 @@ impl Stepper {
             label: None,
             value: NumericValue::F64(value.into_binding()),
             bounds: NumericBounds::default(),
+            style: None,
         }
     }
 
@@ -125,6 +116,7 @@ impl Stepper {
             label: None,
             value: NumericValue::F32(value.into_binding()),
             bounds: NumericBounds::default(),
+            style: None,
         }
     }
 
@@ -134,6 +126,7 @@ impl Stepper {
             label: None,
             value: NumericValue::I32(value.into_binding()),
             bounds: NumericBounds::default(),
+            style: None,
         }
     }
 
@@ -179,6 +172,13 @@ impl Stepper {
 
         self
     }
+
+    /// Overrides the style of this stepper.
+    pub fn style(mut self, style: impl StepperStyle) -> Self {
+        self.style = Some(AnyStepperStyle::new(style));
+
+        self
+    }
 }
 
 impl IntoView for Stepper {
@@ -187,6 +187,7 @@ impl IntoView for Stepper {
             label: self.label,
             value: self.value,
             bounds: self.bounds.sanitized(),
+            style: self.style,
         })
     }
 }
@@ -225,6 +226,7 @@ struct StepperNode {
     label: Option<View>,
     value: NumericValue,
     bounds: NumericBounds,
+    style: Option<AnyStepperStyle>,
 }
 
 impl ViewNode for StepperNode {
@@ -233,7 +235,10 @@ impl ViewNode for StepperNode {
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let style = untrack(|| context.environment().get::<StepperStyleKey>());
+        let style = self
+            .style
+            .clone()
+            .unwrap_or_else(|| untrack(|| context.environment().get::<StepperStyleKey>()));
         let environment = context.environment().clone();
         let shared = Rc::new(StepperShared {
             value: Cell::new(self.value),
@@ -457,8 +462,7 @@ impl StepperStyle for DefaultStepperStyle {
             Rc::new(move || cfg.can_decrement())
         };
         let dec_button = Button::new(Text::new("−"), move || dec_cfg.decrement())
-            .into_view()
-            .button_style(StepButtonStyle { active: dec_active });
+            .style(StepButtonStyle { active: dec_active });
 
         let inc_cfg = stepper.clone();
         let inc_active: Rc<dyn Fn() -> bool> = {
@@ -466,8 +470,7 @@ impl StepperStyle for DefaultStepperStyle {
             Rc::new(move || cfg.can_increment())
         };
         let inc_button = Button::new(Text::new("+"), move || inc_cfg.increment())
-            .into_view()
-            .button_style(StepButtonStyle { active: inc_active });
+            .style(StepButtonStyle { active: inc_active });
 
         let divider = Rectangle.fill(ThemeColor::Outline).frame(1.0, 16.0);
 

@@ -1,7 +1,6 @@
 //! The push button: a control that owns the press, hover and focus, and a style that draws it.
 
 use crate::controls::control::{ControlOptions, ControlState, lower_control, update_control};
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::IntoProp;
 use crate::environment::prop::Prop;
 use crate::environment::{Environment, EnvironmentValues};
@@ -83,16 +82,6 @@ impl AnyButtonStyle {
     }
 }
 
-/// The style of the buttons inside a view.
-#[crate::dot_helpers]
-pub trait ButtonExt: IntoView + Sized {
-    fn button_style(self, style: impl ButtonStyle) -> View {
-        self.environment::<ButtonStyleKey>(AnyButtonStyle::new(style))
-    }
-}
-
-impl<V: IntoView> ButtonExt for V {}
-
 /// What can stand for a button's label: a title, which is a text, or any view.
 pub trait IntoLabel {
     fn into_label(self) -> View;
@@ -134,6 +123,7 @@ impl<V: IntoView> IntoLabel for V {
 pub struct Button {
     label: View,
     action: Rc<dyn Fn()>,
+    style: Option<AnyButtonStyle>,
 }
 
 impl Default for Button {
@@ -149,6 +139,7 @@ impl Button {
         Self {
             label: label.into_label(),
             action: callback::action(action),
+            style: None,
         }
     }
 
@@ -172,6 +163,13 @@ impl Button {
 
         self
     }
+
+    /// Overrides the style of this button.
+    pub fn style(mut self, style: impl ButtonStyle) -> Self {
+        self.style = Some(AnyButtonStyle::new(style));
+
+        self
+    }
 }
 
 impl IntoView for Button {
@@ -179,6 +177,7 @@ impl IntoView for Button {
         View::new(ButtonNode {
             label: self.label,
             action: self.action,
+            style: self.style,
         })
     }
 }
@@ -186,6 +185,7 @@ impl IntoView for Button {
 struct ButtonNode {
     label: View,
     action: Rc<dyn Fn()>,
+    style: Option<AnyButtonStyle>,
 }
 
 impl ViewNode for ButtonNode {
@@ -196,7 +196,10 @@ impl ViewNode for ButtonNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let label_slot = ViewSlot::new(self.label.clone());
         let label = label_slot.view();
-        let style = untrack(|| context.environment().get::<ButtonStyleKey>());
+        let style = self
+            .style
+            .clone()
+            .unwrap_or_else(|| untrack(|| context.environment().get::<ButtonStyleKey>()));
 
         // The style is chosen when the button is made, and it draws where the environment of the
         // button is current.

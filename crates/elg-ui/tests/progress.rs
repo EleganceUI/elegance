@@ -10,8 +10,7 @@ use elg_reactive::{State, flush_effects};
 use elg_render::display::Command;
 use elg_ui::{
     CircularProgressStyle, ColorScheme, ColorSchemeKey, EnvironmentExt, EnvironmentValues,
-    IntoView, LinearProgressStyle, Mount, Progress, ProgressExt, ThemeColor, TintKey, TreeRef,
-    View,
+    IntoView, LinearProgressStyle, Mount, Progress, ThemeColor, TintKey, TreeRef, View,
 };
 
 struct Shown {
@@ -206,11 +205,7 @@ fn the_arc_of_a_ring_that_is_busy_turns_once_a_second_at_a_constant_speed() {
 
 #[test]
 fn a_ring_with_a_fraction_fills_clockwise_from_the_top() {
-    let shown = Shown::new(
-        Progress::new(0.5)
-            .into_view()
-            .progress_style(CircularProgressStyle::new()),
-    );
+    let shown = Shown::new(Progress::new(0.5).style(CircularProgressStyle::new()));
 
     assert_eq!(shown.size(None), Size::new(20.0, 20.0));
 
@@ -230,11 +225,7 @@ fn a_ring_with_a_fraction_fills_clockwise_from_the_top() {
 
 #[test]
 fn an_empty_ring_has_a_track_and_no_arc() {
-    let shown = Shown::new(
-        Progress::new(0.0)
-            .into_view()
-            .progress_style(CircularProgressStyle::new()),
-    );
+    let shown = Shown::new(Progress::new(0.0).style(CircularProgressStyle::new()));
     let (commands, _) = shown.painted(None);
 
     assert_eq!(commands.len(), 1);
@@ -261,11 +252,7 @@ fn the_default_changes_from_a_bar_to_a_ring_when_the_fraction_comes_and_goes() {
 #[test]
 fn a_bar_that_is_busy_sweeps_a_segment_across_its_track_inside_it() {
     let clock = Clock::start();
-    let shown = Shown::new(
-        Progress::indeterminate()
-            .into_view()
-            .progress_style(LinearProgressStyle::new()),
-    );
+    let shown = Shown::new(Progress::indeterminate().style(LinearProgressStyle::new()));
 
     assert_eq!(shown.size(Some(100.0)), Size::new(100.0, 6.0));
 
@@ -303,7 +290,7 @@ fn a_style_gives_its_own_sizes_and_colours() {
     let green = Color::new(0.0, 1.0, 0.0, 1.0);
     let grey = Color::new(0.5, 0.5, 0.5, 1.0);
     let bar = Shown::new(
-        Progress::new(0.5).into_view().progress_style(
+        Progress::new(0.5).style(
             LinearProgressStyle::new()
                 .thickness(3.0)
                 .track(grey)
@@ -317,9 +304,7 @@ fn a_style_gives_its_own_sizes_and_colours() {
     assert_eq!((drawn[0].2, drawn[1].2), (grey, green));
 
     let ring = Shown::new(
-        Progress::new(0.5)
-            .into_view()
-            .progress_style(CircularProgressStyle::new().size(14.0).line_width(2.0)),
+        Progress::new(0.5).style(CircularProgressStyle::new().size(14.0).line_width(2.0)),
     );
 
     assert_eq!(ring.size(None), Size::new(14.0, 14.0));
@@ -351,11 +336,7 @@ fn the_track_is_the_outline_of_the_theme_in_the_scheme_of_the_window() {
 
 #[test]
 fn a_fraction_that_is_not_a_number_is_none_of_the_way() {
-    let ring = Shown::new(
-        Progress::new(f32::NAN)
-            .into_view()
-            .progress_style(CircularProgressStyle::new()),
-    );
+    let ring = Shown::new(Progress::new(f32::NAN).style(CircularProgressStyle::new()));
     let (commands, _) = ring.painted(None);
 
     assert_eq!(commands.len(), 1, "a track and no arc");
@@ -369,7 +350,7 @@ fn a_fraction_that_is_not_a_number_is_none_of_the_way() {
 fn circular_progress_style_configures_indeterminate_sweep_and_period() {
     let clock = Clock::start();
     let style = CircularProgressStyle::new().sweep(0.5).period(2.0);
-    let shown = Shown::new(Progress::indeterminate().into_view().progress_style(style));
+    let shown = Shown::new(Progress::indeterminate().style(style));
     let arc_bounds = |commands: &[Command]| match &commands[1] {
         Command::Path(path) => path.bounds,
         other => panic!("{other:?}"),
@@ -404,17 +385,14 @@ fn circular_progress_style_configures_indeterminate_sweep_and_period() {
 #[test]
 fn circular_progress_style_handles_clamped_and_non_finite_sweep_and_period() {
     // Zero sweep draws only the track.
-    let zero_sweep = Shown::new(
-        Progress::indeterminate()
-            .into_view()
-            .progress_style(CircularProgressStyle::new().sweep(0.0)),
-    );
+    let zero_sweep =
+        Shown::new(Progress::indeterminate().style(CircularProgressStyle::new().sweep(0.0)));
     let (commands, _) = zero_sweep.painted(None);
     assert_eq!(commands.len(), 1, "zero sweep draws track only");
 
     // Non-finite sweep and non-positive/non-finite period fall back cleanly to defaults.
     let bad = Shown::new(
-        Progress::indeterminate().into_view().progress_style(
+        Progress::indeterminate().style(
             CircularProgressStyle::new()
                 .sweep(f32::NAN)
                 .period(f64::NAN),

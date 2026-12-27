@@ -1,13 +1,12 @@
 //! The number input: a number that is typed, stepped with arrows or the keys, or scrubbed by
 //! dragging. A style draws the box around the field and the arrows.
 
-use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
+use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle};
 use crate::controls::control::{IntoBinding, length_here};
 use crate::controls::numeric::{
     NumericValue, StepperAccessHooks, StepperAccessSnapshot, stepper_accessibility,
 };
 use crate::environment::EnvironmentValues;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::events::event_element::DisabledKey;
 use crate::events::handlers::EventExt;
@@ -23,7 +22,7 @@ use crate::layout::Layout;
 use crate::layout::modifiers::ViewExt;
 use crate::stacks::{HStack, VStack};
 use crate::styles::theme::{ThemeColor, TintKey};
-use crate::text::text_field::{PlainTextFieldStyle, TextField, TextFieldExt};
+use crate::text::text_field::{PlainTextFieldStyle, TextField};
 use crate::tree::{ElementId, ElementKind};
 use crate::view::when::when;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -109,16 +108,6 @@ crate::environment::define_style_key! {
     key_doc = "The style of the number inputs below, which is read when one is made.",
 }
 
-/// The style of the number inputs inside a view.
-#[crate::dot_helpers]
-pub trait NumberInputExt: IntoView + Sized {
-    fn number_input_style(self, style: impl NumberInputStyle) -> View {
-        self.environment::<NumberInputStyleKey>(AnyNumberInputStyle::new(style))
-    }
-}
-
-impl<V: IntoView> NumberInputExt for V {}
-
 /// The most digits that a number can be asked to show after the point.
 const MOST_DIGITS: usize = 30;
 /// The most digits that a number without a number of decimals shows after the point.
@@ -183,6 +172,7 @@ pub struct NumberInput {
     live: Prop<bool>,
     shows_buttons: Prop<bool>,
     scrubs: Prop<bool>,
+    style: Option<AnyNumberInputStyle>,
 }
 
 #[crate::dot_helpers]
@@ -215,6 +205,7 @@ impl NumberInput {
             live: Prop::Value(false),
             shows_buttons: Prop::Value(true),
             scrubs: Prop::Value(true),
+            style: None,
         }
     }
 
@@ -297,6 +288,13 @@ impl NumberInput {
 
         self
     }
+
+    /// Overrides the style of this number input.
+    pub fn style(mut self, style: impl NumberInputStyle) -> Self {
+        self.style = Some(AnyNumberInputStyle::new(style));
+
+        self
+    }
 }
 
 impl IntoView for NumberInput {
@@ -328,8 +326,7 @@ impl ViewNode for NumberInput {
 
                 move |event| logic.step_key(event)
             })
-            .into_view()
-            .text_field_style(PlainTextFieldStyle)
+            .style(PlainTextFieldStyle)
             .focused(focused.binding());
 
         let field = {
@@ -374,7 +371,10 @@ impl ViewNode for NumberInput {
             hovered,
             enabled,
         };
-        let style = untrack(|| environment.get::<NumberInputStyleKey>());
+        let style = self
+            .style
+            .clone()
+            .unwrap_or_else(|| untrack(|| environment.get::<NumberInputStyleKey>()));
         let body = style
             .0
             .make_body(configuration)
@@ -1139,8 +1139,7 @@ fn chevron(up: bool, size: f32) -> View {
 fn number_row(input: &NumberInputConfiguration, arrow_size: f32) -> View {
     let arrow = |up: bool, can: Rc<dyn Fn() -> bool>, step: Rc<dyn Fn()>| {
         Button::new(chevron(up, arrow_size), move || step())
-            .into_view()
-            .button_style(ArrowButtonStyle)
+            .style(ArrowButtonStyle)
             .disabled(Prop::from_environment(move |environment| {
                 environment.get::<DisabledKey>() || !can()
             }))

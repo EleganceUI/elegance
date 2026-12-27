@@ -371,7 +371,7 @@ fn TransformPlayground() -> impl IntoView {
                     HStack(spacing: 16) {
                         Toggle("Flip H", flip_h)
                         Toggle("Flip V", flip_v)
-                        Button("Reset", reset).button_style(BorderedButtonStyle)
+                        Button("Reset", reset).style(BorderedButtonStyle)
                     }
                 }
             }

@@ -2,10 +2,9 @@
 //! saturation/value square, hue bar, optional opacity bar, and hex text input.
 
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
-use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle, IntoLabel};
+use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle, IntoLabel};
 use crate::controls::control::IntoBinding;
 use crate::environment::EnvironmentValues;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
 use crate::events::event_element::DisabledKey;
 use crate::events::gestures::{AxisDragTracker, AxisDragUpdate, DragAxis};
@@ -266,21 +265,12 @@ crate::environment::define_style_key! {
     key_doc = "The style of the color pickers below, which is read when a color picker is made.",
 }
 
-/// The style of the color pickers inside a view.
-#[crate::dot_helpers]
-pub trait ColorPickerExt: IntoView + Sized {
-    fn color_picker_style(self, style: impl ColorPickerStyle) -> View {
-        self.environment::<ColorPickerStyleKey>(AnyColorPickerStyle::new(style))
-    }
-}
-
-impl<V: IntoView> ColorPickerExt for V {}
-
 /// A core color value picker bound to `Color`.
 pub struct ColorPicker {
     label: Option<View>,
     color: Binding<Color>,
     supports_opacity: bool,
+    style: Option<AnyColorPickerStyle>,
 }
 
 #[crate::dot_helpers]
@@ -290,6 +280,7 @@ impl ColorPicker {
             label: Some(label.into_label()),
             color: color.into_binding(),
             supports_opacity: true,
+            style: None,
         }
     }
 
@@ -298,12 +289,20 @@ impl ColorPicker {
             label: None,
             color: color.into_binding(),
             supports_opacity: true,
+            style: None,
         }
     }
 
     /// Whether the user can adjust the alpha channel (default `true`).
     pub fn supports_opacity(mut self, supports: bool) -> Self {
         self.supports_opacity = supports;
+
+        self
+    }
+
+    /// Overrides the style of this color picker.
+    pub fn style(mut self, style: impl ColorPickerStyle) -> Self {
+        self.style = Some(AnyColorPickerStyle::new(style));
 
         self
     }
@@ -317,6 +316,7 @@ impl IntoView for ColorPicker {
             label: self.label,
             color,
             supports_opacity,
+            style: self.style,
         });
 
         with_accessibility(
@@ -336,6 +336,7 @@ struct ColorPickerNode {
     label: Option<View>,
     color: Binding<Color>,
     supports_opacity: bool,
+    style: Option<AnyColorPickerStyle>,
 }
 
 impl ViewNode for ColorPickerNode {
@@ -345,7 +346,10 @@ impl ViewNode for ColorPickerNode {
 
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
-        let style = untrack(|| environment.get::<ColorPickerStyleKey>());
+        let style = self
+            .style
+            .clone()
+            .unwrap_or_else(|| untrack(|| environment.get::<ColorPickerStyleKey>()));
         let open = State::new(false);
         let shared = Rc::new(ColorPickerShared {
             color: Cell::new(self.color),
@@ -815,8 +819,7 @@ impl ColorPickerStyle for DefaultColorPickerStyle {
         let toggle_picker = picker.clone();
         let pop_picker = picker.clone();
         let swatch_button = Button::new(swatch_visual, move || toggle_picker.toggle())
-            .into_view()
-            .button_style(SwatchButtonStyle)
+            .style(SwatchButtonStyle)
             .popover_with(
                 picker.open_binding(),
                 move || {

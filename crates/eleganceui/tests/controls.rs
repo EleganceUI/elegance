@@ -386,7 +386,7 @@ fn core_flow_controls_and_modal_overlays_work_in_the_dsl() {
             Link("Documentation", move || {})
             Stepper("Copies", count).min(0).max(10)
             Picker(choice, vec![(0, "Fast"), (1, "Quality")])
-                .picker_style(RadioPickerStyle::new())
+                .style(RadioPickerStyle::new())
             DisclosureGroup("Details", expanded) {
                 Text("Expanded body")
             }

@@ -17,7 +17,7 @@ fn Counter() -> impl IntoView {
             HStack {
                 Button("−", move || count -= 1)
                 Button("Reset", move || count.set(0))
-                    .button_style(BorderedButtonStyle)
+                    .style(BorderedButtonStyle)
                     .disabled(move || count.get() == 0)
                 Button("+", move || count += 1)
             }

@@ -1,7 +1,7 @@
 //! The buttons of a custom title bar: minimize, maximize or restore, and close.
 
 use crate::accessibility::AccessibilityExt;
-use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
+use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle};
 use crate::environment::prop::Prop;
 use crate::environment::{Environment, EnvironmentValues};
 use crate::events::handlers::EventExt;
@@ -127,7 +127,7 @@ fn caption_controls(options: WindowControls, window: &WindowRef) -> View {
 
         row = row.child(
             Button::new(caption_icon(Icon::Minimize), move || target.minimize())
-                .button_style(CaptionStyle::new(false, window))
+                .style(CaptionStyle::new(false, window))
                 .accessibility_label("Minimize"),
         );
     }
@@ -153,7 +153,7 @@ fn caption_controls(options: WindowControls, window: &WindowRef) -> View {
 
         row = row.child(
             Button::new(label, move || target.toggle_maximized())
-                .button_style(CaptionStyle::new(false, window))
+                .style(CaptionStyle::new(false, window))
                 .accessibility_label(name),
         );
     }
@@ -162,7 +162,7 @@ fn caption_controls(options: WindowControls, window: &WindowRef) -> View {
 
     row = row.child(
         Button::new(caption_icon(Icon::Close), move || target.close())
-            .button_style(CaptionStyle::new(true, window))
+            .style(CaptionStyle::new(true, window))
             .accessibility_label("Close"),
     );
 
@@ -175,7 +175,7 @@ fn traffic_lights(options: WindowControls, window: &WindowRef) -> View {
 
     row = row.child(
         Button::new(View::empty(), move || target.close())
-            .button_style(LightStyle::new(Color::hex(0xFF5F57), window))
+            .style(LightStyle::new(Color::hex(0xFF5F57), window))
             .accessibility_label("Close"),
     );
 
@@ -184,7 +184,7 @@ fn traffic_lights(options: WindowControls, window: &WindowRef) -> View {
 
         row = row.child(
             Button::new(View::empty(), move || target.minimize())
-                .button_style(LightStyle::new(Color::hex(0xFEBC2E), window))
+                .style(LightStyle::new(Color::hex(0xFEBC2E), window))
                 .accessibility_label("Minimize"),
         );
     }
@@ -194,7 +194,7 @@ fn traffic_lights(options: WindowControls, window: &WindowRef) -> View {
 
         row = row.child(
             Button::new(View::empty(), move || target.toggle_maximized())
-                .button_style(LightStyle::new(Color::hex(0x28C840), window))
+                .style(LightStyle::new(Color::hex(0x28C840), window))
                 .accessibility_label("Maximize"),
         );
     }

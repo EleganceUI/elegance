@@ -10,8 +10,8 @@ use elg_reactive::State;
 use elg_render::display::Command;
 use elg_ui::{
     BarNavigationStackStyle, Button, IntoView, KeyEvent, KeyKind, NavigationStack,
-    NavigationStackConfiguration, NavigationStackOptions, NavigationStackStyle,
-    NavigationStackStyleExt, PageTransition, ScrollEvent, Text, View,
+    NavigationStackConfiguration, NavigationStackOptions, NavigationStackStyle, PageTransition,
+    ScrollEvent, Text, View,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -81,8 +81,7 @@ fn the_style_gets_the_titles_and_goes_back() {
             title: Some(Rc::new(|id: &i32| format!("Note {id}"))),
             ..NavigationStackOptions::default()
         })
-        .into_view()
-        .navigation_stack_style(Recording(seen.clone())),
+        .style(Recording(seen.clone())),
         300.0,
         200.0,
     );
@@ -350,8 +349,7 @@ fn the_bar_shows_the_title_and_a_back_button_with_the_title_of_the_page_before()
             title: Some(Rc::new(|route: &i32| format!("Page {route}"))),
             ..immediately()
         })
-        .into_view()
-        .navigation_stack_style(BarNavigationStackStyle::default()),
+        .style(BarNavigationStackStyle::default()),
         360.0,
         160.0,
     );

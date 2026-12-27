@@ -2,11 +2,10 @@
 //! column resizing, shared column widths across header and rows, and optional row selection.
 
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
-use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
+use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle};
 use crate::controls::control::IntoBinding;
 use crate::controls::row_selection::{Selection, SelectionExt};
 use crate::environment::EnvironmentValues;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::events::gestures::{AxisDragTracker, AxisDragUpdate, DragAxis};
 use crate::events::handlers::EventExt;
@@ -204,16 +203,6 @@ crate::environment::define_style_key! {
     key_doc = "The style of the tables below, which is read when a table is made.",
 }
 
-/// The style of the tables inside a view.
-#[crate::dot_helpers]
-pub trait TableExt: IntoView + Sized {
-    fn table_style(self, style: impl TableStyle) -> View {
-        self.environment::<TableStyleKey>(AnyTableStyle::new(style))
-    }
-}
-
-impl<V: IntoView> TableExt for V {}
-
 type SelectionApplier = Rc<dyn Fn(View) -> View>;
 
 /// A virtualized multi-column data table with sortable and resizable columns.
@@ -225,6 +214,7 @@ pub struct Table<T: Clone + PartialEq + 'static> {
     selection: Option<SelectionApplier>,
     row_height: Option<f32>,
     show_separators: bool,
+    style: Option<AnyTableStyle>,
 }
 
 #[crate::dot_helpers]
@@ -241,6 +231,7 @@ impl<T: Clone + PartialEq + 'static> Table<T> {
             selection: None,
             row_height: None,
             show_separators: true,
+            style: None,
         }
     }
 
@@ -301,6 +292,13 @@ impl<T: Clone + PartialEq + 'static> Table<T> {
     /// Whether subtle horizontal hairlines are drawn between rows (default `true`).
     pub fn separators(mut self, show: bool) -> Self {
         self.show_separators = show;
+
+        self
+    }
+
+    /// Overrides the style of this table.
+    pub fn style(mut self, style: impl TableStyle) -> Self {
+        self.style = Some(AnyTableStyle::new(style));
 
         self
     }
@@ -587,6 +585,7 @@ impl<T: Clone + PartialEq + 'static> IntoView for Table<T> {
             selection: self.selection,
             row_height: self.row_height,
             show_separators: self.show_separators,
+            style: self.style,
         });
 
         with_accessibility(
@@ -607,6 +606,7 @@ struct TableNode<T: Clone + PartialEq + 'static> {
     selection: Option<SelectionApplier>,
     row_height: Option<f32>,
     show_separators: bool,
+    style: Option<AnyTableStyle>,
 }
 
 struct TableShared {
@@ -694,7 +694,10 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let style = untrack(|| context.environment().get::<TableStyleKey>());
+        let style = self
+            .style
+            .clone()
+            .unwrap_or_else(|| untrack(|| context.environment().get::<TableStyleKey>()));
         let sort = self.sort.unwrap_or_else(|| State::new(None).binding());
         let sort_version = State::new(0_u64);
         let layout_version = State::new(0_u64);
@@ -789,8 +792,8 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
                     };
                     sort_click.sort_set(next);
                 })
+                .style(HeaderButtonStyle)
                 .into_view()
-                .button_style(HeaderButtonStyle)
             } else {
                 label_row
                     .padding_insets(EdgeInsets::symmetric(10.0, 6.0))

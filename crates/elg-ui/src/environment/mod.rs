@@ -239,6 +239,14 @@ macro_rules! define_style_key {
                 $any::new($default)
             }
         }
+
+        impl $crate::styles::control_style::ControlStyle for $any {
+            fn apply(self, view: $crate::view::View) -> $crate::view::View {
+                use $crate::environment::environment_ext::EnvironmentExt;
+
+                view.environment::<$key>(self)
+            }
+        }
     };
 }
 

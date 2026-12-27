@@ -2,10 +2,9 @@
 //! content. A style draws the tab bar and arranges it around the content.
 
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
-use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle, IntoLabel};
+use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle, IntoLabel};
 use crate::controls::control::{IndexedSelection, IntoBinding, LiveIndexedSelection};
 use crate::environment::EnvironmentValues;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
 use crate::events::handlers::EventExt;
 use crate::events::{KeyKind, PointerStyle};
@@ -110,16 +109,6 @@ crate::environment::define_style_key! {
     key_doc = "The style of the tab views below, which is read when a tab view is made.",
 }
 
-/// The style of the tab views inside a view.
-#[crate::dot_helpers]
-pub trait TabViewExt: IntoView + Sized {
-    fn tab_view_style(self, style: impl TabViewStyle) -> View {
-        self.environment::<TabViewStyleKey>(AnyTabViewStyle::new(style))
-    }
-}
-
-impl<V: IntoView> TabViewExt for V {}
-
 /// One tab inside a [`TabView`], carrying a selection value, a label, and its content view.
 pub struct Tab<T: 'static> {
     value: T,
@@ -176,6 +165,7 @@ pub struct TabView<T: 'static> {
     selection: Binding<T>,
     placement: TabPlacement,
     tabs: Vec<(T, View, View)>,
+    style: Option<AnyTabViewStyle>,
 }
 
 #[crate::dot_helpers]
@@ -185,6 +175,7 @@ impl<T: PartialEq + Clone + 'static> TabView<T> {
             selection: selection.into_binding(),
             placement: TabPlacement::Top,
             tabs: Vec::new(),
+            style: None,
         }
     }
 
@@ -220,6 +211,13 @@ impl<T: PartialEq + Clone + 'static> TabView<T> {
 
         self
     }
+
+    /// Overrides the style of this tab view.
+    pub fn style(mut self, style: impl TabViewStyle) -> Self {
+        self.style = Some(AnyTabViewStyle::new(style));
+
+        self
+    }
 }
 
 impl<T: PartialEq + Clone + 'static> IntoView for TabView<T> {
@@ -241,6 +239,7 @@ impl<T: PartialEq + Clone + 'static> IntoView for TabView<T> {
             contents,
             placement: self.placement,
             selection,
+            style: self.style,
         })
     }
 }
@@ -258,6 +257,7 @@ struct TabViewNode {
     contents: Vec<View>,
     placement: TabPlacement,
     selection: IndexedSelection,
+    style: Option<AnyTabViewStyle>,
 }
 
 impl ViewNode for TabViewNode {
@@ -266,7 +266,10 @@ impl ViewNode for TabViewNode {
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let style = untrack(|| context.environment().get::<TabViewStyleKey>());
+        let style = self
+            .style
+            .clone()
+            .unwrap_or_else(|| untrack(|| context.environment().get::<TabViewStyleKey>()));
         let live_selection = LiveIndexedSelection::new(self.selection.clone());
         let selection = live_selection.as_selection();
         let label_slots: Vec<ViewSlot> = self.labels.iter().cloned().map(ViewSlot::new).collect();
@@ -746,11 +749,11 @@ impl TabViewStyle for UnderlineTabViewStyle {
                 let is_selected: Rc<dyn Fn() -> bool> =
                     Rc::new(move || chosen.selected() == Some(index));
                 let button = Button::new(label.clone(), move || choose.select(index))
-                    .into_view()
-                    .button_style(UnderlineTabButtonStyle {
+                    .style(UnderlineTabButtonStyle {
                         selected: is_selected.clone(),
                         placement,
-                    });
+                    })
+                    .into_view();
 
                 with_accessibility(
                     button,

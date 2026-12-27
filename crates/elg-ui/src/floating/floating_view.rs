@@ -38,8 +38,22 @@ pub(crate) struct FloatingKind {
     pub full_window: bool,
 }
 
-/// What the style of a popup says of how it comes and goes, in the environment of its view.
-pub(crate) type StyleMotion = fn(&EnvironmentValues) -> Option<PopupMotion>;
+/// What the style of a popup says of how it comes and goes, either from the environment of its
+/// view or from an explicit per-instance style override.
+#[derive(Clone)]
+pub(crate) enum StyleMotion {
+    FromEnvironment(fn(&EnvironmentValues) -> Option<PopupMotion>),
+    Fixed(Option<PopupMotion>),
+}
+
+impl StyleMotion {
+    fn resolve(&self, environment: &EnvironmentValues) -> Option<PopupMotion> {
+        match self {
+            Self::FromEnvironment(read) => untrack(|| read(environment)),
+            Self::Fixed(motion) => motion.clone(),
+        }
+    }
+}
 
 /// What the view knows of its content being open.
 #[derive(Default)]
@@ -125,10 +139,10 @@ impl Shared {
     /// What the options say, even that there is none, and else what the style says.
     fn resolve_motion(&self, environment: &EnvironmentValues) -> Option<PopupMotion> {
         let options_motion = self.options.borrow().motion.clone();
-        let style_motion = self.kind.borrow().style_motion;
+        let style_motion = self.kind.borrow().style_motion.clone();
 
         options_motion
-            .or_else(|| style_motion.and_then(|style| untrack(|| style(environment))))
+            .or_else(|| style_motion.and_then(|style| style.resolve(environment)))
             .filter(PopupMotion::animates)
     }
 

@@ -15,9 +15,8 @@ use elg_ui::{
     AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind, ContextMenuExt,
     EffectsExt, ElementId, EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind, Menu,
     MenuItem, PointerKind, PointerStyle, ScrollAxes, ScrollEvent, ScrollView, TextArea, TextField,
-    TextFieldConfiguration, TextFieldExt, TextFieldStyle, TextInputEvent, TextSelection,
-    ThemeColor, TintKey, VStack, View, ViewExt, ZStack, build_accessibility_tree,
-    perform_access_request, window_layer,
+    TextFieldConfiguration, TextFieldStyle, TextInputEvent, TextSelection, ThemeColor, TintKey,
+    VStack, View, ViewExt, ZStack, build_accessibility_tree, perform_access_request, window_layer,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -688,8 +687,7 @@ fn a_text_area_takes_the_height_it_is_offered_and_edits_in_lines() {
 fn a_style_of_the_environment_places_the_text_and_the_plain_style_has_no_box() {
     let mut window = field_in(
         TextField::new("Name", text("Hi"))
-            .into_view()
-            .text_field_style(elg_ui::PlainTextFieldStyle)
+            .style(elg_ui::PlainTextFieldStyle)
             .frame(160.0, 32.0),
     );
     let drawn = commands(&mut window);
@@ -920,8 +918,7 @@ fn read_only_field_and_area_allow_focus_selection_and_copy_and_expose_accessibil
     let mut window = field_in(
         TextField::new("Code", content)
             .read_only(move || read_only.get())
-            .into_view()
-            .text_field_style(ProbeStyle(observed))
+            .style(ProbeStyle(observed))
             .frame(160.0, 32.0),
     );
     window.frame();

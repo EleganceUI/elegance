@@ -22,12 +22,12 @@ fn timeline_phase_and_value_keyframe_animators_work_in_elg_dsl() {
             // Declarative breathing spinner with ValueKeyframeAnimator + CircularProgressStyle.
             ValueKeyframeAnimator(sweep_timeline, repeating: true) { sweep in
                 Progress(sweep)
-                    .progress_style(CircularProgressStyle::new().size(28).line_width(3))
+                    .style(CircularProgressStyle::new().size(28).line_width(3))
             }
 
             // Indeterminate spinner with custom sweep and period.
             Progress()
-                .progress_style(CircularProgressStyle::new().sweep(0.4).period(1.5))
+                .style(CircularProgressStyle::new().sweep(0.4).period(1.5))
 
             // Multi-phase opacity pulse with Signal interpolation in Text.
             PhaseAnimator([0.3_f32, 1.0_f32], animation: .linear, dwell: 0.1) { level in

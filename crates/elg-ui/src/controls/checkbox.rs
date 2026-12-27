@@ -6,7 +6,6 @@ use crate::controls::control::{
     lower_control, update_control,
 };
 use crate::environment::EnvironmentValues;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::graphics::decoration::DecorationExt;
@@ -155,16 +154,6 @@ crate::environment::define_style_key! {
     key_doc = "The style of the check boxes below, which is read when one is made.",
 }
 
-/// The style of the check boxes inside a view.
-#[crate::dot_helpers]
-pub trait CheckboxExt: IntoView + Sized {
-    fn checkbox_style(self, style: impl CheckboxStyle) -> View {
-        self.environment::<CheckboxStyleKey>(AnyCheckboxStyle::new(style))
-    }
-}
-
-impl<V: IntoView> CheckboxExt for V {}
-
 /// A box bound to a value, for choosing something, where a toggle switches something on: a click,
 /// or Space or Enter with focus, checks it or unchecks it, and checks one that is mixed. Without a
 /// label it is the box alone, for where a label is beside it already.
@@ -172,6 +161,7 @@ pub struct Checkbox {
     label: Option<View>,
     is_checked: Binding<bool>,
     mixed: Prop<bool>,
+    style: Option<AnyCheckboxStyle>,
 }
 
 #[crate::dot_helpers]
@@ -181,6 +171,7 @@ impl Checkbox {
             label: Some(label.into_label()),
             is_checked: is_checked.into_binding(),
             mixed: Prop::Value(false),
+            style: None,
         }
     }
 
@@ -190,12 +181,20 @@ impl Checkbox {
             label: None,
             is_checked: is_checked.into_binding(),
             mixed: Prop::Value(false),
+            style: None,
         }
     }
 
     /// Some of what it stands for is checked: it shows a dash, and checking it checks it fully.
     pub fn mixed(mut self, mixed: impl IntoProp<bool>) -> Self {
         self.mixed = mixed.into_prop();
+
+        self
+    }
+
+    /// Overrides the style of this checkbox.
+    pub fn style(mut self, style: impl CheckboxStyle) -> Self {
+        self.style = Some(AnyCheckboxStyle::new(style));
 
         self
     }
@@ -207,6 +206,7 @@ impl IntoView for Checkbox {
             label: self.label,
             is_checked: self.is_checked,
             mixed: self.mixed,
+            style: self.style,
         })
     }
 }
@@ -215,6 +215,7 @@ struct CheckboxNode {
     label: Option<View>,
     is_checked: Binding<bool>,
     mixed: Prop<bool>,
+    style: Option<AnyCheckboxStyle>,
 }
 
 impl ViewNode for CheckboxNode {
@@ -224,7 +225,10 @@ impl ViewNode for CheckboxNode {
 
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
-        let style = untrack(|| environment.get::<CheckboxStyleKey>());
+        let style = self
+            .style
+            .clone()
+            .unwrap_or_else(|| untrack(|| environment.get::<CheckboxStyleKey>()));
         let shared = Rc::new(CheckboxShared {
             is_checked: Cell::new(self.is_checked),
             is_mixed: RefCell::new(self.mixed.clone()),

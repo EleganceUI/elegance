@@ -2,10 +2,9 @@
 //! options while keeping keyboard focus in the field; Up/Down/Enter/Escape drive the dropdown.
 
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
-use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
+use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle};
 use crate::controls::control::IntoBinding;
 use crate::environment::EnvironmentValues;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::events::event_element::DisabledKey;
 use crate::events::handlers::EventExt;
@@ -21,7 +20,7 @@ use crate::stacks::{HStack, VStack};
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::text::Text;
 use crate::text::font::{Font, FontExt, Weight};
-use crate::text::text_field::{PlainTextFieldStyle, TextField, TextFieldExt};
+use crate::text::text_field::{PlainTextFieldStyle, TextField};
 use crate::tree::ElementId;
 use crate::view::foreach::ForEach;
 use crate::view::update::ViewSlot;
@@ -94,16 +93,6 @@ crate::environment::define_style_key! {
     key_doc = "The style of the combo boxes below, which is read when a combo box is made.",
 }
 
-/// The style of the combo boxes inside a view.
-#[crate::dot_helpers]
-pub trait ComboBoxExt: IntoView + Sized {
-    fn combo_box_style(self, style: impl ComboBoxStyle) -> View {
-        self.environment::<ComboBoxStyleKey>(AnyComboBoxStyle::new(style))
-    }
-}
-
-impl<V: IntoView> ComboBoxExt for V {}
-
 /// An editable text field paired with a filterable popup list of options.
 pub struct ComboBox {
     placeholder: Prop<String>,
@@ -112,6 +101,7 @@ pub struct ComboBox {
     allow_custom: bool,
     case_sensitive: bool,
     max_visible: usize,
+    style: Option<AnyComboBoxStyle>,
 }
 
 #[crate::dot_helpers]
@@ -128,6 +118,7 @@ impl ComboBox {
             allow_custom: true,
             case_sensitive: false,
             max_visible: 8,
+            style: None,
         }
     }
 
@@ -151,6 +142,13 @@ impl ComboBox {
 
         self
     }
+
+    /// Overrides the style of this combo box.
+    pub fn style(mut self, style: impl ComboBoxStyle) -> Self {
+        self.style = Some(AnyComboBoxStyle::new(style));
+
+        self
+    }
 }
 
 impl IntoView for ComboBox {
@@ -163,6 +161,7 @@ impl IntoView for ComboBox {
             allow_custom: self.allow_custom,
             case_sensitive: self.case_sensitive,
             max_visible: self.max_visible,
+            style: self.style,
         });
 
         with_accessibility(
@@ -323,8 +322,8 @@ impl ComboBoxShared {
                     }
                 }
             })
+            .style(PlainTextFieldStyle)
             .into_view()
-            .text_field_style(PlainTextFieldStyle)
     }
 }
 
@@ -335,6 +334,7 @@ struct ComboBoxNode {
     allow_custom: bool,
     case_sensitive: bool,
     max_visible: usize,
+    style: Option<AnyComboBoxStyle>,
 }
 
 impl ViewNode for ComboBoxNode {
@@ -344,7 +344,10 @@ impl ViewNode for ComboBoxNode {
 
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
-        let style = untrack(|| environment.get::<ComboBoxStyleKey>());
+        let style = self
+            .style
+            .clone()
+            .unwrap_or_else(|| untrack(|| environment.get::<ComboBoxStyleKey>()));
         let initial_value = untrack(|| self.value.get());
 
         let open = State::new(false);
@@ -483,8 +486,8 @@ impl ViewNode for ComboBoxNode {
                             Button::new(Text::new(label.clone()), move || {
                                 choose.choose(label_click.clone())
                             })
+                            .style(ComboOptionStyle { highlighted: is_hi })
                             .into_view()
-                            .button_style(ComboOptionStyle { highlighted: is_hi })
                         },
                     );
 
@@ -663,9 +666,7 @@ impl ComboBoxStyle for DefaultComboBoxStyle {
             .frame(11.0, 11.0);
 
         let toggle_combo = combo.clone();
-        let toggle = Button::new(chevron, move || toggle_combo.toggle())
-            .into_view()
-            .button_style(ChevronButtonStyle);
+        let toggle = Button::new(chevron, move || toggle_combo.toggle()).style(ChevronButtonStyle);
 
         let shape = Shape::rounded_rectangle(7.0);
         HStack::new()

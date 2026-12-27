@@ -7,9 +7,9 @@ use elg_platform::{Key, Modifiers, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
     AccessNode, AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind, Button,
-    EffectsExt, EventExt, ForEach, HStack, IntoView, KeyKind, LazyVStack, PlainRowStyle,
-    PointerKind, RowConfiguration, RowSelectedKey, RowStyle, RowStyleExt, ScrollView, SelectionExt,
-    VStack, View, ViewExt, build_accessibility_tree, perform_access_request,
+    ControlStyleExt, EffectsExt, EventExt, ForEach, HStack, IntoView, KeyKind, LazyVStack,
+    PlainRowStyle, PointerKind, RowConfiguration, RowSelectedKey, RowStyle, ScrollView,
+    SelectionExt, VStack, View, ViewExt, build_accessibility_tree, perform_access_request,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
@@ -102,8 +102,7 @@ fn a_click_selects_a_row_and_the_style_sees_which() {
         VStack::new()
             .spacing(0.0)
             .child(list(&[10, 20, 30, 40]))
-            .selection(chosen)
-            .row_style(Recording(made.clone())),
+            .selection_with(chosen, |options| options.row_style(Recording(made.clone()))),
     );
     let selected = |made: &Rc<RefCell<Vec<RowConfiguration>>>| -> Vec<bool> {
         made.borrow()
@@ -163,7 +162,7 @@ fn controls_in_a_row_keep_their_clicks_and_other_children_are_not_rows() {
                 },
             ))
             .selection(chosen)
-            .row_style(PlainRowStyle),
+            .control_style(PlainRowStyle),
     );
 
     // The first child is not a row.
@@ -191,7 +190,7 @@ fn many_rows_are_selected_by_the_primary_key_a_range_and_select_all() {
             .spacing(0.0)
             .child(list(&[10, 20, 30, 40]))
             .selection(chosen)
-            .row_style(PlainRowStyle),
+            .control_style(PlainRowStyle),
     );
     let set = |items: &[i32]| items.iter().copied().collect::<BTreeSet<i32>>();
 
@@ -229,10 +228,11 @@ fn the_keyboard_moves_the_selection_and_enter_activates() {
         VStack::new()
             .spacing(0.0)
             .child(list(&[10, 20, 30, 40]))
-            .selection_with(chosen, move |options| {
-                options.on_activate(move |key: &i32| heard.borrow_mut().push(*key))
-            })
-            .row_style(Recording(made.clone())),
+            .selection_with(chosen, |options| {
+                options
+                    .on_activate(move |key: &i32| heard.borrow_mut().push(*key))
+                    .row_style(Recording(made.clone()))
+            }),
     );
     let focused = |made: &Rc<RefCell<Vec<RowConfiguration>>>| -> Vec<bool> {
         made.borrow()
@@ -287,7 +287,7 @@ fn shift_with_the_arrows_extends_and_a_horizontal_stack_uses_left_and_right() {
                 |_| square().frame(20.0, 20.0),
             ))
             .selection(chosen)
-            .row_style(PlainRowStyle),
+            .control_style(PlainRowStyle),
     );
     let set = |items: &[i32]| items.iter().copied().collect::<BTreeSet<i32>>();
 
@@ -322,7 +322,7 @@ fn keys_of_a_control_in_a_row_are_its_own() {
                 |_| Button::new("Go", || {}),
             ))
             .selection(chosen)
-            .row_style(PlainRowStyle),
+            .control_style(PlainRowStyle),
     );
 
     // Tab goes to the stack, then to the button of the first row.
@@ -341,7 +341,7 @@ fn a_disabled_stack_takes_no_clicks_and_no_keys() {
             .spacing(0.0)
             .child(list(&[10, 20]))
             .selection(chosen)
-            .row_style(PlainRowStyle)
+            .control_style(PlainRowStyle)
             .disabled(true),
     );
 
@@ -377,7 +377,7 @@ fn screen_readers_see_a_list_box_of_options_and_can_select_one() {
             .spacing(0.0)
             .child(list(&[10, 20, 30, 40]))
             .selection(chosen)
-            .row_style(PlainRowStyle),
+            .control_style(PlainRowStyle),
     );
     let tree = tree_of(&window);
     let boxes = nodes_with(&tree, AccessRole::ListBox);
@@ -431,7 +431,7 @@ fn what_is_in_a_row_can_read_whether_it_is_selected() {
                 },
             ))
             .selection(chosen)
-            .row_style(PlainRowStyle),
+            .control_style(PlainRowStyle),
     );
 
     assert!(seen.borrow().iter().all(|(_, selected)| !selected));
@@ -455,7 +455,7 @@ fn a_selectable_text_in_a_row_does_not_select_and_the_press_selects_the_row() {
                 |_| elg_ui::Text::new("Row").selectable(true),
             ))
             .selection(chosen)
-            .row_style(PlainRowStyle),
+            .control_style(PlainRowStyle),
     );
 
     window.events.pointer_button(
@@ -485,7 +485,7 @@ fn keys_that_the_list_does_not_take_are_not_consumed() {
             .spacing(0.0)
             .child(list(&[10, 20]))
             .selection(chosen)
-            .row_style(PlainRowStyle),
+            .control_style(PlainRowStyle),
     );
 
     press(&mut window, Key::Tab, Modifiers::default());
@@ -526,7 +526,7 @@ fn the_default_style_fills_the_selected_row_with_the_tint_and_builds_when_disabl
             .spacing(0.0)
             .child(list(&[10, 20, 30]))
             .selection(chosen)
-            .row_style(elg_ui::HighlightRowStyle::new().corner_radius(0.0))
+            .control_style(elg_ui::HighlightRowStyle::new().corner_radius(0.0))
             .disabled(true),
     );
 }
@@ -545,7 +545,7 @@ fn the_rows_of_a_lazy_stack_are_selected_by_key_built_or_not() {
         ))
         .spacing(0.0)
         .selection(chosen)
-        .row_style(PlainRowStyle),
+        .control_style(PlainRowStyle),
     ));
 
     flush(&mut window);
@@ -589,7 +589,7 @@ fn a_row_that_is_far_out_in_a_lazy_stack_of_rows_that_differ_in_height_is_brough
         ))
         .spacing(0.0)
         .selection(chosen)
-        .row_style(PlainRowStyle),
+        .control_style(PlainRowStyle),
     ));
 
     flush(&mut window);

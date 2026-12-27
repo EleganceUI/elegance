@@ -6,7 +6,6 @@ use crate::controls::control::{
     lower_control, shadow_here, update_control,
 };
 use crate::environment::EnvironmentValues;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::graphics::decoration::DecorationExt;
@@ -124,29 +123,22 @@ crate::environment::define_style_key! {
     key_doc = "The style of the toggles below, which is read when a toggle is made.",
 }
 
-/// The style of the toggles inside a view.
-#[crate::dot_helpers]
-pub trait ToggleExt: IntoView + Sized {
-    fn toggle_style(self, style: impl ToggleStyle) -> View {
-        self.environment::<ToggleStyleKey>(AnyToggleStyle::new(style))
-    }
-}
-
-impl<V: IntoView> ToggleExt for V {}
-
 /// An on and off control bound to a value: a click, or Space or Enter with focus, flips it. Its look
 /// is the style's, a switch unless set. Without a label it is the switch alone, for where a label is
 /// beside it already.
 pub struct Toggle {
     label: Option<View>,
     is_on: Binding<bool>,
+    style: Option<AnyToggleStyle>,
 }
 
+#[crate::dot_helpers]
 impl Toggle {
     pub fn new(label: impl IntoLabel, is_on: impl IntoBinding<bool>) -> Self {
         Self {
             label: Some(label.into_label()),
             is_on: is_on.into_binding(),
+            style: None,
         }
     }
 
@@ -155,7 +147,15 @@ impl Toggle {
         Self {
             label: None,
             is_on: is_on.into_binding(),
+            style: None,
         }
+    }
+
+    /// Overrides the style of this toggle.
+    pub fn style(mut self, style: impl ToggleStyle) -> Self {
+        self.style = Some(AnyToggleStyle::new(style));
+
+        self
     }
 }
 
@@ -164,6 +164,7 @@ impl IntoView for Toggle {
         View::new(ToggleNode {
             label: self.label,
             is_on: self.is_on,
+            style: self.style,
         })
     }
 }
@@ -171,6 +172,7 @@ impl IntoView for Toggle {
 struct ToggleNode {
     label: Option<View>,
     is_on: Binding<bool>,
+    style: Option<AnyToggleStyle>,
 }
 
 impl ViewNode for ToggleNode {
@@ -179,7 +181,10 @@ impl ViewNode for ToggleNode {
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let style = untrack(|| context.environment().get::<ToggleStyleKey>());
+        let style = self
+            .style
+            .clone()
+            .unwrap_or_else(|| untrack(|| context.environment().get::<ToggleStyleKey>()));
         let shared = Rc::new(ToggleShared {
             is_on: Cell::new(self.is_on),
             version: State::new(0),
