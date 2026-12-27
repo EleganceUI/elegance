@@ -6,9 +6,11 @@ use crate::environment::clipboard::ClipboardHandle;
 use crate::events::focus::FocusManager;
 use crate::graphics::paint::DisplayList;
 use crate::text::editor::{Editor, Geometry, Stop, TextSelection};
+use crate::text::flow::OBJECT;
 use crate::text::font::{Font, Fonts};
-use crate::text::run_style::{RunStyle, TextSpan};
+use crate::text::format::{Format, Formatting, Piece, Wrap, corner_of, selection_of};
 use crate::tree::{ElementId, WeakTreeRef};
+use crate::view::LowerContext;
 use elg_core::seconds_now;
 use elg_geometry::{CornerRadii, LayoutDirection, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
@@ -17,18 +19,16 @@ use elg_render::display::{
     Clip, Command, GlyphRun, RectCommand, RunLook, TextLook, run_backgrounds, run_lines,
 };
 use elg_text::{
-    FieldKind, FontId, LayoutOptions, StyledRun, TextAlignment, TextDirection, TextLayout,
+    FieldKind, FontId, LayoutOptions, LineBounds, Placeholder, StyledRun, TextAlignment,
+    TextDirection, TextLayout,
 };
-use std::ops::Range;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// How long the caret is shown, and then hidden, while it blinks, in seconds.
 const BLINK_HALF_PERIOD: f64 = 0.53;
 
-/// What styles the text of a field: the stretches of it that have a style of their own.
-pub(crate) type Styler = Rc<dyn Fn(&str) -> Vec<TextSpan>>;
-
-/// What a shaped text was made from: the text, the font, the width, the styles, the font library
+/// What a shaped text was made from: the text, the font, the width, the format, the font library
 /// epoch, and the layout direction.
 type ShapeKey = (String, Font, Option<u32>, u64, u64, LayoutDirection);
 
@@ -38,6 +38,16 @@ struct Shaped {
     layout: TextLayout,
     /// What it was made from.
     key: ShapeKey,
+}
+
+/// A view that is in the place of a range of the text.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Room {
+    pub child: ElementId,
+    /// The room it has on its line.
+    pub room: Placeholder,
+    /// What it is offered for it.
+    pub offer: ProposedSize,
 }
 
 /// The sizes the tokens give.
@@ -104,18 +114,20 @@ pub(crate) struct FieldState {
     /// Set when the caret moved or text changed and enclosing scroll views should reveal the caret
     /// after the next layout pass.
     pub pending_reveal: bool,
-    /// Says which stretches of the text are styled, if the app wants any.
-    pub styler: Option<Styler>,
-    /// The spans the styler gave for `styled_text`, cleaned: in text order, inside the text and
-    /// not overlapping, one to each run of the layout.
-    spans: Vec<Styled>,
-    /// The text the spans are for. None before the styler ran.
-    styled_text: Option<String>,
-    /// Counts the changes of the spans, so that a layout made from others is made again.
-    spans_generation: u64,
+    /// Says what is different about parts of the text, if the app wants anything to be.
+    formatting: Option<Rc<RefCell<Formatting>>>,
+    /// What it made of the text: in text order and not overlapping, one to each run of the layout.
+    pieces: Vec<Piece>,
+    /// The generation of the formatting that the pieces are from.
+    pieces_from: u64,
+    /// The views that are in the text, as they were measured last.
+    rooms: Vec<Room>,
+    /// Counts the changes of the pieces and of the rooms, so that a layout made from others is made
+    /// again.
+    generation: u64,
 
     shaped: Option<Shaped>,
-    /// Whether `editor`'s geometry matches the current `shaped` layout and spans.
+    /// Whether `editor`'s geometry matches the current `shaped` layout and pieces.
     geometry_fresh: bool,
     placeholder_shaped: Option<Shaped>,
     /// The width that lines wrap at, as of the last arrangement; none for a single line.
@@ -152,10 +164,11 @@ impl FieldState {
             field_id: None,
             editor_id: None,
             pending_reveal: false,
-            styler: None,
-            spans: Vec::new(),
-            styled_text: None,
-            spans_generation: 0,
+            formatting: None,
+            pieces: Vec::new(),
+            pieces_from: 0,
+            rooms: Vec::new(),
+            generation: 0,
             shaped: None,
             geometry_fresh: false,
             placeholder_shaped: None,
@@ -188,46 +201,44 @@ impl FieldState {
             return self.editor.shown();
         }
 
-        let labelled = self.labelled_text();
+        let replaced = self.replaced_text();
 
         if !self.editor.composing() {
-            return labelled;
+            return replaced;
         }
 
-        let at = self.labelled(self.editor.caret()).min(labelled.len());
+        let at = self.replaced(self.editor.caret()).min(replaced.len());
 
         format!(
             "{}{}{}",
-            &labelled[..at],
+            &replaced[..at],
             self.editor.composition(),
-            &labelled[at..]
+            &replaced[at..]
         )
     }
 
-    /// The labels of the spans that have one.
-    fn labels(&self) -> impl Iterator<Item = &Styled> {
-        let labelled = !self.editor.is_secure();
-
-        self.spans
-            .iter()
-            .filter(move |span| labelled && span.label.is_some())
+    /// The pieces that a view is in the place of.
+    fn views(&self) -> impl Iterator<Item = &Piece> {
+        self.pieces.iter().filter(|piece| piece.view.is_some())
     }
 
-    /// The text with each labelled range replaced by its label, before any composition.
-    fn labelled_text(&self) -> String {
+    /// The text with a character for a view in the place of each range that one is in, before any
+    /// composition.
+    fn replaced_text(&self) -> String {
         let text = self.editor.text();
         let mut shown = String::with_capacity(text.len());
         let mut done = 0;
 
-        for span in self.labels() {
-            if span.range.end > text.len() || span.range.start < done {
+        for piece in self.views() {
+            // The pieces are those of a text that was there before.
+            if piece.range.end > text.len() || piece.range.start < done {
                 continue;
             }
 
-            shown.push_str(&text[done..span.range.start]);
-            shown.push_str(span.label.as_deref().unwrap_or_default());
+            shown.push_str(&text[done..piece.range.start]);
+            shown.push_str(OBJECT);
 
-            done = span.range.end;
+            done = piece.range.end;
         }
 
         shown.push_str(&text[done..]);
@@ -235,18 +246,16 @@ impl FieldState {
         shown
     }
 
-    /// Where the text at `byte` is in the text with the labels in place, before any composition. A
-    /// byte inside a labelled range is at the start of its label.
-    fn labelled(&self, byte: usize) -> usize {
+    /// Where the text at `byte` is in the text with the views in place, before any composition. A
+    /// byte inside a range that a view is in the place of is at its start.
+    fn replaced(&self, byte: usize) -> usize {
         let mut shift = 0_isize;
 
-        for span in self.labels() {
-            let label = span.label.as_deref().unwrap_or_default().len() as isize;
-
-            if span.range.end <= byte {
-                shift += label - span.range.len() as isize;
-            } else if span.range.start < byte {
-                return (span.range.start as isize + shift) as usize;
+        for piece in self.views() {
+            if piece.range.end <= byte {
+                shift += OBJECT.len() as isize - piece.range.len() as isize;
+            } else if piece.range.start < byte {
+                return (piece.range.start as isize + shift) as usize;
             } else {
                 break;
             }
@@ -263,84 +272,147 @@ impl FieldState {
             return characters * crate::text::editor::BULLET.len_utf8();
         }
 
-        let labelled = self.labelled(byte);
+        let replaced = self.replaced(byte);
 
         if self.editor.composing() && byte > self.editor.caret() {
-            labelled + self.editor.composition().len()
+            replaced + self.editor.composition().len()
         } else {
-            labelled
+            replaced
         }
     }
 
-    /// Clears cached styled spans so a new or removed styler takes effect on the next layout.
-    pub fn invalidate_styles(&mut self) {
-        if self.styler.is_none() && !self.spans.is_empty() {
-            self.spans.clear();
-            self.spans_generation += 1;
-        }
+    // --- The format ---
 
-        self.styled_text = None;
+    /// Has `formatting` format the text from now on.
+    pub fn set_formatting(&mut self, formatting: Option<Rc<RefCell<Formatting>>>) {
+        self.formatting = formatting;
+        self.pieces.clear();
+        self.pieces_from = 0;
+        self.rooms.clear();
+        self.generation += 1;
     }
 
-    // --- Styles ---
+    /// Has another function format the text, where one did before.
+    pub fn set_format(&mut self, format: Format, wrap: Wrap, context: &LowerContext) {
+        if let Some(formatting) = &self.formatting {
+            formatting.borrow_mut().replace(format, wrap, context);
+        }
+    }
 
-    /// Asks the styler for the spans of the text, when it is not the text they are for. What the
-    /// styler throws is the app's to handle, and leaves the text unstyled.
-    fn restyle(&mut self) {
-        if self.editor.is_secure() {
-            if !self.spans.is_empty() {
-                self.spans.clear();
-                self.spans_generation += 1;
-            }
-
-            self.styled_text = None;
-
+    /// Has the text formatted, if it was not as it is now. A secret is not.
+    pub fn reformat(&mut self) {
+        let Some(formatting) = self.formatting.clone() else {
             return;
+        };
+        let mut formatting = formatting.borrow_mut();
+
+        if self.editor.is_secure() {
+            formatting.clear();
+        } else {
+            formatting.refresh(self.editor.text());
         }
 
-        let Some(styler) = self.styler.clone() else {
+        if self.pieces_from != formatting.generation() {
+            self.pieces = formatting.pieces().to_vec();
+            self.pieces_from = formatting.generation();
+            self.generation += 1;
+        }
+    }
+
+    /// The elements of the views in the text, those that are made. Whether all of them are.
+    pub fn views_shown(&self) -> (Vec<ElementId>, bool) {
+        let Some(formatting) = &self.formatting else {
+            return (Vec::new(), true);
+        };
+        let formatting = formatting.borrow();
+        let shown = self
+            .views()
+            .filter_map(|piece| formatting.element_of(piece.view?))
+            .collect();
+
+        (shown, !formatting.is_stale())
+    }
+
+    /// Tells the tree that the text was scrolled: views in it are to be placed again.
+    pub fn scrolled(&self) {
+        let (Some(tree), Some(id)) = (self.tree(), self.editor_id) else {
             return;
         };
 
-        let text = self.editor.text();
-
-        if self.styled_text.as_deref() == Some(text) {
-            return;
+        if self.rooms.is_empty() {
+            tree.invalidate_paint(id);
+        } else {
+            tree.invalidate_layout(id);
         }
-
-        let text = text.to_owned();
-        let mut given = Vec::new();
-
-        elg_core::run_app_code(elg_core::AppCode::Callback, || given = styler(&text));
-
-        let spans = clean_spans(&text, given);
-
-        if spans != self.spans {
-            self.spans = spans;
-            self.spans_generation += 1;
-        }
-
-        self.styled_text = Some(text);
     }
 
-    /// The runs of the spans in what is shown: a span that begins at or after the text of an input
-    /// method is moved by it, and one that goes past its place grows by it.
-    fn runs(&self, base: FontId) -> Vec<StyledRun> {
-        if self.editor.is_secure() {
-            return Vec::new();
+    /// Takes the room that each view in the text needs on its line.
+    pub fn set_rooms(&mut self, rooms: Vec<Room>) {
+        let same = self.rooms.len() == rooms.len()
+            && self
+                .rooms
+                .iter()
+                .zip(&rooms)
+                .all(|(room, other)| room.child == other.child && room.room == other.room);
+
+        if !same {
+            self.generation += 1;
         }
 
+        self.rooms = rooms;
+    }
+
+    /// The view that is in the place of `piece`, once it was measured.
+    fn room_of(&self, piece: &Piece) -> Option<&Room> {
+        let child = self.formatting.as_ref()?.borrow().element_of(piece.view?)?;
+
+        self.rooms.iter().find(|room| room.child == child)
+    }
+
+    /// The views in the text with the corner that each is at in the window, from the last arrangement.
+    pub fn placed_views(&self) -> Vec<(Room, Point)> {
+        let Some(shaped) = &self.shaped else {
+            return Vec::new();
+        };
+
+        self.pieces
+            .iter()
+            .enumerate()
+            .filter_map(|(run, piece)| {
+                let room = *self.room_of(piece)?;
+                let corner = corner_of(
+                    &shaped.layout,
+                    run,
+                    &room.room,
+                    self.frame.width,
+                    TextAlignment::Leading,
+                )?;
+
+                Some((
+                    room,
+                    Point::new(
+                        self.frame.x - self.scroll.x + corner.x,
+                        self.frame.y - self.scroll.y + corner.y,
+                    ),
+                ))
+            })
+            .collect()
+    }
+
+    /// The runs of the pieces in what is shown: a piece that begins at or after the text of an input
+    /// method is moved by it, and one that goes past its place grows by it.
+    fn runs(&self, base: FontId) -> Vec<StyledRun> {
         let Some(fonts) = &self.fonts else {
             return Vec::new();
         };
-        let composing = self.editor.composing() && !self.editor.is_secure();
+        let composing = self.editor.composing();
         let (caret, length) = (self.editor.caret(), self.editor.composition().len());
 
-        self.spans
+        self.pieces
             .iter()
-            .map(|span| {
-                let (range, style) = (&span.range, &span.style);
-                let (first, last) = (self.labelled(range.start), self.labelled(range.end));
+            .map(|piece| {
+                let range = &piece.range;
+                let (first, last) = (self.replaced(range.start), self.replaced(range.end));
                 let begin = if composing && range.start >= caret {
                     first + length
                 } else {
@@ -351,14 +423,31 @@ impl FieldState {
                 } else {
                     last
                 };
+                let font = piece.style.font(&self.font);
 
                 StyledRun {
-                    range: begin..end,
-                    font: fonts.resolve(&style.font(&self.font)).unwrap_or(base),
-                    keep_together: style.keeps_together(),
-                    placeholder: None,
-                    features: style.features.clone(),
+                    size: (font.size() != self.size()).then_some(font.size()),
+                    tracking: piece.style.tracking,
+                    placeholder: piece.view.map(|_| {
+                        self.room_of(piece)
+                            .map_or(Placeholder::default(), |room| room.room)
+                    }),
+                    features: font.font_features().to_vec(),
+                    ..StyledRun::new(begin..end, fonts.resolve(&font).unwrap_or(base))
                 }
+            })
+            .collect()
+    }
+
+    /// The looks of the runs.
+    fn looks(&self) -> Vec<RunLook> {
+        self.pieces
+            .iter()
+            .map(|piece| RunLook {
+                fill: piece.style.fill.clone(),
+                background: piece.style.highlight,
+                underline: piece.style.underline.unwrap_or_default(),
+                strikethrough: piece.style.strikethrough.unwrap_or_default(),
             })
             .collect()
     }
@@ -368,7 +457,7 @@ impl FieldState {
     /// The text shaped for `width`, made again only when what it is made from changed.
     /// Returns `(ready, rebuilt)`.
     fn shape_checked(&mut self, width: Option<f32>) -> (bool, bool) {
-        self.restyle();
+        self.reformat();
 
         let font_epoch = self.fonts.as_ref().map_or(0, |f| f.library().epoch());
         let width_bits = width.map(f32::to_bits);
@@ -378,7 +467,7 @@ impl FieldState {
             && shaped.key.0 == shown
             && shaped.key.1 == self.font
             && shaped.key.2 == width_bits
-            && shaped.key.3 == self.spans_generation
+            && shaped.key.3 == self.generation
             && shaped.key.4 == font_epoch
             && shaped.key.5 == self.layout_direction
         {
@@ -389,7 +478,7 @@ impl FieldState {
             shown.clone(),
             self.font.clone(),
             width_bits,
-            self.spans_generation,
+            self.generation,
             font_epoch,
             self.layout_direction,
         );
@@ -463,20 +552,54 @@ impl FieldState {
         self.placeholder_shaped = self.shape_text(self.placeholder.clone(), None, key, false);
     }
 
-    /// The height of a line.
-    fn line_height(&self) -> f32 {
-        self.shaped
+    /// The height of a line of text in the font of the field.
+    pub fn line_height(&self) -> f32 {
+        self.fonts
             .as_ref()
-            .map(|shaped| shaped.layout.line_height())
+            .and_then(|fonts| {
+                let font = fonts.resolve(&self.font)?;
+
+                Some(fonts.library().metrics(font)?.line_height(self.size()))
+            })
             .filter(|height| *height > 0.0)
             .unwrap_or(self.size() * 1.36)
     }
 
+    /// Where line `line` is in the text, and how high it and its text are.
+    fn line(&self, line: usize) -> LineBounds {
+        self.shaped
+            .as_ref()
+            .map(|shaped| shaped.layout.line_bounds(line))
+            .filter(|bounds| bounds.height > 0.0)
+            .unwrap_or_else(|| {
+                let height = self.line_height();
+
+                LineBounds {
+                    ascent: self.size(),
+                    height,
+                    text_height: height,
+                    ..LineBounds::default()
+                }
+            })
+    }
+
+    /// The height of all lines.
+    fn content_height(&self) -> f32 {
+        let last = self.line(usize::MAX);
+
+        last.top + last.height
+    }
+
     /// The width that lines wrap at in a frame `width` wide, if they do.
-    fn wrap_for(&self, width: f32) -> Option<f32> {
+    pub fn wrap_for(&self, width: f32) -> Option<f32> {
         self.editor
             .multiline()
             .then(|| (width - self.metrics.caret_width).max(1.0))
+    }
+
+    /// The width that lines wrap at in what is proposed, if it says one.
+    pub fn wrap_for_proposal(&self, proposal: ProposedSize) -> Option<f32> {
+        self.wrap_for(proposal.width.filter(|width| width.is_finite())?)
     }
 
     /// Tells the editor where the caret can stop, from the text as it is shaped now.
@@ -495,20 +618,19 @@ impl FieldState {
         let comp_at = if comp_len == 0 {
             0
         } else {
-            self.labelled(self.editor.caret())
+            self.replaced(self.editor.caret())
         };
 
-        // Precompute labelled span intervals once and merge in O(N + M) with caret stops (which
-        // are sorted in ascending byte order).
-        let mut labelled_spans: Vec<(usize, usize, usize, usize, isize)> = Vec::new();
+        // Where the views are, found once and merged in O(N + M) with the caret stops (which are
+        // sorted in ascending byte order).
+        let mut views: Vec<(usize, usize, usize, isize)> = Vec::new();
         let mut shift = 0_isize;
-        for span in self.labels() {
-            let label_len = span.label.as_deref().unwrap_or_default().len();
-            let begin = (span.range.start as isize + shift) as usize;
-            let end = begin + label_len;
-            let next_shift = shift + label_len as isize - span.range.len() as isize;
-            labelled_spans.push((begin, end, span.range.start, span.range.end, shift));
-            shift = next_shift;
+
+        for piece in self.views() {
+            let begin = (piece.range.start as isize + shift) as usize;
+
+            views.push((begin, begin + OBJECT.len(), piece.range.start, shift));
+            shift += OBJECT.len() as isize - piece.range.len() as isize;
         }
 
         let caret_stops = shaped.layout.caret_stops();
@@ -539,10 +661,10 @@ impl FieldState {
             return;
         }
 
-        let mut span_cursor = 0;
+        let mut next_view = 0;
 
         for stop in caret_stops {
-            // Not inside the text of an input method, and not inside a label, which is one unit.
+            // Not inside the text of an input method, and not inside a view, which is one piece.
             let plain = if comp_len == 0 || stop.byte <= comp_at {
                 stop.byte
             } else if stop.byte >= comp_at + comp_len {
@@ -551,21 +673,19 @@ impl FieldState {
                 continue;
             };
 
-            while span_cursor < labelled_spans.len() && plain >= labelled_spans[span_cursor].1 {
-                span_cursor += 1;
+            while next_view < views.len() && plain >= views[next_view].1 {
+                next_view += 1;
             }
 
-            let byte = if let Some(&(begin, end, orig_start, _orig_end, before_shift)) =
-                labelled_spans.get(span_cursor)
-            {
+            let byte = if let Some(&(begin, end, start, before)) = views.get(next_view) {
                 if plain > begin && plain < end {
-                    // Inside a label: skip stop.
                     continue;
                 }
+
                 if plain == begin {
-                    orig_start
+                    start
                 } else {
-                    (plain as isize - before_shift).max(0) as usize
+                    (plain as isize - before).max(0) as usize
                 }
             } else {
                 (plain as isize - shift).max(0) as usize
@@ -608,10 +728,9 @@ impl FieldState {
             .max(self.metrics.min_width)
             + caret_width;
         let width = proposal.width.filter(|w| w.is_finite()).unwrap_or(natural);
-        let line_height = self.line_height();
 
         if !multiline {
-            return Size::new(width, line_height);
+            return Size::new(width, self.content_height());
         }
 
         let wrap = self.wrap_for(width);
@@ -622,17 +741,21 @@ impl FieldState {
             .shaped
             .as_ref()
             .map_or(1, |shaped| shaped.layout.lines().len().max(1));
-        let content = line_height * lines as f32;
 
         if self.editor.is_area() {
-            let height = proposal.height.filter(|h| h.is_finite()).unwrap_or(content);
+            let height = proposal
+                .height
+                .filter(|h| h.is_finite())
+                .unwrap_or_else(|| self.content_height());
 
             return Size::new(width, height);
         }
 
         let shown = lines.clamp(1, self.editor.max_lines());
 
-        Size::new(width, line_height * shown as f32)
+        let last = self.line(shown - 1);
+
+        Size::new(width, last.top + last.height)
     }
 
     /// The caret stop of what is shown at `byte`: where it is and on which line.
@@ -676,30 +799,25 @@ impl FieldState {
             self.refresh_geometry();
         }
 
-        let line_height = self.line_height();
         let (caret_byte, caret_x, caret_line) = self.caret_stop();
+        let line = self.line(caret_line);
         let content_width = self
             .shaped
             .as_ref()
             .map_or(0.0, |shaped| shaped.layout.width());
-        let lines = self
-            .shaped
-            .as_ref()
-            .map_or(1, |shaped| shaped.layout.lines().len().max(1));
 
         if self.editor.multiline() {
             self.scroll.x = 0.0;
 
-            let content = lines as f32 * line_height;
-            let top = caret_line as f32 * line_height;
+            let content = self.content_height();
 
             // The caret's line is kept in sight when the caret moved or the field changed, and
             // otherwise stays where the wheel put it.
             if caret_byte != self.revealed_caret || frame.height != self.revealed_height {
-                if top < self.scroll.y {
-                    self.scroll.y = top;
-                } else if top + line_height > self.scroll.y + frame.height {
-                    self.scroll.y = top + line_height - frame.height;
+                if line.top < self.scroll.y {
+                    self.scroll.y = line.top;
+                } else if line.top + line.height > self.scroll.y + frame.height {
+                    self.scroll.y = line.top + line.height - frame.height;
                 }
 
                 self.revealed_caret = caret_byte;
@@ -727,9 +845,9 @@ impl FieldState {
 
         let area = Rect::new(
             frame.x,
-            frame.y + caret_line as f32 * line_height - self.scroll.y,
+            frame.y + line.top + line.text_top - self.scroll.y,
             frame.width,
-            line_height,
+            line.text_height,
         );
 
         self.input_area = Some((area, caret_x - self.scroll.x));
@@ -742,13 +860,13 @@ impl FieldState {
         }
 
         let (_, caret_x, caret_line) = self.caret_stop();
-        let line_height = self.line_height();
+        let line = self.line(caret_line);
 
         Some(Rect::new(
             self.frame.x + caret_x - self.scroll.x,
-            self.frame.y + caret_line as f32 * line_height - self.scroll.y,
+            self.frame.y + line.top + line.text_top - self.scroll.y,
             self.metrics.caret_width.max(1.0),
-            line_height,
+            line.text_height,
         ))
     }
 
@@ -758,11 +876,7 @@ impl FieldState {
             return false;
         }
 
-        let lines = self
-            .shaped
-            .as_ref()
-            .map_or(1, |shaped| shaped.layout.lines().len().max(1));
-        let content = lines as f32 * self.line_height();
+        let content = self.content_height();
         let to = (self.scroll.y + dy).clamp(0.0, (content - self.frame.height).max(0.0));
 
         if to == self.scroll.y {
@@ -780,13 +894,11 @@ impl FieldState {
     pub fn byte_at(&self, point: Point) -> usize {
         let x = point.x - self.frame.x + self.scroll.x;
         let y = point.y - self.frame.y + self.scroll.y;
-        let line_height = self.line_height();
         let last = self.editor.geometry().lines.saturating_sub(1);
-        let line = if y.is_nan() || line_height <= 0.0 {
-            0
-        } else {
-            ((y / line_height).floor().max(0.0) as usize).min(last)
-        };
+        let line = self
+            .shaped
+            .as_ref()
+            .map_or(0, |shaped| shaped.layout.line_at(y).min(last));
 
         self.editor
             .geometry()
@@ -796,22 +908,18 @@ impl FieldState {
     // --- Painting ---
 
     /// Adds what the field draws in `frame` to `list`: the selection, the text or the placeholder, the
-    /// underline of what an input method composes, and the caret, clipped to the frame.
-    pub fn paint(&mut self, list: &mut DisplayList, frame: Rect) {
+    /// underline of what an input method composes, and the caret, clipped to the frame. `views` is what
+    /// the views in the text draw.
+    pub fn paint(&mut self, list: &mut DisplayList, frame: Rect, views: Vec<Command>) {
         self.arranged(frame);
         self.shape_placeholder();
 
         let metrics = self.metrics;
         let colors = self.colors;
         let origin = Point::new(frame.x - self.scroll.x, frame.y - self.scroll.y);
-        let line_height = self.line_height();
-        let size = self.size();
         let mut children: Vec<Command> = Vec::new();
-        let looks: Vec<RunLook> = if self.editor.is_secure() {
-            Vec::new()
-        } else {
-            self.spans.iter().map(|span| span.style.look()).collect()
-        };
+        let looks = self.looks();
+        let mut over_views = Vec::new();
 
         // The backgrounds of styled runs are under the selection, which is under the text.
         if let Some(shaped) = &self.shaped
@@ -830,7 +938,7 @@ impl FieldState {
         }
 
         if self.focused && !self.editor.composing() && self.editor.has_selection() {
-            self.paint_selection(&mut children, origin, frame.width);
+            over_views = self.paint_selection(&mut children, origin, frame.width);
         }
 
         if self.editor.text().is_empty() && !self.editor.composing() {
@@ -857,18 +965,17 @@ impl FieldState {
             );
         }
 
+        children.extend(views);
+        children.append(&mut over_views);
+
         if self.editor.composing() {
             let at = self.to_shown(self.editor.caret());
             let (start_x, start_line) = self.stop_at(at);
             let (end_x, end_line) = self.stop_at(at + self.editor.composition().len());
 
             if start_line == end_line {
-                let ascent = self
-                    .shaped
-                    .as_ref()
-                    .map_or(size, |shaped| shaped.layout.ascent());
-                let y =
-                    origin.y + start_line as f32 * line_height + ascent + metrics.underline_offset;
+                let line = self.line(start_line);
+                let y = origin.y + line.top + line.ascent + metrics.underline_offset;
                 let snapped = (y * list.scale).round() / list.scale.max(f32::MIN_POSITIVE);
 
                 children.push(solid(
@@ -891,6 +998,7 @@ impl FieldState {
 
         if self.focused && self.enabled && !selecting {
             let (_, caret_x, caret_line) = self.caret_stop();
+            let line = self.line(caret_line);
             let elapsed = (seconds_now() - self.blink_start).max(0.0);
             let phase = (elapsed / BLINK_HALF_PERIOD).floor();
 
@@ -901,9 +1009,9 @@ impl FieldState {
                 children.push(solid(
                     Rect::new(
                         x,
-                        origin.y + caret_line as f32 * line_height,
+                        origin.y + line.top + line.text_top,
                         metrics.caret_width,
-                        line_height,
+                        line.text_height,
                     ),
                     colors.tint,
                 ));
@@ -927,32 +1035,32 @@ impl FieldState {
         }));
     }
 
-    fn paint_selection(&self, children: &mut Vec<Command>, origin: Point, width: f32) {
+    /// Adds the selection to `children`, but where the views in the text are: what is given back goes over
+    /// them.
+    fn paint_selection(
+        &self,
+        children: &mut Vec<Command>,
+        origin: Point,
+        width: f32,
+    ) -> Vec<Command> {
         let Some(shaped) = &self.shaped else {
-            return;
+            return Vec::new();
         };
 
         let (start, end) = self.editor.selection();
-        let rects = shaped.layout.selection_rects(
-            self.to_shown(start),
-            self.to_shown(end),
+        let selection = selection_of(
+            &shaped.layout,
             &shaped.shown,
-            width,
-            TextAlignment::Leading,
-            self.size(),
+            self.to_shown(start)..self.to_shown(end),
+            self.views()
+                .map(|piece| self.to_shown(piece.range.start)..self.to_shown(piece.range.end)),
+            (width, TextAlignment::Leading),
         );
+        let drawn = |rect: &Rect| solid(rect.translated(origin.x, origin.y), self.colors.selection);
 
-        for rect in rects {
-            children.push(solid(
-                Rect::new(
-                    origin.x + rect.x,
-                    origin.y + rect.y,
-                    rect.width,
-                    rect.height,
-                ),
-                self.colors.selection,
-            ));
-        }
+        children.extend(selection.under.iter().map(drawn));
+
+        selection.over.iter().map(drawn).collect()
     }
 
     fn paint_text(
@@ -1007,50 +1115,4 @@ fn solid(rect: Rect, color: Color) -> Command {
 }
 
 /// The state that the element and the handler of a field share.
-pub(crate) type Shared = Rc<std::cell::RefCell<FieldState>>;
-
-/// A stretch of the text with its style, and the label that shows in its place if it has one.
-#[derive(Debug, Clone, PartialEq)]
-struct Styled {
-    range: Range<usize>,
-    style: RunStyle,
-    label: Option<String>,
-}
-
-/// The spans a styler gave, as they will be used: sorted by where they begin, cut back to the text
-/// and to the characters in it, and without the ones that are empty or begin inside the one before.
-fn clean_spans(text: &str, given: Vec<TextSpan>) -> Vec<Styled> {
-    let inside = |byte: usize| {
-        let mut byte = byte.min(text.len());
-
-        while !text.is_char_boundary(byte) {
-            byte -= 1;
-        }
-
-        byte
-    };
-    let mut spans: Vec<Styled> = given
-        .into_iter()
-        .map(|span| Styled {
-            range: inside(span.begin)..inside(span.end),
-            style: span.style,
-            label: span.label,
-        })
-        .filter(|span| span.range.start < span.range.end)
-        .collect();
-
-    spans.sort_by_key(|span| span.range.start);
-
-    let mut kept: Vec<Styled> = Vec::new();
-
-    for span in spans {
-        if kept
-            .last()
-            .is_none_or(|before| span.range.start >= before.range.end)
-        {
-            kept.push(span);
-        }
-    }
-
-    kept
-}
+pub(crate) type Shared = Rc<RefCell<FieldState>>;

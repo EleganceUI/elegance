@@ -260,13 +260,12 @@ pub use styles::tokens::{
     FillLayer, ShadowToken, Token, TokenKind, TokenSet, TokenValue, Tokens, TokensExt, TokensKey,
 };
 pub use text::font::{Font, FontExt, FontKey, Fonts, FontsKey, Weight};
-pub use text::run_style::{RunStyle, TextRun, TextSpan};
+pub use text::format::TextFormat;
 pub use text::selection::SelectionSlot;
 pub use text::sources::{
     register_emoji_font_data, register_emoji_font_file, register_font_data, register_font_file,
     register_font_url,
 };
-pub use text::styled_text::StyledText;
 pub use text::text_field::{
     AnyTextFieldStyle, PlainTextFieldStyle, RoundedBorderTextFieldStyle, TextArea, TextEdit,
     TextField, TextFieldConfiguration, TextFieldStyle, TextFieldStyleKey, TextSelection,

@@ -77,6 +77,8 @@ pub struct AccessibilityInfo {
     pub hidden: bool,
     /// What is inside gives it its label, and is not there itself.
     pub combine: bool,
+    /// Its label says what is inside as well, of which only what can be acted on is there itself.
+    pub covers: bool,
     pub disabled: bool,
     pub read_only: bool,
     pub toggled: Option<ToggleState>,

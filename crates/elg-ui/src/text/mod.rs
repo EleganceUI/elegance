@@ -3,18 +3,19 @@
 pub(crate) mod bundled;
 pub(crate) mod editor;
 pub(crate) mod field_state;
+pub(crate) mod flow;
 pub(crate) mod font;
-pub(crate) mod run_style;
+pub(crate) mod format;
 pub(crate) mod selection;
 pub(crate) mod sources;
-pub(crate) mod styled_text;
 pub(crate) mod text_field;
 pub(crate) mod typography;
 #[allow(dead_code)]
 pub(crate) mod wipe;
 
-use crate::environment::EnvironmentValues;
+use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
+use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::event_element::{DisabledKey, InControlKey, PointerStyleGivenKey};
 use crate::events::focus::FocusKey;
 use crate::events::target::EventBinding;
@@ -22,11 +23,15 @@ use crate::events::{EventHandler, EventResult, PointerEvent, PointerKind, Pointe
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::styles::redacted::{RedactedKey, paint_text_placeholder, redaction_prop};
-use crate::text::font::{Font, Fonts, FontsKey, Weight};
+use crate::styles::theme::ForegroundStyleKey;
+use crate::text::flow::{Flow, Shown, WithinText};
+use crate::text::font::{Font, FontKey, Fonts, FontsKey, Weight};
+use crate::text::format::{Format, Formatting, TextFormat, Wrap, selection_of};
 use crate::text::selection::{Selectable, SelectionSlot, selection_color};
 use crate::text::typography::{
-    FontOverrides, LayoutCache, LayoutCacheKey, LineHeight, TextShadowOptions, TextStyle,
-    TextStyleOverrides, text_stroke_prop,
+    FontFeaturesKey, FontOverrides, ItalicKey, LayoutCache, LayoutCacheKey, LineHeight,
+    StrikethroughKey, TextShadowOptions, TextStyle, TextStyleOverrides, TrackingKey, UnderlineKey,
+    text_stroke_prop,
 };
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -35,7 +40,7 @@ use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle, TextShadow};
 use elg_platform::{PointerButton, PointerSource};
 use elg_reactive::untrack;
-use elg_render::display::{Command, GlyphRun, RectCommand, TextLook, run_lines};
+use elg_render::display::{Command, GlyphRun, RectCommand, TextLook, run_backgrounds, run_lines};
 use elg_text::{
     FieldKind, FontFeature, LayoutOptions, TextLayout, TruncationMode, paragraph_around,
     word_around,
@@ -47,15 +52,84 @@ pub use elg_text::{
     FontFeature as TextFontFeature, TextAlignment, TruncationMode as TextTruncationMode,
 };
 
-/// A run of text in the font and the foreground colour of its environment, unless it is given
-/// others.
-#[derive(Clone, PartialEq)]
+/// Whether the view is in a text, as a [`Link`](crate::Link) in one is: it is drawn as part of what is
+/// written there.
+pub(crate) struct InTextKey;
+
+impl EnvironmentKey for InTextKey {
+    type Value = bool;
+
+    const NAME: &'static str = "elg.in_text";
+
+    fn default_value(_: &EnvironmentValues) -> bool {
+        false
+    }
+}
+
+/// The highlight of the text that the view is in.
+struct HighlightKey;
+
+impl EnvironmentKey for HighlightKey {
+    type Value = Option<Color>;
+
+    const NAME: &'static str = "elg.highlight";
+
+    fn default_value(_: &EnvironmentValues) -> Option<Color> {
+        None
+    }
+}
+
+/// Text in the font and the foreground colour of its environment, unless it is given others.
+///
+/// Other views can be in it, and are laid out as part of what is written: `Text { … }` in `elg!`, and
+/// [`child`](Self::child) elsewhere. A `Text` and a [`Link`](crate::Link) flow and wrap with the
+/// sentence, in the style of the text around them but for what they set themselves; any other view is in
+/// the line as one piece, at its own size, with its text on the line's.
+///
+/// ```ignore
+/// Text {
+///     Text("Build ")
+///     Text("succeeded").bold().foreground_style(.success)
+///     Text(". ")
+///     Link("Inspect output", open_log)
+/// }
+/// ```
+///
+/// Parts of a text that is one string are given a style, or a view in their place, by
+/// [`format`](Self::format).
+#[derive(Clone)]
 pub struct Text {
     content: Prop<String>,
     font: FontOverrides,
     foreground: Option<Prop<ShapeStyle>>,
+    highlight: Option<Prop<Color>>,
     style: TextStyleOverrides,
     selectable: Option<Prop<bool>>,
+    children: Vec<View>,
+    format: Option<Format>,
+}
+
+impl PartialEq for Text {
+    /// A text with a format is another one each time it is made, as functions cannot be compared.
+    fn eq(&self, other: &Self) -> bool {
+        self.content == other.content
+            && self.font == other.font
+            && self.foreground == other.foreground
+            && self.highlight == other.highlight
+            && self.style == other.style
+            && self.selectable == other.selectable
+            && self.children.len() == other.children.len()
+            && self
+                .children
+                .iter()
+                .zip(&other.children)
+                .all(|(child, other)| child.same_as(other))
+            && match (&self.format, &other.format) {
+                (None, None) => true,
+                (Some(format), Some(other)) => Rc::ptr_eq(format, other),
+                _ => false,
+            }
+    }
 }
 
 #[crate::dot_helpers]
@@ -65,14 +139,50 @@ impl Text {
             content: content.into_prop(),
             font: FontOverrides::default(),
             foreground: None,
+            highlight: None,
             style: TextStyleOverrides::default(),
             selectable: None,
+            children: Vec::new(),
+            format: None,
         }
+    }
+
+    /// Puts a view in the text, after its own content and the views before.
+    pub fn child(mut self, child: impl IntoView) -> Self {
+        self.children.push(child.into_view());
+
+        self
+    }
+
+    /// Puts views in the text, in order: what the block of `Text { … }` is in `elg!`.
+    pub fn children(mut self, children: impl IntoIterator<Item = impl IntoView>) -> Self {
+        self.children
+            .extend(children.into_iter().map(IntoView::into_view));
+
+        self
+    }
+
+    /// Has `format` say what is different about parts of the content: what is styled, and what a view is
+    /// in the place of ([`TextFormat`]). It runs again when the content changes, or state that it reads.
+    ///
+    /// The same function formats what is edited, with [`TextField::format`](crate::TextField::format) and
+    /// [`TextArea::format`](crate::TextArea::format).
+    pub fn format(mut self, format: impl Fn(&TextFormat) + 'static) -> Self {
+        self.format = Some(Rc::new(format));
+
+        self
     }
 
     /// The font of this text, whatever the environment says.
     pub fn font(mut self, font: impl IntoProp<Font>) -> Self {
         self.font.font = Some(font.into_prop());
+
+        self
+    }
+
+    /// The family of the font of this text, one that was registered, which keeps its size and weight.
+    pub fn font_family(mut self, family: impl IntoProp<String>) -> Self {
+        self.font.family = Some(family.into_prop());
 
         self
     }
@@ -123,6 +233,13 @@ impl Text {
     /// The fill style (colour, gradient, or backdrop) of this text, whatever the environment says.
     pub fn foreground_style(mut self, style: impl IntoProp<ShapeStyle>) -> Self {
         self.foreground = Some(style.into_prop());
+
+        self
+    }
+
+    /// Draws a rounded highlight behind this text, as a marker does.
+    pub fn highlight(mut self, color: impl IntoProp<Color>) -> Self {
+        self.highlight = Some(color.into_prop());
 
         self
     }
@@ -239,6 +356,9 @@ impl Text {
     /// instead it takes in all of the text. It is given up by a press anywhere else in the window,
     /// and when the text changes, or is no longer selectable. Inside a control, which takes the
     /// presses on its views, the text is not selectable.
+    ///
+    /// A view in the text is selected as one character. What is copied for one that is in the place of
+    /// text ([`TextFormat::replace`]) is that text, and for any other what a screen reader says for it.
     pub fn selectable(mut self, selectable: impl IntoProp<bool>) -> Self {
         self.selectable = Some(selectable.into_prop());
 
@@ -254,8 +374,15 @@ impl IntoView for Text {
 
 /// What a `Text` knows, shared by its element, which draws it, and its handler, which selects in
 /// it from where the dispatcher calls it, outside the tree.
-struct TextData {
+pub(crate) struct TextData {
     content: String,
+    /// The element that holds the views that are in it.
+    views: Option<ElementId>,
+    formatting: Option<Rc<RefCell<Formatting>>>,
+    /// What it is laid out as, from the last arrangement, where it has views in it or a format.
+    flow: Option<Flow>,
+    /// Set where it is in another text, which lays it out and draws it.
+    within: Option<WithinText>,
     font: Font,
     /// Glides when it is set in an animation.
     fill: Animated<ShapeStyle>,
@@ -269,7 +396,9 @@ struct TextData {
     /// one; equal when it is and nothing is selected.
     selection: Option<(usize, usize)>,
     dragging: bool,
-    highlight: Color,
+    selection_fill: Color,
+    /// Drawn behind it.
+    highlight: Option<Color>,
     /// How wide the text was drawn last, which is what a selection of all of it is laid out in.
     width: f32,
     id: Option<ElementId>,
@@ -282,15 +411,34 @@ struct TextData {
 }
 
 impl TextData {
+    /// What is shown.
+    fn shown(&self) -> &str {
+        self.flow.as_ref().map_or(&self.content, |flow| &flow.text)
+    }
+
+    /// Whether it is laid out as a [`Flow`].
+    fn flows(&self) -> bool {
+        self.views.is_some() || self.formatting.is_some()
+    }
+
     /// The text laid out in `width`. None when no font is registered for it.
     fn laid_out(&self, width: Option<f32>) -> Option<Rc<TextLayout>> {
+        self.laid_out_as(self.flow.as_ref(), width)
+    }
+
+    /// The same, as `flow` if there is one.
+    fn laid_out_as(&self, flow: Option<&Flow>, width: Option<f32>) -> Option<Rc<TextLayout>> {
+        let (content, runs) = flow.map_or((self.content.as_str(), [].as_slice()), |flow| {
+            (flow.text.as_str(), flow.runs.as_slice())
+        });
         let fonts = self.fonts.as_ref()?;
         let font = fonts.resolve(&self.font)?;
         let width = width.filter(|width| width.is_finite());
         let size = self.font.size();
         let epoch = fonts.library().epoch();
         let key = LayoutCacheKey {
-            content: &self.content,
+            content,
+            runs,
             font,
             size: size.to_bits(),
             style: self.style.layout_key(),
@@ -305,8 +453,24 @@ impl TextData {
             options.max_width = width;
             self.style.apply(&self.font, &mut options);
 
-            fonts.library().layout(&self.content, &options)
+            fonts.library().layout_runs(content, runs, &options)
         })
+    }
+
+    /// The text of the element `id` laid out in `width` as it is now, with the views in it.
+    fn laid_out_in(
+        &self,
+        id: ElementId,
+        width: Option<f32>,
+        layout: &mut Layout<'_>,
+    ) -> Option<Rc<TextLayout>> {
+        if !self.flows() {
+            return self.laid_out_as(None, width);
+        }
+
+        let flow = Flow::of(self, id, width, layout)?;
+
+        self.laid_out_as(Some(&flow), width)
     }
 
     /// The selected bytes, from the start to the end; none when nothing is selected.
@@ -341,7 +505,10 @@ impl Selectable for RefCell<TextData> {
         let data = self.borrow();
         let (start, end) = data.range()?;
 
-        data.content.get(start..end).map(str::to_owned)
+        match &data.flow {
+            Some(flow) => Some(flow.copied(start, end)),
+            None => data.content.get(start..end).map(str::to_owned),
+        }
     }
 
     fn select_all(&self) -> bool {
@@ -369,9 +536,11 @@ impl Selectable for RefCell<TextData> {
     }
 }
 
-struct TextElement {
+pub(crate) struct TextElement {
     data: Rc<RefCell<TextData>>,
     binding: EventBinding,
+    /// The views in it that take presses or draw something themselves.
+    shown: Vec<Shown>,
 }
 
 impl ElementKind for TextElement {
@@ -383,7 +552,7 @@ impl ElementKind for TextElement {
         let data = self.data.borrow();
         let fill = data.fill.current();
 
-        out.detail = crate::accessibility::inspect::detail_of(&data.content);
+        out.detail = crate::accessibility::inspect::detail_of(data.shown());
         out.property(
             "font",
             format!(
@@ -442,8 +611,21 @@ impl ElementKind for TextElement {
     fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
         let data = self.data.borrow();
 
+        // What is around it says it.
+        if let Some(within) = &data.within {
+            match &within.label {
+                Some(label) => {
+                    info.role = crate::accessibility::AccessRole::Label;
+                    info.label.clone_from(label);
+                }
+                None => info.hidden = true,
+            }
+
+            return;
+        }
+
         // Icons are for the eye, and what is empty or redacted has nothing to read.
-        if data.content.is_empty()
+        if data.shown().is_empty()
             || data.redacted.is_some()
             || data.font.family().starts_with("elg.icons.")
         {
@@ -453,24 +635,69 @@ impl ElementKind for TextElement {
         }
 
         info.role = crate::accessibility::AccessRole::Label;
-        info.label = data.content.clone();
+        info.covers = true;
+        info.label = match &data.flow {
+            Some(flow) => flow.label(),
+            None => data.content.clone(),
+        };
     }
 
-    fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {
-        self.data
-            .borrow()
-            .laid_out(proposal.width)
+    fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
+        let data = self.data.borrow();
+
+        // The text around it says where it is.
+        if data.within.is_some() {
+            return Size::new(
+                proposal.width.unwrap_or_default(),
+                proposal.height.unwrap_or_default(),
+            );
+        }
+
+        data.laid_out_in(id, proposal.width, layout)
             .map_or_else(Size::default, |layout| layout.size())
+    }
+
+    fn arrange(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        bounds: Rect,
+        proposal: ProposedSize,
+    ) {
+        self.shown.clear();
+
+        let mut data = self.data.borrow_mut();
+
+        if data.within.is_some() || !data.flows() {
+            return;
+        }
+
+        let Some(mut flow) = Flow::of(&data, id, proposal.width, layout) else {
+            return;
+        };
+
+        if let Some(text) = data.laid_out_as(Some(&flow), Some(bounds.width)) {
+            self.shown = flow.place(&text, bounds, data.style.visual_alignment(), layout);
+        }
+
+        flow.name(layout);
+
+        // What was selected is not there any more.
+        if data.shown() != flow.text && data.selection.is_some() {
+            data.clear_selection();
+        }
+
+        data.flow = Some(flow);
     }
 
     fn text_baseline(
         &mut self,
-        _: &mut Layout<'_>,
-        _: ElementId,
+        layout: &mut Layout<'_>,
+        id: ElementId,
         proposal: ProposedSize,
         last: bool,
     ) -> Option<f32> {
-        let layout = self.data.borrow().laid_out(proposal.width)?;
+        let layout = self.data.borrow().laid_out_in(id, proposal.width, layout)?;
 
         Some(if last {
             layout.last_baseline()
@@ -482,6 +709,11 @@ impl ElementKind for TextElement {
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
         let frame: Rect = layout.frame_of(id);
         let mut data = self.data.borrow_mut();
+
+        // The text around it draws it.
+        if data.within.is_some() {
+            return;
+        }
 
         data.width = frame.width;
 
@@ -497,46 +729,62 @@ impl ElementKind for TextElement {
             return;
         }
 
+        let (looks, runs_animating) = data
+            .flow
+            .as_ref()
+            .map_or_else(Default::default, |flow| flow.looks(&data));
+        let origin = Point::new(frame.x, frame.y);
+        let mut over_views: Vec<Command> = Vec::new();
+        let look = TextLook {
+            fill: data.fill.current(),
+            runs: &looks,
+            background: data.highlight,
+            underline: data.style.underline,
+            strikethrough: data.style.strikethrough,
+            shadow: data.style.shadow,
+            stroke: data.style.stroke,
+        };
+
+        list.commands.extend(run_backgrounds(
+            &text,
+            &look,
+            origin,
+            frame.width,
+            alignment,
+        ));
+
         if data.selectable
             && let Some((start, end)) = data.range()
         {
-            let rects = text.selection_rects(
-                start,
-                end,
-                &data.content,
-                frame.width,
-                alignment,
-                data.font.size(),
-            );
-
-            for rect in rects {
-                list.commands.push(Command::Rect(RectCommand {
-                    rect: Rect::new(frame.x + rect.x, frame.y + rect.y, rect.width, rect.height),
-                    radii: CornerRadii::all(0.0),
-                    fill: ShapeStyle::Color(data.highlight),
-                    border: Color::new(0.0, 0.0, 0.0, 0.0),
-                    border_width: 0.0,
-                }));
-            }
-        }
-
-        let fill = data.fill.current();
-        let origin = Point::new(frame.x, frame.y);
-
-        let look = TextLook::decorated(fill, data.style.underline, data.style.strikethrough)
-            .with_shadow(data.style.shadow)
-            .with_stroke(data.style.stroke);
-
-        if data.style.underline || data.style.strikethrough {
-            list.commands.extend(run_lines(
+            let selection = selection_of(
                 &text,
-                &look,
-                origin,
-                frame.width,
-                alignment,
-                list.scale,
-            ));
+                data.shown(),
+                start..end,
+                data.flow.iter().flat_map(Flow::views),
+                (frame.width, alignment),
+            );
+            let drawn = |rect: &Rect| {
+                Command::Rect(RectCommand {
+                    rect: rect.translated(frame.x, frame.y),
+                    radii: CornerRadii::all(0.0),
+                    fill: ShapeStyle::Color(data.selection_fill),
+                    border: Color::CLEAR,
+                    border_width: 0.0,
+                })
+            };
+
+            list.commands.extend(selection.under.iter().map(drawn));
+            over_views.extend(selection.over.iter().map(drawn));
         }
+
+        list.commands.extend(run_lines(
+            &text,
+            &look,
+            origin,
+            frame.width,
+            alignment,
+            list.scale,
+        ));
 
         let drawn = GlyphRun::from_layout_with(
             fonts.library(),
@@ -550,7 +798,25 @@ impl ElementKind for TextElement {
         );
 
         list.commands.extend(drawn);
-        list.animating |= data.fill.animating();
+        list.animating |= data.fill.animating() || runs_animating;
+
+        let texts = data
+            .flow
+            .as_ref()
+            .map_or_else(Vec::new, |flow| flow.texts().to_vec());
+
+        // What is not text is drawn over it, and what is on its way out where it was.
+        drop(data);
+
+        for shown in &self.shown {
+            layout.paint(shown.child, list);
+        }
+
+        for text in texts {
+            layout.paint_exiting(text, list);
+        }
+
+        list.commands.extend(over_views);
     }
 
     fn hit(
@@ -558,10 +824,25 @@ impl ElementKind for TextElement {
         layout: &mut Layout<'_>,
         id: ElementId,
         point: Point,
-        _path: &mut Vec<ElementId>,
+        path: &mut Vec<ElementId>,
     ) -> bool {
+        let frame = layout.frame_of(id);
+
+        for shown in self.shown.iter().rev() {
+            // One whose text flows is where its text is, and not between the lines that it is on.
+            let there = shown.places.is_empty()
+                || shown
+                    .places
+                    .iter()
+                    .any(|place| contains(place.translated(frame.x, frame.y), point));
+
+            if there && layout.hit_test(shown.child, point, path) {
+                return true;
+            }
+        }
+
         // Hit anywhere in its frame, as a view around it with a click is.
-        contains(layout.frame_of(id), point)
+        contains(frame, point)
     }
 
     fn event_binding(&self) -> Option<EventBinding> {
@@ -653,7 +934,7 @@ impl TextSelector {
 impl TextData {
     /// Selects what `around` finds around the position `at`, as whole characters of the layout.
     fn select_around(&mut self, at: usize, around: fn(&str, usize) -> (usize, usize), width: f32) {
-        let (begin, end) = around(&self.content, at);
+        let (begin, end) = around(self.shown(), at);
 
         let Some(layout) = self.laid_out(Some(width)) else {
             return;
@@ -736,6 +1017,10 @@ impl ViewNode for Text {
             .map(|focus| focus.selection().clone());
         let data = Rc::new(RefCell::new(TextData {
             content: String::new(),
+            views: None,
+            formatting: None,
+            flow: None,
+            within: None,
             font: Font::default(),
             fill: Animated::new(ShapeStyle::Color(Color::BLACK)),
             fonts,
@@ -744,7 +1029,8 @@ impl ViewNode for Text {
             style_given: false,
             selection: None,
             dragging: false,
-            highlight: Color::BLACK,
+            selection_fill: Color::BLACK,
+            highlight: None,
             width: 0.0,
             id: None,
             slot,
@@ -761,9 +1047,31 @@ impl ViewNode for Text {
                 filtered: true,
                 environment: context.environment().clone(),
             },
+            shown: Vec::new(),
         });
 
         data.borrow_mut().id = Some(id);
+
+        if self.format.is_some() || !self.children.is_empty() {
+            crate::view::update::watch_owned_children(context, id);
+        }
+
+        if !self.children.is_empty() {
+            let views = self.wrapped_views().lower_owned(context);
+
+            context.tree().attach(id, views);
+            data.borrow_mut().views = Some(views);
+        }
+
+        if let Some(format) = &self.format {
+            let formatting = Formatting::new(format.clone(), self.wrap(), id, context);
+            let made = formatting.clone();
+
+            context
+                .tree()
+                .register_sync(id, Rc::new(move || format::sync(&made)));
+            data.borrow_mut().formatting = Some(formatting);
+        }
 
         context.bind_as(
             id,
@@ -824,6 +1132,23 @@ impl ViewNode for Text {
             },
         );
 
+        context.bind_as(
+            id,
+            "highlight",
+            self.highlight_prop(),
+            |text: &mut TextElement, highlight| {
+                let mut data = text.data.borrow_mut();
+
+                if data.highlight == highlight {
+                    Change::None
+                } else {
+                    data.highlight = highlight;
+
+                    Change::Paint
+                }
+            },
+        );
+
         self.bind_selection(context, id);
 
         context.bind_as(
@@ -859,8 +1184,49 @@ impl ViewNode for Text {
             return false;
         };
 
-        if self.selectable.is_some() != old.selectable.is_some() {
+        if self.selectable.is_some() != old.selectable.is_some()
+            || self.format.is_some() != old.format.is_some()
+            || self.children.is_empty() != old.children.is_empty()
+        {
             return false;
+        }
+
+        let Some((views, formatting)) =
+            context
+                .tree()
+                .with_kind_mut(id, |element: &mut TextElement| {
+                    let data = element.data.borrow();
+
+                    (data.views, data.formatting.clone())
+                })
+        else {
+            return false;
+        };
+
+        if let Some(views) = views {
+            let place = context
+                .tree()
+                .children(id)
+                .iter()
+                .position(|child| *child == views);
+
+            self.wrapped_views()
+                .update_child(&old.wrapped_views(), id, views, context);
+
+            let now = place.and_then(|place| context.tree().children(id).get(place).copied());
+
+            context
+                .tree()
+                .with_kind_mut(id, |element: &mut TextElement| {
+                    element.data.borrow_mut().views = now;
+                });
+        }
+
+        if let (Some(format), Some(formatting)) = (&self.format, formatting) {
+            formatting
+                .borrow_mut()
+                .replace(format.clone(), self.wrap(), context);
+            context.tree().invalidate_layout(id);
         }
 
         let mut updated =
@@ -880,6 +1246,14 @@ impl ViewNode for Text {
 
         if self.foreground != old.foreground {
             updated &= context.rebind::<TextElement, ShapeStyle>(id, "color", self.fill_prop());
+        }
+
+        if self.highlight != old.highlight {
+            updated &= context.rebind::<TextElement, Option<Color>>(
+                id,
+                "highlight",
+                self.highlight_prop(),
+            );
         }
 
         if let Some(own) = self
@@ -905,6 +1279,7 @@ fn selectable_prop(own: &Prop<bool>) -> Prop<bool> {
         own.get(environment)
             && !environment.get::<DisabledKey>()
             && !environment.get::<InControlKey>()
+            && !environment.get::<InTextKey>()
             && !environment.get::<RedactedKey>()
     })
 }
@@ -919,6 +1294,74 @@ impl Text {
             Some(style) => style.get(environment),
             None => environment.foreground_style(),
         })
+    }
+
+    /// The highlight: the text's own, or that of the text it is in.
+    fn highlight_prop(&self) -> Prop<Option<Color>> {
+        let own = self.highlight.clone();
+
+        Prop::from_environment(move |environment: &EnvironmentValues| match &own {
+            Some(color) => Some(color.get(environment)),
+            None => environment.get::<HighlightKey>(),
+        })
+    }
+
+    /// What has the views in this text begin with its style: they are given it by their environment.
+    fn wrap(&self) -> Wrap {
+        let (font, foreground, highlight, style) = (
+            self.font.clone(),
+            self.foreground.clone(),
+            self.highlight.clone(),
+            self.style.clone(),
+        );
+
+        Rc::new(move |view| {
+            let mut view = view.environment::<InTextKey>(true);
+
+            if let Some(underline) = &style.underline {
+                view = view.environment::<UnderlineKey>(underline.clone());
+            }
+
+            if let Some(strikethrough) = &style.strikethrough {
+                view = view.environment::<StrikethroughKey>(strikethrough.clone());
+            }
+
+            if let Some(tracking) = &style.tracking {
+                view = view.environment::<TrackingKey>(tracking.clone());
+            }
+
+            if let Some(highlight) = highlight.clone() {
+                view =
+                    view.environment::<HighlightKey>(Prop::from_environment(move |environment| {
+                        Some(highlight.get(environment))
+                    }));
+            }
+
+            if let Some(foreground) = foreground.clone() {
+                view = view.environment::<ForegroundStyleKey>(Prop::from_environment(
+                    move |environment| Some(foreground.get(environment)),
+                ));
+            }
+
+            if font != FontOverrides::default() {
+                let font = font.clone();
+
+                // The font has these in it already.
+                view = view
+                    .environment::<ItalicKey>(None)
+                    .environment::<FontFeaturesKey>(Vec::new())
+                    .environment::<FontKey>(Prop::from_environment(move |environment| {
+                        font.resolve(environment)
+                    }));
+            }
+
+            view
+        })
+    }
+
+    /// The views in this text as one, in its style.
+    fn wrapped_views(&self) -> View {
+        self.wrap()(View::new(TextViews(self.children.clone())))
     }
 
     fn bind_selection(&self, context: &LowerContext, id: ElementId) {
@@ -953,10 +1396,10 @@ impl Text {
             |text: &mut TextElement, color| {
                 let mut data = text.data.borrow_mut();
 
-                if data.highlight == color {
+                if data.selection_fill == color {
                     Change::None
                 } else {
-                    data.highlight = color;
+                    data.selection_fill = color;
 
                     Change::Paint
                 }
@@ -974,5 +1417,77 @@ impl Text {
                 Change::None
             },
         );
+    }
+}
+
+/// The views in a text. What holds them is not there for the text, which sees what is inside.
+struct TextViews(Vec<View>);
+
+impl ViewNode for TextViews {
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        other
+            .as_any()
+            .and_then(|other| other.downcast_ref::<Self>())
+            .is_some_and(|other| {
+                self.0.len() == other.0.len()
+                    && self
+                        .0
+                        .iter()
+                        .zip(&other.0)
+                        .all(|(view, other)| view.same_as(other))
+            })
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let id = context.tree().insert(TextViewsElement);
+
+        crate::view::update::watch_owned_children(context, id);
+
+        for view in &self.0 {
+            let made = view.lower_owned(context);
+
+            context.tree().attach(id, made);
+        }
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Self>()) else {
+            return false;
+        };
+        let elements = context.tree().children(id);
+
+        if self.0.len() != old.0.len() || elements.len() != self.0.len() {
+            return false;
+        }
+
+        for ((view, old), element) in self.0.iter().zip(&old.0).zip(elements) {
+            view.update_child(old, id, element, context);
+        }
+
+        true
+    }
+}
+
+struct TextViewsElement;
+
+impl ElementKind for TextViewsElement {
+    fn name(&self) -> &'static str {
+        "TextViews"
+    }
+
+    fn flattened_by_layouts(&self) -> bool {
+        true
     }
 }

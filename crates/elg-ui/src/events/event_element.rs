@@ -90,6 +90,10 @@ impl ElementKind for EventElement {
         "Event"
     }
 
+    fn flows_in_text(&self) -> bool {
+        true
+    }
+
     fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         out.badges.interactive = true;
         if !self.binding.enabled {

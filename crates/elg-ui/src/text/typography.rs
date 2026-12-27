@@ -1,15 +1,15 @@
-//! Typography environment keys, view modifiers, and shared layout caching for `Text` and
-//! `StyledText`.
+//! Typography environment keys, view modifiers, and the layouts that a `Text` keeps.
 
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::environment::system::{DynamicTypeScaleKey, LayoutDirectionKey, sanitize_text_scale};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::text::font::Font;
+use crate::text::font::{Font, Weight};
 use crate::view::{IntoView, View};
 use elg_geometry::LayoutDirection;
 use elg_paint::{Color, TextShadow, TextStroke};
 use elg_text::{
-    FontFeature, FontId, LayoutOptions, TextAlignment, TextDirection, TextLayout, TruncationMode,
+    FontFeature, FontId, LayoutOptions, StyledRun, TextAlignment, TextDirection, TextLayout,
+    TruncationMode,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -228,8 +228,7 @@ pub(crate) fn text_stroke_prop(
     }
 }
 
-/// Typography modifiers that apply to `Text` and `StyledText` views inside any subtree via the
-/// environment.
+/// Typography modifiers that apply to the `Text` views inside any subtree via the environment.
 #[crate::dot_helpers]
 pub trait TextExt: IntoView + Sized {
     /// Extra vertical space between consecutive lines, in points.
@@ -304,8 +303,7 @@ pub trait TextExt: IntoView + Sized {
         self.environment::<StrikethroughKey>(strikethrough)
     }
 
-    /// Scales font sizes of `Text`, `StyledText`, and `TextField` views in this subtree by
-    /// `scale` (defaults to `1.0`).
+    /// Scales font sizes of `Text` and `TextField` views in this subtree by `scale` (defaults to `1.0`).
     fn dynamic_type_scale(self, scale: impl IntoProp<f32>) -> View {
         use crate::environment::environment_ext::EnvironmentExt;
 
@@ -357,7 +355,7 @@ pub trait TextExt: IntoView + Sized {
 
 impl<V: IntoView> TextExt for V {}
 
-/// Resolved typography settings shared by `Text` and `StyledText`.
+/// Resolved typography settings of a `Text`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TextStyle {
     pub line_limit: usize,
@@ -541,50 +539,139 @@ impl TextStyleOverrides {
 #[derive(Clone, PartialEq, Default)]
 pub(crate) struct FontOverrides {
     pub font: Option<Prop<Font>>,
-    pub weight: Option<Prop<crate::text::font::Weight>>,
+    pub family: Option<Prop<String>>,
+    pub weight: Option<Prop<Weight>>,
     pub italic: Option<Prop<bool>>,
     pub features: Vec<Prop<Vec<FontFeature>>>,
 }
 
 impl FontOverrides {
+    /// The font that a text with these is in, at the size that the person using the app has text scaled to.
     pub(crate) fn resolve_prop(&self) -> Prop<Font> {
         let own = self.clone();
 
         Prop::from_environment(move |environment: &EnvironmentValues| {
-            let mut font = match &own.font {
-                Some(font) => font.get(environment),
-                None => environment.get::<crate::text::font::FontKey>(),
-            };
-
-            if let Some(weight) = &own.weight {
-                font = font.weight(weight.get(environment));
-            }
-
-            if let Some(italic) = &own.italic {
-                font = font.italic(italic.get(environment));
-            } else if let Some(italic) = environment.get::<ItalicKey>() {
-                font = font.italic(italic);
-            }
-
-            let env_features = environment.get::<FontFeaturesKey>();
-            if !env_features.is_empty() {
-                font = font.features(env_features);
-            }
-
-            for prop in &own.features {
-                font = font.features(prop.get(environment));
-            }
-
-            if !font.family().starts_with("elg.icons.") {
-                let scale = sanitize_text_scale(environment.get::<DynamicTypeScaleKey>());
-                if (scale - 1.0).abs() > f32::EPSILON {
-                    let scaled = font.size() * scale;
-                    font = font.with_size(scaled);
-                }
-            }
-
-            font
+            scaled(own.resolve(environment), environment)
         })
+    }
+
+    /// The font that a text with these is in, before it is scaled: what the views in it are to inherit.
+    pub(crate) fn resolve(&self, environment: &EnvironmentValues) -> Font {
+        let mut font = match &self.font {
+            Some(font) => font.get(environment),
+            None => environment.get::<crate::text::font::FontKey>(),
+        };
+
+        if let Some(family) = &self.family {
+            font = font.with_family(family.get(environment));
+        }
+
+        if let Some(weight) = &self.weight {
+            font = font.weight(weight.get(environment));
+        }
+
+        if let Some(italic) = &self.italic {
+            font = font.italic(italic.get(environment));
+        } else if let Some(italic) = environment.get::<ItalicKey>() {
+            font = font.italic(italic);
+        }
+
+        let env_features = environment.get::<FontFeaturesKey>();
+        if !env_features.is_empty() {
+            font = font.features(env_features);
+        }
+
+        for prop in &self.features {
+            font = font.features(prop.get(environment));
+        }
+
+        font
+    }
+
+    /// What these change of the font of a text that they are of a part of.
+    pub(crate) fn changes(&self, environment: &EnvironmentValues) -> FontChange {
+        FontChange {
+            font: self
+                .font
+                .as_ref()
+                .map(|font| scaled(font.get(environment), environment)),
+            family: self.family.as_ref().map(|family| family.get(environment)),
+            weight: self.weight.as_ref().map(|weight| weight.get(environment)),
+            italic: self.italic.as_ref().map(|italic| italic.get(environment)),
+            features: self
+                .features
+                .iter()
+                .flat_map(|features| features.get(environment))
+                .collect(),
+        }
+    }
+}
+
+/// `font` at the size that text is scaled to in `environment`; icons are not text.
+fn scaled(font: Font, environment: &EnvironmentValues) -> Font {
+    if font.family().starts_with("elg.icons.") {
+        return font;
+    }
+
+    let scale = sanitize_text_scale(environment.get::<DynamicTypeScaleKey>());
+
+    if (scale - 1.0).abs() > f32::EPSILON {
+        let size = font.size() * scale;
+
+        font.with_size(size)
+    } else {
+        font
+    }
+}
+
+/// How the font of a part of a text differs from that of the text.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct FontChange {
+    font: Option<Font>,
+    family: Option<String>,
+    weight: Option<Weight>,
+    italic: Option<bool>,
+    features: Vec<FontFeature>,
+}
+
+impl FontChange {
+    /// The font of the part, in a text whose font is `base`.
+    pub(crate) fn on(&self, base: &Font) -> Font {
+        let mut font = self.font.clone().unwrap_or_else(|| base.clone());
+
+        if let Some(family) = &self.family {
+            font = font.with_family(family.clone());
+        }
+
+        if let Some(weight) = self.weight {
+            font = font.weight(weight);
+        }
+
+        if let Some(italic) = self.italic {
+            font = font.italic(italic);
+        }
+
+        font.features(self.features.iter().copied())
+    }
+
+    /// Both, where `later` wins. A font takes the place of all that was said about it before.
+    pub(crate) fn with(&self, later: &Self) -> Self {
+        if later.font.is_some() {
+            return later.clone();
+        }
+
+        Self {
+            font: self.font.clone(),
+            family: later.family.clone().or_else(|| self.family.clone()),
+            weight: later.weight.or(self.weight),
+            italic: later.italic.or(self.italic),
+            features: self
+                .features
+                .iter()
+                .chain(&later.features)
+                .copied()
+                .collect(),
+        }
     }
 }
 
@@ -593,9 +680,10 @@ impl FontOverrides {
 const KEPT_LAYOUTS: usize = 6;
 
 /// Key identifying a cached `TextLayout`.
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq)]
 pub(crate) struct LayoutCacheKey<'a> {
     pub content: &'a str,
+    pub runs: &'a [StyledRun],
     pub font: FontId,
     pub size: u32,
     pub style: LayoutStyleKey,
@@ -606,6 +694,7 @@ pub(crate) struct LayoutCacheKey<'a> {
 
 struct KeptLayout {
     content: String,
+    runs: Vec<StyledRun>,
     font: FontId,
     size: u32,
     style: LayoutStyleKey,
@@ -615,17 +704,13 @@ struct KeptLayout {
     layout: Rc<TextLayout>,
 }
 
-/// Shared multi-slot layout cache used by both `Text` and `StyledText`.
+/// The layouts that a `Text` keeps.
 #[derive(Default)]
 pub(crate) struct LayoutCache {
     entries: RefCell<Vec<KeptLayout>>,
 }
 
 impl LayoutCache {
-    pub(crate) fn clear(&self) {
-        self.entries.borrow_mut().clear();
-    }
-
     pub(crate) fn get_or_insert(
         &self,
         key: LayoutCacheKey<'_>,
@@ -642,6 +727,7 @@ impl LayoutCache {
                     && entry.epoch == key.epoch
                     && entry.features.as_slice() == key.features
                     && entry.content == key.content
+                    && entry.runs == key.runs
             }) {
                 return Some(found.layout.clone());
             }
@@ -654,6 +740,7 @@ impl LayoutCache {
             0,
             KeptLayout {
                 content: key.content.to_owned(),
+                runs: key.runs.to_vec(),
                 font: key.font,
                 size: key.size,
                 style: key.style,

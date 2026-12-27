@@ -113,9 +113,6 @@ pub(crate) fn paint_text_placeholder(
     fill: &ShapeStyle,
     list: &mut DisplayList,
 ) {
-    let line_h = text.line_height();
-    let bar_h = (line_h * 0.72).max(4.0).min(line_h);
-
     for (index, line) in text.lines().iter().enumerate() {
         let width = line.width.min(frame.width);
 
@@ -123,8 +120,10 @@ pub(crate) fn paint_text_placeholder(
             continue;
         }
 
+        let bounds = text.line_bounds(index);
+        let bar_h = (bounds.text_height * 0.72).max(4.0).min(bounds.text_height);
         let x = frame.x + text.line_offset(index, frame.width, alignment);
-        let y = frame.y + text.line_top(index) + (line_h - bar_h) * 0.5;
+        let y = frame.y + bounds.top + bounds.text_top + (bounds.text_height - bar_h) * 0.5;
         let radius = (bar_h * 0.35).min(width * 0.5);
 
         paint_placeholder(Rect::new(x, y, width, bar_h), fill, radius, list);
