@@ -148,6 +148,11 @@ pub trait LayoutModifier: 'static {
         None
     }
 
+    /// Whether the modified view shows as a pane of a split view, which otherwise is its content's.
+    fn pane_visible(&self) -> Option<Binding<bool>> {
+        None
+    }
+
     /// What a grid reads of the view that it adds to what its content has.
     fn grid_cell(&self) -> Option<crate::stacks::grid_view::GridCell> {
         None
@@ -264,6 +269,17 @@ impl ElementKind for LayoutModifierElement {
 
         own.or_else(|| {
             Self::content(layout, id).and_then(|content| layout.pane_size(content.element()))
+        })
+    }
+
+    fn pane_visible(&mut self, layout: &mut Layout<'_>, id: ElementId) -> Option<Binding<bool>> {
+        let mut own = None;
+
+        // Its answer is app code: a panic is reported and counts as none.
+        run_app_code(AppCode::Layout, || own = self.modifier.pane_visible());
+
+        own.or_else(|| {
+            Self::content(layout, id).and_then(|content| layout.pane_visible(content.element()))
         })
     }
 
@@ -971,6 +987,10 @@ impl ElementKind for FixedFrameElement {
         Self::content(layout, id).and_then(|content| layout.pane_size(content.element()))
     }
 
+    fn pane_visible(&mut self, layout: &mut Layout<'_>, id: ElementId) -> Option<Binding<bool>> {
+        Self::content(layout, id).and_then(|content| layout.pane_visible(content.element()))
+    }
+
     fn grid_cell(
         &mut self,
         layout: &mut Layout<'_>,
@@ -1447,6 +1467,10 @@ impl ElementKind for FlexibleFrameElement {
         id: ElementId,
     ) -> Option<Binding<Option<f32>>> {
         Self::content(layout, id).and_then(|content| layout.pane_size(content.element()))
+    }
+
+    fn pane_visible(&mut self, layout: &mut Layout<'_>, id: ElementId) -> Option<Binding<bool>> {
+        Self::content(layout, id).and_then(|content| layout.pane_visible(content.element()))
     }
 
     fn grid_cell(
@@ -1964,6 +1988,10 @@ impl ElementKind for RelativeFrameElement {
         id: ElementId,
     ) -> Option<Binding<Option<f32>>> {
         Self::content(layout, id).and_then(|content| layout.pane_size(content.element()))
+    }
+
+    fn pane_visible(&mut self, layout: &mut Layout<'_>, id: ElementId) -> Option<Binding<bool>> {
+        Self::content(layout, id).and_then(|content| layout.pane_visible(content.element()))
     }
 
     fn grid_cell(

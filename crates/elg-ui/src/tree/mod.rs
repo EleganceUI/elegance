@@ -75,7 +75,7 @@ pub trait ElementKind: Any {
 
     /// If this element transparently wraps a single child without altering its layout proposal or
     /// position, returns that child so propagated layout queries (`z_index`, `layout_priority`,
-    /// `pane_size`, `grid_cell`, `is_spacer`, `text_baseline`) forward automatically.
+    /// `pane_size`, `pane_visible`, `grid_cell`, `is_spacer`, `text_baseline`) forward automatically.
     fn wrapped_child(&self, _layout: &Layout<'_>, _element: ElementId) -> Option<ElementId> {
         None
     }
@@ -109,6 +109,17 @@ pub trait ElementKind: Any {
     ) -> Option<elg_reactive::Binding<Option<f32>>> {
         self.wrapped_child(layout, element)
             .and_then(|child| layout.pane_size(child))
+    }
+
+    /// Whether the view in this place shows as a pane of a split view, where it was made closable.
+    /// An element that wraps a view says what the view does.
+    fn pane_visible(
+        &mut self,
+        layout: &mut Layout<'_>,
+        element: ElementId,
+    ) -> Option<elg_reactive::Binding<bool>> {
+        self.wrapped_child(layout, element)
+            .and_then(|child| layout.pane_visible(child))
     }
 
     /// What a grid reads of the view in this place: how many columns it spans, how it is aligned in
