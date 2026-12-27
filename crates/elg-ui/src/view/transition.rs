@@ -237,6 +237,14 @@ impl TreeRef {
             .is_some()
     }
 
+    /// Updates the [`Transition`] of an existing `TransitionElement` (used by `Slot` to reverse
+    /// direction-aware exit transitions on Back navigation).
+    pub(crate) fn set_transition(&self, id: ElementId, transition: Transition) {
+        self.with_kind_mut::<TransitionElement, _>(id, |element| {
+            element.transition = transition;
+        });
+    }
+
     /// Whether the element is a transition that finished leaving.
     pub(crate) fn exit_is_over(&self, id: ElementId) -> bool {
         self.with_kind_mut::<TransitionElement, _>(id, |element| {

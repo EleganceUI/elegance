@@ -53,6 +53,8 @@ pub struct ViewContent {
     menu_bar_drawn: bool,
     /// What the app does with the events of its windows, which is around the view.
     app_events: AppEvents,
+    /// Deep-link channel delivered by the app for active routers.
+    deep_links: Option<elg_ui::DeepLinkChannel>,
     /// The element of the layer above the view, once it is mounted: what the app does with events is around that.
     layer: Option<ElementId>,
     /// The tree a screen reader was last given: what the actions it asks for are done by.
@@ -99,6 +101,10 @@ impl WindowHost for WindowHandle {
 
     fn focus(&self) {
         WindowHandle::focus(self);
+    }
+
+    fn set_title(&self, title: &str) {
+        WindowHandle::set_title(self, title);
     }
 
     fn is_maximized(&self) -> bool {
@@ -237,6 +243,7 @@ impl ViewContent {
             menu_bar: None,
             menu_bar_drawn: false,
             app_events: AppEvents::default(),
+            deep_links: None,
             layer: None,
             access: None,
             transparent: false,
@@ -405,6 +412,9 @@ impl ViewContent {
         environment.set::<PopupHostKey>(window.popup_host());
         environment.set::<MenuBarKey>(self.menu_bar.as_ref().map(|(bar, _)| bar.clone()));
         environment.set::<WindowKey>(WindowRef::new(Rc::new(window.clone())));
+        if let Some(deep_links) = &self.deep_links {
+            environment.set::<elg_ui::DeepLinkKey>(Some(deep_links.clone()));
+        }
 
         if let Some((_, app)) = &self.menu_bar {
             environment.set::<AppKey>(Some(app.clone()));
@@ -867,6 +877,10 @@ impl WindowContent for ViewContent {
 
     fn attach_events(&mut self, events: &AppEvents) {
         self.app_events = events.clone();
+    }
+
+    fn attach_deep_links(&mut self, deep_links: &elg_ui::DeepLinkChannel) {
+        self.deep_links = Some(deep_links.clone());
     }
 
     fn key_taken(&self) -> KeyTaken {

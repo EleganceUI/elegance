@@ -115,7 +115,7 @@ pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-pub use eleganceui_macros::{DotValues, component, elg, elg_builder};
+pub use eleganceui_macros::{DotValues, Route, component, elg, elg_builder};
 pub use elg_core::Os;
 pub use elg_ui::{IntoProp, IntoView, Prop, View};
 

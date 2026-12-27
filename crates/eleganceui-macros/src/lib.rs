@@ -7,6 +7,7 @@ mod dot;
 mod dsl;
 mod methods;
 mod rewrite;
+mod route;
 
 use proc_macro::TokenStream;
 
@@ -46,6 +47,31 @@ pub fn dot_helpers(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_derive(DotValues)]
 pub fn derive_dot_values(input: TokenStream) -> TokenStream {
     derive::expand(input.into()).into()
+}
+
+/// Derives [`Routable`] for a URL-path route enum.
+///
+/// Supports `#[route("/channels/:guild/:channel", view: ChannelView)]`, `#[nest("/...")]`,
+/// `#[child]` nested route enums, stacked `#[layout(...)]`, layout resets (`#[layout(none)]` and
+/// `#[layout(reset_to: ...)]`), `#[query]` / `#[query(default)]` / repeated `Vec<T>` query
+/// params, `#[hash]`, `#[title(...)]`, `#[redirect(...)]`, and `#[fallback]`.
+#[proc_macro_derive(
+    Route,
+    attributes(
+        route,
+        nest,
+        child,
+        layout,
+        query,
+        hash,
+        title,
+        redirect,
+        fallback,
+        route_crate
+    )
+)]
+pub fn derive_route(input: TokenStream) -> TokenStream {
+    route::expand(input.into()).into()
 }
 
 /// Defines dot markers, conversions, and their per-target completion namespaces.

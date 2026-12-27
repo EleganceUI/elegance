@@ -115,6 +115,8 @@ pub struct App {
     pub(crate) closing: Rc<crate::closing::Closing>,
     /// Handlers called when the operating system asks the app to open URLs.
     pub(crate) open_urls_handlers: Rc<RefCell<Vec<OpenUrlsHandler>>>,
+    /// Broadcast channel delivering OS open-URL deep links to active window routers.
+    pub(crate) deep_links: elg_ui::DeepLinkChannel,
     /// Handlers called when the operating system asks the app to open files.
     pub(crate) open_files_handlers: Rc<RefCell<Vec<OpenFilesHandler>>>,
     pub(crate) fonts: RefCell<Option<Fonts>>,
@@ -171,7 +173,11 @@ impl FrameClock {
 
 #[cfg(test)]
 mod tests {
-    use super::FrameClock;
+    use super::*;
+    use elg_geometry::Size;
+    use elg_platform::{HistoryBackend, MemoryHistory, TitleBar};
+    use elg_ui::{Environment, Router, RouterKey, Text, UntypedRoute, WindowHost};
+    use std::cell::RefCell;
 
     #[test]
     fn the_display_clock_is_the_default_and_only_legacy_turns_it_off() {
@@ -182,6 +188,82 @@ mod tests {
             FrameClock::Display
         );
         assert_eq!(FrameClock::from_setting(Some("legacy")), FrameClock::Legacy);
+    }
+
+    #[test]
+    fn view_content_bridges_router_titles_deep_links_and_independent_per_window_routers() {
+        let app = App::new();
+
+        let state_a = Rc::new(WindowState::new(TitleBar::System, true, None));
+        let state_b = Rc::new(WindowState::new(TitleBar::System, true, None));
+        state_a.facts.set_active(true);
+        state_b.facts.set_active(false);
+        let handle_a = WindowHandle::of(state_a.clone());
+        let handle_b = WindowHandle::of(state_b.clone());
+
+        let hist_a = MemoryHistory::new("/window-a");
+        let hist_b = MemoryHistory::new("/window-b");
+        let nav_a: Rc<RefCell<Option<elg_ui::Navigator>>> = Rc::default();
+        let nav_b: Rc<RefCell<Option<elg_ui::Navigator>>> = Rc::default();
+
+        let nav_a_cap = nav_a.clone();
+        let mut content_a = ViewContent::new(
+            Router::<UntypedRoute>::untyped()
+                .history(Rc::new(hist_a.clone()))
+                .render(move |route| {
+                    *nav_a_cap.borrow_mut() = Some(Environment::<RouterKey>::new().get());
+                    Text::new(route.url().path())
+                })
+                .into_view(),
+        );
+        content_a.attach_deep_links(&app.deep_links);
+
+        let nav_b_cap = nav_b.clone();
+        let mut content_b = ViewContent::new(
+            Router::<UntypedRoute>::untyped()
+                .history(Rc::new(hist_b.clone()))
+                .render(move |route| {
+                    *nav_b_cap.borrow_mut() = Some(Environment::<RouterKey>::new().get());
+                    Text::new(route.url().path())
+                })
+                .into_view(),
+        );
+        content_b.attach_deep_links(&app.deep_links);
+
+        let frame_req = |window: WindowHandle| crate::FrameRequest {
+            window,
+            size: Size::new(400.0, 300.0),
+            scale: 1.0,
+            pixel_size: (400, 300),
+            time: 0.0,
+            fonts: None,
+            fewer_effects: false,
+            dark_mode: None,
+            reduced_motion: false,
+            text_scale: 1.0,
+            safe_area_insets: elg_geometry::SafeAreaInsets::ZERO,
+            max_texture_side: None,
+            see_through: false,
+            background: None,
+            opacity: 1.0,
+        };
+
+        let _ = content_a.build(&frame_req(handle_a.clone()));
+        let _ = content_b.build(&frame_req(handle_b.clone()));
+
+        // WindowHost::set_title forwards to WindowHandle::set_title.
+        WindowHost::set_title(&handle_a, "Route Title");
+        assert_eq!(state_a.title.borrow().as_deref(), Some("Route Title"));
+
+        // Per-window routers maintain independent history stacks.
+        nav_a.borrow().as_ref().unwrap().push_url("/only-in-a");
+        assert_eq!(hist_a.current(), "/only-in-a");
+        assert_eq!(hist_b.current(), "/window-b");
+
+        // Deep link delivered via App's DeepLinkChannel routes only the active window (`a`).
+        app.deep_links.dispatch("myapp://inbox/42?unread=1");
+        assert_eq!(hist_a.current(), "/inbox/42?unread=1");
+        assert_eq!(hist_b.current(), "/window-b");
     }
 }
 
@@ -336,6 +418,7 @@ impl App {
             shared: Arc::new(AppShared::new()),
             closing: Rc::default(),
             open_urls_handlers: Rc::new(RefCell::new(Vec::new())),
+            deep_links: elg_ui::DeepLinkChannel::new(),
             open_files_handlers: Rc::new(RefCell::new(Vec::new())),
             fonts: RefCell::new(None),
             menu_bar: elg_ui::MenuBar::new(),

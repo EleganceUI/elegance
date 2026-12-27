@@ -71,6 +71,8 @@ pub struct AccessibilityInfo {
     pub value: String,
     pub hint: String,
     pub placeholder: String,
+    /// Destination URL for links, when known.
+    pub url: String,
     /// It and everything inside are left out.
     pub hidden: bool,
     /// What is inside gives it its label, and is not there itself.

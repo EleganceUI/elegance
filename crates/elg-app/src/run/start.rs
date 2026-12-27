@@ -122,6 +122,7 @@ impl Run<'_> {
             for PendingWindow { desc, mut content } in pending {
                 // The app's menus are a bar in the window where the system shows none, or where the app wants that.
                 content.attach_events(&self.app.events);
+                content.attach_deep_links(&self.app.deep_links);
                 let bar = &self.app.menu_bar;
 
                 content.attach_menu_bar(bar, &self.app.handle(), bar.is_in_window(native_menus));

@@ -225,8 +225,9 @@ pub fn caddyfile(builds: &[&str]) -> String {
         .join(" ");
 
     format!(
-        "# Serves this folder with the headers of `_headers`, HTTP/2 and HTTP/3, and automatic TLS where\n\
-         # the address is a domain: `caddy run --config Caddyfile`, or `caddy file-server --listen :8080`.\n\
+        "# Serves this folder with the headers of `_headers`, HTTP/2 and HTTP/3, SPA fallback for\n\
+         # client-side routes, and automatic TLS where the address is a domain:\n\
+         # `caddy run --config Caddyfile`, or `caddy file-server --listen :8080`.\n\
          {{$SITE_ADDRESS::8080}} {{\n\
          \troot * .\n\
          \tencode zstd gzip\n\
@@ -236,6 +237,11 @@ pub fn caddyfile(builds: &[&str]) -> String {
          \theader @assets Cache-Control \"{ASSETS_HEADER}\"\n\
          \t@page path / /index.html\n\
          \theader @page Cache-Control \"{PAGE_HEADER}\"\n\
+         \t@spa {{\n\
+         \t\tnot path {hashed} /assets/*\n\
+         \t\tnot file\n\
+         \t}}\n\
+         \trewrite @spa /index.html\n\
          \tfile_server {{\n\
          \t\tprecompressed br gzip\n\
          \t}}\n\
@@ -314,6 +320,7 @@ mod tests {
 
         assert!(text.contains("precompressed br gzip"));
         assert!(text.contains("@hashed path /gpu/*"));
+        assert!(text.contains("rewrite @spa /index.html"));
     }
 
     #[test]

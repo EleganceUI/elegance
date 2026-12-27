@@ -186,9 +186,14 @@ fn answer_request(stream: &mut TcpStream, folder: &Path) -> std::io::Result<()> 
         return respond(stream, "405 Method Not Allowed", &[], &[], false);
     }
 
-    let Some(file) = file_for(folder, &request.path) else {
+    let Some(mut file) = file_for(folder, &request.path) else {
         return respond(stream, "404 Not Found", &[], b"not found", head_only);
     };
+
+    // SPA fallback: clean client-side route paths without a file extension serve `index.html`.
+    if !file.is_file() && is_spa_route(&request.path) {
+        file = folder.join("index.html");
+    }
 
     let encoding = Encoding::negotiate(
         &request.accept_encoding,
@@ -241,6 +246,14 @@ fn etag(metadata: &fs::Metadata) -> String {
         .map_or(0, |since| since.as_secs());
 
     format!("\"{:x}-{modified:x}\"", metadata.len())
+}
+
+/// Whether a missing request path looks like a client-side SPA route (no file extension on the
+/// final segment) rather than a missing static asset (such as `/missing.js` or `/img.png`).
+fn is_spa_route(path: &str) -> bool {
+    let last = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+
+    !last.contains('.')
 }
 
 /// The file that `path` asks for, which is inside `folder`: a path that goes out of it is none.
@@ -468,6 +481,13 @@ mod tests {
         let (head, _) = ask(address, &get("/missing.js", ""));
 
         assert!(head.starts_with("http/1.1 404"), "{head}");
+
+        // A clean SPA route path without a file extension falls back to index.html.
+        let (head, body) = ask(address, &get("/channels/general", ""));
+
+        assert!(head.starts_with("http/1.1 200"), "{head}");
+        assert!(head.contains("cache-control: no-cache"), "{head}");
+        assert_eq!(body, b"<html>plain</html>");
 
         let _ = fs::remove_dir_all(folder);
     }

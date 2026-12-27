@@ -38,7 +38,7 @@ pub use crate::images::IntoImage;
 pub use crate::layout::Cached;
 pub use crate::shapes::{CustomShape, IntoRadii, PathShape, RoundedRectangle};
 // `NavigationSplitView { .. }` of the DSL is made by the facade's builder; the view's own type is not named.
-pub use crate::{DotValues, IntoProp, IntoView, Prop, View, component, elg, elg_builder};
+pub use crate::{DotValues, IntoProp, IntoView, Prop, Route, View, component, elg, elg_builder};
 pub use elg_app::{ViewContent, request_attention, system_accent_color};
 // What a window description takes, which an app names to ask for a frame or a material.
 pub use elg_app::{TitleBar, WindowMaterial};
@@ -68,7 +68,10 @@ pub use elg_media::{
 pub use elg_animation::*;
 pub use elg_geometry::*;
 pub use elg_paint::*;
-pub use elg_platform::{GesturePhase, Key, Modifiers, PointerButton, PointerSource};
+pub use elg_platform::{
+    GesturePhase, HistoryBackend, HistoryDirection, HistoryEvent, HistoryMode, HistorySubscription,
+    Key, MemoryHistory, Modifiers, PointerButton, PointerSource,
+};
 pub use elg_reactive::*;
 pub use elg_ui::*;
 

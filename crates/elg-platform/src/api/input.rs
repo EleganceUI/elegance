@@ -54,6 +54,8 @@ pub enum PointerButton {
     Left,
     Middle,
     Right,
+    Back,
+    Forward,
     Other,
 }
 

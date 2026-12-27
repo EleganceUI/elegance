@@ -420,6 +420,7 @@ impl MenuRowNode {
                 no_ring: true,
                 extra_key: self.extra_key,
                 on_hover: Some(on_hover),
+                on_modified_click: None,
             },
         )
     }

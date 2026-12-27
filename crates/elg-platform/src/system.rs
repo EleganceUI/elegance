@@ -3,9 +3,10 @@
 //! none of them, as on the web, where the page is the window system and the browser has the services.
 
 use crate::desktop::DesktopBackend;
-use crate::{Platform, SystemLoop};
+use crate::{HistoryBackend, HistoryMode, Platform, SystemLoop};
 use elg_core::Error;
 use elg_media::MediaBackend;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// Whether a window can be opened from this process now. macOS and Windows have a window system for every program that
@@ -53,6 +54,25 @@ pub fn system_desktop_backend() -> Option<Arc<dyn DesktopBackend>> {
     #[cfg(all(not(feature = "system"), not(target_arch = "wasm32")))]
     {
         None
+    }
+}
+
+/// The history backend for the active platform: browser History API on Web (`wasm32`), and an
+/// in-memory history stack seeded with `initial_url` (or `"/"`) on Desktop and headless targets.
+pub fn system_history(mode: HistoryMode, initial_url: Option<&str>) -> Rc<dyn HistoryBackend> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = initial_url;
+
+        Rc::new(crate::web::WebHistory::new(mode))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Rc::new(crate::MemoryHistory::with_mode(
+            initial_url.unwrap_or("/"),
+            mode,
+        ))
     }
 }
 

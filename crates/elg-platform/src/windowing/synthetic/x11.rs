@@ -107,6 +107,8 @@ impl Input {
             PointerButton::Left => 1,
             PointerButton::Middle => 2,
             PointerButton::Right => 3,
+            PointerButton::Back => 8,
+            PointerButton::Forward => 9,
             PointerButton::Other => 8,
         };
         let kind = if pressed {

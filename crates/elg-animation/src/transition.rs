@@ -45,6 +45,16 @@ impl Effect {
             anchor_y: anchor.anchor_y,
         }
     }
+
+    fn negated_motion(self) -> Effect {
+        Effect {
+            x: -self.x,
+            y: -self.y,
+            edge_x: -self.edge_x,
+            edge_y: -self.edge_y,
+            ..self
+        }
+    }
 }
 
 /// How a view looks at one moment of a transition.
@@ -187,6 +197,25 @@ impl Transition {
         }
     }
 
+    /// Returns the reverse-direction counterpart of this transition (for example, when navigating
+    /// back): asymmetric transitions swap insertion and removal, while symmetric spatial
+    /// transitions negate their offset and edge directions.
+    pub fn reversed(&self) -> Self {
+        if self.insertion != self.removal {
+            Self {
+                insertion: self.removal,
+                removal: self.insertion,
+            }
+        } else {
+            let flipped = self.insertion.negated_motion();
+
+            Self {
+                insertion: flipped,
+                removal: flipped,
+            }
+        }
+    }
+
     /// Returns a reduced-motion equivalent of this transition: spatial motion (scaling, offsets,
     /// or edge slides) falls back to a subtle opacity cross-fade, while [`Transition::identity`]
     /// and pure opacity transitions stay unchanged.
@@ -305,5 +334,26 @@ mod tests {
             Transition::offset(20.0, 0.0).reduced(),
             Transition::opacity()
         );
+    }
+
+    #[test]
+    fn reversed_transition_flips_asymmetric_and_symmetric_directional_motion() {
+        // Asymmetric slide swaps insertion and removal edges.
+        let back_slide = Transition::slide().reversed();
+        assert_eq!(back_slide.pose(0.0, false, SIZE).x, 100.0);
+        assert_eq!(back_slide.pose(0.0, true, SIZE).x, -100.0);
+
+        // Symmetric directional slide and offset negate their direction.
+        let back_edge = Transition::slide_to(Edges::TRAILING).reversed();
+        assert_eq!(back_edge.pose(0.0, false, SIZE).x, -100.0);
+        assert_eq!(back_edge.pose(0.0, true, SIZE).x, -100.0);
+
+        let back_offset = Transition::offset(24.0, -12.0).reversed();
+        let pose = back_offset.pose(0.0, false, SIZE);
+        assert_eq!((pose.x, pose.y), (-24.0, 12.0));
+
+        // Non-directional transitions remain unchanged.
+        assert_eq!(Transition::opacity().reversed(), Transition::opacity());
+        assert_eq!(Transition::identity().reversed(), Transition::identity());
     }
 }

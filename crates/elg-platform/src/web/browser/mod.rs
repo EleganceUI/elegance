@@ -5,6 +5,7 @@ mod clipboard;
 mod desktop;
 mod dom;
 mod drops;
+mod history;
 mod init;
 mod listen;
 mod platform;
@@ -15,6 +16,7 @@ mod text_field;
 mod window;
 
 pub use desktop::WebDesktop;
+pub use history::WebHistory;
 pub use init::{
     default_mount, explain_missing_webgpu, init, mark, mark_state, query_param, show_failure,
 };

@@ -146,9 +146,12 @@ impl Input {
         let (kind, which) = match self.held.get() {
             Some(PointerButton::Left) => (CGEventType::LeftMouseDragged, CGMouseButton::Left),
             Some(PointerButton::Right) => (CGEventType::RightMouseDragged, CGMouseButton::Right),
-            Some(PointerButton::Middle | PointerButton::Other) => {
-                (CGEventType::OtherMouseDragged, CGMouseButton::Center)
-            }
+            Some(
+                PointerButton::Middle
+                | PointerButton::Back
+                | PointerButton::Forward
+                | PointerButton::Other,
+            ) => (CGEventType::OtherMouseDragged, CGMouseButton::Center),
             None => (CGEventType::MouseMoved, CGMouseButton::Left),
         };
 
@@ -167,7 +170,10 @@ impl Input {
                 CGEventType::RightMouseUp,
                 CGMouseButton::Right,
             ),
-            PointerButton::Middle | PointerButton::Other => (
+            PointerButton::Middle
+            | PointerButton::Back
+            | PointerButton::Forward
+            | PointerButton::Other => (
                 CGEventType::OtherMouseDown,
                 CGEventType::OtherMouseUp,
                 CGMouseButton::Center,

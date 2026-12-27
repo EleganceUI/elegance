@@ -84,6 +84,9 @@ pub(crate) struct ControlOptions {
     pub extra_key: Option<Key>,
     /// Told when the pointer enters or leaves, with the control.
     pub on_hover: Option<Rc<dyn Fn(bool, ElementId)>>,
+    /// Called instead of the primary action on Cmd/Ctrl+click or middle-click (for example,
+    /// opening a link in a new window or tab).
+    pub on_modified_click: Option<Rc<dyn Fn(elg_platform::Modifiers)>>,
 }
 
 impl ControlHandler {
@@ -107,6 +110,33 @@ impl EventHandler for ControlHandler {
             self.pressed.set(false);
 
             return EventResult::NONE;
+        }
+
+        if event.button == PointerButton::Middle {
+            let has_modified = self.runtime.borrow().options.on_modified_click.is_some();
+
+            if !has_modified {
+                return EventResult::NONE;
+            }
+
+            return match event.kind {
+                PointerKind::Down => EventResult {
+                    consumed: true,
+                    cancellable: true,
+                    ..EventResult::NONE
+                },
+                PointerKind::Up => {
+                    if contains(frame, event.location) && self.enabled() {
+                        let handler = self.runtime.borrow().options.on_modified_click.clone();
+                        if let Some(handler) = handler {
+                            handler(event.modifiers);
+                        }
+                    }
+
+                    EventResult::consumed()
+                }
+                _ => EventResult::NONE,
+            };
         }
 
         if event.button != PointerButton::Left {
@@ -154,7 +184,16 @@ impl EventHandler for ControlHandler {
                 self.pressed.set(false);
 
                 if fire {
-                    self.run_action();
+                    let modified = event.modifiers.control || event.modifiers.super_key;
+                    let on_modified = modified
+                        .then(|| self.runtime.borrow().options.on_modified_click.clone())
+                        .flatten();
+
+                    if let Some(handler) = on_modified {
+                        handler(event.modifiers);
+                    } else {
+                        self.run_action();
+                    }
                 }
 
                 EventResult::consumed()

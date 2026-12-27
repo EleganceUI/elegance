@@ -16,6 +16,7 @@ mod keymap;
 mod layout;
 mod menus;
 mod navigation;
+mod router;
 mod scroll;
 mod stacks;
 mod styles;
@@ -232,6 +233,13 @@ pub use navigation::split::{
     SplitViewOptions, VSplitView,
 };
 pub use navigation::{NavigationStack, NavigationStackOptions, PageTransition, RouteTitle};
+pub use router::{
+    DeepLinkChannel, DeepLinkKey, GuardHandle, LayoutLayer, LayoutStack, MAX_PATH_SEGMENTS,
+    MAX_QUERY_PARAMS, MAX_URL_LENGTH, NavigateAnswer, NavigateRequest, NavigationDirection,
+    NavigationGuard, Navigator, OpenInNewWindowHandler, OpenInNewWindowKey, Routable, RouteParam,
+    RouteRestParam, Router, RouterKey, Slot, UntypedRoute, UrlPath, bind_navigation_stack,
+    route_helpers,
+};
 pub use scroll::{
     ScrollAxes, ScrollExt, ScrollMetrics, ScrollPhase, ScrollPosition, ScrollSnapBehavior,
     ScrollSnapRequest, ScrollView,
