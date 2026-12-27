@@ -15,8 +15,8 @@ Built-in shapes implement `IntoShape` and `ShapeExt`:
 
 ## Images, SVG, Icons & Media
 
-- **`Image`:** Loads bundled assets (`asset!("images/logo.png")`), files, raw bytes, RGBA buffers, or built-in icons (`Image::system("phosphor.house")` or `Image("trash")`), with `ImageInterpolation` and `ImageRenderingMode` (`Original` / `Template`). Supports animated GIF and WebP playback.
-- **`AsyncImage`:** Fetches remote HTTP/HTTPS images off the UI thread through `elg-net` with caching and `AsyncImagePhase` (`Empty`, `Success`, `Failure`).
+- **`Image` & `IntoImage`:** Inside `elg!`, `Image(arg)` dispatches purely on the Rust type via `IntoImage`: `&str` / `String` resolves an icon (`Image::system("phosphor.house")` or `Image("trash")`), `asset!("images/logo.png")` (`ImageSource`) embeds an asset at compile time, `&Path` / `PathBuf` loads a file (`Image::file(...)`), and `Arc<[u8]>` / `Vec<u8>` decodes bytes in memory. Supports `.resizable()`, `.content_mode(...)`, `.crop(...)`, `ImageInterpolation`, `ImageRenderingMode` (`Original` / `Template`), and animated GIF/APNG/WebP playback (`.playing(...)`).
+- **Remote images (`async_image` / `async_image_with`):** Fetches remote HTTP/HTTPS images off the UI thread through `elg-net` with caching and `AsyncImagePhase` (`Loading`, `Success(Image)`, `Failure(String)`).
 - **`Svg`:** Renders vector SVG documents cleanly at any scale factor.
 - **Bundled typography & icons:** Inter (upright + italic), JetBrains Mono, and Phosphor icon sets are built in, with custom font registration via `register_font_data` / `register_font_file` / `register_font_url` and `register_icon_set`.
 - **Audio, Video & Camera (`elg-media`):** `AudioPlayer`, `AudioStream`, `AudioRecorder`, `VideoView` / `VideoControls`, `CameraView`, and custom `VideoFeedView` (`FeedSender` / `VideoFeed`).
