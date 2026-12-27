@@ -542,7 +542,6 @@ impl ElementKind for TextElement {
             fonts.library(),
             &text,
             FieldKind::Multi,
-            data.font.size(),
             &look,
             origin,
             frame.width,

@@ -7,7 +7,7 @@
 use crate::bidi::{BidiClass, BidiParagraph, TextDirection, reorder_line};
 use crate::styled::{self, CleanRun, Shaped};
 use crate::wrap::{BreakGlyph, FIT_TOLERANCE, LineRange, breaks_anywhere, trimmed_width, wrap};
-use crate::{FontFeature, FontId, FontLibrary, ShapedGlyph, StyledRun};
+use crate::{FontFeature, FontId, FontLibrary, Placeholder, ShapedGlyph, StyledRun};
 use elg_geometry::{Point, Rect, Size};
 
 /// Where the lines of a text sit within its frame.
@@ -129,6 +129,8 @@ pub struct LaidGlyph {
     pub y_offset: f32,
     /// How far the pen moves after it.
     pub advance: f32,
+    /// The size it is drawn at, in points: that of its run, or of the text.
+    pub size: f32,
     /// Whether it is a space or tab.
     pub is_space: bool,
     /// The run it is in: 0 outside every run, else one more than the place of the run in the list
@@ -152,6 +154,49 @@ pub struct Line {
     /// The byte offset where the line's text ends: the next line's text, or the end of the
     /// paragraph.
     pub end_byte: usize,
+    /// Where the line is and how high it is.
+    pub bounds: LineBounds,
+}
+
+/// The vertical extent of a line, in points. All lines of a text are the same height, but for those
+/// that hold something higher than its text: a run at a larger size, or a placeholder.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct LineBounds {
+    /// The top of the line, from the top of the first one.
+    pub top: f32,
+    /// From the top of the line to its baseline.
+    pub ascent: f32,
+    pub height: f32,
+    /// From the top of the line to the top of its text, which is lower where a placeholder is higher
+    /// than the text beside it. Highlights and the caret are as high as the text.
+    pub text_top: f32,
+    pub text_height: f32,
+}
+
+impl LineBounds {
+    /// Of a line of text alone, at the top.
+    fn of_text(ascent: f32, height: f32) -> Self {
+        Self {
+            top: 0.0,
+            ascent,
+            height,
+            text_top: 0.0,
+            text_height: height,
+        }
+    }
+
+    /// Made high enough for `placeholder`, which stands on the baseline by its own, or is in the
+    /// middle of the text where it has none.
+    fn hold(&mut self, placeholder: Placeholder) {
+        let text_ascent = self.ascent - self.text_top;
+        let above = placeholder.above_baseline(text_ascent, self.text_height);
+        let below = (placeholder.height - above).max(self.height - self.ascent);
+        let ascent = self.ascent.max(above);
+
+        self.text_top = ascent - text_ascent;
+        self.ascent = ascent;
+        self.height = ascent + below;
+    }
 }
 
 /// A place the caret can stop.
@@ -174,6 +219,7 @@ pub struct TextLayout {
     line_height: f32,
     line_spacing: f32,
     text_len: usize,
+    font_size: f32,
     rtl: bool,
 }
 
@@ -315,6 +361,7 @@ enum ParagraphData {
         glyphs: Vec<ShapedGlyph>,
         runs: Vec<u32>,
         placeholders: Vec<bool>,
+        sizes: Vec<f32>,
         breaks: Vec<BreakGlyph>,
         base_level: u8,
         levels: Vec<u8>,
@@ -365,6 +412,14 @@ impl ParagraphData {
         }
     }
 
+    /// The size of a glyph in a text of `size`.
+    fn size_at(&self, index: usize, size: f32) -> f32 {
+        match self {
+            Self::Kept(_) => size,
+            Self::Owned { sizes, .. } => sizes[index],
+        }
+    }
+
     fn placeholder_at(&self, index: usize) -> bool {
         match self {
             Self::Kept(_) => false,
@@ -381,6 +436,8 @@ struct Paragraph {
     end: usize,
     data: ParagraphData,
     lines: Vec<LineRange>,
+    /// The size of the text outside runs.
+    size: f32,
 }
 
 impl Paragraph {
@@ -430,6 +487,7 @@ impl Paragraph {
                     x_offset: glyph.x_offset,
                     y_offset: glyph.y_offset,
                     advance,
+                    size: self.data.size_at(index, self.size),
                     is_space: breaks[index].is_space,
                     run: self.data.run_at(index),
                     placeholder: self.data.placeholder_at(index),
@@ -483,6 +541,7 @@ impl Paragraph {
                     x_offset: glyph.x_offset,
                     y_offset: glyph.y_offset,
                     advance,
+                    size: self.data.size_at(index, self.size),
                     is_space: breaks[index].is_space,
                     run: self.data.run_at(index),
                     placeholder: self.data.placeholder_at(index),
@@ -503,7 +562,7 @@ fn break_glyphs(
     text: &str,
     glyphs: &[ShapedGlyph],
     placeholders: &[bool],
-    tracking: f32,
+    tracking: impl Fn(usize) -> f32,
 ) -> Vec<BreakGlyph> {
     let mut breaks = Vec::with_capacity(glyphs.len());
 
@@ -524,30 +583,24 @@ fn break_glyphs(
         });
     }
 
-    if tracking != 0.0 {
-        let mut i = 0;
+    let mut i = 0;
 
-        while i < glyphs.len() {
-            let cluster = glyphs[i].cluster;
-            let mut cluster_advance = 0.0_f32;
-            let mut has_placeholder = false;
+    while i < glyphs.len() {
+        let first = i;
+        let cluster = glyphs[i].cluster;
+        let mut cluster_advance = 0.0_f32;
+        let mut has_placeholder = false;
 
-            while i < glyphs.len() && glyphs[i].cluster == cluster {
-                cluster_advance += glyphs[i].advance;
-                if placeholders.get(i).copied().unwrap_or(false) {
-                    has_placeholder = true;
-                }
-                i += 1;
-            }
+        while i < glyphs.len() && glyphs[i].cluster == cluster {
+            cluster_advance += glyphs[i].advance;
+            has_placeholder |= placeholders.get(i).copied().unwrap_or(false);
+            i += 1;
+        }
 
-            if !has_placeholder {
-                let extra = if tracking < 0.0 {
-                    tracking.max(-cluster_advance.max(0.0))
-                } else {
-                    tracking
-                };
-                breaks[i - 1].tracking = extra;
-            }
+        let tracking = tracking(first);
+
+        if tracking != 0.0 && !has_placeholder {
+            breaks[i - 1].tracking = tracking.max(-cluster_advance.max(0.0));
         }
     }
 
@@ -573,7 +626,8 @@ impl FontLibrary {
 
     /// [`layout`](Self::layout) with stretches of the text in fonts of their own: the text outside
     /// every run is in `options.font`. The lines are as high as the tallest font in use, as the
-    /// fonts that stand in for missing glyphs are not counted. Runs that are not inside the text, or
+    /// fonts that stand in for missing glyphs are not counted, and a line that holds a run at a larger
+    /// size or a higher placeholder is higher than the others. Runs that are not inside the text, or
     /// overlap, are left out; the glyphs say which run they are in.
     pub fn layout_runs(
         &self,
@@ -600,7 +654,7 @@ impl FontLibrary {
         let mut natural_ascent = metrics.ascent * size;
         let mut natural_line_height = metrics.line_height(size);
 
-        for run in &runs {
+        for run in runs.iter().filter(|run| run.size.is_none()) {
             if let Some(own) = self.metrics(run.font) {
                 natural_ascent = natural_ascent.max(own.ascent * size);
                 natural_line_height = natural_line_height.max(own.line_height(size));
@@ -609,6 +663,47 @@ impl FontLibrary {
 
         let (ascent, line_height, line_spacing) =
             effective_line_metrics(natural_ascent, natural_line_height, options);
+        // What can make a line higher than the others, by the number of its run.
+        let mut higher = std::collections::HashMap::new();
+
+        for run in &runs {
+            let taller = match (run.placeholder, run.size) {
+                (Some(placeholder), _) => Taller::Placeholder(placeholder),
+                (None, Some(own_size)) => {
+                    let Some(own) = self.metrics(run.font) else {
+                        continue;
+                    };
+                    let ascent = own.ascent * own_size;
+
+                    Taller::Text {
+                        ascent,
+                        descent: own.line_height(own_size) - ascent,
+                    }
+                }
+                (None, None) => continue,
+            };
+
+            higher.insert(run.number, taller);
+        }
+
+        let bounds_of = |runs: &mut dyn Iterator<Item = u32>| {
+            let mut found: Vec<Taller> = Vec::new();
+            let mut last = 0;
+
+            for run in runs {
+                if run != last {
+                    found.extend(higher.get(&run));
+                    last = run;
+                }
+            }
+
+            line_bounds(
+                (natural_ascent, natural_line_height),
+                (ascent, line_height),
+                &found,
+                options,
+            )
+        };
 
         let max_width = match options.max_width {
             Some(width) if !width.is_nan() => width.max(0.0),
@@ -631,10 +726,23 @@ impl FontLibrary {
         let rtl = paragraphs
             .first()
             .is_some_and(|paragraph| paragraph.data.base_level() % 2 == 1);
-        let max_lines = allowed_lines(options, line_height, line_spacing);
+        let max_lines = if higher.is_empty() {
+            allowed_lines(options, line_height, line_spacing)
+        } else {
+            let heights = paragraphs.iter().flat_map(|paragraph| {
+                paragraph.lines.iter().map(|range| {
+                    let runs =
+                        &mut (range.begin..range.end).map(|glyph| paragraph.data.run_at(glyph));
+
+                    bounds_of(runs).height
+                })
+            });
+
+            lines_that_fit(options, heights, line_spacing)
+        };
         let total: usize = paragraphs.iter().map(|p| p.lines.len()).sum();
 
-        let lines = if total > max_lines {
+        let mut lines = if total > max_lines {
             let (ellipsis, ellipsis_width) = self.ellipsis(options.font, size, &options.features);
 
             truncate_lines(
@@ -650,6 +758,12 @@ impl FontLibrary {
             keep_lines(&paragraphs, max_lines)
         };
 
+        for line in &mut lines {
+            line.bounds = bounds_of(&mut line.glyphs.iter().map(|glyph| glyph.run));
+        }
+
+        stack_lines(&mut lines, line_height, line_spacing);
+
         let stops = caret_stops(&lines, text);
 
         Some(TextLayout {
@@ -660,6 +774,7 @@ impl FontLibrary {
             line_height,
             line_spacing,
             text_len: text.len(),
+            font_size: size,
             rtl,
         })
     }
@@ -721,6 +836,7 @@ impl FontLibrary {
             glyphs,
             runs: glyph_runs,
             placeholders,
+            sizes,
             levels,
             classes,
             pieces,
@@ -733,9 +849,15 @@ impl FontLibrary {
             features,
             &bidi,
         )?;
-        let mut breaks = break_glyphs(body, &glyphs, &placeholders, tracking);
+        let mut breaks = break_glyphs(body, &glyphs, &placeholders, |glyph| {
+            pieces
+                .get(pieces.partition_point(|piece| piece.glyphs.end <= glyph))
+                .filter(|piece| piece.glyphs.contains(&glyph))
+                .and_then(|piece| piece.tracking)
+                .unwrap_or(tracking)
+        });
 
-        styled::mark_breaks(&mut breaks, &pieces);
+        styled::mark_breaks(&mut breaks, &pieces, body, &glyphs);
 
         if cache
             && runs.is_empty()
@@ -803,6 +925,7 @@ impl FontLibrary {
             glyphs,
             runs: glyph_runs,
             placeholders,
+            sizes,
             breaks,
             base_level,
             levels,
@@ -834,6 +957,7 @@ impl FontLibrary {
                 end: start + body.len(),
                 data,
                 lines,
+                size: params.size,
             });
 
             start = after_piece + 1;
@@ -904,7 +1028,7 @@ fn sane_size(size: f32) -> f32 {
     crate::font::sane_size(size)
 }
 
-fn sane_tracking(tracking: f32) -> f32 {
+pub(crate) fn sane_tracking(tracking: f32) -> f32 {
     if tracking.is_finite() {
         let clamped = tracking.clamp(-MAX_LINE_METRIC, MAX_LINE_METRIC);
         if clamped == 0.0 { 0.0 } else { clamped }
@@ -949,6 +1073,108 @@ fn effective_line_metrics(
     (ascent, line_height, line_spacing)
 }
 
+/// What can make the line it is on higher than the others.
+#[derive(Debug, Clone, Copy)]
+enum Taller {
+    Placeholder(Placeholder),
+    /// Text at a size of its own.
+    Text {
+        ascent: f32,
+        descent: f32,
+    },
+}
+
+/// The extent of a line with `found` on it. `natural` is the ascent and the height of a line of the
+/// text's own fonts, and `effective` what the options make of them.
+fn line_bounds(
+    natural: (f32, f32),
+    effective: (f32, f32),
+    found: &[Taller],
+    options: &LayoutOptions,
+) -> LineBounds {
+    let (mut ascent, mut descent) = (natural.0, natural.1 - natural.0);
+    let mut sized = false;
+
+    for taller in found {
+        if let Taller::Text {
+            ascent: own_ascent,
+            descent: own_descent,
+        } = taller
+        {
+            sized |= *own_ascent > ascent || *own_descent > descent;
+            ascent = ascent.max(*own_ascent);
+            descent = descent.max(*own_descent);
+        }
+    }
+
+    let (ascent, height) = if sized {
+        let (ascent, height, _) = effective_line_metrics(ascent, ascent + descent, options);
+
+        (ascent, height)
+    } else {
+        effective
+    };
+    let mut bounds = LineBounds::of_text(ascent, height);
+
+    for taller in found {
+        if let Taller::Placeholder(placeholder) = taller {
+            bounds.hold(*placeholder);
+        }
+    }
+
+    bounds
+}
+
+/// Puts the lines one below the other. Lines that are all `line_height` high are put at multiples of
+/// the step between them, so that no error adds up.
+fn stack_lines(lines: &mut [Line], line_height: f32, line_spacing: f32) {
+    let even = lines.iter().all(|line| line.bounds.height == line_height);
+    let mut top = 0.0;
+
+    for (index, line) in lines.iter_mut().enumerate() {
+        line.bounds.top = if even {
+            index as f32 * (line_height + line_spacing)
+        } else {
+            top
+        };
+        top += line.bounds.height + line_spacing;
+    }
+}
+
+/// How many lines of these `heights` may show: as [`allowed_lines`], for lines that are not all as
+/// high as each other.
+fn lines_that_fit(
+    options: &LayoutOptions,
+    heights: impl Iterator<Item = f32>,
+    line_spacing: f32,
+) -> usize {
+    let limit = allowed_lines(
+        &LayoutOptions {
+            max_height: None,
+            ..options.clone()
+        },
+        0.0,
+        0.0,
+    );
+    let Some(room) = options.max_height.filter(|height| height.is_finite()) else {
+        return limit;
+    };
+    let mut used = 0.0;
+    let fitting = heights
+        .take_while(|height| {
+            used += height;
+
+            let fits = used <= room + 0.01;
+
+            used += line_spacing;
+
+            fits
+        })
+        .count();
+
+    limit.min(fitting.max(1))
+}
+
 /// How many lines may show: the line limit, and as many as the height has room for (at least one).
 fn allowed_lines(options: &LayoutOptions, line_height: f32, line_spacing: f32) -> usize {
     let mut allowed = options
@@ -985,6 +1211,7 @@ fn keep_lines(paragraphs: &[Paragraph], max_lines: usize) -> Vec<Line> {
                 width: range.width,
                 ellipsis: Vec::new(),
                 end_byte: paragraph.byte_before(range.end),
+                bounds: LineBounds::default(),
             });
         }
     }
@@ -1001,6 +1228,7 @@ fn line_at_index(paragraphs: &[Paragraph], index: usize) -> Option<Line> {
         width: range.width,
         ellipsis: Vec::new(),
         end_byte: paragraph.byte_before(range.end),
+        bounds: LineBounds::default(),
     })
 }
 
@@ -1112,7 +1340,7 @@ fn cut_last_line(
     line.glyphs = paragraph.place(range.begin, end);
     line.width = visible + ellipsis_width;
     line.end_byte = end_byte;
-    line.ellipsis = place_ellipsis(ellipsis, visible, end_byte);
+    line.ellipsis = place_ellipsis(ellipsis, visible, end_byte, paragraph.size);
 }
 
 /// Keeps the trailing `max_lines` lines with a leading ellipsis on the first kept line.
@@ -1154,8 +1382,9 @@ fn cut_head_lines(
         return vec![Line {
             glyphs: paragraph.place_shifted(start, end, ellipsis_width),
             width: ellipsis_width + visible,
-            ellipsis: place_ellipsis(ellipsis, 0.0, cut_byte),
+            ellipsis: place_ellipsis(ellipsis, 0.0, cut_byte, paragraph.size),
             end_byte: paragraph.end,
+            bounds: LineBounds::default(),
         }];
     }
 
@@ -1187,7 +1416,7 @@ fn cut_head_lines(
     if let Some(first) = lines.first_mut() {
         first.glyphs = paragraph.place_shifted(start, end, ellipsis_width);
         first.width = ellipsis_width + visible;
-        first.ellipsis = place_ellipsis(ellipsis, 0.0, cut_byte);
+        first.ellipsis = place_ellipsis(ellipsis, 0.0, cut_byte, paragraph.size);
         first.end_byte = paragraph.byte_before(end);
     }
 
@@ -1307,8 +1536,9 @@ fn cut_middle_lines(
     let middle = Line {
         glyphs: combined,
         width: p_width + ellipsis_width + s_width,
-        ellipsis: place_ellipsis(ellipsis, p_width, cut_byte),
+        ellipsis: place_ellipsis(ellipsis, p_width, cut_byte, p_para.size),
         end_byte: s_para.byte_before(s_end),
+        bounds: LineBounds::default(),
     };
 
     let mut lines = Vec::with_capacity(max_lines);
@@ -1343,7 +1573,12 @@ fn nth_line(paragraphs: &[Paragraph], index: usize) -> Option<(&Paragraph, LineR
 }
 
 /// The ellipsis glyphs laid after `start_x`, standing for the text from `end_byte` on.
-fn place_ellipsis(ellipsis: &[ShapedGlyph], start_x: f32, end_byte: usize) -> Vec<LaidGlyph> {
+fn place_ellipsis(
+    ellipsis: &[ShapedGlyph],
+    start_x: f32,
+    end_byte: usize,
+    size: f32,
+) -> Vec<LaidGlyph> {
     let mut x = start_x;
     let mut placed = Vec::new();
 
@@ -1356,6 +1591,7 @@ fn place_ellipsis(ellipsis: &[ShapedGlyph], start_x: f32, end_byte: usize) -> Ve
             x_offset: glyph.x_offset,
             y_offset: glyph.y_offset,
             advance: glyph.advance,
+            size,
             is_space: false,
             run: 0,
             placeholder: false,
@@ -1596,7 +1832,8 @@ impl TextLayout {
     }
 
     /// The distance from the top of a line to its baseline (including half-leading when an
-    /// explicit line height is set).
+    /// explicit line height is set), on a line of the text's own size. What a line that holds
+    /// something higher has is in its [`bounds`](Line::bounds).
     pub fn ascent(&self) -> f32 {
         self.ascent
     }
@@ -1607,7 +1844,12 @@ impl TextLayout {
         self.font_ascent
     }
 
-    /// The height of one line box.
+    /// The size of the text outside runs that have one of their own, in points.
+    pub fn font_size(&self) -> f32 {
+        self.font_size
+    }
+
+    /// The height of a line of the text's own size.
     pub fn line_height(&self) -> f32 {
         self.line_height
     }
@@ -1617,24 +1859,35 @@ impl TextLayout {
         self.line_spacing
     }
 
-    /// The vertical distance between two consecutive baselines (`line_height + line_spacing`).
+    /// The vertical distance between the baselines of two lines of the text's own size
+    /// (`line_height + line_spacing`).
     pub fn line_step(&self) -> f32 {
         self.line_height + self.line_spacing
     }
 
+    /// Where line `index` is and how high it is; that of the last line past the end.
+    pub fn line_bounds(&self, index: usize) -> LineBounds {
+        self.lines
+            .get(index)
+            .or(self.lines.last())
+            .map_or_else(LineBounds::default, |line| line.bounds)
+    }
+
     /// The top y-coordinate of line `index`, relative to the frame's top.
     pub fn line_top(&self, index: usize) -> f32 {
-        index as f32 * self.line_step()
+        self.line_bounds(index).top
     }
 
     /// The distance from the top of the frame to the first line's baseline.
     pub fn first_baseline(&self) -> f32 {
-        self.ascent
+        self.line_bounds(0).ascent
     }
 
     /// The distance from the top of the frame to the last line's baseline.
     pub fn last_baseline(&self) -> f32 {
-        self.ascent + self.lines.len().saturating_sub(1) as f32 * self.line_step()
+        let last = self.line_bounds(usize::MAX);
+
+        last.top + last.ascent
     }
 
     /// The caret stops, in text order.
@@ -1649,12 +1902,9 @@ impl TextLayout {
 
     /// The height of all lines, including `line_spacing` between consecutive lines.
     pub fn height(&self) -> f32 {
-        if self.lines.is_empty() {
-            0.0
-        } else {
-            self.lines.len() as f32 * self.line_height
-                + (self.lines.len() - 1) as f32 * self.line_spacing
-        }
+        let last = self.line_bounds(usize::MAX);
+
+        last.top + last.height
     }
 
     /// The size the text takes.
@@ -1682,7 +1932,8 @@ impl TextLayout {
     /// The baseline of line `index` for a frame whose top is at `frame_y`, snapped to whole device
     /// pixels at `scale` pixels per point.
     pub fn baseline(&self, index: usize, frame_y: f32, scale: f32) -> f32 {
-        let y = frame_y + self.ascent + index as f32 * self.line_step();
+        let bounds = self.line_bounds(index);
+        let y = frame_y + bounds.ascent + bounds.top;
 
         if scale > 0.0 && scale.is_finite() {
             (y * scale).round() / scale
@@ -1700,20 +1951,14 @@ impl TextLayout {
         frame_width: f32,
         alignment: TextAlignment,
     ) -> Option<&LaidGlyph> {
-        let step = self.line_step();
-        let inside = point.x.is_finite() && point.y.is_finite() && point.y >= 0.0;
-
-        if !inside || step <= 0.0 || self.line_height <= 0.0 {
+        if !point.x.is_finite() || !point.y.is_finite() {
             return None;
         }
 
-        let index = (point.y / step).floor() as usize;
-        let local_y = point.y - index as f32 * step;
-        if local_y >= self.line_height {
-            return None;
-        }
-
-        let line = self.lines.get(index)?;
+        let index = self.lines.iter().position(|line| {
+            (line.bounds.top..line.bounds.top + line.bounds.height).contains(&point.y)
+        })?;
+        let line = &self.lines[index];
         let x = point.x - self.line_offset(index, frame_width, alignment);
 
         line.glyphs
@@ -1760,18 +2005,15 @@ impl TextLayout {
     }
 
     /// The line a height `y` below the frame's top falls on, clamped to the lines there are.
-    fn line_at(&self, y: f32) -> usize {
-        let step = self.line_step();
-        let height = if step > 0.0 { step } else { 1.0 };
-        let last = self.lines.len().saturating_sub(1);
+    pub fn line_at(&self, y: f32) -> usize {
+        // The space between two lines is half of each.
+        let y = y + self.line_spacing * 0.5;
 
-        if y.is_nan() {
-            return 0;
-        }
-
-        let line = ((y + self.line_spacing * 0.5) / height).floor().max(0.0) as usize;
-
-        line.min(last)
+        self.lines
+            .iter()
+            .skip(1)
+            .take_while(|line| line.bounds.top <= y)
+            .count()
     }
 
     /// The nearest caret stop's byte at or after `byte` (when `up`), else at or before it. Bytes
@@ -1858,11 +2100,13 @@ impl TextLayout {
 
             let offset = self.line_offset(index, frame_width, alignment);
 
+            let bounds = self.line_bounds(index);
+
             rects.push(Rect::new(
                 offset + left,
-                self.line_top(index),
+                bounds.top,
                 right - left,
-                self.line_height,
+                bounds.height,
             ));
         }
 

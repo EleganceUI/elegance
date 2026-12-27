@@ -304,7 +304,6 @@ fn text_commands(
         library,
         &layout,
         FieldKind::Multi,
-        TEXT_SIZE,
         color,
         origin,
         WIDTH,

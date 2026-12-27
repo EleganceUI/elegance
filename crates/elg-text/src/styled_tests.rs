@@ -92,7 +92,7 @@ fn a_run_wider_than_the_line_still_breaks_inside_and_makes_no_empty_line() {
 fn a_placeholder_is_one_glyph_of_the_width_asked_that_nothing_draws() {
     let (library, regular, _) = library();
     let mut run = StyledRun::new(1..4, regular);
-    run.placeholder = Some(2.0);
+    run.placeholder = Some(Placeholder::wide(2.0 * SIZE));
 
     let layout = library
         .layout_runs("a:-bc", &[run], &options(regular))
@@ -113,17 +113,17 @@ fn a_placeholder_is_one_glyph_of_the_width_asked_that_nothing_draws() {
 fn a_placeholder_that_stands_for_a_space_is_not_one_and_a_bad_width_is_none() {
     let (library, regular, _) = library();
 
-    for ems in [f32::NAN, f32::INFINITY, -3.0] {
+    for width in [f32::NAN, f32::INFINITY, -3.0] {
         let mut run = StyledRun::new(1..2, regular);
-        run.placeholder = Some(ems);
+        run.placeholder = Some(Placeholder::wide(width));
 
         let layout = library
             .layout_runs("a b", &[run], &options(regular))
             .unwrap();
         let glyph = layout.lines()[0].glyphs[1];
 
-        assert!(glyph.placeholder && !glyph.is_space, "{ems}");
-        assert_eq!(glyph.advance, 0.0, "{ems}");
+        assert!(glyph.placeholder && !glyph.is_space, "{width}");
+        assert_eq!(glyph.advance, 0.0, "{width}");
     }
 }
 
@@ -259,4 +259,238 @@ fn a_glyph_is_found_only_where_one_is() {
 
     assert!(centred(1.0).is_none());
     assert_eq!(centred(offset + 1.0).map(|g| g.cluster), Some(0));
+}
+
+/// A run over `range` that is the room of something `width` by `height`.
+fn room(range: std::ops::Range<usize>, font: FontId, placeholder: Placeholder) -> StyledRun {
+    StyledRun {
+        placeholder: Some(placeholder),
+        ..StyledRun::new(range, font)
+    }
+}
+
+#[test]
+fn a_run_at_a_larger_size_is_wider_and_makes_only_its_own_line_higher() {
+    let (library, regular, _) = library();
+    let text = "small\nBIG small\nsmall";
+    let run = StyledRun {
+        size: Some(2.0 * SIZE),
+        ..StyledRun::new(6..9, regular)
+    };
+    let layout = library
+        .layout_runs(text, &[run], &options(regular))
+        .unwrap();
+    let plain = library.layout(text, &options(regular)).unwrap();
+    let lines = layout.lines();
+
+    assert!(lines[1].glyphs[..3].iter().all(|g| g.size == 2.0 * SIZE));
+    assert!(lines[1].glyphs[3..].iter().all(|g| g.size == SIZE));
+
+    let big = library.shape(regular, "BIG", 2.0 * SIZE).unwrap().width();
+    let width = big + width_of(&library, regular, " small");
+
+    assert!((lines[1].width - width).abs() < 1e-3);
+
+    // The first and the last line are as high as they are without it, and the last is lower.
+    let height = plain.line_height();
+
+    assert_eq!(lines[0].bounds, plain.lines()[0].bounds);
+    assert!((lines[1].bounds.height - 2.0 * height).abs() < 1e-3);
+    assert!((lines[1].bounds.ascent - 2.0 * plain.ascent()).abs() < 1e-3);
+    assert_eq!(lines[2].bounds.height, height);
+    assert!((lines[2].bounds.top - 3.0 * height).abs() < 1e-3);
+    assert!((layout.height() - 4.0 * height).abs() < 1e-3);
+    assert!((layout.last_baseline() - (3.0 * height + plain.ascent())).abs() < 1e-3);
+}
+
+#[test]
+fn a_run_at_a_smaller_size_leaves_the_line_as_high_as_the_text() {
+    let (library, regular, _) = library();
+    let run = StyledRun {
+        size: Some(SIZE / 2.0),
+        ..StyledRun::new(0..5, regular)
+    };
+    let layout = library
+        .layout_runs("small", &[run], &options(regular))
+        .unwrap();
+    let plain = library.layout("small", &options(regular)).unwrap();
+
+    assert_eq!(layout.lines()[0].bounds, plain.lines()[0].bounds);
+    assert!((layout.width() - plain.width() / 2.0).abs() < 1e-3);
+}
+
+#[test]
+fn a_run_has_the_tracking_it_asks_for_and_the_rest_that_of_the_text() {
+    let (library, regular, _) = library();
+    let run = StyledRun {
+        tracking: Some(5.0),
+        ..StyledRun::new(0..2, regular)
+    };
+    let mut tracked = options(regular);
+    tracked.tracking = 1.0;
+
+    let layout = library.layout_runs("abcd", &[run], &tracked).unwrap();
+    let plain = library.layout("abcd", &options(regular)).unwrap();
+    let added: Vec<f32> = layout.lines()[0]
+        .glyphs
+        .iter()
+        .zip(&plain.lines()[0].glyphs)
+        .map(|(tracked, plain)| (tracked.advance - plain.advance).round())
+        .collect();
+
+    assert_eq!(added[..3], [5.0, 5.0, 1.0]);
+}
+
+#[test]
+fn a_placeholder_that_is_higher_than_the_text_makes_its_line_higher_and_no_other() {
+    let (library, regular, _) = library();
+    let text = "ab\nc-d\nef";
+    let plain = library.layout(text, &options(regular)).unwrap();
+    let height = plain.line_height();
+    let box_of = |placeholder| {
+        library
+            .layout_runs(text, &[room(4..5, regular, placeholder)], &options(regular))
+            .unwrap()
+    };
+
+    // Without a baseline it is in the middle of the text.
+    let layout = box_of(Placeholder {
+        width: 10.0,
+        height: height + 20.0,
+        baseline: None,
+    });
+    let bounds = layout.lines()[1].bounds;
+
+    assert_eq!(layout.lines()[0].bounds, plain.lines()[0].bounds);
+    assert!((bounds.height - (height + 20.0)).abs() < 1e-3);
+    assert!((bounds.ascent - (plain.ascent() + 10.0)).abs() < 1e-3);
+    assert!((bounds.text_top - 10.0).abs() < 1e-3);
+    assert!((bounds.text_height - height).abs() < 1e-3);
+    assert!((layout.line_top(2) - (2.0 * height + 20.0)).abs() < 1e-3);
+
+    // With one it stands on the baseline of the line, which grows only where it is too small.
+    let layout = box_of(Placeholder {
+        width: 10.0,
+        height: plain.ascent() + 30.0,
+        baseline: Some(plain.ascent() + 30.0),
+    });
+    let bounds = layout.lines()[1].bounds;
+
+    assert!((bounds.ascent - (plain.ascent() + 30.0)).abs() < 1e-3);
+    assert!((bounds.height - (height + 30.0)).abs() < 1e-3);
+}
+
+#[test]
+fn a_placeholder_that_fits_the_line_leaves_the_layout_as_it_is() {
+    let (library, regular, _) = library();
+    let text = "ab\nc-d\nef";
+    let plain = library.layout(text, &options(regular)).unwrap();
+    let small = Placeholder {
+        width: 10.0,
+        height: 4.0,
+        baseline: Some(3.0),
+    };
+    let layout = library
+        .layout_runs(text, &[room(4..5, regular, small)], &options(regular))
+        .unwrap();
+    let bounds = |layout: &TextLayout| -> Vec<LineBounds> {
+        layout.lines().iter().map(|line| line.bounds).collect()
+    };
+
+    assert_eq!(bounds(&layout), bounds(&plain));
+}
+
+#[test]
+fn presses_carets_and_selections_follow_lines_of_different_heights() {
+    let (library, regular, _) = library();
+    let text = "ab\nc-d\nef";
+    let tall = Placeholder {
+        width: 10.0,
+        height: 100.0,
+        baseline: None,
+    };
+    let layout = library
+        .layout_runs(text, &[room(4..5, regular, tall)], &options(regular))
+        .unwrap();
+    let height = layout.line_height();
+    let at = |y: f32| layout.offset_at(Point::new(0.0, y), 200.0, TextAlignment::Leading);
+    let glyph = |x: f32, y: f32| {
+        layout
+            .glyph_at(Point::new(x, y), 200.0, TextAlignment::Leading)
+            .map(|glyph| glyph.cluster)
+    };
+
+    assert_eq!(at(height / 2.0), 0);
+    assert_eq!(at(height + 1.0), 3);
+    assert_eq!(at(height + 99.0), 3);
+    assert_eq!(at(height + 101.0), 7);
+    assert_eq!(at(1000.0), 7);
+    assert_eq!(glyph(1.0, height + 99.0), Some(3));
+    assert_eq!(glyph(1.0, height + 101.0), Some(7));
+    assert_eq!(glyph(1.0, 2.0 * height + 101.0), None);
+
+    let rects = layout.selection_rects(0, 8, text, 200.0, TextAlignment::Leading, SIZE);
+    let extents: Vec<(f32, f32)> = rects.iter().map(|rect| (rect.y, rect.height)).collect();
+
+    assert_eq!(
+        extents,
+        [(0.0, height), (height, 100.0), (height + 100.0, height)]
+    );
+}
+
+#[test]
+fn only_the_lines_whose_heights_fit_the_room_are_shown() {
+    let (library, regular, _) = library();
+    let text = "ab\nc-d\nef\ngh";
+    let tall = Placeholder {
+        width: 10.0,
+        height: 100.0,
+        baseline: None,
+    };
+    let lines = |max_height: f32| {
+        let mut limited = options(regular);
+        limited.max_height = Some(max_height);
+
+        library
+            .layout_runs(text, &[room(4..5, regular, tall)], &limited)
+            .unwrap()
+            .lines()
+            .len()
+    };
+    let height = library
+        .layout(text, &options(regular))
+        .unwrap()
+        .line_height();
+
+    assert_eq!(lines(height + 99.0), 1);
+    assert_eq!(lines(height + 100.0), 2);
+    assert_eq!(lines(2.0 * height + 100.0), 3);
+    assert_eq!(lines(1.0), 1);
+}
+
+#[test]
+fn a_line_breaks_after_a_placeholder_but_not_before_the_full_stop_behind_it() {
+    let (library, regular, _) = library();
+    let word = width_of(&library, regular, "ab ");
+    let ends = |text: &str, spare: f32| {
+        let mut narrow = options(regular);
+        narrow.max_width = Some(word + 10.0 + spare);
+
+        library
+            .layout_runs(
+                text,
+                &[room(3..4, regular, Placeholder::wide(10.0))],
+                &narrow,
+            )
+            .unwrap()
+            .lines()
+            .iter()
+            .map(|line| line.end_byte)
+            .collect::<Vec<_>>()
+    };
+
+    // The word behind it goes to the next line alone, and a full stop takes it along.
+    assert_eq!(ends("ab -cd", 1.0), [4, 6]);
+    assert_eq!(ends("ab -.", 1.0), [3, 5]);
+    assert_eq!(ends("ab -.", 20.0), [5]);
 }

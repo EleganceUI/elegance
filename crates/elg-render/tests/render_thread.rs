@@ -530,7 +530,6 @@ fn text_scene(
         fonts,
         &layout,
         elg_text::FieldKind::Multi,
-        24.0,
         Color::WHITE,
         elg_geometry::Point::new(4.0, 4.0),
         layout.width(),

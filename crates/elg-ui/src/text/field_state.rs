@@ -981,7 +981,6 @@ impl FieldState {
             fonts.library(),
             &shaped.layout,
             FieldKind::Multi,
-            self.size(),
             &look,
             origin,
             self.frame.width,

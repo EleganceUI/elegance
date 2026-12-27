@@ -467,7 +467,6 @@ impl ElementKind for StyledElement {
             fonts.library(),
             &text,
             FieldKind::Multi,
-            data.font.size(),
             &look,
             origin,
             frame.width,
