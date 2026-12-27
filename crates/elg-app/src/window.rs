@@ -143,8 +143,8 @@ impl WindowDesc {
         self
     }
 
-    /// Sets the initial outer-frame position of the window in platform coordinates (ignored on
-    /// Wayland and Web).
+    /// Sets the initial outer-frame position of the window in platform coordinates, as
+    /// [`WindowHandle::position`] says where one is (ignored on Wayland and Web).
     pub fn position(mut self, x: i32, y: i32) -> Self {
         self.position = Some((x, y));
 
@@ -614,6 +614,17 @@ impl WindowHandle {
         self.state
             .as_ref()
             .and_then(|state| state.facts.current_monitor())
+    }
+
+    /// Where the top left corner of the frame of the window is on the desktop, for
+    /// [`WindowDesc::position`] to open a window there again: in the units of the window system (points on
+    /// macOS, pixels elsewhere), which are to be given back as they are. While the window is maximized or
+    /// fullscreen it is where the window is then, and while it is minimized where it was.
+    ///
+    /// None where the window system does not say (Wayland, the web), for a handle to no window and for a
+    /// window that has closed. Effects and computed values that read it run again when the window moves.
+    pub fn position(&self) -> Option<(i32, i32)> {
+        self.state.as_ref().and_then(|state| state.facts.position())
     }
 
     /// Asks for the window to be fullscreen: the whole of the display it is on, without the

@@ -43,6 +43,11 @@ impl Run<'_> {
                 .window(id)
                 .and_then(|window| window.current_monitor()),
         );
+        state.facts.set_position(
+            self.platform()
+                .window(id)
+                .and_then(|window| window.position()),
+        );
         let monitors = self.platform().monitors();
         self.app.shared.set_monitors(monitors);
 
