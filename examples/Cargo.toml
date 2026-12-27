@@ -180,5 +180,6 @@ title = "Text"
 
 [package.metadata.web.router]
 title = "Elegance Router"
+base = "/"
 features = ["inspector"]
 early-fonts = ["Inter"]

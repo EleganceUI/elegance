@@ -40,6 +40,7 @@ pub fn serve(folder: &Path, port: u16) -> bool {
 struct Request {
     method: String,
     path: String,
+    accept: String,
     accept_encoding: String,
     if_none_match: Option<String>,
 }
@@ -62,6 +63,7 @@ fn read_request(stream: &TcpStream) -> std::io::Result<Request> {
     let mut request = Request {
         method,
         path,
+        accept: String::new(),
         accept_encoding: String::new(),
         if_none_match: None,
     };
@@ -77,6 +79,7 @@ fn read_request(stream: &TcpStream) -> std::io::Result<Request> {
             let value = value.trim().to_owned();
 
             match name.trim().to_ascii_lowercase().as_str() {
+                "accept" => request.accept = value,
                 "accept-encoding" => request.accept_encoding = value,
                 "if-none-match" => request.if_none_match = Some(value),
                 _ => {}
@@ -190,8 +193,8 @@ fn answer_request(stream: &mut TcpStream, folder: &Path) -> std::io::Result<()> 
         return respond(stream, "404 Not Found", &[], b"not found", head_only);
     };
 
-    // SPA fallback: clean client-side route paths without a file extension serve `index.html`.
-    if !file.is_file() && is_spa_route(&request.path) {
+    // SPA fallback: client-side route paths fall back to `index.html` while missing static assets 404.
+    if !file.is_file() && is_spa_route(&request.path, &request.accept) {
         file = folder.join("index.html");
     }
 
@@ -248,9 +251,25 @@ fn etag(metadata: &fs::Metadata) -> String {
     format!("\"{:x}-{modified:x}\"", metadata.len())
 }
 
-/// Whether a missing request path looks like a client-side SPA route (no file extension on the
-/// final segment) rather than a missing static asset (such as `/missing.js` or `/img.png`).
-fn is_spa_route(path: &str) -> bool {
+/// Whether a missing request path should fall back to `index.html` for client-side routing.
+/// Paths inside the static asset folders (`/gpu/`, `/webgl/`, `/fonts/`, `/assets/`) always 404
+/// when missing (matching the generated `Caddyfile`). Elsewhere, a browser navigation requesting
+/// `text/html` falls back even if the final segment contains a dot (such as `/files/router.rs`);
+/// non-HTML requests fall back only when the final segment has no dot.
+fn is_spa_route(path: &str, accept: &str) -> bool {
+    let first = path.trim_start_matches('/').split('/').next().unwrap_or("");
+    if matches!(first, "gpu" | "webgl" | "fonts" | "assets") {
+        return false;
+    }
+
+    let accepts_html = accept
+        .split(',')
+        .map(|part| part.split(';').next().unwrap_or("").trim())
+        .any(|mime| mime.eq_ignore_ascii_case("text/html"));
+    if accepts_html {
+        return true;
+    }
+
     let last = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
 
     !last.contains('.')
@@ -488,6 +507,21 @@ mod tests {
         assert!(head.starts_with("http/1.1 200"), "{head}");
         assert!(head.contains("cache-control: no-cache"), "{head}");
         assert_eq!(body, b"<html>plain</html>");
+
+        // A browser navigation to a deep SPA route containing a dot (such as `/files/router.rs`)
+        // also falls back to index.html, while missing files inside static folders still 404.
+        let (head, body) = ask(
+            address,
+            &get(
+                "/files/crates/elg-ui/router.rs",
+                "Accept: text/html,application/xhtml+xml\r\n",
+            ),
+        );
+        assert!(head.starts_with("http/1.1 200"), "{head}");
+        assert_eq!(body, b"<html>plain</html>");
+
+        let (head, _) = ask(address, &get("/gpu/missing.wasm", "Accept: text/html\r\n"));
+        assert!(head.starts_with("http/1.1 404"), "{head}");
 
         let _ = fs::remove_dir_all(folder);
     }
