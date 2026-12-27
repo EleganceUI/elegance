@@ -1,8 +1,9 @@
 //! Declarative frame-clock and multi-phase animation views: [`TimelineView`], [`PhaseAnimator`],
 //! [`ValueKeyframeAnimator`], and [`ReducedMotionKey`].
 
+use crate::environment::EnvironmentScope;
 use crate::environment::prop::{IntoProp, Number, Prop};
-use crate::environment::{EnvironmentKey, EnvironmentScope, EnvironmentValues};
+use crate::environment::system::ReducedMotionKey;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::tree::{Change, ElementId, ElementKind};
@@ -23,23 +24,6 @@ use std::rc::Rc;
 
 /// Small tolerance in seconds for floating-point interval comparisons (1 nanosecond).
 const TIME_EPSILON: f64 = 1e-9;
-
-/// Whether the user or environment prefers reduced motion.
-///
-/// [`TimelineView`], [`PhaseAnimator`], and [`ValueKeyframeAnimator`] read this key and apply
-/// their configured [`ReducedMotionPolicy`]. By default, continuous per-frame animation schedules
-/// pause under reduced motion while periodic schedules such as clocks keep ticking.
-pub struct ReducedMotionKey;
-
-impl EnvironmentKey for ReducedMotionKey {
-    type Value = bool;
-
-    const NAME: &'static str = "elg.reduced_motion";
-
-    fn default_value(_: &EnvironmentValues) -> bool {
-        false
-    }
-}
 
 /// Reactive frame-clock context passed to a [`TimelineView`] content closure.
 ///

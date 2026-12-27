@@ -322,7 +322,7 @@ impl TextData {
         let layout = self.laid_out(Some(frame.width))?;
         let local = Point::new(location.x - frame.x, location.y - frame.y);
 
-        Some(layout.offset_at(local, frame.width, self.style.alignment))
+        Some(layout.offset_at(local, frame.width, self.style.visual_alignment()))
     }
 
     /// The selection is given up, and the window is told it has no selected text if it was this.
@@ -489,8 +489,10 @@ impl ElementKind for TextElement {
             return;
         };
 
+        let alignment = data.style.visual_alignment();
+
         if let Some(fill) = &data.redacted {
-            paint_text_placeholder(&text, frame, data.style.alignment, fill, list);
+            paint_text_placeholder(&text, frame, alignment, fill, list);
 
             return;
         }
@@ -503,7 +505,7 @@ impl ElementKind for TextElement {
                 end,
                 &data.content,
                 frame.width,
-                data.style.alignment,
+                alignment,
                 data.font.size(),
             );
 
@@ -531,7 +533,7 @@ impl ElementKind for TextElement {
                 &look,
                 origin,
                 frame.width,
-                data.style.alignment,
+                alignment,
                 list.scale,
             ));
         }
@@ -544,7 +546,7 @@ impl ElementKind for TextElement {
             &look,
             origin,
             frame.width,
-            data.style.alignment,
+            alignment,
             list.scale,
         );
 

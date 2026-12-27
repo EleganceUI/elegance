@@ -3,6 +3,7 @@
 
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
+use crate::environment::system::ReducedMotionKey;
 use crate::events::contains;
 use crate::graphics::effects::{AnchorOptions, EffectsExt};
 use crate::graphics::icons::resolve;
@@ -11,7 +12,6 @@ use crate::graphics::raster::{
     DecodedFrame, DecodedImage, ImageAsset, ImageLimits, ImageLoopCount, ImageSource, load_asset,
 };
 use crate::graphics::svg::{Svg, SvgDocument};
-use crate::graphics::timeline::ReducedMotionKey;
 use crate::layout::Layout;
 use crate::layout::modifiers::ContentMode;
 use crate::stacks::{HStack, ZStack};

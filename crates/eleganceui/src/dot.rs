@@ -30,8 +30,8 @@ use elg_animation::{
     Animation, KeyframeProperty, ReducedMotionPolicy, Spring, TimelineSchedule, Transition,
 };
 use elg_geometry::{
-    Alignment, Axis, BorderWidth, CornerStyle, Edges, FillRule, HorizontalAlignment, LineCap,
-    LineJoin, StrokeAlignment, VerticalAlignment,
+    Alignment, Axis, BorderWidth, CornerStyle, Edges, FillRule, HorizontalAlignment,
+    LayoutDirection, LineCap, LineJoin, StrokeAlignment, VerticalAlignment,
 };
 use elg_media::PixelFormat;
 use elg_paint::{BlendMode, Color, ColorSpace, ShapeStyle, SpreadMode, UnitPoint};
@@ -217,6 +217,8 @@ dots! {
         LayoutAxes => LayoutAxes::Vertical,
     }
     all { Edges => Edges::ALL }
+    left_to_right { LayoutDirection => LayoutDirection::LeftToRight }
+    right_to_left { LayoutDirection => LayoutDirection::RightToLeft }
     both {
         ScrollAxes => ScrollAxes::Both,
         LayoutAxes => LayoutAxes::Both,
@@ -528,6 +530,7 @@ dots! {
         Prop<ColorScheme> => [ColorScheme],
         Prop<TextAlignment> => [TextAlignment],
         Prop<TruncationMode> => [TruncationMode],
+        Prop<LayoutDirection> => [LayoutDirection],
         Prop<BorderWidth> => [BorderWidth],
     }
 }

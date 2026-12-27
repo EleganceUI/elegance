@@ -101,11 +101,16 @@ pub use controls::toggle::{
     AnyToggleStyle, SwitchToggleStyle, Toggle, ToggleConfiguration, ToggleExt, ToggleStyle,
     ToggleStyleKey,
 };
+pub use elg_geometry::{LayoutDirection, SafeAreaInsets};
 pub use elg_media::{FeedSender, VideoFeed};
 pub use elg_platform::PointerSource;
+pub use elg_text::TextDirection;
 pub use environment::clipboard::{ClipboardBackend, ClipboardHandle, ClipboardImage, ClipboardKey};
 pub use environment::environment_ext::{EnvironmentExt, EnvironmentModifier};
 pub use environment::prop::{IntoProp, IntoRadii, Number, Prop};
+pub use environment::system::{
+    DynamicTypeScaleKey, LayoutDirectionKey, ReducedMotionKey, SafeAreaInsetsKey, TextScaleKey,
+};
 pub use environment::{Environment, EnvironmentKey, EnvironmentScope, EnvironmentValues};
 pub use events::dispatcher::{EventDispatcher, KeyTaken};
 pub use events::drag_drop::{
@@ -190,9 +195,7 @@ pub use graphics::shapes::{
     StrokePaintOrder,
 };
 pub use graphics::svg::{Svg, SvgDocument, SvgSource};
-pub use graphics::timeline::{
-    PhaseAnimator, ReducedMotionKey, TimelineContext, TimelineView, ValueKeyframeAnimator,
-};
+pub use graphics::timeline::{PhaseAnimator, TimelineContext, TimelineView, ValueKeyframeAnimator};
 pub use graphics::video::{CameraView, GpuImageView, VideoControls, VideoFeedView, VideoView};
 pub use keymap::{KeyBinding, KeyContext, KeySequence, Keymap, KeymapError};
 pub use layout::container::{CachedLayout, ContainerLayout, cached_container, container};
@@ -208,7 +211,7 @@ pub use layout::modifiers::{
     ViewExt,
 };
 pub use layout::size_observer::SizeObserverExt;
-pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
+pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position, aligned_position_in};
 pub use menus::menu::{
     AnyMenuStyle, ContextMenuExt, ContextMenuOptions, DefaultMenuStyle, Menu, MenuButton,
     MenuButtonOptions, MenuConfiguration, MenuItem, MenuItemConfiguration, MenuStyle, MenuStyleExt,
