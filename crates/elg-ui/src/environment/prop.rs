@@ -326,7 +326,6 @@ impl IntoProp<ShapeStyle> for Prop<Color> {
         }
     }
 }
-
 impl IntoProp<ShapeStyle> for Color {
     fn into_prop(self) -> Prop<ShapeStyle> {
         Prop::Value(ShapeStyle::Color(self))
