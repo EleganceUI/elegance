@@ -143,6 +143,47 @@ fn expect(what: &str, got: FrameOutcome, want: FrameOutcome) -> Result<(), Strin
     }
 }
 
+/// A window says where it is as another one is told where to go: in points on macOS, which has its displays in points
+/// whatever their scale, and in pixels elsewhere.
+fn made_where_another_was(platform: &mut WinitPlatform) -> Result<(), String> {
+    let place = (140, 90);
+    let id = platform
+        .create_window(&WindowDesc {
+            size: (100.0, 60.0),
+            position: Some(place),
+            ..WindowDesc::default()
+        })
+        .map_err(|e| e.to_string())?;
+    let window = platform.window(id).ok_or("no window")?;
+    let (said, scale) = (window.position(), window.scale());
+    let pixels = platform.outer_position_of(id);
+
+    platform.destroy_window(id);
+
+    // Wayland does not say where a window is.
+    if said.is_none() {
+        return Ok(());
+    }
+
+    let unit = if cfg!(target_os = "macos") {
+        scale
+    } else {
+        1.0
+    };
+    let wanted = (
+        (place.0 as f32 * unit) as i32,
+        (place.1 as f32 * unit) as i32,
+    );
+
+    if said != Some(place) || pixels != Some(wanted) {
+        return Err(format!(
+            "a window made at {place:?} says it is at {said:?}, and {pixels:?} in pixels"
+        ));
+    }
+
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let mut platform = WinitPlatform::new().map_err(|e| e.to_string())?;
 
@@ -170,6 +211,8 @@ fn run() -> Result<(), String> {
     if making.elapsed() > Duration::from_secs(2) {
         return Err("making the window took long".into());
     }
+
+    made_where_another_was(&mut platform)?;
 
     // The window is made hidden.
     if platform.window(window).ok_or("no window")?.visible() {
