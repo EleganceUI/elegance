@@ -30,7 +30,8 @@ use elg_animation::{
     Animation, KeyframeProperty, ReducedMotionPolicy, Spring, TimelineSchedule, Transition,
 };
 use elg_geometry::{
-    Alignment, Axis, Edges, FillRule, HorizontalAlignment, LineCap, LineJoin, VerticalAlignment,
+    Alignment, Axis, BorderWidth, CornerStyle, Edges, FillRule, HorizontalAlignment, LineCap,
+    LineJoin, VerticalAlignment,
 };
 use elg_media::PixelFormat;
 use elg_paint::{BlendMode, Color, ColorSpace, ShapeStyle, SpreadMode, UnitPoint};
@@ -366,7 +367,7 @@ dots! {
     glass_thick { ThemeColor => ThemeColor::GlassThick }
     glass_ultra_thick { ThemeColor => ThemeColor::GlassUltraThick }
 
-    // Paths, strokes, and gradients.
+    // Paths, strokes, borders, corners, and gradients.
     non_zero { FillRule => FillRule::NonZero }
     even_odd { FillRule => FillRule::EvenOdd }
     butt { LineCap => LineCap::Butt }
@@ -374,6 +375,9 @@ dots! {
     bevel { LineJoin => LineJoin::Bevel }
     round { LineCap => LineCap::Round, LineJoin => LineJoin::Round }
     square { LineCap => LineCap::Square }
+    hairline { BorderWidth => BorderWidth::Hairline }
+    circular { CornerStyle => CornerStyle::Circular }
+    continuous { CornerStyle => CornerStyle::Continuous }
     pad { SpreadMode => SpreadMode::Pad }
     repeat { SpreadMode => SpreadMode::Repeat }
     reflect { SpreadMode => SpreadMode::Reflect }
@@ -511,6 +515,7 @@ dots! {
         Prop<ColorScheme> => [ColorScheme],
         Prop<TextAlignment> => [TextAlignment],
         Prop<TruncationMode> => [TruncationMode],
+        Prop<BorderWidth> => [BorderWidth],
     }
 }
 

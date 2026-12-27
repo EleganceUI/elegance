@@ -6,7 +6,7 @@ use crate::events::{HoverDelay, PointerStyle};
 use crate::styles::theme::{ColorScheme, Theme, ThemeColor};
 use crate::styles::tokens::{ShadowToken, TokenSet};
 use crate::text::font::{Font, Weight};
-use elg_geometry::{CornerRadii, EdgeInsets, Size, Transform2D};
+use elg_geometry::{BorderWidth, CornerRadii, EdgeInsets, Size, Transform2D};
 use elg_paint::{
     AngularGradient, BackdropFill, Color, EllipticalGradient, LinearGradient, RadialGradient,
     Shadow, ShapeStyle, TextShadow, TextStroke,
@@ -206,6 +206,7 @@ closure_props!(
     Transform2D,
     TextStroke,
     Option<f32>,
+    BorderWidth,
 );
 
 /// A closure that returns anything that is text: `Text(move || if on { "on" } else { "off" })`.
@@ -318,11 +319,35 @@ impl IntoProp<ShapeStyle> for Signal<Color> {
     }
 }
 
+impl IntoProp<ShapeStyle> for Prop<Color> {
+    fn into_prop(self) -> Prop<ShapeStyle> {
+        match self {
+            Prop::Value(color) => Prop::Value(ShapeStyle::Color(color)),
+            Prop::Reactive(function) => Prop::from_fn(move || ShapeStyle::Color(function())),
+            Prop::FromEnvironment(function) => {
+                Prop::from_environment(move |environment| ShapeStyle::Color(function(environment)))
+            }
+        }
+    }
+}
+
 impl IntoProp<ShapeStyle> for Color {
     fn into_prop(self) -> Prop<ShapeStyle> {
         Prop::Value(ShapeStyle::Color(self))
     }
 }
+
+macro_rules! border_width_props {
+    ($($t:ty),*) => {$(
+        impl IntoProp<BorderWidth> for $t {
+            fn into_prop(self) -> Prop<BorderWidth> {
+                Prop::Value(BorderWidth::Points(self as f32))
+            }
+        }
+    )*};
+}
+
+border_width_props!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, f32, f64);
 
 /// A value that becomes a [`Shadow`] in an environment: a [`Shadow`] or a [`ShadowToken`].
 pub trait ResolveShadow: 'static {

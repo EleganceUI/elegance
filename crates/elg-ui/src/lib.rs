@@ -187,6 +187,7 @@ pub use graphics::raster::{
 pub use graphics::shapes::{
     Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt,
 };
+pub use graphics::svg::{Svg, SvgDocument, SvgSource};
 pub use graphics::timeline::{
     PhaseAnimator, ReducedMotionKey, TimelineContext, TimelineView, ValueKeyframeAnimator,
 };
@@ -238,8 +239,8 @@ pub use stacks::lazy::{LazyHStack, LazyVStack, StackSeparators};
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
 pub use styles::redacted::{RedactedExt, RedactedKey, RedactionStyleKey};
 pub use styles::theme::{
-    BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, Theme, ThemeBlur, ThemeColor,
-    ThemeColors, ThemeKey, TintExt, TintKey,
+    BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, ForegroundStyleKey, Theme, ThemeBlur,
+    ThemeColor, ThemeColors, ThemeKey, TintExt, TintKey,
 };
 pub use styles::tokens::{
     FillLayer, ShadowToken, Token, TokenKind, TokenSet, TokenValue, Tokens, TokensExt, TokensKey,
