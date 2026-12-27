@@ -43,9 +43,18 @@ impl Run<'_> {
         {
             elg_core::elg_zone!("build frame");
 
+            let live = &mut self.live[index];
+            let mut tick_animation = None;
+
+            run_app_code(AppCode::Body, || {
+                live.content.tick_frame();
+                tick_animation = take_flush_animation();
+            });
+
+            let _tick_layout = tick_animation.map(|anim| LayoutAnimationScope::new(Some(anim)));
+
             // Layout and post-paint hooks defer their own effects so layout settling
             // (`place_settled`) can flush responsive geometry effects before painting.
-            let live = &mut self.live[index];
 
             run_app_code(AppCode::Body, || {
                 built = Some(live.content.build(&request));
