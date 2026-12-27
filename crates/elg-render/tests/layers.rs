@@ -495,3 +495,60 @@ fn a_transformed_layer_drop_shadow_follows_the_layer_transform_and_counts_spread
     );
     assert_eq!(report.unsupported, 1);
 }
+
+#[test]
+fn dragging_a_blur_radius_over_gradients_and_backdrops_renders_cleanly_across_many_frames() {
+    let Some(context) = context() else { return };
+    let mut frames = elg_render::gpu::FrameRenderer::new();
+    let gradient = elg_paint::ShapeStyle::Linear(elg_paint::LinearGradient::colors([
+        Color::rgb(1.0, 0.2, 0.2),
+        Color::rgb(0.2, 0.4, 1.0),
+    ]));
+
+    for step in 0..40_u32 {
+        let radius = 1.0 + step as f32 * 0.6;
+        let blurred = Command::Layer(Box::new(elg_render::display::Layer {
+            bounds: Rect::new(20.0, 20.0, 120.0, 50.0),
+            opacity: 1.0,
+            shadow: None,
+            inner_shadow: None,
+            blur: radius,
+            blur_opaque: false,
+            color_matrix: None,
+            blend: elg_paint::BlendMode::Normal,
+            transform: None,
+            mask: None,
+            children: vec![rect(
+                Rect::new(20.0, 20.0, 120.0, 50.0),
+                CornerRadii::default(),
+                gradient.clone(),
+            )],
+        }));
+        let glass = rect(
+            Rect::new(30.0, 85.0, 100.0, 24.0),
+            CornerRadii::default(),
+            elg_paint::ShapeStyle::Backdrop(elg_paint::BackdropFill {
+                blur: 10.0,
+                saturation: 1.4,
+                ..Default::default()
+            }),
+        );
+        let backdrop = rect(
+            Rect::new(20.0, 80.0, 120.0, 34.0),
+            CornerRadii::default(),
+            gradient.clone(),
+        );
+        let frame_scene = scene(160, 130, Color::BLACK, vec![blurred, backdrop, glass]);
+        frames.render(&context, &frame_scene);
+    }
+
+    let image = frames.image().expect("rendered frame");
+    let pixels = image.read_pixels(&context);
+    let center = (45 * image.width as usize + 80) * 4;
+    assert!(
+        pixels[center] > 30 || pixels[center + 2] > 30,
+        "blurred gradient center should remain visible: {:?}",
+        &pixels[center..center + 4]
+    );
+    assert_eq!(context.errors().count(), 0);
+}

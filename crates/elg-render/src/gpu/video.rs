@@ -43,6 +43,15 @@ struct Entry {
     in_gpu_memory: bool,
 }
 
+impl Drop for Entry {
+    fn drop(&mut self) {
+        self.image.texture.destroy();
+        for plane in &self.planes {
+            plane.destroy();
+        }
+    }
+}
+
 struct Shared {
     pipeline: wgpu::RenderPipeline,
     group_layout: wgpu::BindGroupLayout,

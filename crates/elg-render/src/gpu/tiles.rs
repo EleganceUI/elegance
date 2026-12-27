@@ -76,8 +76,14 @@ pub trait TileLookup {
 struct Kept {
     stamp: Stamp,
     /// Holds the texture the group's view looks at.
-    _image: Target,
+    image: Target,
     group: wgpu::BindGroup,
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        self.image.texture.destroy();
+    }
 }
 
 /// The tiles that are kept, by key.
@@ -144,7 +150,7 @@ impl TileCache {
             key,
             Kept {
                 stamp,
-                _image: image,
+                image,
                 group,
             },
         );

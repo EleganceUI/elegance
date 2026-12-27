@@ -1,8 +1,8 @@
 //! Filled paths: coverage masks made by stencil-then-cover, then drawn through the quad pipeline.
 
 use crate::gpu::helpers::StagingVertexBuffer;
-use crate::gpu::retention::{FrameBudgetCache, Idle, Retained, idle_of_map};
-use crate::gpu::{GpuContext, Limits, Stamp, evict};
+use crate::gpu::retention::{FrameBudgetCache, Idle, Retained, evict_with, idle_of_map};
+use crate::gpu::{GpuContext, Limits, Stamp};
 use bytemuck::{Pod, Zeroable};
 use elg_geometry::{FillRule, Point, Polyline};
 use std::collections::HashMap;
@@ -158,10 +158,19 @@ struct Mask {
 /// count. Because every path mask pass clears on load and discards on store, one pair serves all
 /// paths of that bucket across the frame without per-path texture creation.
 struct MsaaScratch {
-    _samples_texture: Option<wgpu::Texture>,
+    samples_texture: Option<wgpu::Texture>,
     samples_view: Option<wgpu::TextureView>,
-    _stencil_texture: wgpu::Texture,
+    stencil_texture: wgpu::Texture,
     stencil_view: wgpu::TextureView,
+}
+
+impl Drop for MsaaScratch {
+    fn drop(&mut self) {
+        if let Some(tex) = &self.samples_texture {
+            tex.destroy();
+        }
+        self.stencil_texture.destroy();
+    }
 }
 
 /// An evicted `R8Unorm` mask texture + bind group kept ready for immediate reuse by future masks
@@ -472,9 +481,9 @@ impl PathMasks {
         self.msaa_scratch.insert(
             key,
             MsaaScratch {
-                _samples_texture: samples_texture,
+                samples_texture,
                 samples_view: samples_view.clone(),
-                _stencil_texture: stencil_texture,
+                stencil_texture,
                 stencil_view: stencil_view.clone(),
             },
             frame,
@@ -536,12 +545,13 @@ impl PathMasks {
     }
 
     /// Moves an evicted mask's `R8Unorm` texture into the free list when it is old enough that no
-    /// in-flight GPU submission can still be sampling from it.
+    /// in-flight GPU submission can still be sampling from it, or destroys it immediately.
     fn recycle_mask(&mut self, evicted: Mask) {
         let bytes = u64::from(evicted.alloc.0) * u64::from(evicted.alloc.1);
         if self.frame.saturating_sub(evicted.stamp.frame) < 2
             || self.free_mask_bytes.saturating_add(bytes) > FREE_MASK_BUDGET
         {
+            evicted.texture.destroy();
             return;
         }
         self.free_mask_bytes = self.free_mask_bytes.saturating_add(bytes);
@@ -569,6 +579,7 @@ impl PathMasks {
                 let keep = current.saturating_sub(entry.last_frame) <= SCRATCH_IDLE_FRAMES;
                 if !keep {
                     self.free_mask_bytes = self.free_mask_bytes.saturating_sub(entry.bytes);
+                    entry.texture.destroy();
                 }
                 keep
             });
@@ -726,12 +737,13 @@ impl PathMasks {
             max_age: 5.0,
             budget: 64 << 20,
         };
-        evict(
+        evict_with(
             &mut self.masks,
             |mask| mask.stamp,
             self.frame,
             self.now,
             limits,
+            |evicted| evicted.texture.destroy(),
         )
     }
 
@@ -743,6 +755,19 @@ impl PathMasks {
     /// Whether no mask is cached.
     pub fn is_empty(&self) -> bool {
         self.masks.is_empty()
+    }
+}
+
+impl Drop for PathMasks {
+    fn drop(&mut self) {
+        for (_, mask) in self.masks.drain() {
+            mask.texture.destroy();
+        }
+        for (_, entries) in self.free_masks.drain() {
+            for entry in entries {
+                entry.texture.destroy();
+            }
+        }
     }
 }
 

@@ -189,7 +189,8 @@ impl GlyphAtlas {
     /// Call it before anything is drawn.
     pub fn limit_page(&mut self, context: &GpuContext, initial: u32, max: u32) {
         self.packer = AtlasPacker::with_sides(initial, max);
-        self.texture = make_page(context, initial);
+        let old = std::mem::replace(&mut self.texture, make_page(context, initial));
+        old.destroy();
         self.view = self.texture.create_view(&Default::default());
         self.known.clear();
     }
@@ -320,7 +321,8 @@ impl GlyphAtlas {
         context.checkpoint(format_args!("glyphs"));
 
         self.view = bigger.create_view(&Default::default());
-        self.texture = bigger;
+        let old = std::mem::replace(&mut self.texture, bigger);
+        old.destroy();
     }
 
     /// Writes a field's pixels into its slot.
@@ -413,7 +415,8 @@ impl GlyphAtlas {
             subscriber.arrived.clear();
         }
 
-        self.texture = make_page(context, self.packer.side());
+        let old = std::mem::replace(&mut self.texture, make_page(context, self.packer.side()));
+        old.destroy();
         self.view = self.texture.create_view(&Default::default());
     }
 
@@ -545,6 +548,12 @@ impl GlyphAtlas {
         }
 
         self.poll(context);
+    }
+}
+
+impl Drop for GlyphAtlas {
+    fn drop(&mut self) {
+        self.texture.destroy();
     }
 }
 
