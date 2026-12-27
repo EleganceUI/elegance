@@ -113,6 +113,9 @@ pub struct EventDispatcher {
 /// What is dragged over the window from outside, and the view it would land on.
 #[derive(Default)]
 struct DropSession {
+    active: bool,
+    expect_files: bool,
+    expect_text: bool,
     files: Vec<std::path::PathBuf>,
     text: Option<String>,
     location: Point,
@@ -212,7 +215,8 @@ impl EventDispatcher {
             .map(|target| {
                 let mut style = PointerStyle::Automatic;
                 run_app_code(AppCode::EventHandler, || {
-                    style = target.pointer_style(self.last_location);
+                    let local = self.tree.map_to_local(target.id(), self.last_location);
+                    style = target.pointer_style(local);
                 });
                 style
             })
@@ -582,6 +586,21 @@ impl EventDispatcher {
         path
     }
 
+    /// The element `id` and its ancestors up to the tree root, outermost first.
+    pub(super) fn ancestor_ids(&self, id: ElementId) -> Vec<ElementId> {
+        let mut chain = Vec::new();
+        let mut next = Some(id);
+
+        while let Some(id) = next {
+            chain.push(id);
+            next = self.tree.parent(id);
+        }
+
+        chain.reverse();
+
+        chain
+    }
+
     /// The handlers of the element and of what is above it, outermost first.
     fn chain_to(&self, id: ElementId) -> Vec<EventTarget> {
         let mut chain = Vec::new();
@@ -605,12 +624,10 @@ impl EventDispatcher {
     }
 
     /// The event as the element sees it: where the element was laid out, which differs from where
-    /// it is drawn and hit below what was offset.
+    /// it is drawn and hit below what was offset or transformed with opt-in hit testing.
     fn local(&self, event: &PointerEvent, target: &EventTarget) -> PointerEvent {
-        let shift = self.tree.drawn_shift(target.id());
-
         PointerEvent {
-            location: Point::new(event.location.x - shift.x, event.location.y - shift.y),
+            location: self.tree.map_to_local(target.id(), event.location),
             ..*event
         }
     }

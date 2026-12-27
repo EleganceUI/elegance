@@ -168,22 +168,22 @@ pub use graphics::decoration::{
 };
 pub use graphics::effects::{
     AnchorOptions, BlurOptions, ColorFilter, CornerRadiiOptions, Effects, EffectsExt,
-    FewerEffectsKey, ShadowOptions,
+    FewerEffectsKey, HitTestTransformedKey, ShadowOptions,
 };
 pub use graphics::icon::{Icon, icon};
 pub use graphics::icons::{
     IconFont, IconFontDownloads, IconNames, IconSetOptions, IconVariant, register_icon_fonts,
     register_icon_set, set_default_icon_set,
 };
-pub use graphics::image::{Image, Label};
+pub use graphics::image::{Image, ImageInterpolation, ImageRenderingMode, Label};
 pub use graphics::keyframes::{
     CubicKeyframe, KeyframeAnimatorExt, KeyframeAnimatorOptions, KeyframeTrack, LinearKeyframe,
     MoveKeyframe, SpringKeyframe, keyframe_tracks_from_views,
 };
 pub use graphics::paint::DisplayList;
 pub use graphics::raster::{
-    ImageInfo, ImageLimits, ImageSource, decode_image, max_texture_side, probe_image,
-    set_max_texture_side,
+    DecodedFrame, DecodedImage, ImageInfo, ImageLimits, ImageLoopCount, ImageSource, decode_image,
+    decode_image_frames, max_texture_side, probe_image, set_max_texture_side,
 };
 pub use graphics::shapes::{
     Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt, StrokeOptions,
@@ -258,7 +258,8 @@ pub use text::text_field::{
 };
 pub use text::typography::{
     FontFeaturesKey, ItalicKey, LineHeight, LineHeightKey, LineLimitKey, LineSpacingKey,
-    StrikethroughKey, TextAlignmentKey, TextExt, TrackingKey, TruncationModeKey, UnderlineKey,
+    StrikethroughKey, TextAlignmentKey, TextExt, TextShadowKey, TextShadowOptions, TextStrokeKey,
+    TrackingKey, TruncationModeKey, UnderlineKey,
 };
 pub use text::{
     Text, TextAlignment, TextFontFeature as FontFeature, TextTruncationMode as TruncationMode,

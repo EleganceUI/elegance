@@ -5,7 +5,9 @@
 //! Coordinates are points; the renderer scales them to pixels.
 
 use elg_geometry::{CornerRadii, FillRule, Point, Polyline, Rect, Size};
-use elg_paint::{BlendMode, Color, ColorMatrix, LayerTransform, Shadow, ShapeStyle};
+use elg_paint::{
+    BlendMode, Color, ColorMatrix, LayerTransform, Shadow, ShapeStyle, TextShadow, TextStroke,
+};
 use elg_text::{FieldKind, FontId};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -123,6 +125,10 @@ pub struct GlyphRun {
     pub glyphs: Vec<PlacedGlyph>,
     /// A rectangle that contains every glyph's ink.
     pub bounds: Rect,
+    /// Optional shadow drawn behind the glyphs.
+    pub shadow: Option<TextShadow>,
+    /// Optional outline drawn around the glyphs.
+    pub stroke: Option<TextStroke>,
 }
 
 /// A blurred shadow under a rounded rectangle.
@@ -187,6 +193,16 @@ impl PartialEq for PathCommand {
     }
 }
 
+/// How texels of a raster image are sampled when scaled.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ImageInterpolation {
+    /// Smooth bilinear/trilinear filtering with mipmaps.
+    #[default]
+    Linear,
+    /// Nearest-neighbour sampling without smoothing (sharp pixels for pixel art, sprites, and QR codes).
+    Nearest,
+}
+
 /// A raster image.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImageCommand {
@@ -197,6 +213,10 @@ pub struct ImageCommand {
     pub image: Arc<Image>,
     /// Opacity, 0 to 1.
     pub opacity: f32,
+    /// How texels are sampled when scaled.
+    pub interpolation: ImageInterpolation,
+    /// Optional template tint colour: when `Some(color)`, the image's alpha channel masks `color`.
+    pub tint: Option<Color>,
 }
 
 /// A frame of video or a GPU image.

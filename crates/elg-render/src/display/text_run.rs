@@ -3,7 +3,8 @@
 use crate::display::{Command, GlyphRun, Image, ImageCommand, PathCommand, PlacedGlyph, TextLook};
 use elg_geometry::{FillRule, Point, Rect};
 use elg_paint::{
-    Color, GradientStop, LinearGradient, RadialGradient, ShapeStyle, Stops, UnitPoint,
+    Color, GradientStop, LinearGradient, RadialGradient, ShapeStyle, Stops, TextShadow, TextStroke,
+    UnitPoint,
 };
 use elg_text::{
     BitmapGlyph, ColourColour, ColourFill, ColourPaint, ColourStop, FieldKind, FontId, FontLibrary,
@@ -103,6 +104,7 @@ impl GlyphRun {
                     fonts,
                     (glyph.font, glyph.glyph),
                     (kind, size, color),
+                    (look.shadow, look.stroke),
                     at,
                     |runs| {
                         runs.iter()
@@ -192,6 +194,8 @@ fn picture_command(picture: &Arc<BitmapGlyph>, size: f32, text: Color, at: Point
         uv: Rect::new(0.0, 0.0, 1.0, 1.0),
         image,
         opacity: text.a,
+        interpolation: crate::display::ImageInterpolation::Linear,
+        tint: None,
     })
 }
 
@@ -242,6 +246,7 @@ fn add_fill(
                 fonts,
                 (font, *glyph),
                 (FieldKind::Single, size, layer_color),
+                (None, None),
                 at,
                 |runs| (!runs.is_empty()).then_some(0),
             );
@@ -294,22 +299,22 @@ fn style_of(paint: &ColourPaint, bounds: &Rect, size: f32, text: Color) -> Optio
             start,
             end,
             stops: colours,
-        } => Some(ShapeStyle::Linear(LinearGradient {
-            stops: stops(colours),
-            start: unit(*start),
-            end: unit(*end),
-        })),
+        } => Some(ShapeStyle::Linear(LinearGradient::new(
+            stops(colours),
+            unit(*start),
+            unit(*end),
+        ))),
         ColourPaint::Radial {
             center,
             start_radius,
             end_radius,
             stops: colours,
-        } => Some(ShapeStyle::Radial(RadialGradient {
-            stops: stops(colours),
-            center: unit(*center),
-            start_radius: start_radius * size,
-            end_radius: end_radius * size,
-        })),
+        } => Some(ShapeStyle::Radial(RadialGradient::new(
+            stops(colours),
+            unit(*center),
+            start_radius * size,
+            end_radius * size,
+        ))),
     }
 }
 
@@ -320,6 +325,7 @@ fn add(
     fonts: &FontLibrary,
     (font, glyph): (FontId, u32),
     (kind, size, color): (FieldKind, f32, Color),
+    (shadow, stroke): (Option<TextShadow>, Option<TextStroke>),
     at: Point,
     find: impl FnOnce(&[GlyphRun]) -> Option<usize>,
 ) {
@@ -338,6 +344,8 @@ fn add(
                 color,
                 glyphs: Vec::new(),
                 bounds: ink,
+                shadow,
+                stroke,
             });
 
             runs.len() - 1
@@ -413,6 +421,8 @@ mod tests {
             color: Color::WHITE,
             glyphs: Vec::new(),
             bounds: Rect::default(),
+            shadow: None,
+            stroke: None,
         });
 
         (run, layout)

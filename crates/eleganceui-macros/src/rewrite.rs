@@ -473,6 +473,23 @@ mod tests {
     }
 
     #[test]
+    fn split_commas_keeps_multi_argument_closures_whole() {
+        let parts = split_commas(
+            "is_targeted: hovering, files: move |files, at| handle(files, at), text: |s, p| ok(s, p)"
+                .parse()
+                .unwrap(),
+        );
+        assert_eq!(parts.len(), 3);
+        assert_eq!(named(&parts[0]).unwrap().0, "is_targeted");
+        assert_eq!(named(&parts[1]).unwrap().0, "files");
+        assert_eq!(named(&parts[2]).unwrap().0, "text");
+
+        // Bitwise OR and logical OR still allow following arguments to split.
+        let flags = split_commas("a: x | y, b: p || q, c: move || z()".parse().unwrap());
+        assert_eq!(flags.len(), 3);
+    }
+
+    #[test]
     fn split_commas_keeps_multi_arg_closures_whole_and_splits_bitwise_or() {
         let parts = split_commas(
             "move |a: String, b| { true }, is_targeted: flag, validate: |x, y| x > y, flags: A | B, preview: || View()"

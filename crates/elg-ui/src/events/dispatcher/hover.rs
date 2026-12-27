@@ -6,6 +6,16 @@ impl EventDispatcher {
     pub(super) fn hover_again(&mut self) -> bool {
         let mut redraw = false;
 
+        if self.dropping.active {
+            let before = self.dropping.target.as_ref().map(|(id, _)| *id);
+
+            self.retarget_here();
+
+            if self.dropping.target.as_ref().map(|(id, _)| *id) != before {
+                redraw = true;
+            }
+        }
+
         if self.in_app_drag.is_some() {
             self.retarget_in_app_drag(self.last_location);
             redraw = true;

@@ -183,11 +183,11 @@ fn shorthand_names_are_the_values_they_stand_for() {
 fn shape_trim_stroke_presets_borders_and_outlines_work_in_elg() {
     let phase = State::new(0.0_f32);
     let progress = State::new(0.75_f32);
-    let gradient = LinearGradient {
-        stops: Stops::evenly(&[Color::WHITE, Color::BLACK]),
-        start: UnitPoint::LEADING,
-        end: UnitPoint::TRAILING,
-    };
+    let gradient = LinearGradient::new(
+        Stops::evenly(&[Color::WHITE, Color::BLACK]),
+        UnitPoint::LEADING,
+        UnitPoint::TRAILING,
+    );
 
     let view = elg! {
         VStack(spacing: 8) {

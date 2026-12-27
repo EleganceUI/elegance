@@ -26,20 +26,20 @@ fn blue() -> Color {
 }
 
 fn linear_gradient() -> LinearGradient {
-    LinearGradient {
-        stops: Stops::evenly(&[red(), blue()]),
-        start: UnitPoint::LEADING,
-        end: UnitPoint::TRAILING,
-    }
+    LinearGradient::new(
+        Stops::evenly(&[red(), blue()]),
+        UnitPoint::LEADING,
+        UnitPoint::TRAILING,
+    )
 }
 
 fn angular_gradient() -> AngularGradient {
-    AngularGradient {
-        stops: Stops::evenly(&[red(), blue()]),
-        center: UnitPoint::CENTER,
-        start_angle: 0.0,
-        end_angle: 360.0,
-    }
+    AngularGradient::new(
+        Stops::evenly(&[red(), blue()]),
+        UnitPoint::CENTER,
+        0.0,
+        360.0,
+    )
 }
 
 fn paint_view(view: &View, size: Size) -> Vec<Command> {

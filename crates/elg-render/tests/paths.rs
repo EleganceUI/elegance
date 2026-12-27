@@ -94,11 +94,11 @@ fn with_fewer_effects_paths_are_not_multisampled() {
 #[test]
 fn a_path_takes_a_gradient_through_its_mask() {
     let Some(context) = context() else { return };
-    let gradient = ShapeStyle::Linear(LinearGradient {
-        stops: Stops::evenly(&[Color::BLACK, Color::WHITE]),
-        start: UnitPoint::LEADING,
-        end: UnitPoint::TRAILING,
-    });
+    let gradient = ShapeStyle::Linear(LinearGradient::new(
+        Stops::evenly(&[Color::BLACK, Color::WHITE]),
+        UnitPoint::LEADING,
+        UnitPoint::TRAILING,
+    ));
     let command = path(
         &[&square(0.0, 0.0, 100.0)],
         Rect::new(0.0, 0.0, 100.0, 100.0),
@@ -233,11 +233,11 @@ fn identical_paths_with_distinct_arcs_share_one_cached_mask() {
 fn paint_bounds_anchors_a_gradient_to_the_full_shape_even_when_trimmed() {
     let Some(context) = context() else { return };
     // A horizontal black-to-white gradient over [0, 100] applied to a trimmed [0, 50] half-bar.
-    let gradient = ShapeStyle::Linear(LinearGradient {
-        stops: Stops::evenly(&[Color::BLACK, Color::WHITE]),
-        start: UnitPoint::LEADING,
-        end: UnitPoint::TRAILING,
-    });
+    let gradient = ShapeStyle::Linear(LinearGradient::new(
+        Stops::evenly(&[Color::BLACK, Color::WHITE]),
+        UnitPoint::LEADING,
+        UnitPoint::TRAILING,
+    ));
     let polygons = vec![Polyline {
         points: square(0.0, 20.0, 50.0)
             .into_iter()
@@ -291,11 +291,11 @@ fn stroked_paths_render_gradients_dashes_dots_and_aligned_strokes() {
     line.move_to(Point::new(10.0, 20.0))
         .line_to(Point::new(90.0, 20.0));
     let dashed_stroke = line.stroked(&StrokeStyle::dashed(6.0, 20.0, 20.0), 0.1);
-    let gradient = ShapeStyle::Linear(LinearGradient {
-        stops: Stops::evenly(&[Color::rgb(1.0, 0.0, 0.0), Color::rgb(0.0, 0.0, 1.0)]),
-        start: UnitPoint::LEADING,
-        end: UnitPoint::TRAILING,
-    });
+    let gradient = ShapeStyle::Linear(LinearGradient::new(
+        Stops::evenly(&[Color::rgb(1.0, 0.0, 0.0), Color::rgb(0.0, 0.0, 1.0)]),
+        UnitPoint::LEADING,
+        UnitPoint::TRAILING,
+    ));
     let frame = draw(
         &context,
         &scene(
