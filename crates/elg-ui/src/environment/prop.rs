@@ -330,7 +330,6 @@ impl IntoProp<ShapeStyle> for Prop<Color> {
         }
     }
 }
-
 impl IntoProp<ShapeStyle> for Color {
     fn into_prop(self) -> Prop<ShapeStyle> {
         Prop::Value(ShapeStyle::Color(self))
@@ -348,6 +347,42 @@ macro_rules! border_width_props {
 }
 
 border_width_props!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, f32, f64);
+
+impl IntoProp<BorderWidth> for Prop<f32> {
+    fn into_prop(self) -> Prop<BorderWidth> {
+        match self {
+            Prop::Value(width) => Prop::Value(BorderWidth::Points(width)),
+            Prop::Reactive(function) => Prop::from_fn(move || BorderWidth::Points(function())),
+            Prop::FromEnvironment(function) => Prop::from_environment(move |environment| {
+                BorderWidth::Points(function(environment))
+            }),
+        }
+    }
+}
+
+impl IntoProp<BorderWidth> for State<f32> {
+    fn into_prop(self) -> Prop<BorderWidth> {
+        Prop::from_fn(move || BorderWidth::Points(self.get()))
+    }
+}
+
+impl IntoProp<BorderWidth> for Computed<f32> {
+    fn into_prop(self) -> Prop<BorderWidth> {
+        Prop::from_fn(move || BorderWidth::Points(self.get()))
+    }
+}
+
+impl IntoProp<BorderWidth> for Binding<f32> {
+    fn into_prop(self) -> Prop<BorderWidth> {
+        Prop::from_fn(move || BorderWidth::Points(self.get()))
+    }
+}
+
+impl IntoProp<BorderWidth> for Signal<f32> {
+    fn into_prop(self) -> Prop<BorderWidth> {
+        Prop::from_fn(move || BorderWidth::Points(self.get()))
+    }
+}
 
 /// A value that becomes a [`Shadow`] in an environment: a [`Shadow`] or a [`ShadowToken`].
 pub trait ResolveShadow: 'static {

@@ -289,6 +289,7 @@ fn add_fill(
             commands.push(Command::Path(PathCommand {
                 polygons: polygons.clone(),
                 bounds: *bounds,
+                paint_bounds: None,
                 scale: size,
                 offset: at,
                 fill: style,

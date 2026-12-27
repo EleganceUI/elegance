@@ -925,6 +925,7 @@ fn collect_nodes(
                         miter_limit: style.stroke_miterlimit,
                         dash: style.stroke_dasharray,
                         dash_phase: style.stroke_dashoffset,
+                        ..StrokeStyle::default()
                     },
                     opacity,
                     color_override: style.color,

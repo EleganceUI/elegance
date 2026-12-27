@@ -780,6 +780,7 @@ fn continuous_squircle_corners_render_distinctly_from_circular_corners() {
         let cmd = elg_render::display::Command::Path(elg_render::display::PathCommand {
             polygons,
             bounds,
+            paint_bounds: None,
             scale: 1.0,
             offset: elg_geometry::Point::default(),
             fill: elg_paint::ShapeStyle::Color(Color::WHITE),

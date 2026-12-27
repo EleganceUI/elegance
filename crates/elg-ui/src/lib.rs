@@ -163,7 +163,8 @@ pub use graphics::async_image::{
 };
 pub use graphics::canvas::{GraphicsContext, canvas};
 pub use graphics::decoration::{
-    BackdropExt, BackdropOptions, DecorationExt, DecorationOptions, FillMask, IntoMask, ViewMask,
+    BackdropExt, BackdropOptions, BorderOptions, DecorationExt, DecorationOptions, FillMask,
+    IntoMask, OutlineOptions, ViewMask,
 };
 pub use graphics::effects::{
     AnchorOptions, BlurOptions, ColorFilter, CornerRadiiOptions, Effects, EffectsExt,
@@ -185,7 +186,8 @@ pub use graphics::raster::{
     decode_image_frames, max_texture_side, probe_image, set_max_texture_side,
 };
 pub use graphics::shapes::{
-    Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt,
+    Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt, StrokeOptions,
+    StrokePaintOrder,
 };
 pub use graphics::svg::{Svg, SvgDocument, SvgSource};
 pub use graphics::timeline::{

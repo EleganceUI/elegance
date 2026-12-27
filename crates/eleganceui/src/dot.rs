@@ -31,7 +31,7 @@ use elg_animation::{
 };
 use elg_geometry::{
     Alignment, Axis, BorderWidth, CornerStyle, Edges, FillRule, HorizontalAlignment, LineCap,
-    LineJoin, VerticalAlignment,
+    LineJoin, StrokeAlignment, VerticalAlignment,
 };
 use elg_media::PixelFormat;
 use elg_paint::{BlendMode, Color, ColorSpace, ShapeStyle, SpreadMode, UnitPoint};
@@ -40,8 +40,8 @@ use elg_ui::{
     ColorScheme, ContentMode, CoordinateSpace, DragActivation, DragAxis, FloatingAlignment,
     FloatingBoundary, FloatingEdge, FloatingOverflow, Font, GesturePriority, ImageInterpolation,
     ImageRenderingMode, LayoutAxes, MatchedGeometryProperties, PageTransition, PointerStyle, Prop,
-    ScrollAxes, ScrollSnapBehavior, TabPlacement, TextAlignment, ThemeBlur, ThemeColor,
-    TruncationMode, Weight, WindowControlsStyle,
+    ScrollAxes, ScrollSnapBehavior, StrokePaintOrder, TabPlacement, TextAlignment, ThemeBlur,
+    ThemeColor, TruncationMode, Weight, WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -169,6 +169,7 @@ dots! {
         TextAlignment => TextAlignment::Center,
         UnitPoint => UnitPoint::CENTER,
         FloatingAlignment => FloatingAlignment::Center,
+        StrokeAlignment => StrokeAlignment::Center,
     }
     trailing {
         HorizontalAlignment => HorizontalAlignment::Trailing,
@@ -379,6 +380,10 @@ dots! {
     bevel { LineJoin => LineJoin::Bevel }
     round { LineCap => LineCap::Round, LineJoin => LineJoin::Round }
     square { LineCap => LineCap::Square }
+    inside { StrokeAlignment => StrokeAlignment::Inside }
+    outside { StrokeAlignment => StrokeAlignment::Outside }
+    above_fill { StrokePaintOrder => StrokePaintOrder::AboveFill }
+    below_fill { StrokePaintOrder => StrokePaintOrder::BelowFill }
     hairline { BorderWidth => BorderWidth::Hairline }
     circular { CornerStyle => CornerStyle::Circular }
     continuous { CornerStyle => CornerStyle::Continuous }
