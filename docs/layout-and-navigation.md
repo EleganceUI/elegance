@@ -12,7 +12,7 @@
 
 ## Scrolling & Snap Behavior (`ScrollView`)
 
-`ScrollView` supports vertical, horizontal, or two-axis scrolling (`ScrollAxes::VERTICAL`, `HORIZONTAL`, `BOTH`), programmatic scroll control (`ScrollPosition`), metrics observation, and view-aligned snapping (`ScrollSnapBehavior::ViewAligned` + `.scroll_target()` on child views).
+`ScrollView` supports vertical, horizontal, or two-axis scrolling (`ScrollAxes::Vertical`, `Horizontal`, `Both`), programmatic scroll control (`ScrollPosition`), metrics observation, and view-aligned snapping (`ScrollSnapBehavior::ViewAligned` + `.scroll_target()` on child views).
 
 ## Responsive & Geometry Primitives
 
@@ -25,7 +25,7 @@
 ## Split Views (`HSplitView`, `VSplitView`, `NavigationSplitView`)
 
 - **`HSplitView` & `VSplitView`:** Place draggable dividers between panes.
-  - `.pane_size(binding)` (`PaneExt`): persists and restores a pane's `Option<f32>` size (`None` uses its ideal size). Double-clicking a divider resets adjacent panes to their ideal sizes.
+  - `.pane_size(binding)` (`PaneExt`): persists and restores a pane's `Option<f32>` size (`None` uses its ideal size). Double-clicking a divider resets adjacent panes to their ideal sizes. Spare room goes to the pane with the highest `.layout_priority(...)`, and to the last of equals, so give your main pane a priority if it is not the last.
   - `.pane_visible(binding)` (`PaneExt`): makes a pane closable by dragging its divider well past its minimum size, reopens it if dragged back during the same drag, and restores its pre-close size when reopened.
 - **`NavigationSplitView`:** Two- or three-column master/detail shell with `ColumnWidth` constraints, animated `sidebar_visible` (`Binding<bool>` with drag-to-close/reopen support), and sidebar transitions.
 
@@ -82,7 +82,10 @@ enum AppRoute {
     #[route("/print/:id", view: PrintPage)]
     Print { id: u64 },
 
-    #[redirect("/old" => "/")]
+    #[route("/old")]
+    #[redirect(AppRoute::Home)]
+    Old,
+
     #[fallback]
     #[route("/..rest", view: NotFoundPage)]
     NotFound { rest: Vec<String> },
@@ -122,7 +125,7 @@ fn AppShell() -> impl IntoView {
 }
 ```
 
-- **Navigating programmatically:** Read `Navigator<AppRoute>` from `Environment<RouterKey>` (or pass a `Navigator` handle) for `.push(route)`, `.replace(route)`, `.back()`, `.forward()`, tracked `.current()`, `.can_go_back()`, `.can_go_forward()`, `.is_active(&route)`, and query helpers (`.replace_query`, `.push_query`, `.remove_query`, `.query`, `.query_all`) that update the active view in place without remounting.
+- **Navigating programmatically:** Read the `Navigator` from `Environment::<RouterKey>::new().get()` (or pass a `Navigator` handle) for `.push(route)`, `.replace(route)`, `.back()`, `.forward()`, tracked `.current()`, `.can_go_back()`, `.can_go_forward()`, `.is_active(&route)`, and query helpers (`.replace_query`, `.push_query`, `.remove_query`, `.query`, `.query_all`) that update the active view in place without remounting.
 - **Guards:** Attach `.on_before_navigate(|req| ...)` returning `NavigateAnswer::Proceed`, `NavigateAnswer::Stay` (with `req.proceed()` for async confirmation), or `NavigateAnswer::Redirect(...)`.
 - **`NavigationStack` bridge:** Use `bind_navigation_stack` to keep a `NavigationStack`'s `Binding<Vec<R>>` synchronized with a URL router.
 

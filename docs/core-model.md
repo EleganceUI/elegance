@@ -6,7 +6,7 @@
 
 | Syntax | Expansion |
 | --- | --- |
-| `VStack(spacing: 12) { ... }` | `VStack::elg_new(()).spacing(12).children(...)` |
+| `VStack(spacing: 12) { ... }` | `VStack::elg_new(()).spacing(12).elg_children(vec![...])` |
 | `Button("Save", save)` | `Button::elg_new(("Save", save))` |
 | `Text("{count} items")` | `Text::elg_new((move \|\| format!("{count} items"),))` |
 | `.leading`, `.accent`, `.bold` | Typed dot shorthand resolved from the parameter's `DotValues` |
@@ -108,9 +108,13 @@ fn UserProfile(user_id: i64) -> impl IntoView {
 
     elg! {
         Text(status)
-            .task_id(user_id, move |ctx| async move {
-                let text = format!("Loaded user #{user_id}");
-                ctx.on_ui(move || status.set(text));
+            .task_id(user_id, move |ctx| {
+                ctx.spawn(
+                    // On a worker thread
+                    move |_token| format!("Loaded user #{user_id}"),
+                    // Back on the UI thread
+                    move |text| status.set(text),
+                );
             })
             .on_appear(|| { /* mounted */ })
             .on_disappear(|| { /* cleaned up */ })
