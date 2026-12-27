@@ -143,6 +143,47 @@ fn expect(what: &str, got: FrameOutcome, want: FrameOutcome) -> Result<(), Strin
     }
 }
 
+/// A window says where it is as another one is told where to go: in points on macOS, which has its displays in points
+/// whatever their scale, and in pixels elsewhere.
+fn made_where_another_was(platform: &mut WinitPlatform) -> Result<(), String> {
+    let place = (140, 90);
+    let id = platform
+        .create_window(&WindowDesc {
+            size: (100.0, 60.0),
+            position: Some(place),
+            ..WindowDesc::default()
+        })
+        .map_err(|e| e.to_string())?;
+    let window = platform.window(id).ok_or("no window")?;
+    let (said, scale) = (window.position(), window.scale());
+    let pixels = platform.outer_position_of(id);
+
+    platform.destroy_window(id);
+
+    // Wayland does not say where a window is.
+    if said.is_none() {
+        return Ok(());
+    }
+
+    let unit = if cfg!(target_os = "macos") {
+        scale
+    } else {
+        1.0
+    };
+    let wanted = (
+        (place.0 as f32 * unit).round() as i32,
+        (place.1 as f32 * unit).round() as i32,
+    );
+
+    if said != Some(place) || pixels != Some(wanted) {
+        return Err(format!(
+            "a window made at {place:?} says it is at {said:?}, and {pixels:?} in pixels"
+        ));
+    }
+
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let mut platform = WinitPlatform::new().map_err(|e| e.to_string())?;
 
@@ -170,6 +211,8 @@ fn run() -> Result<(), String> {
     if making.elapsed() > Duration::from_secs(2) {
         return Err("making the window took long".into());
     }
+
+    made_where_another_was(&mut platform)?;
 
     // The window is made hidden.
     if platform.window(window).ok_or("no window")?.visible() {
@@ -392,13 +435,21 @@ fn run() -> Result<(), String> {
         return Err("the render thread did not stop".into());
     }
 
-    // A window made asking for fullscreen is told so, and nothing is asked of it after.
+    // A window made asking for fullscreen is told so, and nothing is asked of it after. The place it is
+    // given with that, as an app does that opens a window as it was, does not move it off its display.
+    let place = Some((140, 90));
     let second = platform
         .create_window(&WindowDesc {
             fullscreen: true,
+            position: place,
             ..WindowDesc::default()
         })
         .map_err(|e| e.to_string())?;
+
+    if cfg!(target_os = "macos") && platform.window(second).ok_or("no window")?.position() == place
+    {
+        return Err("a fullscreen window was put at the place of its frame".into());
+    }
 
     fullscreen_told(&mut platform, second, true)?;
     platform.destroy_window(second);

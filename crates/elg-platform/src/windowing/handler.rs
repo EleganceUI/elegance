@@ -2,6 +2,7 @@
 
 use super::chrome::{self, controls as system_controls};
 use super::key_map::{self as input, Translator, key_of};
+use super::placing;
 use super::popups::{self as popup_window, wayland as wayland_popups};
 use super::presentation::{composition, display_clock, live_resize, metal_layer};
 use super::window::{SizeRequests, WinitWindow};
@@ -269,9 +270,8 @@ impl Shared {
             ));
         }
 
-        // What `outer_position` said of a window, given back as it was.
-        if let Some((x, y)) = desc.position {
-            attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(x, y));
+        if let Some(position) = desc.position {
+            attributes = attributes.with_position(placing::given_back(position));
         }
 
         // A popup has no frame and shows through, as it is its own kind of window (`popup_window`).
@@ -300,6 +300,13 @@ impl Shared {
 
         match event_loop.create_window(attributes) {
             Ok(window) => {
+                // A fullscreen window is where its display is, and not at the place it was given.
+                if !desc.fullscreen
+                    && let Some(place) = desc.position
+                {
+                    placing::settle(&window, place);
+                }
+
                 // A tooltip is only looked at: the pointer goes through it to the window below,
                 // so that it does not leave the view that the tooltip is for.
                 if desc.popup.is_some_and(|popup| popup.tooltip) {
