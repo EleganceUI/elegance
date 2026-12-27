@@ -12,7 +12,7 @@ use elg_render::display::{Command, RectCommand};
 use elg_ui::{
     ForEach, LazyHStack, LazyVStack, ScrollPosition, ScrollView, StackSeparators, ViewExt,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 fn near(a: f32, b: f32) -> bool {
@@ -470,6 +470,81 @@ fn what_shows_stays_where_it_is_as_rows_above_it_change_size() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn a_list_that_gets_shorter_below_as_well_shows_its_end_and_lets_go_of_no_row_that_shows() {
+    // Rows above what shows that become this high, as the last six rows go.
+    for size in [97.0, 47.0, 10.0] {
+        let items = State::new((1..=600).collect::<Vec<i32>>());
+        let changed = State::new(false);
+        let made = Rc::new(RefCell::new(Vec::new()));
+        let rows = {
+            let made = made.clone();
+
+            ForEach::new(
+                items,
+                |row| *row,
+                move |row| {
+                    let row = *row;
+                    let height =
+                        computed(move || match changed.get() && (586..588).contains(&row) {
+                            true => size,
+                            false => 47.0,
+                        });
+
+                    made.borrow_mut().push(row);
+
+                    // Rows are told apart by their width.
+                    square().frame(row as f32, height)
+                },
+            )
+        };
+        let mut window = Window::sized(
+            ScrollView::new(LazyVStack::new(rows).spacing(0.0)),
+            600.0,
+            600.0,
+        );
+        let mut scroll = elg_ui::ScrollEvent::new(Point::new(5.0, 5.0), 0.0, 30000.0);
+
+        scroll.precise = true;
+        refresh(&mut window);
+        window.events.scroll(scroll);
+        refresh(&mut window);
+        refresh(&mut window);
+
+        // Row 588 is the first that shows, and those of half a view above it are made.
+        assert!(made.borrow().contains(&582));
+
+        made.borrow_mut().clear();
+        batch(|| {
+            changed.set(true);
+            items.set((1..=594).collect());
+        });
+        refresh(&mut window);
+
+        let again: Vec<i32> = (made.borrow().iter().copied())
+            .filter(|row| *row >= 582)
+            .collect();
+        let offset = match &window.tree.paint(window.root, 1.0).commands[0] {
+            Command::Scroll(scroll) => scroll.offset.y,
+            other => panic!("{other:?}"),
+        };
+        let end = rects(&window)
+            .iter()
+            .find(|rect| rect.rect.width == 594.0)
+            .map_or(f32::NAN, |rect| rect.rect.max_y() - offset);
+
+        assert!(
+            again.is_empty(),
+            "rows of {size}: {again:?} were made again"
+        );
+        // What is drawn is at whole pixels.
+        assert!(
+            (end - 600.0).abs() <= 0.5,
+            "rows of {size}: the end is at {end}"
+        );
     }
 }
 

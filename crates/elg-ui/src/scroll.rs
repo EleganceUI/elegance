@@ -94,8 +94,8 @@ pub(crate) trait ScrollInfo {
     fn unwatch(&self, id: ElementId);
 
     /// Moves what shows by `delta` along `axis`, so that a view whose items above it changed size
-    /// stays where it is. Returns by how much it did, which is 0 where it does not, and another amount where the offset
-    /// was cut in this arrangement: the content got shorter, for the same reason that the items moved.
+    /// stays where it is. Returns by how much it did, which is 0 where it does not, and less where the offset was cut in
+    /// this arrangement: the content got shorter, for the same reason that the items moved up.
     fn anchor_shift(&self, axis: Axis, delta: f32) -> f32;
 
     /// Whether this scroll view (or an ancestor) can scroll along `axis`.
@@ -159,10 +159,13 @@ impl ScrollInfo for RefCell<ScrollState> {
                 return 0.0;
             }
 
-            let delta = delta + std::mem::take(&mut state.cut.y);
+            // It was cut by some of that already. What a finger or a motion holds was not.
+            let cut = state.cut.y.min(-delta).max(0.0);
+            let moved = delta + cut;
 
-            state.target.y += delta;
-            state.offset_y.shift(delta);
+            state.cut.y -= cut;
+            state.target.y += moved;
+            state.offset_y.shift(moved);
             state.raw_touch_offset.y += delta;
             state.motion_y.shift(delta);
 
@@ -172,12 +175,15 @@ impl ScrollInfo for RefCell<ScrollState> {
 
             state.tell_offset();
 
-            delta
+            moved
         } else {
-            let delta = delta + std::mem::take(&mut state.cut.x);
+            // It was cut by some of that already. What a finger or a motion holds was not.
+            let cut = state.cut.x.min(-delta).max(0.0);
+            let moved = delta + cut;
 
-            state.target.x += delta;
-            state.offset_x.shift(delta);
+            state.cut.x -= cut;
+            state.target.x += moved;
+            state.offset_x.shift(moved);
             state.raw_touch_offset.x += delta;
             state.motion_x.shift(delta);
 
@@ -187,7 +193,7 @@ impl ScrollInfo for RefCell<ScrollState> {
 
             state.tell_offset();
 
-            delta
+            moved
         }
     }
 
