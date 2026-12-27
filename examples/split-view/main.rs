@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-// NavigationSplitView: a sidebar list that selects what the detail column shows.
+// NavigationSplitView: a sidebar list that selects what the detail column shows. In the detail column a VSplitView has
+// a pane of notes that closes when its divider is dragged well past its smallest size, and opens again from a button.
 
 use std::process::ExitCode;
 
@@ -71,13 +72,57 @@ fn SidebarRow(game: Game, selected: State<i64>) -> impl IntoView {
 
 #[component]
 fn Detail(selected: State<i64>, sidebar_visible: State<bool>) -> impl IntoView {
+    let notes_visible = State::new(true);
+    let notes_height = State::new(Some(130.0_f32));
+
+    elg! {
+        VSplitView {
+            GameInfo(
+                selected: selected,
+                sidebar_visible: sidebar_visible,
+                notes_visible: notes_visible,
+            )
+            // Spare room goes here first. Without this it goes to the last pane, whatever size that was given.
+            .layout_priority(1)
+            Notes()
+                .frame(min_height: 80, max_height: 260)
+                .pane_size(notes_height)
+                .pane_visible(notes_visible)
+        }
+    }
+}
+
+#[component]
+fn Notes() -> impl IntoView {
+    let notes = State::new(String::from("Drag the divider down to close this pane."));
+
+    elg! {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Notes").font(.headline)
+            TextArea("Write a note...", notes)
+                .frame(max_width: .infinity, max_height: .infinity)
+        }
+        .padding(16)
+    }
+}
+
+#[component]
+fn GameInfo(
+    selected: State<i64>,
+    sidebar_visible: State<bool>,
+    notes_visible: State<bool>,
+) -> impl IntoView {
     let game = move || games().into_iter().find(|g| g.id == selected.get());
     elg! {
         VStack(alignment: .leading, spacing: 8) {
             Text(move || game().map(|g| g.name).unwrap_or("Pick a game")).font(.title)
             Text(move || game().map(|g| format!("{} mods installed", g.mods)).unwrap_or_default())
                 .foreground_style(.secondary)
-            Button("Toggle sidebar", move || sidebar_visible.toggle())
+            HStack(spacing: 8) {
+                Button("Toggle sidebar", move || sidebar_visible.toggle())
+                Button("Toggle notes", move || notes_visible.toggle())
+                    .style(BorderedButtonStyle)
+            }
         }
         .padding(24)
         .frame(max_width: .infinity, max_height: .infinity, alignment: .top_leading)

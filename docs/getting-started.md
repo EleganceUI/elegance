@@ -63,6 +63,7 @@ cargo run -p eleganceui-examples --example core-elements
 cargo run -p eleganceui-examples --example multi-window
 cargo run -p eleganceui-examples --example file-drop
 cargo run -p eleganceui-examples --example effects-gallery
+cargo run -p eleganceui-examples --example router
 ```
 
 ## Building for the Web
@@ -76,8 +77,18 @@ cargo xtask web counter --serve
 `cargo xtask web <example> [--release] [--no-webgl] [--serve [PORT]]` outputs a ready-to-deploy bundle under `target/web/<example>/` containing:
 
 - `gpu/` (WebGPU wasm bundle) and `webgl/` (WebGL fallback unless `--no-webgl`)
-- `index.html`, `loader.js`, `manifest.json`, `_headers`, and `Caddyfile` (with SPA fallback routing for `Router`)
+- `index.html` (with the loader inlined), `manifest.json`, `_headers`, and `Caddyfile` (with SPA fallback routing for `Router`)
 - `assets/` and `fonts/` fetched on demand (the Latin font metrics are bundled without outlines so layout runs immediately while full outlines download)
+
+The page is described in `examples/Cargo.toml`, under `[package.metadata.web.<example>]`: `title`, `lang`, `icon`, `background-light`, `background-dark`, `features`, `early-fonts`, and `base`. An app whose `Router` uses path URLs needs `base`, because the files of the page are named relative to it and a page opened at `/projects/2` would look for them under `/projects/`:
+
+```toml
+[package.metadata.web.router]
+title = "Elegance Router"
+base = "/"
+```
+
+`--serve` answers such an address with `index.html`, as the generated `Caddyfile` does. A missing file under `gpu/`, `webgl/`, `fonts/`, or `assets/` is always a 404. Try it with `cargo xtask web router --serve` and open `/projects/2`.
 
 Check WebAssembly compilation of the workspace layers at any time with:
 

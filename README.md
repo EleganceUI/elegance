@@ -140,7 +140,7 @@ fn SettingsCard() -> impl IntoView {
 }
 ```
 
-Full example apps live in [`examples/`](examples), including `counter`, `counter-controls`, `todos`, `core-elements`, `multi-window`, `file-drop`, `effects-gallery`, `animation`, `grids`, `split-view`, `popover`, `desktop`, `media`, `components`, `icon-strip`, `preview`, `hotpatch`, `wgpu-image`, and `wgpu-direct`.
+Full example apps live in [`examples/`](examples), including `counter`, `counter-controls`, `todos`, `core-elements`, `router`, `multi-window`, `file-drop`, `effects`, `effects-gallery`, `animation`, `motion`, `grids`, `split-view`, `popover`, `task-board`, `command-palette`, `text`, `icons`, `desktop`, `media`, `hello`, `components`, `icon-strip`, `preview`, `hotpatch`, `wgpu-image`, and `wgpu-direct`.
 
 ## Getting Started
 
@@ -163,6 +163,7 @@ cargo run -p eleganceui-examples --example core-elements
 cargo run -p eleganceui-examples --example multi-window
 cargo run -p eleganceui-examples --example file-drop
 cargo run -p eleganceui-examples --example effects-gallery
+cargo run -p eleganceui-examples --example router
 ```
 
 Build and serve any example for WebAssembly locally with:
