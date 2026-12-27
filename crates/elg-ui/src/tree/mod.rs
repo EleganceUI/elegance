@@ -242,6 +242,22 @@ pub trait ElementKind: Any {
         Vec::new()
     }
 
+    /// The children of this element that are currently active for focus and accessibility.
+    /// Defaults to all children except those in [`exiting_children`](Self::exiting_children).
+    fn active_children(&self, children: &[ElementId]) -> Vec<ElementId> {
+        let exiting = self.exiting_children();
+
+        if exiting.is_empty() {
+            children.to_vec()
+        } else {
+            children
+                .iter()
+                .copied()
+                .filter(|child| !exiting.contains(child))
+                .collect()
+        }
+    }
+
     /// For a transition: whether it was removed and has finished leaving. None for any other element.
     fn exit_finished(&self) -> Option<bool> {
         None
@@ -356,6 +372,10 @@ struct Slot {
 /// The bindings an element keeps, by name (`Content::bindings`).
 pub(crate) type Bindings = Vec<(&'static str, Rc<dyn Any>)>;
 
+/// Callback run at the start of a frame for a time-driven element; receives whether the element
+/// is visible (not inside a hidden subtree) and returns whether it wrote reactive state.
+type FrameTick = Rc<dyn Fn(bool) -> bool>;
+
 /// What is taken out of the tree with a subtree, to be dropped outside the borrow of the tree.
 #[derive(Default)]
 struct Taken {
@@ -365,7 +385,10 @@ struct Taken {
     held: Vec<(Bindings, Vec<Rc<dyn Any>>)>,
     syncs: Vec<Rc<dyn Fn()>>,
     after_paint: Vec<Rc<dyn Fn()>>,
+    frame_ticks: Vec<FrameTick>,
     size_observers: Vec<Rc<crate::layout::size_observer::SizeObserver>>,
+    coordinate_spaces: Vec<Rc<crate::layout::geometry::CoordinateSpaceEntry>>,
+    geometry_observers: Vec<Rc<crate::layout::geometry::GeometryObserver>>,
 }
 
 /// The arena. Use it through a [`TreeRef`].
@@ -386,9 +409,20 @@ pub struct Tree {
     /// What elements do once a frame has been painted, outside the pass: they ask where things are
     /// drawn, which they cannot while it goes on.
     after_paint: std::collections::HashMap<ElementId, Rc<dyn Fn()>>,
+    /// Time-driven elements (`TimelineView`, `PhaseAnimator`, `ValueKeyframeAnimator`) advanced
+    /// once per frame before layout and paint.
+    frame_ticks: std::collections::HashMap<ElementId, FrameTick>,
     /// The elements whose size is told to observers, once placed.
     pub(crate) size_observers:
         std::collections::HashMap<ElementId, Vec<Rc<crate::layout::size_observer::SizeObserver>>>,
+    /// Named coordinate spaces attached to elements.
+    pub(crate) coordinate_spaces: std::collections::HashMap<
+        ElementId,
+        Vec<Rc<crate::layout::geometry::CoordinateSpaceEntry>>,
+    >,
+    /// The elements whose logical geometry is told to observers, once placed.
+    pub(crate) geometry_observers:
+        std::collections::HashMap<ElementId, Vec<Rc<crate::layout::geometry::GeometryObserver>>>,
     /// The elements that asked, in the layout that is going on or was, to be synced.
     pub(crate) pending_syncs: Vec<ElementId>,
     /// Monotonic counter bumped whenever elements are added, removed, or reordered.
@@ -523,13 +557,7 @@ impl Tree {
         let children = if kind.is_hidden() {
             Vec::new()
         } else {
-            let exiting = kind.exiting_children();
-            content
-                .children
-                .iter()
-                .copied()
-                .filter(|child| !exiting.contains(child))
-                .collect()
+            kind.active_children(&content.children)
         };
 
         Some(crate::accessibility::RawAccess {
@@ -611,8 +639,20 @@ impl Tree {
                     taken.after_paint.push(after);
                 }
 
+                if let Some(tick) = self.frame_ticks.remove(&id) {
+                    taken.frame_ticks.push(tick);
+                }
+
                 if let Some(observers) = self.size_observers.remove(&id) {
                     taken.size_observers.extend(observers);
+                }
+
+                if let Some(spaces) = self.coordinate_spaces.remove(&id) {
+                    taken.coordinate_spaces.extend(spaces);
+                }
+
+                if let Some(observers) = self.geometry_observers.remove(&id) {
+                    taken.geometry_observers.extend(observers);
                 }
 
                 taken.scopes.extend(content.owned);
@@ -894,6 +934,26 @@ impl TreeRef {
             .is_some_and(|kind| kind.is_hidden())
     }
 
+    /// Whether `id` or any ancestor hides its subtree (for example inside `when(false, ...)`).
+    pub(crate) fn is_hidden_in_ancestry(&self, id: ElementId) -> bool {
+        let tree = self.borrow();
+        let mut current = Some(id);
+
+        while let Some(node) = current {
+            let Some(content) = tree.get(node) else {
+                return true;
+            };
+
+            if content.kind.as_ref().is_some_and(|kind| kind.is_hidden()) {
+                return true;
+            }
+
+            current = content.parent;
+        }
+
+        false
+    }
+
     /// Children of `id` that are visible and active (excluding exiting transition children and
     /// children of hidden elements).
     pub(crate) fn active_children(&self, id: ElementId) -> Vec<ElementId> {
@@ -909,18 +969,7 @@ impl TreeRef {
             return Vec::new();
         }
 
-        let exiting = kind.exiting_children();
-
-        if exiting.is_empty() {
-            content.children.clone()
-        } else {
-            content
-                .children
-                .iter()
-                .copied()
-                .filter(|child| !exiting.contains(child))
-                .collect()
-        }
+        kind.active_children(&content.children)
     }
 
     /// How many elements the tree has.
@@ -1060,11 +1109,48 @@ impl TreeRef {
         self.borrow_mut().after_paint.insert(id, after);
     }
 
+    /// Registers a per-frame callback for a time-driven element, removed automatically when `id`
+    /// is removed from the tree.
+    pub(crate) fn register_frame_tick(&self, id: ElementId, tick: FrameTick) {
+        self.borrow_mut().frame_ticks.insert(id, tick);
+    }
+
+    /// Advances all registered frame-clock elements for the current `frame_time()`. Returns
+    /// whether any element updated reactive state so callers can flush effects before layout.
+    pub fn tick_frame(&self) -> bool {
+        let entries: Vec<(ElementId, FrameTick)> = {
+            let tree = self.borrow();
+
+            if tree.frame_ticks.is_empty() {
+                return false;
+            }
+
+            tree.frame_ticks
+                .iter()
+                .map(|(&id, tick)| (id, tick.clone()))
+                .collect()
+        };
+        let mut changed = false;
+
+        for (id, tick) in entries {
+            if !self.contains(id) {
+                continue;
+            }
+
+            let visible = !self.is_hidden_in_ancestry(id);
+
+            changed |= tick(visible);
+        }
+
+        changed
+    }
+
     /// Does what the elements that asked in the last layout want done, outside it. Returns whether
     /// any did, in which case the layout is to be done again.
     pub fn run_syncs(&self) -> bool {
         elg_core::elg_zone!("syncs (elements made or ended in layout)");
 
+        let _defer = DeferEffects::new();
         let asked: Vec<ElementId> = std::mem::take(&mut self.borrow_mut().pending_syncs);
         let mut done = false;
 
@@ -1091,16 +1177,56 @@ impl TreeRef {
         done
     }
 
+    fn has_pending_syncs(&self) -> bool {
+        !self.borrow().pending_syncs.is_empty()
+    }
+
     /// Lays `root` out for `proposal` at `position`, and again while elements that make their children
     /// as they are laid out ask to, up to a few times.
     pub fn place_settled(&self, root: ElementId, position: Point, proposal: ProposedSize) {
+        self.place_settled_with(root, proposal, |_| position);
+    }
+
+    /// Lays `root` out for `proposal`, aligned inside `container`, re-aligning and laying out again
+    /// while syncs or geometry observers change the layout, up to a few times.
+    pub(crate) fn place_settled_in(
+        &self,
+        root: ElementId,
+        container: elg_geometry::Rect,
+        alignment: elg_geometry::Alignment,
+        proposal: ProposedSize,
+    ) {
+        self.place_settled_with(root, proposal, |fitted| {
+            crate::layout::aligned_position(container, fitted, alignment)
+        });
+    }
+
+    fn place_settled_with(
+        &self,
+        root: ElementId,
+        proposal: ProposedSize,
+        mut position_for: impl FnMut(Size) -> Point,
+    ) {
         for _ in 0..8 {
-            self.size_that_fits(root, proposal);
+            let fitted = self.size_that_fits(root, proposal);
+            let position = position_for(fitted);
+
             self.place(root, position, proposal);
 
-            if !self.run_syncs() {
-                break;
+            if self.run_syncs() {
+                elg_reactive::flush_effects();
+                continue;
             }
+
+            if self.notify_geometry_changed() {
+                elg_reactive::flush_effects();
+
+                if self.needs_arrange(root) || self.has_pending_syncs() {
+                    continue;
+                }
+            }
+
+            break;
         }
     }
 
@@ -1567,6 +1693,9 @@ impl TreeRef {
 
             list
         });
+        // Post-paint hooks observe what was just drawn; any reactive writes they make wait for
+        // the next turn rather than flushing mid-frame.
+        let _defer = DeferEffects::new();
         let after: Vec<Rc<dyn Fn()>> = self.borrow().after_paint.values().cloned().collect();
 
         for after in after {
@@ -1574,6 +1703,7 @@ impl TreeRef {
         }
 
         self.notify_render_size(scale);
+        self.notify_geometry();
 
         list
     }
@@ -1650,7 +1780,10 @@ impl TreeRef {
             held,
             syncs,
             after_paint,
+            frame_ticks,
             size_observers,
+            coordinate_spaces,
+            geometry_observers,
         } = taken;
 
         for scope in scopes {
@@ -1659,7 +1792,10 @@ impl TreeRef {
 
         drop(syncs);
         drop(after_paint);
+        drop(frame_ticks);
         drop(size_observers);
+        drop(coordinate_spaces);
+        drop(geometry_observers);
         drop(held);
         drop(kinds);
     }

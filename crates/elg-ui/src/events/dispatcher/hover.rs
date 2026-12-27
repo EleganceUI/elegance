@@ -16,6 +16,11 @@ impl EventDispatcher {
             }
         }
 
+        if self.in_app_drag.is_some() {
+            self.retarget_in_app_drag(self.last_location);
+            redraw = true;
+        }
+
         if !self.pointer_inside {
             return redraw;
         }

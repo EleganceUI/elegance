@@ -70,7 +70,7 @@ pub use controls::picker::{
 };
 pub use controls::progress::{
     AnyProgressStyle, CircularProgressStyle, DefaultProgressStyle, LinearProgressStyle, Progress,
-    ProgressConfiguration, ProgressExt, ProgressStyle, ProgressStyleKey, RING_PERIOD,
+    ProgressConfiguration, ProgressExt, ProgressStyle, ProgressStyleKey, RING_PERIOD, RING_SWEEP,
 };
 pub use controls::range_slider::{
     AnyRangeSliderStyle, KnobRangeSliderStyle, RangeSlider, RangeSliderConfiguration,
@@ -105,9 +105,13 @@ pub use elg_media::{FeedSender, VideoFeed};
 pub use elg_platform::PointerSource;
 pub use environment::clipboard::{ClipboardBackend, ClipboardHandle, ClipboardImage, ClipboardKey};
 pub use environment::environment_ext::{EnvironmentExt, EnvironmentModifier};
-pub use environment::prop::{IntoProp, Number, Prop};
+pub use environment::prop::{IntoProp, IntoRadii, Number, Prop};
 pub use environment::{Environment, EnvironmentKey, EnvironmentScope, EnvironmentValues};
 pub use events::dispatcher::{EventDispatcher, KeyTaken};
+pub use events::drag_drop::{
+    DragActivation, DragOutcome, DraggableExt, DraggableOptions, DropDestinationExt,
+    DropDestinationOptions,
+};
 pub use events::drop::{DropExt, DropOptions};
 pub use events::event_element::{DisabledKey, HoverDelayKey};
 pub use events::focus::{
@@ -162,7 +166,8 @@ pub use graphics::decoration::{
     BackdropExt, BackdropOptions, DecorationExt, DecorationOptions, FillMask, IntoMask, ViewMask,
 };
 pub use graphics::effects::{
-    AnchorOptions, BlurOptions, ColorFilter, Effects, EffectsExt, FewerEffectsKey, ShadowOptions,
+    AnchorOptions, BlurOptions, ColorFilter, CornerRadiiOptions, Effects, EffectsExt,
+    FewerEffectsKey, ShadowOptions,
 };
 pub use graphics::icon::{Icon, icon};
 pub use graphics::icons::{
@@ -182,13 +187,19 @@ pub use graphics::raster::{
 pub use graphics::shapes::{
     Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt,
 };
+pub use graphics::timeline::{
+    PhaseAnimator, ReducedMotionKey, TimelineContext, TimelineView, ValueKeyframeAnimator,
+};
 pub use graphics::video::{CameraView, GpuImageView, VideoControls, VideoFeedView, VideoView};
 pub use keymap::{KeyBinding, KeyContext, KeySequence, Keymap, KeymapError};
 pub use layout::container::{CachedLayout, ContainerLayout, cached_container, container};
+pub use layout::fits::ViewThatFits;
+pub use layout::geometry::{CoordinateSpace, GeometryExt, GeometryProxy, GeometryReader};
 pub use layout::layout_value::{LayoutKey, LayoutValueExt};
 pub use layout::modifiers::{
-    AspectRatioOptions, ContentMode, FlexibleFrameOptions, FrameOptions, LayoutChild,
-    LayoutModifier, PaddingOptions, ViewExt,
+    AspectRatioOptions, ContainerRelativeFrameOptions, ContentMode, FlexibleFrameOptions,
+    FrameOptions, LayoutAxes, LayoutChild, LayoutModifier, PaddingOptions, RelativeFrameOptions,
+    ViewExt,
 };
 pub use layout::size_observer::SizeObserverExt;
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
@@ -222,6 +233,7 @@ pub use stacks::grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolv
 pub use stacks::grid_view::{Grid, GridCell, GridExt, GridRow, HGrid, VGrid};
 pub use stacks::lazy::{LazyHStack, LazyVStack, StackSeparators};
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
+pub use styles::redacted::{RedactedExt, RedactedKey, RedactionStyleKey};
 pub use styles::theme::{
     BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, Theme, ThemeBlur, ThemeColor,
     ThemeColors, ThemeKey, TintExt, TintKey,
@@ -253,7 +265,8 @@ pub use tree::frame::{Frame, build_frame};
 pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, WeakTreeRef};
 pub use view::branch::If;
 pub use view::foreach::{ForEach, IntoItemKey, ItemKey};
-pub use view::lifecycle::LifecycleExt;
+pub use view::lifecycle::{LifecycleExt, ObservedValue, OnChangeOptions};
+pub use view::task::{BackgroundFuture, TaskContext, TaskHandle, TaskToken};
 pub use view::transition::{
     AnimationValue, ImplicitAnimationExt, LayoutAnimationExt, TransitionExt, Watch,
 };
