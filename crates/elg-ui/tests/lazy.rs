@@ -7,7 +7,7 @@ use common::{Window, square};
 use elg_animation::set_frame_time;
 use elg_geometry::{Point, ProposedSize, Rect};
 use elg_platform::Key;
-use elg_reactive::State;
+use elg_reactive::{State, batch, computed};
 use elg_render::display::{Command, RectCommand};
 use elg_ui::{
     ForEach, LazyHStack, LazyVStack, ScrollPosition, ScrollView, StackSeparators, ViewExt,
@@ -401,6 +401,76 @@ fn on_screen(window: &Window) -> Vec<(i32, f32)> {
         .map(|rect| (rect.rect.width as i32, rect.rect.y - offset))
         .filter(|(_, y)| *y > -40.0 && *y < 100.0)
         .collect()
+}
+
+/// A list of 600 rows of 47 that is scrolled down by `by` at once, so that most of the rows above were never seen. Then
+/// `above` of the rows right above what shows become `size` high, and `new` rows are put in near the start. Where the
+/// first row that shows is on the screen, before and after.
+fn moved_by_rows_above(by: f32, above: i32, size: f32, new: i32) -> (f32, f32) {
+    let items = State::new((1..=600).collect::<Vec<i32>>());
+    let changed = State::new(0..0);
+    let rows = ForEach::new(
+        items,
+        |row| *row,
+        move |row| {
+            let row = *row;
+            let height = computed(move || match changed.get().contains(&row) {
+                true => size,
+                false => 47.0,
+            });
+
+            // Rows are told apart by their width.
+            square().frame(row as f32, height)
+        },
+    );
+    let mut window = Window::sized(
+        ScrollView::new(LazyVStack::new(rows).spacing(0.0)),
+        600.0,
+        600.0,
+    );
+    let mut scroll = elg_ui::ScrollEvent::new(Point::new(5.0, 5.0), 0.0, by);
+
+    scroll.precise = true;
+    refresh(&mut window);
+    window.events.scroll(scroll);
+    refresh(&mut window);
+    refresh(&mut window);
+
+    // It may be cut off at the top.
+    let (first, before) = on_screen(&window)[0];
+
+    batch(|| {
+        changed.set(first - above..first);
+        items.set((1..=20).chain(1001..1001 + new).chain(21..=600).collect());
+    });
+    refresh(&mut window);
+
+    let (_, after) = on_screen(&window)
+        .into_iter()
+        .find(|(row, _)| *row == first)
+        .unwrap_or((first, f32::NAN));
+
+    (before, after)
+}
+
+#[test]
+fn what_shows_stays_where_it_is_as_rows_above_it_change_size() {
+    // By less than half a view and by several.
+    for by in [4700.0, 21150.0] {
+        for above in [1, 2, 4, 6] {
+            for size in [110.0, 900.0, 10.0, 0.0] {
+                for new in [0, 3] {
+                    let (before, after) = moved_by_rows_above(by, above, size, new);
+
+                    // What is drawn is at whole pixels.
+                    assert!(
+                        (before - after).abs() <= 0.5,
+                        "scrolled by {by}, {above} rows above {size} high and {new} new: {before} -> {after}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

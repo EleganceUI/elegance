@@ -220,6 +220,31 @@ struct Lazy {
 
 type Shared = Rc<RefCell<Lazy>>;
 
+/// The part of a stack whose rows are made: what shows, with half a viewport each way, so that rows are made before
+/// they scroll in. Outside a scroll view, all of it.
+struct Window {
+    low: f64,
+    high: f64,
+    /// Where what shows begins.
+    start: Option<f32>,
+}
+
+impl Window {
+    /// Moves the scroll view with a row that is `delta` further along the stack than it was, for the row to stay where
+    /// it is on the screen. Returns whether it did.
+    fn follow(&mut self, info: Option<&dyn ScrollInfo>, axis: Axis, delta: f32) -> bool {
+        if delta == 0.0 || !info.is_some_and(|info| info.anchor_shift(axis, delta)) {
+            return false;
+        }
+
+        self.low += f64::from(delta);
+        self.high += f64::from(delta);
+        self.start = self.start.map(|start| start + delta);
+
+        true
+    }
+}
+
 impl Lazy {
     fn estimate(&self) -> f32 {
         if self.known_count == 0 {
@@ -245,6 +270,14 @@ impl Lazy {
         self.known[index] = size;
         self.known_sum += f64::from(size);
         self.sizes.insert(self.items[index].key.clone(), size);
+    }
+
+    /// Where the item at `index` begins, where what is not known has the size `estimate`.
+    fn position_at(&self, index: usize, estimate: f32) -> f32 {
+        // In double: summed in float, thousands of rows drift by a row.
+        (0..index)
+            .map(|before| f64::from(self.size_at(before, estimate) + self.spacing))
+            .sum::<f64>() as f32
     }
 
     fn main_of(&self, size: Size) -> f32 {
@@ -883,12 +916,14 @@ impl ElementKind for LazyElement {
         };
         let proposal = lazy.item_proposal(Some(cross));
 
-        // The part that shows, with half a viewport each way, so that items are made before they
-        // scroll in. Outside a scroll view, all of it.
-        let (mut low, mut high) = (f64::NEG_INFINITY, f64::INFINITY);
-        let mut visible_start = None;
+        let info = lazy.info.clone();
+        let mut sight = Window {
+            low: f64::NEG_INFINITY,
+            high: f64::INFINITY,
+            start: None,
+        };
 
-        if let Some(info) = &lazy.info {
+        if let Some(info) = &info {
             let visible = info.visible_rect();
             let (start, length) = if vertical {
                 (visible.y - bounds.y, visible.height)
@@ -896,9 +931,11 @@ impl ElementKind for LazyElement {
                 (visible.x - bounds.x, visible.width)
             };
 
-            low = f64::from(start - length / 2.0);
-            high = f64::from(start + length * 1.5);
-            visible_start = Some(start);
+            sight = Window {
+                low: f64::from(start - length / 2.0),
+                high: f64::from(start + length * 1.5),
+                start: Some(start),
+            };
         }
 
         struct Placement {
@@ -913,8 +950,24 @@ impl ElementKind for LazyElement {
         // materialize every item at position 0.
         const MAX_ZERO_WINDOW: usize = 256;
 
-        let in_scroll = lazy.info.is_some();
+        let in_scroll = info.is_some();
         let estimate = lazy.estimate();
+
+        // Scroll anchoring: where items above the first one in sight change size or are inserted, the scroll view
+        // moves by as much and nothing that shows jumps: the rows are placed where they are in the stack, and the view
+        // draws them moved by its offset.
+        //
+        // First by what is known before the rows are measured. The estimate is another one once a size changed, which
+        // moves each row below those that were never seen, by more than a viewport in a long list: the rows that are
+        // measured are to be those that show after that.
+        let anchor = lazy.anchor.take().and_then(|(key, before)| {
+            let index = lazy.items.iter().rposition(|item| item.key == key)?;
+
+            Some((index, before, lazy.position_at(index, estimate)))
+        });
+        let mut shifted = anchor
+            .is_some_and(|(_, before, now)| sight.follow(info.as_deref(), lazy.axis, now - before));
+
         let mut placements: Vec<Placement> = Vec::new();
         let mut window: BTreeSet<usize> = BTreeSet::new();
         let mut anchor_now = None;
@@ -925,7 +978,7 @@ impl ElementKind for LazyElement {
         for index in 0..lazy.items.len() {
             let mut size = lazy.size_at(index, estimate);
 
-            if position + f64::from(size) >= low && position <= high {
+            if position + f64::from(size) >= sight.low && position <= sight.high {
                 let zero_step = size + lazy.spacing <= 0.0;
 
                 if !(in_scroll && zero_step && zero_run >= MAX_ZERO_WINDOW) {
@@ -962,67 +1015,41 @@ impl ElementKind for LazyElement {
                 }
             }
 
-            if lazy
-                .anchor
-                .as_ref()
-                .is_some_and(|(key, _)| *key == lazy.items[index].key)
-            {
+            if anchor.is_some_and(|(anchor, ..)| anchor == index) {
                 anchor_now = Some(position as f32);
             }
 
             position += f64::from(size + lazy.spacing);
         }
 
-        // Scroll anchoring: items above the first one in sight changed size, or were inserted, so
-        // the scroll view moves by as much and nothing that shows jumps: the rows are placed where
-        // they are in the stack, and the view draws them moved by its offset.
-        let mut shifted = false;
-
-        if let (Some((_, before)), Some(now), Some(info)) =
-            (&lazy.anchor, anchor_now, lazy.info.clone())
-            && now != *before
+        // Then by the sizes that were measured above it.
+        if let (Some((_, _, expected)), Some(now)) = (anchor, anchor_now)
+            && sight.follow(info.as_deref(), lazy.axis, now - expected)
         {
-            let delta = now - *before;
+            shifted = true;
 
-            if info.anchor_shift(lazy.axis, delta) {
-                shifted = true;
-                low += f64::from(delta);
-                high += f64::from(delta);
+            // The rows of what shows now, for those that come in to be made and those that leave to end. The rest is
+            // where it was placed above, so by the same estimate.
+            window.clear();
+            position = 0.0;
+            zero_run = 0;
 
-                if let Some(start) = &mut visible_start {
-                    *start += delta;
-                }
+            for index in 0..lazy.items.len() {
+                let size = lazy.size_at(index, estimate);
 
-                // Recompute the desired window for the shifted visible range so rows entering
-                // after the shift are materialized and leaving rows are retired.
-                window.clear();
-                let shifted_estimate = lazy.estimate();
-                let mut shifted_pos = 0.0_f64;
-                let mut shifted_zero = 0_usize;
+                if position + f64::from(size) >= sight.low && position <= sight.high {
+                    let zero_step = size + lazy.spacing <= 0.0;
 
-                for index in 0..lazy.items.len() {
-                    let size = lazy.size_at(index, shifted_estimate);
-
-                    if shifted_pos + f64::from(size) >= low && shifted_pos <= high {
-                        let zero_step = size + lazy.spacing <= 0.0;
-
-                        if !(in_scroll && zero_step && shifted_zero >= MAX_ZERO_WINDOW) {
-                            window.insert(index);
-
-                            if zero_step {
-                                shifted_zero += 1;
-                            } else {
-                                shifted_zero = 0;
-                            }
-                        }
+                    if !(in_scroll && zero_step && zero_run >= MAX_ZERO_WINDOW) {
+                        window.insert(index);
+                        zero_run = if zero_step { zero_run + 1 } else { 0 };
                     }
-
-                    shifted_pos += f64::from(size + lazy.spacing);
                 }
+
+                position += f64::from(size + lazy.spacing);
             }
         }
 
-        lazy.anchor = None;
         lazy.shown.clear();
 
         for placed in &placements {
@@ -1038,11 +1065,20 @@ impl ElementKind for LazyElement {
 
             // The new anchor: the first row that reaches into what shows.
             if lazy.anchor.is_none()
-                && let Some(start) = visible_start
+                && let Some(start) = sight.start
                 && placed.position + placed.size > start
             {
                 lazy.anchor = Some((lazy.items[placed.index].key.clone(), placed.position));
             }
+        }
+
+        // The rows above it grew by more than what is measured, so that it is placed only in the next layout. It is
+        // still what the view moves with.
+        if shifted
+            && lazy.anchor.is_none()
+            && let (Some((index, ..)), Some(now)) = (anchor, anchor_now)
+        {
+            lazy.anchor = Some((lazy.items[index].key.clone(), now));
         }
 
         // The rows that are made and the rows that should be are not the same: some are made, some
