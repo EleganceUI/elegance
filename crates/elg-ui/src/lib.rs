@@ -167,7 +167,7 @@ pub use graphics::decoration::{
 };
 pub use graphics::effects::{
     AnchorOptions, BlurOptions, ColorFilter, CornerRadiiOptions, Effects, EffectsExt,
-    FewerEffectsKey, ShadowOptions,
+    FewerEffectsKey, HitTestTransformedKey, ShadowOptions,
 };
 pub use graphics::icon::{Icon, icon};
 pub use graphics::icons::{
@@ -256,7 +256,8 @@ pub use text::text_field::{
 };
 pub use text::typography::{
     FontFeaturesKey, ItalicKey, LineHeight, LineHeightKey, LineLimitKey, LineSpacingKey,
-    StrikethroughKey, TextAlignmentKey, TextExt, TrackingKey, TruncationModeKey, UnderlineKey,
+    StrikethroughKey, TextAlignmentKey, TextExt, TextShadowKey, TextShadowOptions, TextStrokeKey,
+    TrackingKey, TruncationModeKey, UnderlineKey,
 };
 pub use text::{
     Text, TextAlignment, TextFontFeature as FontFeature, TextTruncationMode as TruncationMode,
