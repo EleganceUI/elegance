@@ -8,7 +8,7 @@ use elg_animation::set_frame_time;
 use elg_geometry::{Point, Size};
 use elg_paint::Color;
 use elg_platform::{Modifiers, PointerButton, PointerSource};
-use elg_reactive::{Scope, State, flush_effects};
+use elg_reactive::{Scope, State, computed, flush_effects};
 use elg_render::display::{Command, Scene};
 use elg_ui::{
     Button, EventExt, ForEach, HSplitView, HStack, LazyVStack, NumberInput, PaneExt, PointerKind,
@@ -1057,4 +1057,119 @@ fn touch_drag_off_text_field_in_non_scrollable_container_does_not_focus() {
     drop(window);
     drop(scope);
     set_frame_time(0.0);
+}
+
+/// A list of 600 rows of 47 that a finger drags to near its end and holds, or lets go of there. Then the four rows above
+/// what shows are gone from it: they become 0 high. Where the first row that shows is on the screen before and after,
+/// and where the last row ends once nothing moves any more.
+fn rows_above_shrink_under_a_finger(let_go: bool) -> (f32, f32, f32) {
+    fn on_screen(window: &Window) -> Vec<(i32, f32)> {
+        let commands = window.tree.paint(window.root, 1.0).commands;
+        let Command::Scroll(scroll) = &commands[0] else {
+            panic!("{:?}", commands[0]);
+        };
+
+        (scroll.children.iter())
+            .filter_map(|command| match command {
+                Command::Rect(row) => Some((row.rect.width as i32, row.rect.y - scroll.offset.y)),
+                _ => None,
+            })
+            .filter(|(_, y)| *y > -47.0)
+            .collect()
+    }
+
+    fn refresh(window: &mut Window) {
+        window.frame();
+        window.relayout();
+    }
+
+    set_frame_time(0.0);
+
+    let gone = State::new(0..0);
+    let rows = ForEach::new(
+        (1..=600).collect::<Vec<i32>>(),
+        |row| *row,
+        move |row| {
+            let row = *row;
+            let height = computed(move || match gone.get().contains(&row) {
+                true => 0.0,
+                false => 47.0,
+            });
+
+            // Rows are told apart by their width.
+            Rectangle.fill(BLUE).frame(row as f32, height)
+        },
+    );
+    let mut window = Window::sized(
+        ScrollView::new(LazyVStack::new(rows).spacing(0.0)),
+        600.0,
+        600.0,
+    );
+    let mut scroll = elg_ui::ScrollEvent::new(Point::new(5.0, 5.0), 0.0, 27300.0);
+
+    scroll.precise = true;
+    refresh(&mut window);
+    window.events.scroll(scroll);
+    refresh(&mut window);
+
+    // 300 points are left: 280 of them are dragged, and it coasts through the rest if it is let go of.
+    set_frame_time(1.0);
+    touch_down(&mut window, 300.0, 500.0);
+    set_frame_time(1.01);
+    touch_move(&mut window, 300.0, 480.0);
+    set_frame_time(1.03);
+    touch_move(&mut window, 300.0, 200.0);
+
+    if let_go {
+        set_frame_time(1.05);
+        touch_up(&mut window, 300.0, 200.0);
+        set_frame_time(1.06);
+    }
+
+    refresh(&mut window);
+
+    let (first, before) = on_screen(&window)[0];
+
+    gone.set(first - 4..first);
+    refresh(&mut window);
+
+    let (_, after) = (on_screen(&window).into_iter())
+        .find(|(row, _)| *row == first)
+        .unwrap_or((first, f32::NAN));
+
+    if !let_go {
+        set_frame_time(1.07);
+        touch_up(&mut window, 300.0, 200.0);
+    }
+
+    for frame in 0..120 {
+        set_frame_time(1.1 + f64::from(frame) / 60.0);
+        refresh(&mut window);
+        on_screen(&window);
+    }
+
+    let end = (on_screen(&window).into_iter())
+        .find(|(row, _)| *row == 600)
+        .map_or(f32::NAN, |(_, y)| y + 47.0);
+
+    set_frame_time(0.0);
+
+    (before, after, end)
+}
+
+#[test]
+fn a_finger_keeps_its_row_as_rows_above_shrink_at_the_end_of_a_list() {
+    let (before, after, end) = rows_above_shrink_under_a_finger(false);
+
+    // What is drawn is at whole pixels.
+    assert!((before - after).abs() <= 0.5, "{before} -> {after}");
+    assert!((end - 600.0).abs() <= 0.5, "the end is at {end}");
+}
+
+#[test]
+fn a_list_that_coasts_comes_to_its_end_as_rows_above_shrink() {
+    let (before, after, end) = rows_above_shrink_under_a_finger(true);
+
+    assert!((before - after).abs() <= 0.5, "{before} -> {after}");
+    assert!((end - 600.0).abs() <= 0.5, "the end is at {end}");
 }
