@@ -272,9 +272,30 @@ impl TreeRef {
         }
     }
 
+    /// Puts an element that was leaving, or had left, back in place.
+    pub(crate) fn transition_to_rest(&self, id: ElementId) {
+        self.with_kind_mut::<TransitionElement, _>(id, |element| {
+            element.removing = false;
+            element.progress.set(1.0, None);
+        });
+        self.invalidate_paint(id);
+    }
+
     /// The element starts to leave with `animation`. False when there is nothing to animate: it is
     /// not a transition, or there is no animation, and it is to be removed now.
     pub(crate) fn transition_out(&self, id: ElementId, animation: Option<&Animation>) -> bool {
+        let started = self.start_leaving(id, animation);
+
+        if started {
+            // End child owned scopes immediately while the element animates out.
+            self.end_subtree_scopes(id);
+        }
+
+        started
+    }
+
+    /// [`transition_out`](Self::transition_out) of an element that lives on out of sight.
+    pub(crate) fn start_leaving(&self, id: ElementId, animation: Option<&Animation>) -> bool {
         let Some(animation) = animation else {
             return false;
         };
@@ -289,11 +310,6 @@ impl TreeRef {
             element.removing = true;
             element.progress.set(0.0, Some(effective));
         });
-
-        if started.is_some() {
-            // End child owned scopes immediately while the element animates out.
-            self.end_subtree_scopes(id);
-        }
 
         self.invalidate_paint(id);
 

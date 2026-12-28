@@ -1119,7 +1119,8 @@ impl TreeRef {
     }
 
     /// The child that the element is about: its only one, the one that others go with, or the one that says that it is the
-    /// content of the window. None where it has several beside each other. A child on its way out does not count.
+    /// content of the window. None where it has several beside each other. A child that is hidden or on its way out does not
+    /// count.
     pub(crate) fn content_of(&self, id: ElementId) -> Option<ElementId> {
         let children = {
             let tree = self.borrow();
@@ -1130,14 +1131,7 @@ impl TreeRef {
                 return content.children.first().copied();
             }
 
-            let exiting = kind.exiting_children();
-
-            content
-                .children
-                .iter()
-                .copied()
-                .filter(|child| !exiting.contains(child))
-                .collect::<Vec<_>>()
+            kind.active_children(&content.children)
         };
 
         match children[..] {

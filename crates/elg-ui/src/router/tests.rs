@@ -558,8 +558,7 @@ impl Routable for LayeredRoute {
 }
 
 #[test]
-fn stacked_layouts_preserve_parent_state_and_scroll_while_swapping_slot_and_reset_clears_ancestors()
-{
+fn stacked_layouts_preserve_parent_state_and_scroll_while_swapping_slot_and_after_a_layout_reset() {
     let hooks = TestHooks::default();
     TEST_HOOKS.with(|h| *h.borrow_mut() = Some(hooks.clone()));
 
@@ -621,6 +620,7 @@ fn stacked_layouts_preserve_parent_state_and_scroll_while_swapping_slot_and_rese
         "{labels:?}"
     );
     assert_eq!(window.last_title().as_deref(), Some("Billing | App"));
+    assert_eq!(nav.title().as_deref(), Some("Billing"));
     assert_eq!(
         hooks.root_mounts.get(),
         1,
@@ -656,6 +656,8 @@ fn stacked_layouts_preserve_parent_state_and_scroll_while_swapping_slot_and_rese
         "{labels:?}"
     );
 
+    let disposed = hooks.settings_disposals.get();
+
     // Layout reset (`#[layout(none)]`): clears all ancestor layouts while keeping nested URL & params.
     nav.push_url("/workspace/beta/print");
     host.frame();
@@ -663,9 +665,10 @@ fn stacked_layouts_preserve_parent_state_and_scroll_while_swapping_slot_and_rese
     let labels = find_text_labels(&host.tree, host.root());
     assert_eq!(labels, vec!["leaf:print:beta".to_owned()]);
     assert_eq!(window.last_title().as_deref(), Some("Print beta | App"));
-    assert!(
-        hooks.settings_disposals.get() >= 1,
-        "disposed ancestor layout scopes on layout reset"
+    assert_eq!(
+        hooks.settings_disposals.get(),
+        disposed,
+        "the layouts that Back returns to are kept"
     );
 
     // Layout reset + fresh stack (`#[layout(reset_to: MinimalShell)]`).
@@ -676,6 +679,52 @@ fn stacked_layouts_preserve_parent_state_and_scroll_while_swapping_slot_and_rese
     assert!(labels.contains(&"minimal-shell".to_owned()), "{labels:?}");
     assert!(labels.contains(&"leaf:focus:beta".to_owned()), "{labels:?}");
     assert!(!labels.contains(&"ws=beta".to_owned()), "{labels:?}");
+
+    // Back to before the reset: the layouts are as they were left.
+    nav.back();
+    nav.back();
+    host.frame();
+
+    let labels = find_text_labels(&host.tree, host.root());
+    assert!(labels.contains(&"root-count=42".to_owned()), "{labels:?}");
+    assert!(labels.contains(&"ws-local=77".to_owned()), "{labels:?}");
+    assert!(
+        labels.contains(&"leaf:billing:beta".to_owned()),
+        "{labels:?}"
+    );
+}
+
+#[test]
+fn a_local_router_leaves_the_window_alone_and_opens_every_link_in_place() {
+    TEST_HOOKS.with(|h| *h.borrow_mut() = Some(TestHooks::default()));
+
+    let window = RecordingWindow::new();
+    let mut env = EnvironmentValues::new();
+    env.set::<WindowKey>(WindowRef::new(window.clone()));
+
+    let found: Rc<RefCell<Option<(Navigator, OpenInNewWindowHandler)>>> = Rc::default();
+    let sink = found.clone();
+    let view = Router::<LayeredRoute>::local("/workspace/acme/settings/profile")
+        .render(move |route| {
+            let nav = Environment::<RouterKey>::new().get();
+            let open = Environment::<OpenInNewWindowKey>::new().get();
+
+            *sink.borrow_mut() = open.map(|open| (nav, open));
+
+            route.render()
+        })
+        .into_view();
+    let mut host = TestHost::new(view, env);
+    let (nav, open) = found.borrow().clone().unwrap();
+
+    assert_eq!(nav.title().as_deref(), Some("Profile"));
+    assert_eq!(window.last_title(), None);
+
+    // What a link does when it is clicked with a modifier.
+    open("/workspace/acme/settings/billing");
+    host.frame();
+
+    assert_eq!(nav.title().as_deref(), Some("Billing"));
 }
 
 #[test]
@@ -960,8 +1009,10 @@ fn link_to_navigates_tracks_active_state_exposes_a11y_url_and_handles_modifier_c
     let style_active = active_seen.clone();
     let style_url = url_seen.clone();
 
+    // Each page has the link: only that of the page that is shown is to be seen here.
     let view = Router::<DemoRoute>::new()
         .history(Rc::new(history.clone()))
+        .keep_pages(0)
         .on_open_in_new_window(move |url| new_win_sink.borrow_mut().push(url.to_owned()))
         .render(move |_route| {
             VStack::new()

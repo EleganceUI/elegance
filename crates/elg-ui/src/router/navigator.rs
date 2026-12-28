@@ -4,6 +4,7 @@
 use crate::controls::control::IntoBinding;
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::router::routable::{Routable, RouteParam};
+use crate::router::slot::Presence;
 use crate::router::url_path::UrlPath;
 use elg_core::{AppCode, run_app_code};
 use elg_platform::{HistoryBackend, HistoryDirection, HistorySubscription};
@@ -219,6 +220,13 @@ impl EnvironmentKey for DeepLinkKey {
     }
 }
 
+struct Guard {
+    id: u64,
+    guard: NavigationGuard,
+    /// The page that added it.
+    page: Option<Rc<Presence>>,
+}
+
 /// Shared reactive core owned by a mounted [`Router`](crate::Router).
 pub(crate) struct RouterCore {
     backend: Rc<dyn HistoryBackend>,
@@ -229,7 +237,11 @@ pub(crate) struct RouterCore {
     /// Incremented on every committed navigation so consumers know an update occurred even for
     /// equal URLs or replacements.
     generation: State<u64>,
-    guards: RefCell<Vec<(u64, NavigationGuard)>>,
+    /// The title of the current route.
+    title: State<Option<String>>,
+    /// The place of the current entry in the history.
+    position: Cell<usize>,
+    guards: RefCell<Vec<Guard>>,
     next_guard_id: Cell<u64>,
     open_new_target: RefCell<Option<OpenInNewWindowHandler>>,
     subscription: RefCell<Option<HistorySubscription>>,
@@ -244,6 +256,7 @@ impl Drop for RouterCore {
         self.can_back.dispose();
         self.can_forward.dispose();
         self.generation.dispose();
+        self.title.dispose();
     }
 }
 
@@ -263,6 +276,8 @@ impl RouterCore {
             can_forward: without_scope(|| State::new(can_forward)),
             direction: Cell::new(NavigationDirection::Replace),
             generation: without_scope(|| State::new(0)),
+            title: without_scope(|| State::new(None)),
+            position: Cell::new(backend.position().unwrap_or(0)),
             guards: RefCell::new(Vec::new()),
             next_guard_id: Cell::new(1),
             open_new_target: RefCell::new(open_new_target),
@@ -308,6 +323,14 @@ impl RouterCore {
         self.current_url.peek()
     }
 
+    pub(crate) fn position(&self) -> usize {
+        self.position.get()
+    }
+
+    pub(crate) fn set_title(&self, title: Option<String>) {
+        self.title.set(title);
+    }
+
     pub(crate) fn can_go_back(&self) -> bool {
         self.can_back.get()
     }
@@ -334,17 +357,20 @@ impl RouterCore {
         }
     }
 
-    pub(crate) fn add_guard(self: &Rc<Self>, guard: NavigationGuard) -> GuardHandle {
+    /// Adds a guard, which is asked only while the page that added it is shown, if one did.
+    pub(crate) fn add_guard(
+        self: &Rc<Self>,
+        guard: NavigationGuard,
+        page: Option<Rc<Presence>>,
+    ) -> GuardHandle {
         let id = self.next_guard_id.get();
         self.next_guard_id.set(id + 1);
-        self.guards.borrow_mut().push((id, guard));
+        self.guards.borrow_mut().push(Guard { id, guard, page });
 
         let weak = Rc::downgrade(self);
         let remove: Rc<dyn Fn()> = Rc::new(move || {
             if let Some(core) = weak.upgrade() {
-                core.guards
-                    .borrow_mut()
-                    .retain(|(entry_id, _)| *entry_id != id);
+                core.guards.borrow_mut().retain(|guard| guard.id != id);
             }
         });
 
@@ -362,6 +388,15 @@ impl RouterCore {
     }
 
     fn commit_state(&self, url: UrlPath, direction: NavigationDirection) {
+        let position = self.position.get();
+        let counted = match direction {
+            NavigationDirection::Forward => position + 1,
+            NavigationDirection::Back => position.saturating_sub(1),
+            NavigationDirection::Replace => position,
+        };
+
+        self.position
+            .set(self.backend.position().unwrap_or(counted));
         self.direction.set(direction);
         self.current_url.set(url);
         self.sync_flags();
@@ -427,7 +462,8 @@ impl RouterCore {
             .guards
             .borrow()
             .iter()
-            .map(|(_, guard)| guard.clone())
+            .filter(|guard| untrack(|| guard.page.as_ref().is_none_or(|page| page.is_shown())))
+            .map(|guard| guard.guard.clone())
             .collect();
 
         if guards.is_empty() {
@@ -617,9 +653,13 @@ impl RouterCore {
 /// `Environment::<RouterKey>::new().get()`.
 ///
 /// Outside any router, [`Navigator::none`] is returned and all operations are safe no-ops.
+///
+/// Inside a page it is the navigator of that page: while the page is covered, kept for Back, it goes on reading the URL
+/// that the page was left at, changes nothing of the query, which is another page's, and asks none of the page's guards.
 #[derive(Clone, Default)]
 pub struct Navigator {
     core: Option<Weak<RouterCore>>,
+    page: Option<Rc<Presence>>,
 }
 
 impl std::fmt::Debug for Navigator {
@@ -635,13 +675,39 @@ impl std::fmt::Debug for Navigator {
 impl Navigator {
     /// A disconnected navigator whose methods are safe no-ops.
     pub fn none() -> Self {
-        Self { core: None }
+        Self::default()
     }
 
     pub(crate) fn from_core(core: &Rc<RouterCore>) -> Self {
         Self {
             core: Some(Rc::downgrade(core)),
+            page: None,
         }
+    }
+
+    /// This navigator for what is in `page`.
+    pub(crate) fn in_page(&self, page: Rc<Presence>) -> Self {
+        Self {
+            core: self.core.clone(),
+            page: Some(page),
+        }
+    }
+
+    pub(crate) fn page(&self) -> Option<Rc<Presence>> {
+        self.page.clone()
+    }
+
+    /// Whether the page that this navigator was read in is shown, and not covered by one that Back returns from. For
+    /// what is to rest meanwhile, such as a video. Outside a page it is true. Tracked reactive read.
+    pub fn is_page_shown(&self) -> bool {
+        self.page.as_ref().is_none_or(|page| page.is_shown())
+    }
+
+    /// The core, for a change of the query of the page that this is in.
+    fn core_of_shown_page(&self) -> Option<Rc<RouterCore>> {
+        untrack(|| self.is_page_shown())
+            .then(|| self.core())
+            .flatten()
     }
 
     /// Whether this navigator is attached to a live [`Router`](crate::Router).
@@ -689,8 +755,37 @@ impl Navigator {
 
     /// The current [`UrlPath`]. This is a tracked reactive read.
     pub fn current_url(&self) -> UrlPath {
-        self.core()
-            .map_or_else(UrlPath::root, |core| core.current_url())
+        self.read(RouterCore::current_url, Presence::url)
+            .unwrap_or_else(UrlPath::root)
+    }
+
+    /// The title of the current route, which the window has too unless
+    /// [`Router::sync_title`](crate::Router::sync_title) is off: for a title bar of the app's own. Tracked reactive
+    /// read.
+    pub fn title(&self) -> Option<String> {
+        self.read(|core| core.title.get(), Presence::title)
+            .flatten()
+    }
+
+    /// What the router is at `now`, or for what is in a covered page what it was at as the page was `last` shown. What
+    /// is in a covered page does not run again as the router goes on. `None` without a router.
+    fn read<T>(
+        &self,
+        now: impl FnOnce(&RouterCore) -> T,
+        last: impl FnOnce(&Presence) -> T,
+    ) -> Option<T> {
+        let core = self.core()?;
+        let Some(page) = &self.page else {
+            return Some(now(&core));
+        };
+
+        let is_covered = untrack(|| !page.is_shown()) && !page.is_shown();
+
+        if !is_covered && page.follows(&core.current_url()) {
+            Some(now(&core))
+        } else {
+            Some(last(page))
+        }
     }
 
     /// The current URL parsed as typed route `R`. This is a tracked reactive read.
@@ -757,7 +852,7 @@ impl Navigator {
     /// Replaces query parameter `key` with `value` in place without adding a Back history entry
     /// and without remounting the active view.
     pub fn replace_query(&self, key: impl Into<String>, value: impl Into<String>) {
-        if let Some(core) = self.core() {
+        if let Some(core) = self.core_of_shown_page() {
             let next = core.current_url_peek().with_query(key, value);
 
             core.navigate_replace(next);
@@ -767,7 +862,7 @@ impl Navigator {
     /// Updates query parameter `key` to `value` and pushes a new history entry, updating the
     /// active view in place without remounting.
     pub fn push_query(&self, key: impl Into<String>, value: impl Into<String>) {
-        if let Some(core) = self.core() {
+        if let Some(core) = self.core_of_shown_page() {
             let next = core.current_url_peek().with_query(key, value);
 
             core.navigate_push(next);
@@ -781,7 +876,7 @@ impl Navigator {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        if let Some(core) = self.core() {
+        if let Some(core) = self.core_of_shown_page() {
             let next = core.current_url_peek().with_query_values(key, values);
 
             core.navigate_replace(next);
@@ -795,7 +890,7 @@ impl Navigator {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        if let Some(core) = self.core() {
+        if let Some(core) = self.core_of_shown_page() {
             let next = core.current_url_peek().with_query_values(key, values);
 
             core.navigate_push(next);
@@ -805,7 +900,7 @@ impl Navigator {
     /// Removes all occurrences of query parameter `key` in place without adding a Back history
     /// entry.
     pub fn remove_query(&self, key: &str) {
-        if let Some(core) = self.core() {
+        if let Some(core) = self.core_of_shown_page() {
             let next = core.current_url_peek().without_query(key);
 
             core.navigate_replace(next);
@@ -814,7 +909,7 @@ impl Navigator {
 
     /// Removes all occurrences of query parameter `key` and pushes a new history entry.
     pub fn push_remove_query(&self, key: &str) {
-        if let Some(core) = self.core() {
+        if let Some(core) = self.core_of_shown_page() {
             let next = core.current_url_peek().without_query(key);
 
             core.navigate_push(next);
@@ -860,7 +955,7 @@ impl Navigator {
     }
 
     fn write_query<T: RouteParam + Default>(&self, key: &str, value: &T, push: bool) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core_of_shown_page() else {
             return;
         };
         let current = core.current_url_peek();
@@ -892,7 +987,7 @@ impl Navigator {
         guard: impl Fn(&NavigateRequest) -> NavigateAnswer + 'static,
     ) -> GuardHandle {
         match self.core() {
-            Some(core) => core.add_guard(Rc::new(guard)),
+            Some(core) => core.add_guard(Rc::new(guard), self.page.clone()),
             None => GuardHandle {
                 remove: Rc::new(|| {}),
             },

@@ -419,6 +419,9 @@ fn derive_route_mounts_in_zero_boilerplate_router_with_stacked_layouts_and_reset
     c.channel_state.borrow().unwrap().set(55);
     step_frame(&tree, root);
 
+    // The layout that is shown now is another than the one that the resets covered.
+    let nav = c.last_nav.borrow().clone().unwrap();
+
     nav.replace_query("q", "second");
     nav.replace_query_all("tag", ["x", "y"]);
     step_frame(&tree, root);

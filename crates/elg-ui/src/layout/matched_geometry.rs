@@ -10,7 +10,7 @@ use crate::environment::EnvironmentValues;
 use crate::environment::prop::Prop;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
-use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};
+use crate::tree::{Change, ElementId, ElementKind, TreeRef, WeakTreeRef};
 use crate::view::foreach::ItemKey;
 use crate::view::update::{update_only_child, watch_owned_children};
 use crate::view::{LowerContext, View, ViewNode};
@@ -672,6 +672,9 @@ impl ElementKind for MatchedGeometryElement {
     }
 }
 
+/// What the element of a matched view keeps its [`MatchedGeometryShared`] under.
+const MATCHED_BINDING: &str = "matched_geometry";
+
 struct MatchedGeometryShared {
     id: ElementId,
     tree: WeakTreeRef,
@@ -681,6 +684,51 @@ struct MatchedGeometryShared {
     current_key: RefCell<ItemKey>,
     options: Cell<MatchedGeometryOptions>,
     swapped: Cell<Option<State<u64>>>,
+    /// Whether it has left its namespace and is kept out of sight.
+    away: Cell<bool>,
+}
+
+/// Has the matched views in `root` leave their namespaces, as they do when they are removed: `root` goes out of sight
+/// and is kept. What comes into sight in their place moves from where they are.
+pub(crate) fn matches_leave(tree: &TreeRef, root: ElementId) {
+    for matched in matched_in(tree, root) {
+        if !matched.away.replace(true) {
+            matched.depart();
+        }
+    }
+}
+
+/// Has the matched views in `root`, which is in sight again, be in their namespaces as ones that just came.
+pub(crate) fn matches_return(tree: &TreeRef, root: ElementId) {
+    for matched in matched_in(tree, root) {
+        if !matched.away.replace(false) {
+            continue;
+        }
+
+        tree.update_kind::<MatchedGeometryElement>(matched.id, |element| {
+            element.placed_once = false;
+            element.had_handoff = false;
+            element.mounted_update = current_update();
+            element.measured_source_size = None;
+
+            Change::Layout
+        });
+    }
+}
+
+fn matched_in(tree: &TreeRef, root: ElementId) -> Vec<Rc<MatchedGeometryShared>> {
+    let mut found = Vec::new();
+    let mut pending = vec![root];
+
+    while let Some(id) = pending.pop() {
+        found.extend(
+            tree.binding(id, MATCHED_BINDING)
+                .and_then(|entry| entry.downcast::<MatchedGeometryShared>().ok()),
+        );
+        pending.extend(tree.children(id));
+    }
+
+    found
 }
 
 impl MatchedGeometryShared {
@@ -867,11 +915,12 @@ impl ViewNode for MatchedGeometryNode {
             current_key: RefCell::new(initial_key),
             options: Cell::new(self.options),
             swapped: Cell::new(None),
+            away: Cell::new(false),
         });
 
         context
             .tree()
-            .keep_binding(element, "matched_geometry", shared.clone());
+            .keep_binding(element, MATCHED_BINDING, shared.clone());
 
         if self.id.is_reactive() && has_scope() {
             shared.start_watching();
@@ -880,7 +929,11 @@ impl ViewNode for MatchedGeometryNode {
         if has_scope() {
             let end_shared = shared.clone();
 
-            on_scope_end(move || end_shared.depart());
+            on_scope_end(move || {
+                if !end_shared.away.get() {
+                    end_shared.depart();
+                }
+            });
         }
 
         element
@@ -901,7 +954,7 @@ impl ViewNode for MatchedGeometryNode {
         };
         let Some(shared) = context
             .tree()
-            .binding(id, "matched_geometry")
+            .binding(id, MATCHED_BINDING)
             .and_then(|entry| entry.downcast::<MatchedGeometryShared>().ok())
         else {
             return false;

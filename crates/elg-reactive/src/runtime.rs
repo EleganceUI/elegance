@@ -502,6 +502,10 @@ impl Runtime {
         }
     }
 
+    pub(crate) fn is_tracking(&self) -> bool {
+        self.observer.get().is_some()
+    }
+
     pub(crate) fn begin_untracked(&self) {
         self.hidden_observers
             .borrow_mut()

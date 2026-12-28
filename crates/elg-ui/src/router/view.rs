@@ -12,8 +12,8 @@ use crate::router::navigator::{
 };
 use crate::router::routable::{Routable, UntypedRoute};
 use crate::router::slot::{
-    ResolvedRoute, ResolvedSnapshot, RouterDepthKey, RouterOutlet, RouterOutletKey, Slot,
-    SlotTransition,
+    PageBehavior, ResolvedRoute, ResolvedSnapshot, RouterDepthKey, RouterOutlet, RouterOutletKey,
+    Slot, SlotTransition,
 };
 use crate::router::url_path::UrlPath;
 use crate::text::Text;
@@ -21,7 +21,9 @@ use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use crate::window::window_host::WindowKey;
 use elg_animation::{Animation, Transition};
-use elg_platform::{HistoryBackend, HistoryMode, Key, PointerButton, apple_keys, system_history};
+use elg_platform::{
+    HistoryBackend, HistoryMode, Key, MemoryHistory, PointerButton, apple_keys, system_history,
+};
 use elg_reactive::{State, effect, on_scope_end, untrack};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -29,6 +31,9 @@ use std::rc::Rc;
 type RenderOverride<R> = Rc<dyn Fn(&R) -> View>;
 type FallbackBuilder = Rc<dyn Fn(&UrlPath) -> View>;
 type TitleTemplate = Rc<dyn Fn(&str) -> String>;
+
+/// How many covered pages each slot of a router that says nothing keeps for Back.
+const KEPT_PAGES: usize = 10;
 
 /// Declarative URL-path router for a typed [`Routable`] route enum (or [`UntypedRoute`]).
 ///
@@ -50,6 +55,8 @@ pub struct Router<R: Routable = UntypedRoute> {
     slot_transition: SlotTransition,
     slot_animation: Option<Animation>,
     on_open_new_target: Option<OpenInNewWindowHandler>,
+    pages: PageBehavior,
+    is_local: bool,
 }
 
 impl<R: Routable> Default for Router<R> {
@@ -84,6 +91,25 @@ impl<R: Routable> Router<R> {
             slot_transition: SlotTransition::None,
             slot_animation: None,
             on_open_new_target: None,
+            pages: PageBehavior {
+                keep: KEPT_PAGES,
+                swipe_back: true,
+            },
+            is_local: false,
+        }
+    }
+
+    /// Creates a router for the steps inside a part of a window, such as a sheet or an inspector, which starts at
+    /// `initial_url`. Its history is its own and ends with it: it is not in the address bar of a browser, it does not
+    /// set the title of the window, and it takes no deep links. A link that is clicked with a modifier goes to its
+    /// route here, as nothing else can show it.
+    pub fn local(initial_url: impl Into<String>) -> Self {
+        Self {
+            history: Some(Rc::new(MemoryHistory::new(initial_url))),
+            sync_title: false,
+            deep_links: false,
+            is_local: true,
+            ..Self::new()
         }
     }
 
@@ -196,6 +222,29 @@ impl<R: Routable> Router<R> {
         self
     }
 
+    /// Sets how many pages each slot of the router keeps alive for Back, with their state and scroll position (default
+    /// 10). A page further back is made again when Back comes to it; with 0 every page is.
+    pub fn keep_pages(mut self, count: usize) -> Self {
+        self.pages.keep = count;
+
+        self
+    }
+
+    /// Enables or disables going back with a swipe of two fingers to the right on a touch pad, under which the page
+    /// follows the fingers (default `true`). It needs the page before to be kept ([`keep_pages`](Self::keep_pages)).
+    pub fn swipe_back(mut self, enabled: bool) -> Self {
+        self.pages.swipe_back = enabled;
+
+        self
+    }
+
+    /// Slides pages in and out on the router's root [`Slot`] (depth 0): see [`Slot::page_slide`].
+    pub fn page_slide(mut self) -> Self {
+        self.slot_transition = SlotTransition::PageSlide;
+
+        self
+    }
+
     /// Sets the default [`Transition`] on the router's root [`Slot`] (depth 0).
     pub fn transition(mut self, transition: impl Into<Transition>) -> Self {
         self.slot_transition = SlotTransition::Directional(transition.into());
@@ -247,6 +296,8 @@ impl<R: Routable> IntoView for Router<R> {
             slot_transition: self.slot_transition,
             slot_animation: self.slot_animation,
             on_open_new_target: self.on_open_new_target,
+            pages: self.pages,
+            is_local: self.is_local,
         })
     }
 }
@@ -268,6 +319,8 @@ struct RouterNode<R: Routable> {
     slot_transition: SlotTransition,
     slot_animation: Option<Animation>,
     on_open_new_target: Option<OpenInNewWindowHandler>,
+    pages: PageBehavior,
+    is_local: bool,
 }
 
 fn resolve_route<R: Routable>(
@@ -326,6 +379,9 @@ fn resolve_route<R: Routable>(
                     leaf_view,
                     direction,
                     in_place_only,
+                    url: core.current_url_peek(),
+                    title: title.clone(),
+                    position: core.position(),
                 },
                 title,
             )
@@ -344,6 +400,9 @@ fn resolve_route<R: Routable>(
                     leaf_view,
                     direction,
                     in_place_only: false,
+                    url: core.current_url_peek(),
+                    title: None,
+                    position: core.position(),
                 },
                 None,
             )
@@ -416,7 +475,7 @@ impl<R: Routable> ViewNode for RouterNode<R> {
         let core = RouterCore::new(backend, open_handler);
 
         for guard in &self.guards {
-            let _ = core.add_guard(guard.clone());
+            let _ = core.add_guard(guard.clone(), None);
         }
 
         let navigator = Navigator::from_core(&core);
@@ -426,8 +485,16 @@ impl<R: Routable> ViewNode for RouterNode<R> {
         env.set::<RouterKey>(navigator.clone());
         env.set::<RouterOutletKey>(Some(RouterOutlet {
             resolved: resolved_state,
+            behavior: self.pages,
         }));
         env.set::<RouterDepthKey>(0);
+
+        if self.is_local {
+            let here = navigator.clone();
+            let open_here: OpenInNewWindowHandler = Rc::new(move |url: &str| here.push_url(url));
+
+            env.set::<OpenInNewWindowKey>(Some(open_here));
+        }
 
         let initial_url = core.current_url_peek();
         let (initial_resolved, initial_title) = {
@@ -443,6 +510,7 @@ impl<R: Routable> ViewNode for RouterNode<R> {
             )
         };
 
+        core.set_title(initial_title.clone());
         resolved_state.set(ResolvedSnapshot(Rc::new(initial_resolved)));
 
         let window_ref = untrack(|| context.environment().get::<WindowKey>());
@@ -497,6 +565,7 @@ impl<R: Routable> ViewNode for RouterNode<R> {
 
                     *last_url.borrow_mut() = Some(core_eff.current_url_peek());
                     *last_gen.borrow_mut() = core_eff.generation();
+                    core_eff.set_title(title.clone());
                     resolved_state.set(ResolvedSnapshot(Rc::new(resolved)));
 
                     if sync_title && let Some(title) = title {

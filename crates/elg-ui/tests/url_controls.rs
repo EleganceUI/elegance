@@ -155,7 +155,7 @@ fn the_look_of_a_link_follows_the_url() {
     let (mut window, navigator) = routed(
         &history,
         move || {
-            Link::to_path("B", "/b")
+            Link::to_path("B", "/a?q=1")
                 .style(Marked(seen.clone()))
                 .into_view()
         },
@@ -164,7 +164,7 @@ fn the_look_of_a_link_follows_the_url() {
 
     assert!(!active.get());
 
-    go(&mut window, &navigator, "/b?q=1");
+    go(&mut window, &navigator, "/a?q=1&page=2");
 
     assert!(active.get());
 }
