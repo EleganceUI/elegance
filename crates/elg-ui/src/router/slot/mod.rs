@@ -334,6 +334,17 @@ impl ViewNode for Slot {
             return false;
         };
 
+        if !context.rebind::<SlotElement, bool>(id, "enabled", enabled_prop()) {
+            return false;
+        }
+
+        context
+            .tree()
+            .with_kind_mut(id, |element: &mut SlotElement| {
+                if let Some(binding) = &mut element.binding {
+                    binding.environment = context.environment().clone();
+                }
+            });
         shared.update(self, context);
 
         if let Some(outlet) = &shared.outlet {
@@ -346,12 +357,17 @@ impl ViewNode for Slot {
     }
 }
 
+/// Whether the slot takes swipes, as far as its environment says.
+fn enabled_prop() -> Prop<bool> {
+    Prop::from_environment(|environment: &EnvironmentValues| !environment.get::<DisabledKey>())
+}
+
 /// What the slot takes from its environment.
 fn bind_look(context: &LowerContext, holder: ElementId) {
     context.bind_as(
         holder,
         "enabled",
-        Prop::from_environment(|environment: &EnvironmentValues| !environment.get::<DisabledKey>()),
+        enabled_prop(),
         |element: &mut SlotElement, enabled| {
             if let Some(binding) = &mut element.binding {
                 binding.enabled = enabled;
