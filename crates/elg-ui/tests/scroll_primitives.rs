@@ -296,6 +296,60 @@ fn paging_snaps_on_touch_release_wheel_notches_and_trackpad_gestures() {
     set_frame_time(0.0);
 }
 
+/// A swipe up of two fingers that the system coasts on after, with where `view` is after each part.
+fn swipe_and_coast(view: ScrollView, position: &ScrollPosition) -> (f32, f32, ScrollPhase) {
+    set_frame_time(1.0);
+
+    let content_offset = || position.offset().y;
+    let mut window = Window::sized(view.frame(200.0, 200.0), 200.0, 200.0);
+    let send = |window: &mut Window, phase, dy, momentum, time| {
+        let mut event = ScrollEvent::new(Point::new(100.0, 100.0), 0.0, dy);
+
+        event.precise = true;
+        event.phase = phase;
+        event.momentum = momentum;
+        event.time = time;
+        window.events.scroll(event);
+        window.frame();
+    };
+
+    send(&mut window, GesturePhase::Began, 10.0, false, 1.0);
+    send(&mut window, GesturePhase::Changed, 10.0, false, 1.2);
+    send(&mut window, GesturePhase::Ended, 0.0, false, 1.5);
+
+    let lifted = content_offset();
+
+    send(&mut window, GesturePhase::Began, 30.0, true, 1.52);
+    send(&mut window, GesturePhase::Changed, 20.0, true, 1.54);
+
+    let phase = position.phase();
+
+    send(&mut window, GesturePhase::Ended, 0.0, true, 1.56);
+    set_frame_time(0.0);
+
+    (lifted, content_offset(), phase)
+}
+
+#[test]
+fn a_view_goes_on_with_the_coasting_of_a_touch_pad_unless_it_glides_to_a_place_of_its_own() {
+    let content = || Rectangle.fill(RED).frame(200.0, 1000.0);
+    let position = ScrollPosition::new();
+    let view = ScrollView::new(content()).position(position.clone());
+
+    assert_eq!(
+        swipe_and_coast(view, &position),
+        (20.0, 70.0, ScrollPhase::Coasting)
+    );
+
+    let position = ScrollPosition::new();
+    let view = ScrollView::new(content())
+        .snap_behavior(ScrollSnapBehavior::Paging)
+        .position(position.clone());
+    let (lifted, coasted, _) = swipe_and_coast(view, &position);
+
+    assert_eq!(lifted, coasted, "the page that it snaps to is its own");
+}
+
 #[test]
 fn horizontal_paging_and_step_and_custom_snap_behaviors_work() {
     set_frame_time(0.0);

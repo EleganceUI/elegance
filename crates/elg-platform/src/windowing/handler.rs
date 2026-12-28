@@ -6,7 +6,7 @@ use super::placing;
 use super::popups::{self as popup_window, wayland as wayland_popups};
 use super::presentation::{composition, display_clock, live_resize, metal_layer};
 use super::window::{SizeRequests, WinitWindow};
-use super::{Wake, access};
+use super::{Wake, access, coasting};
 use crate::translate::key_events;
 use crate::{DropEvent, Event, InputEvent, TitleBar, Window, WindowDesc, WindowId};
 use elg_core::Error;
@@ -120,12 +120,20 @@ impl Shared {
                     self.translator.borrow().modifiers(),
                 )
             }
-            _ => self.translator.borrow_mut().translate(
-                window,
-                scale,
-                event,
-                elg_core::seconds_now(),
-            ),
+            _ => {
+                let mut events = self.translator.borrow_mut().translate(
+                    window,
+                    scale,
+                    event,
+                    elg_core::seconds_now(),
+                );
+
+                if matches!(event, WindowEvent::MouseWheel { .. }) {
+                    coasting::mark(&mut events);
+                }
+
+                events
+            }
         }
     }
 

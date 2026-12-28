@@ -605,6 +605,8 @@ struct ScrollState {
     velocity: VelocityTracker,
     /// Phased trackpad scroll gesture tracking.
     trackpad_scrolling: bool,
+    /// The fingers are lifted, and the system goes on with the scroll.
+    trackpad_coasting: bool,
     trackpad_velocity: VelocityTracker,
     motion_x: ScrollMotion,
     motion_y: ScrollMotion,
@@ -771,7 +773,9 @@ impl ScrollState {
     }
 
     fn compute_phase(&self) -> ScrollPhase {
-        if self.touch_scrolling || self.dragging.is_some() || self.trackpad_scrolling {
+        let follows_touch_pad = self.trackpad_scrolling && !self.trackpad_coasting;
+
+        if self.touch_scrolling || self.dragging.is_some() || follows_touch_pad {
             return ScrollPhase::Dragging;
         }
 
@@ -779,7 +783,8 @@ impl ScrollState {
             return ScrollPhase::Bouncing;
         }
 
-        if self.motion_x.is_active()
+        if self.trackpad_scrolling
+            || self.motion_x.is_active()
             || self.motion_y.is_active()
             || self.offset_x.animating()
             || self.offset_y.animating()
@@ -1477,6 +1482,7 @@ impl ViewNode for ScrollView {
             overscroll: None,
             velocity: VelocityTracker::new(),
             trackpad_scrolling: false,
+            trackpad_coasting: false,
             trackpad_velocity: VelocityTracker::new(),
             motion_x: ScrollMotion::new(),
             motion_y: ScrollMotion::new(),
@@ -2551,6 +2557,14 @@ impl ScrollHandler {
         }
     }
 
+    /// Whether `event` goes along an axis that the view scrolls.
+    fn scrolls_along(&self, event: &ScrollEvent) -> bool {
+        let state = self.state.borrow();
+
+        (event.dx != 0.0 && state.scrolls(Axis::Horizontal))
+            || (event.dy != 0.0 && state.scrolls(Axis::Vertical))
+    }
+
     fn trackpad_scroll(&self, event: &ScrollEvent, now: f64) -> EventResult {
         let (dx, dy) = {
             let state = self.state.borrow();
@@ -2713,11 +2727,16 @@ impl ScrollHandler {
 
 impl EventHandler for ScrollHandler {
     fn scroll(&mut self, event: &ScrollEvent, _: Rect) -> EventResult {
-        // A touch pad's gesture follows its fingers, and the coasting that the system adds is not
-        // taken: a view glides on its own.
-        if event.momentum {
-            return EventResult::NONE;
+        // A view that snaps glides to its place on its own once the fingers are lifted.
+        if event.momentum && self.state.borrow().snap_behavior.is_active() {
+            return EventResult {
+                consumed: self.scrolls_along(event),
+                redraw: false,
+                cancellable: false,
+            };
         }
+
+        self.state.borrow_mut().trackpad_coasting = event.momentum;
 
         let result = self.wheel(event);
 
