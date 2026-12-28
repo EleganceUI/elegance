@@ -468,7 +468,7 @@ async fn a_later_version_is_not_opened_and_ends_an_earlier_one() {
         Err(DatabaseError::Outdated)
     );
     assert_eq!(
-        earlier.count("notes", Query::all().range(2..1)).await,
+        earlier.count("notes", Query::all().range("b".."a")).await,
         Err(DatabaseError::Outdated)
     );
     assert_eq!(found(&later, Query::all()).await, [1]);
