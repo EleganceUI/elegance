@@ -43,6 +43,7 @@ fn counter_increments_when_button_is_pressed() {
 
 - **`TestWindow` & `TestWindowOptions`:** Mount views at any logical size and scale, advance time with `TestClock` (`advance`, `set_time`), run frames without moving it (`step`, `settle`), inject pointer/scroll/key/text input, query nodes by label/role/placeholder (`find_by_label`, `find_by_role`, `focused_node`, `accessibility_tree`), and trigger actions (`press_by_label`, `click_by_label`, `focus_by_label`, `set_value_by_label`).
 - **`FakeClipboard` & `FakeDesktop`:** In-memory stand-ins for clipboard and desktop dialogs/notifications/tray/URLs so tests never touch OS services.
+- **`FakeStorage`:** What views and apps save (`eleganceui::storage`), in memory. A `TestWindow` and an `AppHarness` have one each; see [Storage](storage.md#tests).
 - **`AppHarness` & `FakePlatform`:** Drive full `App` lifecycle tests (multi-window, menus, close requests, errors, deep links) headlessly. `AppHarness::app` is an `elg_app::App`, so its windows take `elg_app::ViewContent::new(view.into_view())`: add `elg-app` as a dev-dependency.
 - **Optional pixel rendering:** `TestWindow::render_pixels` renders frames offscreen via `wgpu` when a GPU adapter is present (`have_gpu()`). Tests that do not call `render_pixels` need no GPU and no display.
 

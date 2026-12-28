@@ -42,6 +42,7 @@ web-sys = { workspace = true, features = [
     "console",
     "CssStyleDeclaration",
     "Document",
+    "DomException",
     "DataTransfer",
     "DataTransferItem",
     "DataTransferItemList",
@@ -72,6 +73,7 @@ web-sys = { workspace = true, features = [
     "Response",
     "ResizeObserver",
     "Screen",
+    "Storage",
     "Window",
     "WheelEvent",
 ] }

@@ -5,6 +5,7 @@ use crate::clipboard::FakeClipboard;
 use crate::clock::TestClock;
 use crate::desktop::{DesktopSession, FakeDesktop};
 use crate::pixels::{Pixels, render_scene};
+use crate::storage::{FakeStorage, StorageSession};
 use elg_animation::{LayoutAnimationScope, set_frame_time, take_flush_animation};
 use elg_core::{Error, app_frame_ended, seconds_now};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
@@ -54,6 +55,7 @@ pub struct TestWindowOptions {
     fonts: Option<Fonts>,
     clipboard: Option<Rc<FakeClipboard>>,
     desktop: Option<Arc<FakeDesktop>>,
+    storage: Option<Arc<FakeStorage>>,
     start_time: Option<f64>,
     floating_layer: bool,
     center_in_window: bool,
@@ -79,6 +81,7 @@ impl TestWindowOptions {
             fonts: None,
             clipboard: None,
             desktop: None,
+            storage: None,
             start_time: None,
             floating_layer: true,
             center_in_window: true,
@@ -170,6 +173,15 @@ impl TestWindowOptions {
         self
     }
 
+    /// What the views of the window save to, for as long as the [`TestWindow`] is there. It is the storage that the
+    /// thread has already ([`FakeStorage::install`]) or else a fresh [`FakeStorage`]; one that is given here can be
+    /// given to another window as well, which then finds what this one saved.
+    pub fn storage(mut self, storage: Arc<FakeStorage>) -> Self {
+        self.storage = Some(storage);
+
+        self
+    }
+
     /// Starts the window with a paused [`TestClock`] fixed at `seconds` before mounting, so
     /// timers and animations started during initial mount or `on_appear` are anchored at that time.
     pub fn time(mut self, seconds: f64) -> Self {
@@ -213,6 +225,7 @@ pub struct TestWindow {
     mount: Mount,
     clipboard: Rc<FakeClipboard>,
     desktop: Option<DesktopSession>,
+    storage: StorageSession,
     clock: Option<TestClock>,
     fonts: Option<Fonts>,
     size: Size,
@@ -246,6 +259,11 @@ impl TestWindow {
     pub fn with_options(view: impl IntoView, options: TestWindowOptions) -> Self {
         let clock = options.start_time.map(TestClock::at);
         let desktop = options.desktop.map(DesktopSession::new);
+        let storage = options
+            .storage
+            .or_else(StorageSession::installed)
+            .unwrap_or_default()
+            .install();
         let tree = TreeRef::new();
         let focus = FocusManager::new(&tree);
         let mut environment = options.environment;
@@ -293,6 +311,7 @@ impl TestWindow {
             mount,
             clipboard,
             desktop,
+            storage,
             clock,
             fonts,
             size: options.size,
@@ -345,6 +364,11 @@ impl TestWindow {
     /// The fake clipboard connected to this window's environment.
     pub fn clipboard(&self) -> &Rc<FakeClipboard> {
         &self.clipboard
+    }
+
+    /// What the views of this window save to.
+    pub fn storage(&self) -> &Arc<FakeStorage> {
+        self.storage.storage()
     }
 
     /// The fake desktop backend installed for this window, if one was configured via

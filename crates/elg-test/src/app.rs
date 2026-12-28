@@ -1,6 +1,7 @@
 //! Headless [`App`] runner on top of [`FakePlatform`] and [`OffscreenBackend`].
 
 use crate::platform::{Control, FakePlatform, Shown, images_in};
+use crate::storage::FakeStorage;
 use elg_app::{
     App, Built, FrameRequest, InputEvent, OffscreenBackend, WindowContent, WindowHandle,
 };
@@ -12,7 +13,7 @@ use elg_render::gpu::GpuOptions;
 use std::cell::RefCell;
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 /// Only one `App` runs in a process at a time, so tests that run one take turns.
@@ -114,6 +115,8 @@ pub struct AppHarness {
     pub app: App,
     pub control: Rc<Control>,
     pub shown: Shown,
+    /// What the app saves to, under the id that the test gives it with `App::id`.
+    pub storage: Arc<FakeStorage>,
     platform: Option<FakePlatform>,
     backend: Option<OffscreenBackend>,
 }
@@ -140,10 +143,15 @@ impl AppHarness {
         app.set_first_frame_timeout(Duration::from_secs(30));
         app.set_stop_timeout(Duration::from_secs(60));
 
+        let storage = FakeStorage::new();
+
+        app.storage_backend(storage.clone());
+
         Self {
             app,
             control,
             shown,
+            storage,
             platform: Some(platform),
             backend: Some(backend),
         }

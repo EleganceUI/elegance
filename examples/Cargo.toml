@@ -49,6 +49,11 @@ path = "effects.rs"
 name = "text"
 path = "text.rs"
 
+# What an app saves, for good and for the session.
+[[example]]
+name = "storage"
+path = "storage.rs"
+
 # A text with links and views in it, and an input that shows the same.
 [[example]]
 name = "rich-text"
@@ -197,6 +202,12 @@ early-fonts = ["Inter"]
 
 [package.metadata.web.text]
 title = "Text"
+
+[package.metadata.web.storage]
+title = "Storage"
+features = ["inspector"]
+# Shows no italic or mono text: the page fetches Inter before the program starts (see the counter).
+early-fonts = ["Inter"]
 
 [package.metadata.web.router]
 title = "Elegance Router"

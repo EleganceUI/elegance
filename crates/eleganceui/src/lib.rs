@@ -127,8 +127,15 @@ mod layout;
 pub mod prelude;
 mod shapes;
 
+/// What an app saves, under the id that `App::id` gives it: `storage::kv()` for settings and other small values, and
+/// `storage::session()` for those that last as long as the app runs. What a platform implements (`StorageBackend` and
+/// its parts) is not for apps, and is not here.
+pub mod storage {
+    pub use elg_platform::storage::{FromValue, KeyValueStore, MAX_KEY_BYTES, Value, kv, session};
+}
+
 /// Headless helpers for testing views and apps without a display (`TestWindow`, `TestClock`,
-/// `FakeClipboard`, `FakeDesktop`, `FakePlatform`, `AppHarness`, and optional offscreen pixels).
+/// `FakeClipboard`, `FakeDesktop`, `FakeStorage`, `FakePlatform`, `AppHarness`, and optional offscreen pixels).
 ///
 /// Available behind the `test-utils` feature (or by depending on `elg-test` directly in
 /// `[dev-dependencies]`).

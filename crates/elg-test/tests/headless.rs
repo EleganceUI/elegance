@@ -8,10 +8,14 @@ use elg_platform::desktop::{
     open_path, open_url, reveal_in_file_manager, set_badge, set_progress,
 };
 use elg_platform::primary_modifier;
-use elg_test::{FakeClipboard, FakeDesktop, Pixels, TestClock, TestWindow, TestWindowOptions};
+use elg_platform::storage;
+use elg_test::{
+    FakeClipboard, FakeDesktop, FakeStorage, Pixels, TestClock, TestWindow, TestWindowOptions,
+};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 #[component]
 fn Counter(initial: i32) -> impl IntoView {
@@ -352,6 +356,98 @@ fn fake_desktop_handles_dialogs_notifications_badges_and_links_without_os_servic
 
     drop(window);
     assert_eq!(desktop.end_session_count(), 1);
+}
+
+/// A counter that is saved as it changes, and shows what kept it from being saved.
+#[component]
+fn SavedCounter() -> impl IntoView {
+    let saved = storage::kv().get::<i32>("count").ok().flatten();
+    let mut count = State::new(saved.unwrap_or(0));
+    let failure = State::new(String::new());
+    let add = move || {
+        count += 1;
+
+        if let Err(error) = storage::kv().set("count", count.get()) {
+            failure.set(error.to_string());
+        }
+    };
+
+    elg! {
+        VStack(spacing: 8) {
+            Text("Count: {count}")
+            Text("{failure}")
+            Button("Increment", add)
+        }
+    }
+}
+
+fn saved_counter(storage: &Arc<FakeStorage>) -> TestWindow {
+    TestWindow::with_options(
+        elg! { SavedCounter() },
+        TestWindowOptions::new().storage(storage.clone()),
+    )
+}
+
+#[test]
+fn a_view_finds_what_a_window_before_it_saved_and_other_tests_do_not() {
+    let storage = FakeStorage::new();
+    let mut window = saved_counter(&storage);
+
+    assert!(window.press_by_label("Increment"));
+    assert!(window.press_by_label("Increment"));
+    drop(window);
+
+    assert!(
+        saved_counter(&storage)
+            .text_labels()
+            .contains(&"Count: 2".to_owned())
+    );
+
+    let fresh = TestWindow::new(elg! { SavedCounter() });
+
+    assert!(fresh.text_labels().contains(&"Count: 0".to_owned()));
+}
+
+#[test]
+fn a_view_is_told_that_the_storage_is_full_and_goes_on() {
+    let storage = FakeStorage::new();
+    let mut window = saved_counter(&storage);
+
+    storage.set_error(Some("the storage is full"));
+    assert!(window.press_by_label("Increment"));
+
+    let labels = window.text_labels();
+
+    assert!(labels.contains(&"Count: 1".to_owned()), "{labels:?}");
+    assert!(labels.contains(&"the storage is full".to_owned()));
+
+    storage.set_error(None);
+    assert_eq!(storage::kv().get::<i32>("count"), Ok(None));
+}
+
+#[test]
+fn an_installed_storage_is_in_use_until_it_is_dropped_in_any_order() {
+    let (one, other) = (FakeStorage::new(), FakeStorage::new());
+    let first = one.install();
+    let second = other.install();
+
+    storage::session().set("draft", "Hello").unwrap();
+    drop(first);
+    assert_eq!(
+        storage::session().get("draft"),
+        Ok(Some("Hello".to_owned()))
+    );
+
+    storage::kv().set("theme", "dark").unwrap();
+    other.restart();
+    assert_eq!(storage::session().get::<String>("draft"), Ok(None));
+    assert_eq!(storage::kv().get("theme"), Ok(Some("dark".to_owned())));
+
+    drop(second);
+    assert_eq!(
+        storage::kv().get::<String>("theme").unwrap_err().kind(),
+        ErrorKind::Usage
+    );
 }
 
 #[test]

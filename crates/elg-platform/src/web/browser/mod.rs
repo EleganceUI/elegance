@@ -13,6 +13,7 @@ mod schedule;
 mod shared;
 mod storage;
 mod text_field;
+mod values;
 mod window;
 
 pub use desktop::WebDesktop;
@@ -23,3 +24,4 @@ pub use init::{
 pub use platform::WebPlatform;
 pub use schedule::Scheduler;
 pub use storage::{keep, read_kept};
+pub use values::WebStorage;

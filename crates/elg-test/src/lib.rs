@@ -46,6 +46,7 @@ mod clock;
 mod desktop;
 mod pixels;
 mod platform;
+mod storage;
 mod window;
 
 #[cfg(feature = "app")]
@@ -57,6 +58,7 @@ pub use pixels::{Pixels, gpu_context, have_gpu, render_scene};
 pub use platform::{
     Control, FakePlatform, FakeWindow, PopupFrame, Shown, WindowLog, held_in, images_in,
 };
+pub use storage::{FakeStorage, StorageSession};
 pub use window::{
     DEFAULT_HEIGHT, DEFAULT_WIDTH, TestWindow, TestWindowOptions, bundled_fonts,
     pointer_button_event, pointer_moved_event,
