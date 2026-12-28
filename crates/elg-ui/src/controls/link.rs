@@ -15,7 +15,9 @@ use crate::graphics::shapes::{Rectangle, ShapeExt};
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
 use crate::router::{OpenInNewWindowHandler, OpenInNewWindowKey, Routable, RouterKey, UrlPath};
 use crate::styles::theme::{ThemeColor, TintKey};
+use crate::text::InTextKey;
 use crate::text::font::FontExt;
+use crate::text::typography::UnderlineKey;
 use crate::tree::ElementId;
 use crate::view::update::ViewSlot;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -33,6 +35,7 @@ pub struct LinkConfiguration {
     state: ControlState,
     active: Rc<dyn Fn() -> bool>,
     url: Rc<dyn Fn() -> Option<String>>,
+    in_text: bool,
 }
 
 impl LinkConfiguration {
@@ -65,6 +68,13 @@ impl LinkConfiguration {
     /// outside any router. This is a tracked reactive read.
     pub fn is_active(&self) -> bool {
         (self.active)()
+    }
+
+    /// Whether the link is in a [`Text`](crate::Text), where it is part of what is written. A style that
+    /// adds nothing around the [`label`](Self::label) has it flow and wrap with the words around it; one
+    /// that does makes the link one piece in its line.
+    pub fn is_in_text(&self) -> bool {
+        self.in_text
     }
 
     /// Resolved destination URL of this link (external URL for [`Link::url`], or the router's
@@ -393,6 +403,7 @@ impl LinkNode {
 
         ControlOptions {
             on_modified_click,
+            flows_in_text: true,
             ..ControlOptions::default()
         }
     }
@@ -428,12 +439,14 @@ impl ViewNode for LinkNode {
             Rc::new(move || live.resolved_url())
         };
 
+        let in_text = untrack(|| context.environment().get::<InTextKey>());
         let control_id = lower_control_with(context, "Link", action, options, |state| {
             style.0.make_body(LinkConfiguration {
                 label,
                 state,
                 active: active_fn,
                 url: url_fn,
+                in_text,
             })
         });
 
@@ -537,9 +550,12 @@ impl LinkStyle for DefaultLinkStyle {
         });
 
         let state = link.clone();
+        let underlined = move || state.is_enabled() && (state.is_hovered() || state.is_focused());
+
+        let state = link.clone();
+        let underline_shown = underlined.clone();
         let underline = Prop::from_environment(move |environment: &EnvironmentValues| {
-            let show = state.is_enabled() && (state.is_hovered() || state.is_focused());
-            if show {
+            if underline_shown() {
                 let tint = environment.get::<TintKey>();
                 ShapeStyle::Color(if state.is_pressed() {
                     tint.with_opacity(0.65)
@@ -559,6 +575,17 @@ impl LinkStyle for DefaultLinkStyle {
                 PointerStyle::Automatic
             }
         });
+
+        // In a text it is a word like the others: a line that is drawn with the letters wraps with them.
+        if link.is_in_text() {
+            return link
+                .label()
+                .foreground_style(foreground)
+                .environment::<UnderlineKey>(Prop::from_environment(move |environment| {
+                    underlined() || environment.get::<UnderlineKey>()
+                }))
+                .pointer_style(cursor);
+        }
 
         let line = Rectangle.fill(underline).frame_flexible(
             FlexibleFrameOptions::default()

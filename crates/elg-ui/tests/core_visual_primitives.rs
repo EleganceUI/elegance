@@ -8,8 +8,8 @@ use elg_render::display::{Command, GlyphRun, PathCommand, RectCommand};
 use elg_text::{FontDescription, FontLibrary, Weight};
 use elg_ui::{
     ContentMode, DecorationExt, EffectsExt, EnvironmentValues, FontExt, Fonts, FontsKey,
-    ForegroundKey, Image, IntoView, Mount, Rectangle, RunStyle, Shape, ShapeExt, StyledText, Svg,
-    SvgDocument, Text, TextRun, TreeRef, VStack, View, ViewExt,
+    ForegroundKey, Image, IntoView, Mount, Rectangle, Shape, ShapeExt, Svg, SvgDocument, Text,
+    TreeRef, VStack, View, ViewExt,
 };
 use std::sync::Arc;
 
@@ -105,14 +105,12 @@ fn text_and_styled_text_accept_gradient_foreground_styles() {
     assert_eq!(rects.len(), 1, "underline rect emitted");
     assert_eq!(rects[0].fill, ShapeStyle::Linear(grad.clone()));
 
-    // StyledText base gradient and per-run gradient override.
+    // The gradient of a text, and that of a text in it.
     let radial = RadialGradient::colors([Color::WHITE, Color::BLACK]);
-    let styled = StyledText::new([
-        TextRun::new("base "),
-        TextRun::new("radial").style(RunStyle::new().foreground_style(radial.clone())),
-    ])
-    .foreground_style(grad.clone())
-    .into_view();
+    let styled = Text::new("base ")
+        .child(Text::new("radial").foreground_style(radial.clone()))
+        .foreground_style(grad.clone())
+        .into_view();
     let styled_cmds = paint_in(&styled, ProposedSize::unspecified(), 1.0, env_with_fonts());
     let mut styled_runs = Vec::new();
     collect_glyphs(&styled_cmds, &mut styled_runs);

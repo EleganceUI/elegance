@@ -5,8 +5,8 @@ use crate::dsl::{ElgChildren, ElgNew};
 use elg_reactive::{Binding, Computed, State};
 use elg_ui::{
     Button, ForEach, GeometryProxy, GeometryReader, Grid, GridRow, HFlow, HStack, IntoItemKey,
-    IntoLabel, IntoProp, IntoView, LayoutAxes, Prop, Rectangle, RunStyle, Section, Spacer,
-    StyledText, Svg, SvgSource, Text, TextRun, VFlow, VStack, View, ViewThatFits, ZStack,
+    IntoLabel, IntoProp, IntoView, LayoutAxes, Prop, Rectangle, Section, Spacer, Svg, SvgSource,
+    Text, VFlow, VStack, View, ViewThatFits, ZStack,
 };
 use std::rc::Rc;
 
@@ -26,33 +26,20 @@ impl<S: IntoProp<String>> ElgNew<(S,)> for Text {
     }
 }
 
-/// `StyledText([TextRun::new("a"), "b"])` of the DSL: runs, each a [`TextRun`] or a string.
-impl<R, I> ElgNew<(R,)> for StyledText
-where
-    R: IntoIterator<Item = I>,
-    I: Into<TextRun>,
-{
-    type Out = StyledText;
+/// `Text { Text("Build ") Link("output", open_log) }`: what is written is the block.
+impl ElgNew<()> for Text {
+    type Out = Text;
 
-    fn elg_new((runs,): (R,)) -> StyledText {
-        StyledText::new(runs)
+    fn elg_new((): ()) -> Text {
+        Text::new("")
     }
 }
 
-/// `TextRun("text", style: .., on_tap: ..)` of the DSL, where it is an element of a block.
-impl<S: Into<String>> ElgNew<(S,)> for TextRun {
-    type Out = TextRun;
+impl ElgChildren for Text {
+    type Out = Text;
 
-    fn elg_new((text,): (S,)) -> TextRun {
-        TextRun::new(text)
-    }
-}
-
-impl ElgNew<()> for RunStyle {
-    type Out = RunStyle;
-
-    fn elg_new((): ()) -> RunStyle {
-        RunStyle::new()
+    fn elg_children(self, children: Vec<View>) -> Text {
+        self.children(children)
     }
 }
 

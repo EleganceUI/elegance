@@ -412,8 +412,14 @@ impl Builder<'_> {
                 info.label = self.text_of(element);
             }
         } else {
+            let from = self.out.nodes.len();
+
             for child in access.children {
                 self.visit(child, &mut node.children, Pending::default(), child_shift);
+            }
+
+            if info.covers {
+                self.keep_what_acts(&mut node.children, from);
             }
         }
 
@@ -430,6 +436,38 @@ impl Builder<'_> {
         );
         children_out.push(node.id);
         self.out.nodes.push(node);
+    }
+
+    /// Leaves out those of `children`, whose nodes and the ones inside them are the nodes since `from`, in
+    /// which there is nothing that can be acted on.
+    fn keep_what_acts(&mut self, children: &mut Vec<u64>, from: usize) {
+        let mut one: Vec<AccessNode> = Vec::new();
+
+        for node in self.out.nodes.split_off(from) {
+            let id = node.id;
+
+            one.push(node);
+
+            // What is inside a node is before it.
+            if !children.contains(&id) {
+                continue;
+            }
+
+            let whole = std::mem::take(&mut one);
+
+            if whole
+                .iter()
+                .any(|node| node.info.can_click || node.info.can_focus)
+            {
+                self.out.nodes.extend(whole);
+            } else {
+                children.retain(|child| *child != id);
+
+                for node in whole {
+                    self.out.targets.remove(&node.id);
+                }
+            }
+        }
     }
 
     /// The names of what is inside, in order, joined by spaces.
@@ -572,6 +610,10 @@ struct AccessibilityElement {
 impl ElementKind for AccessibilityElement {
     fn name(&self) -> &'static str {
         "Accessibility"
+    }
+
+    fn flows_in_text(&self) -> bool {
+        true
     }
 
     fn accessibility_spec(&self) -> Option<&AccessibilitySpec> {

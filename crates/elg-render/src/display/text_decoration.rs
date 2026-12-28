@@ -35,6 +35,8 @@ pub struct TextLook<'a> {
     pub fill: ShapeStyle,
     /// The look of the glyphs of run number `i + 1` is `runs[i]`; a number past the end is plain.
     pub runs: &'a [RunLook],
+    /// A rounded highlight behind the text outside the runs, and behind the runs that have none.
+    pub background: Option<Color>,
     /// Underlines the whole text (in addition to any per-run underline).
     pub underline: bool,
     /// Strikes through the whole text (in addition to any per-run strikethrough).
@@ -51,6 +53,7 @@ impl<'a> TextLook<'a> {
         Self {
             fill: fill.into(),
             runs: &[],
+            background: None,
             underline: false,
             strikethrough: false,
             shadow: None,
@@ -63,6 +66,7 @@ impl<'a> TextLook<'a> {
         Self {
             fill: fill.into(),
             runs: &[],
+            background: None,
             underline,
             strikethrough,
             shadow: None,
@@ -75,11 +79,19 @@ impl<'a> TextLook<'a> {
         Self {
             fill: fill.into(),
             runs,
+            background: None,
             underline: false,
             strikethrough: false,
             shadow: None,
             stroke: None,
         }
+    }
+
+    /// Adds a highlight behind the text to this look.
+    pub fn with_background(mut self, background: Option<Color>) -> Self {
+        self.background = background;
+
+        self
     }
 
     /// Adds a text shadow to this look.
@@ -104,6 +116,7 @@ impl<'a> TextLook<'a> {
             .cloned()
             .unwrap_or_default();
 
+        own.background = own.background.or(self.background);
         own.underline |= self.underline;
         own.strikethrough |= self.strikethrough;
 
@@ -124,11 +137,13 @@ struct Stretch {
     fill: ShapeStyle,
     left: f32,
     width: f32,
+    /// The size of its glyphs, as a fraction of that of the text.
+    scale: f32,
 }
 
 /// The stretches of a line that have a look of their own, from `left`, the line's offset. The
 /// spaces that hang at the end of a line are not part of one.
-fn stretches(glyphs: &[LaidGlyph], left: f32, look: &TextLook) -> Vec<Stretch> {
+fn stretches(glyphs: &[LaidGlyph], left: f32, look: &TextLook, text_size: f32) -> Vec<Stretch> {
     let visible = glyphs
         .iter()
         .rposition(|glyph| !glyph.is_space)
@@ -137,7 +152,14 @@ fn stretches(glyphs: &[LaidGlyph], left: f32, look: &TextLook) -> Vec<Stretch> {
     let mut open: Option<u32> = None;
 
     for glyph in &glyphs[..visible] {
-        let own = look.of(glyph.run);
+        let mut own = look.of(glyph.run);
+
+        if glyph.placeholder {
+            // What is there is not text, so no line goes under it or through it.
+            own.underline = false;
+            own.strikethrough = false;
+        }
+
         let decorated = own.background.is_some() || own.underline || own.strikethrough;
 
         if !decorated {
@@ -158,6 +180,11 @@ fn stretches(glyphs: &[LaidGlyph], left: f32, look: &TextLook) -> Vec<Stretch> {
                     fill: look.fill_of(glyph.run),
                     left: left + glyph.x,
                     width: glyph.advance.max(0.0),
+                    scale: if text_size > 0.0 {
+                        glyph.size / text_size
+                    } else {
+                        1.0
+                    },
                 });
                 open = Some(glyph.run);
             }
@@ -200,9 +227,9 @@ pub fn run_backgrounds(
 
     for (index, line) in layout.lines().iter().enumerate() {
         let left = origin.x + layout.line_offset(index, frame_width, alignment);
-        let top = origin.y + layout.line_top(index);
+        let top = origin.y + line.bounds.top + line.bounds.text_top;
 
-        for stretch in stretches(&line.glyphs, left, look) {
+        for stretch in stretches(&line.glyphs, left, look, layout.font_size()) {
             let Some(fill) = stretch.look.background else {
                 continue;
             };
@@ -210,7 +237,7 @@ pub fn run_backgrounds(
                 stretch.left - BACKGROUND_PAD,
                 top + 1.0,
                 stretch.width + 2.0 * BACKGROUND_PAD,
-                (layout.line_height() - 2.0).max(0.0),
+                (line.bounds.text_height - 2.0).max(0.0),
             );
 
             commands.push(rectangle(rect, BACKGROUND_RADIUS, ShapeStyle::Color(fill)));
@@ -238,6 +265,7 @@ pub fn run_lines(
                 baseline: f32,
                 underline: bool,
                 strikethrough: bool,
+                text_scale: f32,
                 fill: &ShapeStyle| {
         if width <= 0.0 {
             return;
@@ -254,7 +282,10 @@ pub fn run_lines(
         if strikethrough {
             let rect = Rect::new(
                 left,
-                snap(baseline - STRIKE_HEIGHT * layout.font_ascent(), scale),
+                snap(
+                    baseline - STRIKE_HEIGHT * text_scale * layout.font_ascent(),
+                    scale,
+                ),
                 width,
                 LINE_THICKNESS,
             );
@@ -275,13 +306,14 @@ pub fn run_lines(
                     baseline,
                     look.underline,
                     look.strikethrough,
+                    1.0,
                     &look.fill,
                 );
             }
             continue;
         }
 
-        for stretch in stretches(&line.glyphs, left, look) {
+        for stretch in stretches(&line.glyphs, left, look, layout.font_size()) {
             emit(
                 &mut commands,
                 stretch.left,
@@ -289,6 +321,7 @@ pub fn run_lines(
                 baseline,
                 stretch.look.underline,
                 stretch.look.strikethrough,
+                stretch.scale,
                 &stretch.fill,
             );
         }
@@ -304,6 +337,7 @@ pub fn run_lines(
                 baseline,
                 look.underline,
                 look.strikethrough,
+                1.0,
                 &look.fill,
             );
         }
@@ -317,7 +351,8 @@ mod tests {
     use super::*;
     use crate::display::GlyphRun;
     use elg_text::{
-        FieldKind, FontDescription, FontId, FontLibrary, LayoutOptions, StyledRun, Weight,
+        FieldKind, FontDescription, FontId, FontLibrary, LayoutOptions, Placeholder, StyledRun,
+        Weight,
     };
 
     const FONT: &[u8] = include_bytes!("../../../elg-text/tests/data/NotoSans-Regular-golden.ttf");
@@ -382,7 +417,6 @@ mod tests {
             &library,
             &layout,
             FieldKind::Multi,
-            SIZE,
             &look,
             Point::default(),
             200.0,
@@ -427,7 +461,7 @@ mod tests {
         );
 
         let mut run = StyledRun::new(1..2, font);
-        run.placeholder = Some(2.0);
+        run.placeholder = Some(Placeholder::wide(2.0 * SIZE));
 
         let layout = library
             .layout_runs("a b", &[run], &LayoutOptions::new(font, SIZE))
@@ -436,7 +470,6 @@ mod tests {
             &library,
             &layout,
             FieldKind::Multi,
-            SIZE,
             &TextLook::plain(RED),
             Point::default(),
             200.0,
@@ -538,6 +571,109 @@ mod tests {
         assert!(near(lines[0].rect.width, width_of(&library, font, "ab cd")));
         assert!(near(lines[1].rect.width, width_of(&library, font, "ef")));
         assert!(lines[1].rect.y > lines[0].rect.y);
+    }
+
+    #[test]
+    fn a_run_at_its_own_size_is_drawn_and_struck_through_at_that_size() {
+        let (library, font) = setup();
+        let runs = [StyledRun {
+            size: Some(2.0 * SIZE),
+            ..StyledRun::new(3..5, font)
+        }];
+        let layout = library
+            .layout_runs("ab cd", &runs, &LayoutOptions::new(font, SIZE))
+            .unwrap();
+        let commands = GlyphRun::from_layout_with(
+            &library,
+            &layout,
+            FieldKind::Multi,
+            &TextLook::plain(RED),
+            Point::default(),
+            200.0,
+            TextAlignment::Leading,
+            1.0,
+        );
+        let sizes: Vec<(f32, usize)> = commands
+            .iter()
+            .map(|command| match command {
+                Command::Glyphs(run) => (run.size, run.glyphs.len()),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+
+        assert_eq!(sizes, [(SIZE, 2), (2.0 * SIZE, 2)]);
+
+        let looks = [RunLook {
+            strikethrough: true,
+            ..RunLook::default()
+        }];
+        let lines = run_lines(
+            &layout,
+            &TextLook::with_runs(BLUE, &looks),
+            Point::default(),
+            200.0,
+            TextAlignment::Leading,
+            1.0,
+        );
+        let baseline = layout.baseline(0, 0.0, 1.0);
+        let height = STRIKE_HEIGHT * 2.0 * layout.font_ascent();
+
+        assert!(near(rects(&lines)[0].rect.y, (baseline - height).round()));
+    }
+
+    #[test]
+    fn beside_a_higher_placeholder_a_background_is_as_high_as_the_text_and_no_line_goes_under_it() {
+        let (library, font) = setup();
+        let room = StyledRun {
+            placeholder: Some(Placeholder {
+                width: 40.0,
+                height: 100.0,
+                baseline: None,
+            }),
+            ..StyledRun::new(3..4, font)
+        };
+        let runs = [StyledRun::new(0..2, font), room];
+        let layout = library
+            .layout_runs("ab -", &runs, &LayoutOptions::new(font, SIZE))
+            .unwrap();
+        let looks = [RunLook {
+            background: Some(BLUE),
+            ..RunLook::default()
+        }];
+        let look = TextLook {
+            underline: true,
+            ..TextLook::with_runs(RED, &looks)
+        };
+        let commands = run_backgrounds(
+            &layout,
+            &look,
+            Point::default(),
+            200.0,
+            TextAlignment::Leading,
+        );
+        let background = rects(&commands)[0].rect;
+
+        assert!(near(background.height, layout.line_height() - 2.0));
+        assert!(near(
+            background.y + background.height / 2.0,
+            layout.height() / 2.0
+        ));
+
+        let commands = run_lines(
+            &layout,
+            &look,
+            Point::default(),
+            200.0,
+            TextAlignment::Leading,
+            1.0,
+        );
+        let text = layout.lines()[0].glyphs[3].x;
+
+        assert!(
+            rects(&commands)
+                .iter()
+                .all(|line| line.rect.x + line.rect.width <= text + 1e-3)
+        );
     }
 
     #[test]

@@ -13,9 +13,9 @@ use elg_ui::{
     EnvironmentExt, EnvironmentKey, EnvironmentValues, EventExt, ForEach, HSplitView, HStack, If,
     ImplicitAnimationExt, IntoView, Layout, LayoutAnimationExt, LayoutChild, LayoutKey,
     LayoutValueExt, LazyVStack, LifecycleExt, Menu, MenuButton, MenuItem, NavigationStack,
-    PopoverExt, RedactedExt, RunStyle, ScrollPosition, ScrollView, SizeObserverExt, StyledText,
-    Text, TextRun, TokenSet, TokensExt, TooltipExt, VStack, View, ViewExt, ViewModifier,
-    ViewModifierExt, build_accessibility_tree, canvas, when, window_layer,
+    PopoverExt, RedactedExt, ScrollPosition, ScrollView, SizeObserverExt, Text, TokenSet,
+    TokensExt, TooltipExt, VStack, View, ViewExt, ViewModifier, ViewModifierExt,
+    build_accessibility_tree, canvas, when, window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -447,15 +447,13 @@ fn view_modifier_keeps_state_and_updates_in_place() {
 }
 
 #[test]
-fn styled_text_and_canvas_update_in_place() {
+fn a_text_with_a_view_in_it_and_a_canvas_update_in_place() {
     let version = State::new(0_u32);
     let mut window = updatable(version, |v| {
         let color = if v == 0 { red() } else { blue() };
-        let styled = StyledText::new([
-            TextRun::new(if v == 0 { "hello" } else { "world" })
-                .style(RunStyle::new().color(color)),
-            TextRun::new("").attachment(square().frame(10.0, 10.0)),
-        ]);
+        let styled = Text::new("")
+            .child(Text::new(if v == 0 { "hello" } else { "world" }).foreground_style(color))
+            .child(square().frame(10.0, 10.0));
         let drawn = canvas(move |ctx| {
             ctx.fill_rect(Rect::new(0.0, 0.0, 10.0, 10.0), color);
         })
@@ -466,7 +464,8 @@ fn styled_text_and_canvas_update_in_place() {
 
     let stack_id = first_row(&window);
     let styled_id = window.tree.children(stack_id)[0];
-    let attachment_id = window.tree.children(styled_id)[0];
+    let views_id = window.tree.children(styled_id)[0];
+    let square_id = window.tree.children(views_id)[1];
     let frame_id = window.tree.children(stack_id)[1];
     let canvas_id = window.tree.children(frame_id)[0];
 
@@ -474,7 +473,8 @@ fn styled_text_and_canvas_update_in_place() {
     refresh(&mut window);
 
     assert_eq!(window.tree.children(stack_id)[0], styled_id);
-    assert_eq!(window.tree.children(styled_id)[0], attachment_id);
+    assert_eq!(window.tree.children(styled_id)[0], views_id);
+    assert_eq!(window.tree.children(views_id)[1], square_id);
     assert_eq!(window.tree.children(frame_id)[0], canvas_id);
     assert_eq!(labels(&window), ["world"]);
 

@@ -15,11 +15,60 @@ pub struct StyledRun {
     pub font: FontId,
     /// Whether no line may break inside it, as for a chip with a background.
     pub keep_together: bool,
-    /// `Some(ems)`: one placeholder glyph that wide, in ems of the text's size, stands for the whole
-    /// range. A width that is not finite, or is negative, is none.
-    pub placeholder: Option<f32>,
+    /// The size of the run in points, where it is not that of the text. A larger one makes the lines
+    /// that it is on higher.
+    pub size: Option<f32>,
+    /// The space between the clusters of the run in points, where it is not that of the text.
+    pub tracking: Option<f32>,
+    /// What the whole range is the room of, instead of its text.
+    pub placeholder: Option<Placeholder>,
     /// OpenType font features applied to this run, appended after the layout's base features.
     pub features: Vec<FontFeature>,
+}
+
+/// The room that something other than text takes on a line, in points. Lengths that are not finite, or
+/// are negative, are none.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Placeholder {
+    pub width: f32,
+    /// A line that is not as high grows.
+    pub height: f32,
+    /// How far its baseline is from its top, which is put on the baseline of the line. None: it is in
+    /// the middle of the line.
+    pub baseline: Option<f32>,
+}
+
+impl Placeholder {
+    /// Room that is `width` wide and leaves the line as high as it is.
+    pub fn wide(width: f32) -> Self {
+        Self {
+            width,
+            ..Self::default()
+        }
+    }
+
+    /// How far its top is above the baseline of a line whose text is `text_height` high and has the
+    /// baseline `text_ascent` below its top.
+    pub fn above_baseline(&self, text_ascent: f32, text_height: f32) -> f32 {
+        self.baseline
+            .unwrap_or(text_ascent - (text_height - self.height) / 2.0)
+    }
+
+    fn sane(self) -> Self {
+        let length = |length: f32| {
+            if length.is_finite() {
+                length.max(0.0)
+            } else {
+                0.0
+            }
+        };
+
+        Self {
+            width: length(self.width),
+            height: length(self.height),
+            baseline: self.baseline.filter(|baseline| baseline.is_finite()),
+        }
+    }
 }
 
 impl StyledRun {
@@ -29,6 +78,8 @@ impl StyledRun {
             range,
             font,
             keep_together: false,
+            size: None,
+            tracking: None,
             placeholder: None,
             features: Vec::new(),
         }
@@ -43,7 +94,9 @@ pub(crate) struct CleanRun {
     pub range: Range<usize>,
     pub font: FontId,
     pub keep_together: bool,
-    pub placeholder: Option<f32>,
+    pub size: Option<f32>,
+    pub tracking: Option<f32>,
+    pub placeholder: Option<Placeholder>,
     pub features: Vec<FontFeature>,
 }
 
@@ -68,7 +121,9 @@ pub(crate) fn clean(text: &str, runs: &[StyledRun]) -> Vec<CleanRun> {
             range: inside(run.range.start)..inside(run.range.end),
             font: run.font,
             keep_together: run.keep_together,
-            placeholder: run.placeholder.map(sane_ems),
+            size: run.size.map(crate::font::sane_size),
+            tracking: run.tracking.map(crate::layout::sane_tracking),
+            placeholder: run.placeholder.map(Placeholder::sane),
             features: run.features.clone(),
         })
         .filter(|run| run.range.start < run.range.end)
@@ -91,17 +146,14 @@ pub(crate) fn clean(text: &str, runs: &[StyledRun]) -> Vec<CleanRun> {
     kept
 }
 
-/// A width in ems that is a finite, non-negative number.
-fn sane_ems(ems: f32) -> f32 {
-    if ems.is_finite() { ems.max(0.0) } else { 0.0 }
-}
-
 /// What a paragraph's glyphs are made of, one entry to each glyph.
 pub(crate) struct Shaped {
     pub glyphs: Vec<ShapedGlyph>,
     /// The number of the run each glyph is in; 0 for none.
     pub runs: Vec<u32>,
     pub placeholders: Vec<bool>,
+    /// The size of each glyph.
+    pub sizes: Vec<f32>,
     /// Resolved UAX #9 level per glyph (empty when the paragraph is pure LTR).
     pub levels: Vec<u8>,
     /// Original UAX #9 class per glyph (empty when the paragraph is pure LTR).
@@ -115,6 +167,7 @@ pub(crate) struct Piece {
     pub glyphs: Range<usize>,
     pub keep_together: bool,
     pub placeholder: bool,
+    pub tracking: Option<f32>,
 }
 
 impl FontLibrary {
@@ -136,6 +189,7 @@ impl FontLibrary {
             glyphs: Vec::new(),
             runs: Vec::new(),
             placeholders: Vec::new(),
+            sizes: Vec::new(),
             levels: Vec::new(),
             classes: Vec::new(),
             pieces: Vec::new(),
@@ -226,6 +280,7 @@ impl FontLibrary {
                     shaped.glyphs.push(glyph);
                     shaped.runs.push(number);
                     shaped.placeholders.push(false);
+                    shaped.sizes.push(size);
                 }
             } else {
                 // Split this styled slice along BiDi level boundaries so every rustybuzz call
@@ -278,6 +333,7 @@ impl FontLibrary {
                         shaped.glyphs.push(glyph);
                         shaped.runs.push(number);
                         shaped.placeholders.push(false);
+                        shaped.sizes.push(size);
                         shaped.levels.push(level);
                         shaped.classes.push(class);
                     }
@@ -303,8 +359,9 @@ impl FontLibrary {
         base_features: &[FontFeature],
         bidi: &BidiParagraph,
     ) -> Option<()> {
+        let size = run.size.unwrap_or(size);
         let glyphs = match run.placeholder {
-            Some(ems) => {
+            Some(placeholder) => {
                 let first = shaped.glyphs.len();
                 let rel = piece.start - origin;
 
@@ -312,12 +369,13 @@ impl FontLibrary {
                     font: run.font,
                     glyph: 0,
                     cluster: rel,
-                    advance: ems * size,
+                    advance: placeholder.width,
                     x_offset: 0.0,
                     y_offset: 0.0,
                 });
                 shaped.runs.push(run.number);
                 shaped.placeholders.push(true);
+                shaped.sizes.push(size);
                 if !bidi.is_pure_ltr {
                     shaped.levels.push(bidi.level_at_byte(rel));
                     shaped.classes.push(bidi.original_class_at_byte(rel));
@@ -354,6 +412,7 @@ impl FontLibrary {
             glyphs,
             keep_together: run.keep_together,
             placeholder: run.placeholder.is_some(),
+            tracking: run.tracking,
         });
 
         Some(())
@@ -386,15 +445,30 @@ fn reverse_clusters(glyphs: &mut [ShapedGlyph]) {
     }
 }
 
-/// Applies what runs ask of the places a line may break: a placeholder is a place of its own, and
-/// no break falls inside a piece that is kept together.
-pub(crate) fn mark_breaks(breaks: &mut [BreakGlyph], pieces: &[Piece]) {
+/// Applies what runs ask of the places a line may break: a placeholder is a place of its own, but for
+/// punctuation that closes what is before it, and no break falls inside a piece that is kept together.
+/// `text` is that of the paragraph.
+pub(crate) fn mark_breaks(
+    breaks: &mut [BreakGlyph],
+    pieces: &[Piece],
+    text: &str,
+    glyphs: &[ShapedGlyph],
+) {
     for piece in pieces {
         if piece.placeholder {
+            let next = glyphs
+                .get(piece.glyphs.end)
+                .and_then(|glyph| text.get(glyph.cluster..))
+                .and_then(|rest| rest.chars().next());
+            // Where another placeholder is next, the text there is not what is shown.
+            let shown = !pieces
+                .iter()
+                .any(|other| other.placeholder && other.glyphs.start == piece.glyphs.end);
+
             for glyph in &mut breaks[piece.glyphs.clone()] {
                 glyph.tracking = 0.0;
                 glyph.is_space = false;
-                glyph.break_after = true;
+                glyph.break_after = !(shown && next.is_some_and(closes));
             }
         } else if piece.keep_together && !piece.glyphs.is_empty() {
             let inside = piece.glyphs.start..piece.glyphs.end - 1;
@@ -404,4 +478,31 @@ pub(crate) fn mark_breaks(breaks: &mut [BreakGlyph], pieces: &[Piece]) {
             }
         }
     }
+}
+
+/// Whether `c` is punctuation that does not begin a line: it goes with what is before it.
+fn closes(c: char) -> bool {
+    matches!(
+        c,
+        '.' | ','
+            | ':'
+            | ';'
+            | '!'
+            | '?'
+            | ')'
+            | ']'
+            | '}'
+            | '%'
+            | '\''
+            | '"'
+            | '\u{2019}'
+            | '\u{201D}'
+            | '\u{2026}'
+            | '\u{00BB}'
+            | '\u{3001}'
+            | '\u{3002}'
+            | '\u{FF0C}'
+            | '\u{FF01}'
+            | '\u{FF1F}'
+    )
 }

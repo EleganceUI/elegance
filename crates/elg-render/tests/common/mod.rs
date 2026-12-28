@@ -176,7 +176,6 @@ pub fn text(
         library,
         &layout,
         elg_text::FieldKind::Multi,
-        size,
         color,
         elg_geometry::Point::new(x, y),
         layout.width(),

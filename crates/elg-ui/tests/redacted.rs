@@ -10,8 +10,7 @@ use elg_reactive::{State, flush_effects};
 use elg_render::display::Command;
 use elg_ui::{
     AccessRole, Button, Checkbox, ColorScheme, EnvironmentExt, Progress, RangeSlider, RedactedExt,
-    Slider, StyledText, Text, TextField, TextRun, Toggle, VStack, ViewExt,
-    build_accessibility_tree,
+    Slider, Text, TextField, Toggle, VStack, ViewExt, build_accessibility_tree,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -194,7 +193,7 @@ fn redacted_standard_controls_render_placeholders_and_ignore_interaction() {
             .child(Slider::new(slider_val))
             .child(RangeSlider::new(range_val))
             .child(Progress::new(0.6))
-            .child(StyledText::new([TextRun::new("Styled")]))
+            .child(Text::new("").child(Text::new("Styled")))
             .redacted(true),
         240.0,
         320.0,

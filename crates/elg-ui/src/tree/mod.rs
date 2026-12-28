@@ -172,6 +172,13 @@ pub trait ElementKind: Any {
         false
     }
 
+    /// Whether the text of the one child of this element flows and wraps with what is written around it
+    /// where the element is in a `Text`, as that of a link does. Only for an element that draws nothing
+    /// around its child, and gives it the size it is offered itself.
+    fn flows_in_text(&self) -> bool {
+        false
+    }
+
     /// The handler of events the element has, if it has one.
     fn event_binding(&self) -> Option<EventBinding> {
         None

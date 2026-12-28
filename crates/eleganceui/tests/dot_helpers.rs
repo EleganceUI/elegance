@@ -33,9 +33,7 @@ fn the_helpers_of_the_modifiers_say_the_type_of_each_parameter() {
     target_is::<Prop<TextAlignment>>(view.__elg_dot_multiline_text_alignment_0());
     target_is::<Prop<TruncationMode>>(Text("hi").__elg_dot_truncation_mode_0());
     target_is::<Prop<TextAlignment>>(Text("hi").__elg_dot_multiline_text_alignment_0());
-    target_is::<Prop<TruncationMode>>(
-        StyledText::new([TextRun::new("hi")]).__elg_dot_truncation_mode_0(),
-    );
+    target_is::<Prop<TruncationMode>>(Text::new("hi").__elg_dot_truncation_mode_0());
 }
 
 #[test]
@@ -91,9 +89,9 @@ fn the_helpers_of_builders_say_the_alignment_of_their_own_axis() {
 
 #[test]
 fn one_method_name_has_the_type_of_its_receiver() {
-    // `background` is a fill of a view and a colour of a run of text.
-    target_is::<Prop<ShapeStyle>>(Rectangle().into_view().__elg_dot_background_0());
-    target_is::<Color>(RunStyle::new().__elg_dot_background_0());
+    // `alignment` is across a row and across a column.
+    target_is::<VerticalAlignment>(HFlow::new().__elg_dot_alignment_0());
+    target_is::<HorizontalAlignment>(VFlow::new().__elg_dot_alignment_0());
 }
 
 #[test]

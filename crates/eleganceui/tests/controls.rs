@@ -375,27 +375,34 @@ fn the_menu_bar_of_the_app_is_placed_by_name() {
 }
 
 #[test]
-fn styled_text_is_made_of_runs_and_strings_and_is_as_wide_as_the_text_it_says() {
+fn a_text_is_made_of_a_block_of_texts_and_is_as_wide_as_the_text_it_says() {
+    let bold = true;
     let styled = elg! {
-        StyledText([
-            TextRun::new("Hello "),
-            TextRun::new("world").style(RunStyle::new().weight(Weight::Bold).underline(true)),
-        ])
+        Text {
+            Text("Hello ")
+
+            if bold {
+                Text("world").bold().underline(true)
+            }
+        }
     };
-    let strings = elg! {
-        StyledText(["Hello ", "world"])
+    let plain_parts = elg! {
+        Text("Hel") {
+            Text("lo ")
+            Text("world")
+        }
     };
     let plain = elg! {
         Text("Hello world")
     };
-    let (styled, strings, plain) = (
+    let (styled, plain_parts, plain) = (
         size_of(styled.into_view()),
-        size_of(strings.into_view()),
+        size_of(plain_parts.into_view()),
         size_of(plain.into_view()),
     );
 
-    // Strings are runs with no style, so they lay out as the text does; bold is wider.
-    assert_eq!(strings, plain);
+    // Bold is wider.
+    assert_eq!(plain_parts, plain);
     assert!(
         styled.0 >= plain.0 && styled.1 == plain.1,
         "{styled:?} {plain:?}"
@@ -403,17 +410,57 @@ fn styled_text_is_made_of_runs_and_strings_and_is_as_wide_as_the_text_it_says() 
 }
 
 #[test]
-fn a_text_run_and_a_style_are_elements_of_a_block_too() {
-    let run = elg! {
-        TextRun("tap me", style: RunStyle::new().underline(true))
+fn a_text_holds_links_and_components_and_a_format_puts_components_in_its_text() {
+    #[component]
+    fn UserPill(user: String) -> impl IntoView {
+        elg! {
+            Text("@{user}")
+                .padding(horizontal: 6)
+                .background_in(.surface, Capsule())
+        }
+    }
+
+    fn mentions(text: &TextFormat) {
+        for (at, name) in text.match_indices("@ada") {
+            text.replace(
+                at..at + name.len(),
+                elg! { UserPill(user: "ada".to_owned()) },
+            );
+        }
+
+        for (at, name) in text.match_indices("now") {
+            text.style(at..at + name.len(), |t| t.highlight(ThemeColor::Accent));
+        }
+    }
+
+    let sentence = elg! {
+        Text {
+            Text("Build ")
+            Text("succeeded").bold().foreground_style(.success)
+            Text(" by ")
+            UserPill(user: "ada".to_owned())
+            Text(". ")
+            Link("Inspect output", || {})
+        }
+        .selectable(true)
     };
-    let style = elg! {
-        RunStyle()
+    let shown = elg! { Text("Ask @ada now").format(mentions) };
+    let edited = elg! { TextArea("Message", State::new(String::new())).format(mentions) };
+
+    let held = |view: View| {
+        let tree = TreeRef::new();
+        let mount = Mount::new(&tree, &view, EnvironmentValues::new());
+
+        // One element holds the views that are in a text.
+        tree.children(mount.root())
+            .first()
+            .map_or(0, |views| tree.children(*views).len())
     };
 
-    assert_eq!(run.text, "tap me");
-    assert!(run.style.underline);
-    assert_eq!(style, RunStyle::new());
+    assert_eq!(held(sentence.into_view()), 6);
+    // Those of a format are made once the text is laid out.
+    assert_eq!(held(shown.into_view()), 0);
+    size_of(edited.into_view());
 }
 
 #[test]
