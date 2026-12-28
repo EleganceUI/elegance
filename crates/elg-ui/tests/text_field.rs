@@ -1596,3 +1596,27 @@ fn a_key_is_for_what_the_app_made_of_the_one_before_it() {
     window.frame();
     assert_eq!(content.get(), "a");
 }
+
+#[test]
+fn a_caret_that_the_app_leaves_where_it_is_stays_there_while_it_changes_the_text() {
+    let content = text("first");
+    let selection = State::new(TextSelection::caret(5));
+    let mut window = field_in(
+        TextField::new("Line", content)
+            .selection(selection)
+            .into_view()
+            .frame(160.0, 32.0),
+    );
+
+    window.frame();
+    window
+        .focus
+        .focus(window.focus.first_focusable(window.root), false, false);
+    window.frame();
+    content.set("first and second".to_owned());
+    window.frame();
+    assert_eq!(selection.get(), TextSelection::caret(5));
+
+    type_(&mut window, ",");
+    assert_eq!(content.get(), "first, and second");
+}

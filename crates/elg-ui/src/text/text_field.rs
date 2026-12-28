@@ -1202,11 +1202,13 @@ impl ViewNode for Editor {
                     if let (Some(binding), Some(requested)) =
                         (state.selection_binding, requested_selection)
                     {
-                        let explicitly_requested =
+                        let is_new =
                             !state.has_synced_selection || requested != state.last_synced_selection;
 
-                        if explicitly_requested {
-                            let was_initialized = state.has_synced_selection;
+                        // The caret is where its binding says also in another text: that it says the same as before
+                        // does not mean that the app did not ask for it.
+                        if text_changed || is_new {
+                            let is_moved = state.has_synced_selection && is_new;
 
                             sel_changed = state
                                 .editor
@@ -1221,16 +1223,8 @@ impl ViewNode for Editor {
                                 write_selection = Some((binding, actual));
                             }
 
-                            if was_initialized && sel_changed && state.focused {
+                            if is_moved && sel_changed && state.focused {
                                 state.pending_reveal = true;
-                            }
-                        } else if text_changed {
-                            let actual = state.editor.text_selection();
-
-                            state.last_synced_selection = actual;
-
-                            if actual != requested {
-                                write_selection = Some((binding, actual));
                             }
                         }
                     }
