@@ -11,8 +11,9 @@ use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, GlyphRun, RectCommand};
 use elg_ui::{
     AccessNode, AccessRole, AccessTree, EnvironmentValues, EventExt, Font, FontExt, HStack,
-    IntoView, LifecycleExt, Link, Mount, PlainLinkStyle, ShapeExt, Text, TextFormat, ThemeColor,
-    TreeRef, View, ViewExt, Weight, build_accessibility_tree,
+    IntoView, LifecycleExt, Link, LinkConfiguration, LinkStyle, Mount, PlainLinkStyle,
+    PointerStyle, ShapeExt, Text, TextFormat, ThemeColor, TreeRef, View, ViewExt, Weight,
+    build_accessibility_tree,
 };
 use std::cell::{Cell, RefCell};
 use std::ops::Bound;
@@ -1073,5 +1074,39 @@ fn a_press_on_a_link_that_moves_on_selects_and_does_not_open_it() {
             .clipboard()
             .text()
             .is_some_and(|text| !text.is_empty() && "the whole guide".contains(&text))
+    );
+}
+
+#[test]
+fn the_pointer_is_a_hand_over_a_link_also_in_a_text_that_can_be_selected() {
+    struct Boxed;
+
+    impl LinkStyle for Boxed {
+        fn make_body(&self, link: LinkConfiguration) -> View {
+            link.label().padding(3.0)
+        }
+    }
+
+    let over = |view: View| {
+        let mut window = Window::sized(view, 400.0, 30.0);
+
+        window.step();
+
+        [5.0, 60.0].map(|x| {
+            window.move_to(x, 10.0);
+            window.events().pointer_style()
+        })
+    };
+    let link = || Link::new("the whole guide", || {});
+    let within = |link: Link| Text::new("Read ").child(link).selectable(true).into_view();
+    let (hand, text) = (PointerStyle::Pointer, PointerStyle::Text);
+
+    assert_eq!(over(link().into_view()), [hand, hand]);
+    assert_eq!(over(within(link())), [text, hand]);
+    assert_eq!(over(within(link().style(PlainLinkStyle))), [text, hand]);
+    assert_eq!(over(within(link().style(Boxed))), [text, hand]);
+    assert_eq!(
+        over(within(link()).disabled(true)),
+        [PointerStyle::Arrow; 2]
     );
 }

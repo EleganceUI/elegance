@@ -9,7 +9,6 @@ use crate::environment::prop::Prop;
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::PointerStyle;
 use crate::events::callback;
-use crate::events::handlers::EventExt;
 use crate::graphics::decoration::DecorationExt;
 use crate::graphics::shapes::{Rectangle, ShapeExt};
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
@@ -85,7 +84,8 @@ impl LinkConfiguration {
     }
 }
 
-/// How a link looks. The link handles the pointer, keys and focus itself; the style only draws.
+/// How a link looks. The link handles the pointer, which is a hand over it while it is enabled, keys and
+/// focus itself; the style only draws.
 pub trait LinkStyle: 'static {
     /// The appearance of a link, made once for it, where the environment of the link is current.
     fn make_body(&self, link: LinkConfiguration) -> View;
@@ -404,6 +404,7 @@ impl LinkNode {
         ControlOptions {
             on_modified_click,
             flows_in_text: true,
+            pointer_style: Some(PointerStyle::Pointer),
             ..ControlOptions::default()
         }
     }
@@ -528,8 +529,7 @@ impl ViewNode for LinkNode {
     }
 }
 
-/// The default link look: accent-tinted label with a pointing hand cursor and a subtle underline
-/// when hovered or focused.
+/// The default link look: accent-tinted label with a subtle underline when hovered or focused.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DefaultLinkStyle;
 
@@ -567,15 +567,6 @@ impl LinkStyle for DefaultLinkStyle {
             }
         });
 
-        let state = link.clone();
-        let cursor = Prop::from_fn(move || {
-            if state.is_enabled() {
-                PointerStyle::Pointer
-            } else {
-                PointerStyle::Automatic
-            }
-        });
-
         // In a text it is a word like the others: a line that is drawn with the letters wraps with them.
         if link.is_in_text() {
             return link
@@ -583,8 +574,7 @@ impl LinkStyle for DefaultLinkStyle {
                 .foreground_style(foreground)
                 .environment::<UnderlineKey>(Prop::from_environment(move |environment| {
                     underlined() || environment.get::<UnderlineKey>()
-                }))
-                .pointer_style(cursor);
+                }));
         }
 
         let line = Rectangle.fill(underline).frame_flexible(
@@ -598,25 +588,15 @@ impl LinkStyle for DefaultLinkStyle {
             .foreground_style(foreground)
             .padding_edges(elg_geometry::Edges::BOTTOM, 2.0)
             .overlay_aligned(line, Alignment::BOTTOM)
-            .pointer_style(cursor)
     }
 }
 
-/// Just the label, with a pointing hand cursor while enabled.
+/// Just the label.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PlainLinkStyle;
 
 impl LinkStyle for PlainLinkStyle {
     fn make_body(&self, link: LinkConfiguration) -> View {
-        let state = link.clone();
-        let cursor = Prop::from_fn(move || {
-            if state.is_enabled() {
-                PointerStyle::Pointer
-            } else {
-                PointerStyle::Automatic
-            }
-        });
-
-        link.label().pointer_style(cursor)
+        link.label()
     }
 }

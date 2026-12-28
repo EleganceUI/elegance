@@ -89,6 +89,9 @@ pub(crate) struct ControlOptions {
     pub on_modified_click: Option<Rc<dyn Fn(elg_platform::Modifiers)>>,
     /// In a `Text`, what the control shows flows and wraps with what is written around it.
     pub flows_in_text: bool,
+    /// The shape of the pointer over it while it is enabled. What its style gives the views in it does
+    /// nothing, as the control has the pointer.
+    pub pointer_style: Option<PointerStyle>,
 }
 
 impl ControlHandler {
@@ -202,6 +205,14 @@ impl EventHandler for ControlHandler {
             }
             PointerKind::Cancel | PointerKind::Hover => EventResult::NONE,
         }
+    }
+
+    fn pointer_style(&self, _: Point) -> PointerStyle {
+        let style = self.runtime.borrow().options.pointer_style;
+
+        style
+            .filter(|_| self.enabled())
+            .unwrap_or(PointerStyle::Automatic)
     }
 
     fn hover(&mut self, inside: bool) -> EventResult {
