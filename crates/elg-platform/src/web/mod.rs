@@ -3,10 +3,11 @@
 //!
 //! What can be said without a browser is here on every target, and is tested on all of them: how the
 //! keys, buttons and the wheel of the DOM are told ([`translate`]), how events are kept for the next
-//! turn ([`queue`]), and when the next turn is to be run ([`plan`]). What talks to the browser lives
-//! under `browser` (`#[cfg(target_arch = "wasm32")]`).
+//! turn ([`queue`]), when the next turn is to be run ([`plan`]), and what the file picker is asked for
+//! ([`pick`]). What talks to the browser lives under `browser` (`#[cfg(target_arch = "wasm32")]`).
 
 pub mod aria;
+pub mod pick;
 pub mod plan;
 pub mod queue;
 pub mod translate;

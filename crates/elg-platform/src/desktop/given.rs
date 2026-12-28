@@ -1,7 +1,7 @@
 //! Files that the person gave the app without a path: on the web, a page is given the bytes of a file that is
-//! dropped on it, and not where it is. They are kept here under paths of their own (`/given/<n>/<name>`), which the
-//! drop tells as it tells the paths of a desktop's files, and [`read_file`] reads either kind: so an app that reads a
-//! dropped file with it reads it on every platform.
+//! dropped on it or chosen in the browser's file picker, and not where it is. They are kept here under paths of their
+//! own (`/given/<n>/<name>`), which the drop and the dialog tell as they tell the paths of a desktop's files, and
+//! [`read_file`] reads either kind: so an app that reads a file with it reads it on every platform.
 
 use std::collections::VecDeque;
 use std::io;

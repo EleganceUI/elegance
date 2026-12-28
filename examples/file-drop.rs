@@ -1,16 +1,19 @@
-//! OS file drag-and-drop: `cargo run -p eleganceui-examples --example file-drop`.
+//! Files from the person, dropped or chosen: `cargo run -p eleganceui-examples --example file-drop`, and in a browser
+//! `cargo xtask web file-drop --serve`.
 //!
 //! Demonstrates per-view drop zones with live `.on_drop(is_targeted: ..., files: ...)` targeting,
 //! window-level drag state (`WindowRef::is_dragging_files`), app-wide fallback handling
-//! (`App::on_drop_with`), and cross-platform file reading (`eleganceui::desktop::read_file`).
+//! (`App::on_drop_with`), the open dialog (`eleganceui::desktop::choose_files`), and cross-platform file reading
+//! (`eleganceui::desktop::read_file`).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use eleganceui::desktop::read_file;
+use eleganceui::desktop::{FileFilter, OpenFilesOptions, choose_files, read_file};
 use eleganceui::prelude::*;
 use std::path::PathBuf;
 
-fn summarize_files(target: &str, files: &[PathBuf], at: Point) -> String {
+/// The names of the files and how large they are, read in the same way whether they were dropped or chosen.
+fn describe_files(files: &[PathBuf]) -> String {
     let entries: Vec<String> = files
         .iter()
         .map(|path| {
@@ -23,9 +26,13 @@ fn summarize_files(target: &str, files: &[PathBuf], at: Point) -> String {
         })
         .collect();
 
+    entries.join(", ")
+}
+
+fn summarize_files(target: &str, files: &[PathBuf], at: Point) -> String {
     format!(
         "{target} received {} at ({:.0}, {:.0})",
-        entries.join(", "),
+        describe_files(files),
         at.x,
         at.y
     )
@@ -79,6 +86,22 @@ fn DropZone(title: String, accent: Color, status: State<String>) -> impl IntoVie
 fn FileDropDemo(status: State<String>) -> impl IntoView {
     let window = Environment::<WindowKey>::new();
     let window_color = window.clone();
+    let open = move || {
+        choose_files(
+            OpenFilesOptions {
+                filters: vec![FileFilter::new("Text and images", &["txt", "md", "png"])],
+                multiple: true,
+                ..Default::default()
+            },
+            move |files| {
+                status.set(if files.is_empty() {
+                    "No files chosen".to_owned()
+                } else {
+                    format!("Chose {}", describe_files(&files))
+                });
+            },
+        );
+    };
 
     elg! {
         VStack(spacing: 16) {
@@ -111,6 +134,7 @@ fn FileDropDemo(status: State<String>) -> impl IntoView {
                     status: status,
                 )
             }
+            Button("Open files…", open)
             Text("{status}").font(.callout)
         }
         .padding(24)
@@ -127,7 +151,7 @@ fn main() -> Result<std::process::ExitCode, Error> {
         })
     });
     app.window(
-        WindowDesc::new("File Drop").size(620, 320),
+        WindowDesc::new("File Drop").size(620, 380),
         FileDropDemo { status },
     );
     app.run()

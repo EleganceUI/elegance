@@ -37,7 +37,7 @@ Accept files or text dragged from outside the application with `.on_drop_with(|o
 ## Clipboard & Desktop Services (`eleganceui::desktop`)
 
 - **Rich clipboard (`ClipboardKey`):** Read and write plain text, HTML, RGBA `ClipboardImage`, and file lists via `Environment::<ClipboardKey>::new().get()`.
-- **File dialogs:** `desktop::choose_files`, `desktop::choose_folders`, `desktop::choose_save_file`.
+- **File dialogs:** `desktop::choose_files`, `desktop::choose_folders`, `desktop::choose_save_file`. On the web `choose_files` opens the browser's file picker, which the browser allows only right after a click, a tap or a key, so call it from the handler of a button. Read the chosen files with `desktop::read_file(&path)`, as with dropped files. `choose_folders` and `choose_save_file` are not supported on the web: they log that and answer with nothing.
 - **System integration:** `desktop::notify` (OS notifications), `desktop::set_badge`, `desktop::set_progress`, `desktop::TrayIcon` (system tray with menus), `desktop::open_url`, `desktop::open_path`, `desktop::reveal_in_file_manager`.
 - **Deep links:** Handle OS URL launches (`myapp://...`) with `App::on_open_urls` (forwarded automatically to mounted `Router` views).
 
