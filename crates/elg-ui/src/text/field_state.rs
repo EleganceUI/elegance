@@ -733,6 +733,18 @@ impl FieldState {
             });
         }
 
+        // Where a line wraps, its end is the same place in the text as the start of the next one. The caret
+        // is on the next one there, and does not stop at the end.
+        stops.dedup_by(|next, end| {
+            let same = next.byte == end.byte;
+
+            if same {
+                *end = *next;
+            }
+
+            same
+        });
+
         let lines = shaped.layout.lines().len().max(1);
 
         self.editor.set_geometry(Geometry { stops, lines });
@@ -793,7 +805,8 @@ impl FieldState {
         Size::new(width, last.top + last.height)
     }
 
-    /// The caret stop of what is shown at `byte`: where it is and on which line.
+    /// The caret stop of what is shown at `byte`: where it is and on which line, which is the next one where a
+    /// line wraps.
     fn stop_at(&self, byte: usize) -> (f32, usize) {
         let Some(shaped) = &self.shaped else {
             return (0.0, 0);
@@ -801,8 +814,7 @@ impl FieldState {
         let stops = shaped.layout.caret_stops();
         let stop = stops
             .iter()
-            .find(|stop| stop.byte == byte)
-            .or_else(|| stops.iter().rev().find(|stop| stop.byte < byte))
+            .rfind(|stop| stop.byte <= byte)
             .or(stops.first());
 
         stop.map_or((0.0, 0), |stop| (stop.x, stop.line))

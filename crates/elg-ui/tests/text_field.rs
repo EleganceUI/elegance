@@ -1517,3 +1517,47 @@ fn a_field_of_several_lines_is_told_as_one() {
         assert!(access.nodes.iter().any(|node| node.info.role == role));
     }
 }
+
+#[test]
+fn where_a_line_wraps_the_caret_is_at_the_start_of_the_next_one_and_not_at_its_end() {
+    let selection = State::new(TextSelection::default());
+    let mut window = Window::sized(
+        TextArea::new("Notes", text("wide words wrap here"))
+            .selection(selection)
+            .into_view()
+            .frame(120.0, 80.0),
+        200.0,
+        100.0,
+    );
+    let second = "wide words ".len();
+    // From the left of the text in whole points, and the line.
+    let caret = |window: &mut Window| {
+        let inside = clip(&commands(window));
+        let caret = inner_rects(&inside)[0].rect;
+
+        (
+            (caret.x - inside.rect.x - caret.width).round(),
+            ((caret.y - inside.rect.y) / 20.0).round(),
+        )
+    };
+
+    // A press at the start of the second line.
+    commands(&mut window);
+    click_in(&mut window, 11.0, 38.0);
+    assert_eq!(selection.peek(), TextSelection::caret(second));
+    assert_eq!(caret(&mut window), (0.0, 1.0));
+
+    // The end of the first line is before the space that it wraps at.
+    key(&mut window, Key::Up, none());
+    key(&mut window, Key::End, none());
+    assert_eq!(selection.peek(), TextSelection::caret(second - 1));
+
+    let (x, line) = caret(&mut window);
+
+    assert!(x > 50.0 && line == 0.0, "{x} {line}");
+
+    key(&mut window, Key::Right, none());
+    assert_eq!(caret(&mut window), (0.0, 1.0));
+    key(&mut window, Key::Home, none());
+    assert_eq!(selection.peek(), TextSelection::caret(second));
+}
