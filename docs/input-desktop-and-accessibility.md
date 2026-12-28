@@ -30,6 +30,8 @@ elg! {
 }
 ```
 
+A `ScrollView` scrolls by itself while a drag is held near its edge, if the drag began in it or can be dropped there. A drag goes on when its row is scrolled out of a lazy list, and is cancelled when the item is removed from it.
+
 ### OS File & Text Drops (`EventExt`)
 
 Accept files or text dragged from outside the application with `.on_drop_with(|o| ...)` (or `.on_drop(is_targeted: ..., files: ..., text: ...)` in `elg!`). Always read dropped files using `eleganceui::files::read_file(&path)` so the same code works on desktop and web (see `examples/file-drop.rs`).

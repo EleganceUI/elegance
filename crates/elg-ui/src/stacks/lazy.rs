@@ -1104,6 +1104,15 @@ impl ElementKind for LazyElement {
             None
         };
 
+        // The row that is dragged stays made as well, as the drag ends with it.
+        let held = layout.held_child(id).and_then(|slot| {
+            let (key, _) = lazy.rows.iter().find(|(_, row)| row.slot() == slot)?;
+
+            (0..lazy.items.len())
+                .find(|index| lazy.items[*index].key == key.0 && lazy.occurrences[*index] == key.1)
+        });
+        let kept = |index: usize| Some(index) == active_sticky || Some(index) == held;
+
         let mut placements: Vec<Placement> = Vec::new();
         let mut window: BTreeSet<usize> = BTreeSet::new();
         let mut sticky_positions: Vec<(usize, f32)> = Vec::new();
@@ -1123,15 +1132,13 @@ impl ElementKind for LazyElement {
                 sticky_positions.push((index, position as f32));
             }
 
-            let in_window = (position + f64::from(size) >= sight.low && position <= sight.high)
-                || Some(index) == active_sticky;
+            let in_window =
+                (position + f64::from(size) >= sight.low && position <= sight.high) || kept(index);
 
             if in_window {
                 let zero_step = size + lazy.spacing <= 0.0;
 
-                if Some(index) == active_sticky
-                    || !(in_scroll && zero_step && zero_run >= MAX_ZERO_WINDOW)
-                {
+                if kept(index) || !(in_scroll && zero_step && zero_run >= MAX_ZERO_WINDOW) {
                     window.insert(index);
 
                     if zero_step {
@@ -1218,9 +1225,7 @@ impl ElementKind for LazyElement {
                 position += f64::from(size + lazy.spacing);
             }
 
-            if let Some(sticky) = shifted_active_sticky {
-                window.insert(sticky);
-            }
+            window.extend(shifted_active_sticky.into_iter().chain(held));
         }
 
         lazy.shown.clear();

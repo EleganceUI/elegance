@@ -210,6 +210,14 @@ impl EventTarget {
         self.with(|handler| handler.take_drag_start())
     }
 
+    pub(crate) fn drag_speed(&self, at: Point) -> Point {
+        self.with(|handler| handler.drag_speed(at))
+    }
+
+    pub(crate) fn drift(&self, speed: Point) {
+        self.with(|handler| handler.drift(speed));
+    }
+
     pub(crate) fn drop_destination_binding(
         &self,
     ) -> Option<crate::events::drag_drop::DropDestinationBinding> {

@@ -407,7 +407,8 @@ pub trait EventExt<Out = Self>: Sized {
 
     // Drag and drop, and selection.
 
-    /// Makes the view draggable with a cloneable `payload` value.
+    /// Makes the view draggable with a cloneable `payload` value. A scroll view that it comes from, or can be dropped in,
+    /// scrolls while the drag is near its edge.
     fn draggable<T: Clone + 'static>(self, payload: T) -> Out {
         self.draggable_with(payload, |options| options)
     }

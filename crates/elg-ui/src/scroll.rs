@@ -29,6 +29,10 @@ use std::rc::{Rc, Weak};
 
 /// What an arrow key scrolls.
 const LINE: f32 = 40.0;
+/// This close to an edge, what is dragged scrolls the view, or a quarter of a view that is short.
+const DRAG_EDGE: f32 = 40.0;
+/// How fast it does at the edge itself, in points per second.
+const DRAG_SPEED: f32 = 600.0;
 /// How much room is left around what is scrolled into sight.
 const REVEAL_MARGIN: f32 = 8.0;
 /// The space between a scroll bar and the edge.
@@ -1087,6 +1091,20 @@ impl ScrollState {
 }
 
 type Shared = Rc<RefCell<ScrollState>>;
+
+/// How fast a view of `length` from `start` on scrolls for what is dragged at `at`: faster the nearer that is to an edge,
+/// and as fast as it can past it.
+fn drag_speed(at: f32, start: f32, length: f32) -> f32 {
+    let edge = DRAG_EDGE.min(length / 4.0);
+
+    if edge <= 0.0 {
+        return 0.0;
+    }
+
+    let near = |distance: f32| (1.0 - distance / edge).clamp(0.0, 1.0);
+
+    (near(start + length - at) - near(at - start)) * DRAG_SPEED
+}
 
 /// Drains queued phase and scroll-change callbacks outside any `ScrollState` or `Tree` borrow.
 fn flush_notifications(shared: &Shared) {
@@ -2557,6 +2575,44 @@ impl ScrollHandler {
         }
     }
 
+    /// Glides on from `velocity` to where the view snaps.
+    fn settle(&self, velocity: Point, now: f64) {
+        let (visual, max) = {
+            let state = self.state.borrow();
+
+            (state.offset(), state.max_offset())
+        };
+        let projected = Point::new(
+            ScrollMotion::projected_position(visual.x, velocity.x, max.x),
+            ScrollMotion::projected_position(visual.y, velocity.y, max.y),
+        );
+        let snapped = resolve_snap_for(&self.state, visual, projected, velocity, (0, 0));
+        let mut state = self.state.borrow_mut();
+
+        if max.x > 0.5 {
+            state
+                .motion_x
+                .start_to(visual.x, velocity.x, snapped.x, max.x, now);
+        } else {
+            state.motion_x.stop();
+        }
+
+        if max.y > 0.5 {
+            state
+                .motion_y
+                .start_to(visual.y, velocity.y, snapped.y, max.y, now);
+        } else {
+            state.motion_y.stop();
+        }
+
+        if !state.motion_x.is_active() && !state.motion_y.is_active() {
+            state.overscroll = None;
+            state.fade_indicators();
+        }
+
+        state.sync_observation(now);
+    }
+
     /// Whether `event` goes along an axis that the view scrolls.
     fn scrolls_along(&self, event: &ScrollEvent) -> bool {
         let state = self.state.borrow();
@@ -2615,7 +2671,7 @@ impl ScrollHandler {
             }
             GesturePhase::Ended | GesturePhase::Cancelled => {
                 let cancelled = event.phase == GesturePhase::Cancelled;
-                let (was_trackpad, moved, has_snap, visual, vx, vy, max, scrolls_x, scrolls_y) = {
+                let (was_trackpad, moved, has_snap, vx, vy) = {
                     let mut state = self.state.borrow_mut();
                     let was_trackpad = state.trackpad_scrolling;
                     let mut moved = false;
@@ -2639,17 +2695,7 @@ impl ScrollHandler {
                     state.trackpad_scrolling = false;
                     state.trackpad_velocity.clear();
 
-                    (
-                        was_trackpad,
-                        moved,
-                        state.snap_behavior.is_active(),
-                        state.offset(),
-                        vx,
-                        vy,
-                        state.max_offset(),
-                        state.scrolls(Axis::Horizontal),
-                        state.scrolls(Axis::Vertical),
-                    )
+                    (was_trackpad, moved, state.snap_behavior.is_active(), vx, vy)
                 };
 
                 if !was_trackpad && !moved {
@@ -2657,50 +2703,7 @@ impl ScrollHandler {
                 }
 
                 if has_snap {
-                    let projected = Point::new(
-                        if scrolls_x && max.x > 0.5 {
-                            ScrollMotion::projected_position(visual.x, vx, max.x)
-                        } else {
-                            0.0
-                        },
-                        if scrolls_y && max.y > 0.5 {
-                            ScrollMotion::projected_position(visual.y, vy, max.y)
-                        } else {
-                            0.0
-                        },
-                    );
-                    let snapped = resolve_snap_for(
-                        &self.state,
-                        visual,
-                        projected,
-                        Point::new(vx, vy),
-                        (0, 0),
-                    );
-                    let clock = frame_time();
-                    let mut state = self.state.borrow_mut();
-
-                    if scrolls_x && max.x > 0.5 {
-                        state
-                            .motion_x
-                            .start_to(visual.x, vx, snapped.x, max.x, clock);
-                    } else {
-                        state.motion_x.stop();
-                    }
-
-                    if scrolls_y && max.y > 0.5 {
-                        state
-                            .motion_y
-                            .start_to(visual.y, vy, snapped.y, max.y, clock);
-                    } else {
-                        state.motion_y.stop();
-                    }
-
-                    if !state.motion_x.is_active() && !state.motion_y.is_active() {
-                        state.overscroll = None;
-                        state.fade_indicators();
-                    }
-
-                    state.sync_observation(clock);
+                    self.settle(Point::new(vx, vy), frame_time());
 
                     return EventResult {
                         consumed: true,
@@ -2747,6 +2750,69 @@ impl EventHandler for ScrollHandler {
         }
 
         result
+    }
+
+    fn drag_speed(&self, at: Point) -> Point {
+        let state = self.state.borrow();
+        let (view, offset, max) = (state.drawn_viewport, state.offset(), state.max_offset());
+        let along = |beside: bool, speed: f32, offset: f32, max: f32| {
+            let has_room = (speed < 0.0 && offset > 0.0) || (speed > 0.0 && offset < max);
+
+            if beside && has_room { speed } else { 0.0 }
+        };
+
+        Point::new(
+            along(
+                (view.y..=view.max_y()).contains(&at.y),
+                drag_speed(at.x, view.x, view.width),
+                offset.x,
+                max.x,
+            ),
+            along(
+                (view.x..=view.max_x()).contains(&at.x),
+                drag_speed(at.y, view.y, view.height),
+                offset.y,
+                max.y,
+            ),
+        )
+    }
+
+    fn drift(&mut self, speed: Point) {
+        let snaps = {
+            let state = &mut *self.state.borrow_mut();
+            let offset = state.offset();
+            let was_drifting = state.motion_x.is_drifting() || state.motion_y.is_drifting();
+
+            for (motion, from, speed) in [
+                (&mut state.motion_x, offset.x, speed.x),
+                (&mut state.motion_y, offset.y, speed.y),
+            ] {
+                if speed != 0.0 {
+                    motion.drift(from, speed);
+                } else if motion.is_drifting() {
+                    motion.stop();
+                }
+            }
+
+            if speed != Point::default() {
+                state.show_indicators();
+
+                false
+            } else if was_drifting {
+                state.overscroll = None;
+                state.fade_indicators();
+
+                state.snap_behavior.is_active()
+            } else {
+                return;
+            }
+        };
+
+        if snaps {
+            self.settle(Point::default(), frame_time());
+        }
+
+        self.moved();
     }
 
     fn hover(&mut self, inside: bool) -> EventResult {
@@ -2855,45 +2921,7 @@ impl EventHandler for ScrollHandler {
                     };
 
                     if has_snap {
-                        let projected = Point::new(
-                            if scrolls_x && max.x > 0.5 {
-                                ScrollMotion::projected_position(visual.x, vx, max.x)
-                            } else {
-                                0.0
-                            },
-                            if scrolls_y && max.y > 0.5 {
-                                ScrollMotion::projected_position(visual.y, vy, max.y)
-                            } else {
-                                0.0
-                            },
-                        );
-                        let snapped = resolve_snap_for(
-                            &self.state,
-                            visual,
-                            projected,
-                            Point::new(vx, vy),
-                            (0, 0),
-                        );
-                        let mut state = self.state.borrow_mut();
-
-                        if scrolls_x && max.x > 0.5 {
-                            state.motion_x.start_to(visual.x, vx, snapped.x, max.x, now);
-                        } else {
-                            state.motion_x.stop();
-                        }
-
-                        if scrolls_y && max.y > 0.5 {
-                            state.motion_y.start_to(visual.y, vy, snapped.y, max.y, now);
-                        } else {
-                            state.motion_y.stop();
-                        }
-
-                        if !state.motion_x.is_active() && !state.motion_y.is_active() {
-                            state.overscroll = None;
-                            state.fade_indicators();
-                        }
-
-                        state.sync_observation(now);
+                        self.settle(Point::new(vx, vy), now);
                     } else {
                         let mut state = self.state.borrow_mut();
 
