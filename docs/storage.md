@@ -27,7 +27,7 @@ fn main() -> Result<std::process::ExitCode, Error> {
 }
 ```
 
-The id is in reverse-DNS form: two parts or more with dots between them, of ASCII letters, digits, `-` and `_`. Keep it for good. Under another id the app does not find what it saved. The name of the executable does not matter, and two apps with different ids never see each other's values, also where one site serves both. Upper and lower case make no other id. For an app in a bundle on macOS, use the identifier of the bundle.
+The id is in reverse-DNS form: two parts or more with dots between them, of ASCII letters, digits, `-` and `_`. Keep it for good. Under another id the app does not find what it saved. The name of the executable does not matter, and two apps with different ids never see each other's values, also where one site serves both. Upper and lower case make no other id, but write it the same way in every version: on a Mac whose disk tells them apart, the preferences may not be found under another spelling. For an app in a bundle on macOS, use the identifier of the bundle.
 
 Using the storage without an id is an `ErrorKind::Usage` error.
 

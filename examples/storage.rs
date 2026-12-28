@@ -3,7 +3,7 @@
 //!
 //! The first counter is saved (`storage::kv`): it goes on where it was when the app runs again. The second is the
 //! session's (`storage::session`): it is gone when the app was closed, and in a browser it is there after the page is
-//! loaded again and not in another tab. The size of the window is read before the app runs.
+//! loaded again and not in another tab. How often the app was started is read and saved before it runs.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
