@@ -38,6 +38,9 @@ async fn open(name: &str, schema: Schema) -> Database {
     database(name, schema).await.expect("the database opens")
 }
 
+/// No ids. On Linux a crate has another type to compare an `i64` with, so `[]` alone does not say what it is empty of.
+const NONE: [i64; 0] = [];
+
 /// Notes with an id, by their folder and date.
 fn notes() -> Schema {
     Schema::new(|first| {
@@ -213,9 +216,9 @@ async fn an_index_gives_ranges_in_order() {
         found(&database, by().range("inboxes"..="sent")).await,
         [4, 1]
     );
-    assert_eq!(found(&database, by().range("t"..)).await, []);
-    assert_eq!(found(&database, by().range("b".."a")).await, []);
-    assert_eq!(found(&database, by().limit(0)).await, []);
+    assert_eq!(found(&database, by().range("t"..)).await, NONE);
+    assert_eq!(found(&database, by().range("b".."a")).await, NONE);
+    assert_eq!(found(&database, by().limit(0)).await, NONE);
     assert_eq!(found(&database, by().limit(100)).await.len(), 6);
 }
 
@@ -266,7 +269,7 @@ async fn an_index_follows_its_records() {
     assert_eq!(found(&database, inbox()).await, [2]);
 
     database.delete("notes", 2).await.unwrap();
-    assert_eq!(found(&database, inbox()).await, []);
+    assert_eq!(found(&database, inbox()).await, NONE);
 }
 
 async fn a_transaction_that_fails_changes_nothing() {
@@ -353,7 +356,7 @@ async fn a_database_is_there_when_it_is_opened_again() {
     assert_eq!(found(&database, Query::all()).await, [1, 2]);
     assert_eq!(
         found(&open(&new_name(), notes()).await, Query::all()).await,
-        []
+        NONE
     );
 }
 
