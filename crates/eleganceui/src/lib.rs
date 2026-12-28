@@ -40,11 +40,11 @@
 //! | `"{count} left"` | Reactive string closure (`move \|\| format!("{count} left")`) |
 //! | `{ expr }` | Any Rust expression implementing [`IntoView`] |
 //! | `#[component]` | Turns a function into a [`Component`] with prop equality for in-place updates |
+//! | `#[component(constructor)]` | On the impl of a struct: `elg!` makes it with `new`, with its methods as named arguments |
 //! | `#[derive(DotValues)]` | Exposes unit enum variants as `.snake_case` dot shorthands in `elg!` |
 //! | `#[derive(ViewExt)]` | Gives a component every modifier of views; the derive of a family (`LayoutExt`, ...) gives it that one |
 //! | `#[derive(ChildrenExt)]` | Lets a struct with a field `children: Children` take a block |
 //! | `#[derive(Route)]` | Derives [`Routable`] for URL-path [`Router`] enums with stacked layouts and queries |
-//! | `#[elg_builder]` | Adds typed leading-dot helpers (and optional constructor) to custom view builders |
 //! | `asset!("path")` | Embeds bytes from `<crate>/assets/<path>` as an [`ImageSource`] |
 //!
 //! # Finding View Modifiers
@@ -179,7 +179,7 @@ pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-pub use eleganceui_macros::{DotValues, Route, component, elg, elg_builder};
+pub use eleganceui_macros::{DotValues, Route, component, elg};
 pub use elg_core::Os;
 pub use elg_ui::{IntoProp, IntoView, Prop, View};
 

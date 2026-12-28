@@ -3,8 +3,8 @@
 //     Card(title: "Members", density: .compact) { ... }
 //         .highlighted(color: .accent, width: 2)
 //
-// A component written as a struct instead of with #[component], for when it has methods of its own:
-// - `#[elg_builder(constructor)]` lets elg! make it with `Card(...)` (it calls `new`), and makes
+// A component written as a struct instead of a function, for when it has methods of its own:
+// - `#[component(constructor)]` lets elg! make it with `Card(...)` (it calls `new`), and makes
 //   `.compact` work for `density` even though it takes exactly a `Density`, not `impl Into`.
 // - The builder methods are its named arguments.
 // - `#[derive(ChildrenExt)]` puts the views of its block in the field `children`, and `#[derive(StyleExt)]`
@@ -41,7 +41,8 @@ impl Default for Highlight {
     }
 }
 
-#[elg_builder]
+// Without `constructor`, since elg! only calls its methods: `.accent` is looked up in what `color` takes.
+#[component]
 impl Highlight {
     pub fn color(mut self, color: ThemeColor) -> Self {
         self.color = color;
@@ -61,7 +62,7 @@ pub struct Card {
     children: Children,
 }
 
-#[elg_builder(constructor)]
+#[component(constructor)]
 impl Card {
     pub fn new() -> Self {
         Self {

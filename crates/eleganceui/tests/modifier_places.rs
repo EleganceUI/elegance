@@ -33,7 +33,7 @@ struct FieldStruct {
     input: ViewModifiers,
 }
 
-#[elg_builder(constructor)]
+#[component(constructor)]
 impl FieldStruct {
     fn new() -> Self {
         Self::default()

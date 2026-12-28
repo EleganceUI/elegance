@@ -4,11 +4,13 @@
 // and which is a Component once every required prop is set. Required props are type
 // parameters that start as `Missing`, so a missing one is a compile error. A prop `children: Children`
 // takes the block, and is empty without one. A `derive` or an `ext` under the attribute is the struct's.
+//
+// On an impl or a trait it is `methods.rs` that expands it.
 
 use crate::ext::{children_impl, is_type};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::{FnArg, ItemFn, Pat, Token, Type, parse::Parser, punctuated::Punctuated};
+use syn::{FnArg, Item, ItemFn, Pat, Token, Type, parse::Parser, punctuated::Punctuated};
 
 struct Prop {
     name: syn::Ident,
@@ -134,15 +136,26 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
     }
 }
 
+/// A function is made a component. What has methods, an impl or a trait, gets what `elg!` needs to call them.
 fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
+    match syn::parse2(item)? {
+        Item::Fn(function) => of_function(attr, function),
+        item @ (Item::Impl(_) | Item::Trait(_)) => crate::methods::of_methods(attr, item),
+        item => Err(syn::Error::new_spanned(
+            item,
+            "#[component] goes on a function, on the impl with the methods of a struct, or on a trait",
+        )),
+    }
+}
+
+fn of_function(attr: TokenStream, mut function: ItemFn) -> syn::Result<TokenStream> {
     if !attr.is_empty() {
         let _ = Punctuated::<syn::Meta, Token![,]>::parse_terminated.parse2(attr.clone())?;
         return Err(syn::Error::new_spanned(
             attr,
-            "#[component] takes no arguments",
+            "#[component] takes no arguments on a function: `constructor` is for the impl with the methods of a struct",
         ));
     }
-    let mut function: ItemFn = syn::parse2(item)?;
     if !function.sig.generics.params.is_empty() {
         return Err(syn::Error::new_spanned(
             &function.sig.generics,
@@ -477,5 +490,62 @@ mod tests {
 
         assert!(keeps(quote!(padding, EventExt)));
         assert!(!keeps(quote!(EventExt)));
+    }
+
+    #[test]
+    fn the_methods_of_a_struct_can_be_called_in_the_dsl() {
+        let card = quote! {
+            impl Card {
+                pub fn new() -> Self { todo!() }
+                pub fn density(mut self, density: Density) -> Self { todo!() }
+            }
+        };
+        let expand = |attr| {
+            expand_inner(attr, card.clone())
+                .expect("expands")
+                .to_string()
+        };
+
+        let made = expand(quote!(constructor));
+        let bare = expand(quote!());
+
+        for out in [&made, &bare] {
+            assert!(out.contains("__elg_dot_density_0"), "{out}");
+        }
+        assert!(made.contains("ElgNew < () > for Card"), "{made}");
+        assert!(!bare.contains("ElgNew"), "{bare}");
+    }
+
+    #[test]
+    fn what_is_neither_a_function_nor_has_methods_is_an_error() {
+        let error = |attr, item| {
+            expand_inner(attr, item)
+                .expect_err("it is no component")
+                .to_string()
+        };
+
+        let of_function = error(
+            quote!(constructor),
+            quote!(
+                fn Badge() -> impl IntoView {}
+            ),
+        );
+        let of_struct = error(
+            quote!(),
+            quote!(
+                struct Card;
+            ),
+        );
+        let of_trait_impl = error(quote!(), quote!(impl Component for Card {}));
+
+        assert!(
+            of_function.contains("takes no arguments on a function"),
+            "{of_function}"
+        );
+        assert!(of_struct.contains("goes on a function"), "{of_struct}");
+        assert!(
+            of_trait_impl.contains("the methods of a type itself"),
+            "{of_trait_impl}"
+        );
     }
 }

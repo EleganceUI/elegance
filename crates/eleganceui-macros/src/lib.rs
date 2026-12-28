@@ -12,20 +12,7 @@ mod route;
 
 use proc_macro::TokenStream;
 
-/// Adds typed leading-dot helpers to public methods, so `.name` arguments are looked up in
-/// the parameter type's `DotValues` (completion, and parameters of exactly that type). Bare
-/// `#[elg_builder]` does not register a constructor.
-///
-/// `#[elg_builder(constructor)]` also implements `ElgNew<()>` for an inherent impl with
-/// a safe, synchronous, nongeneric `fn new() -> Self` taking no arguments. This enables
-/// `elg!(Name())` and named properties, but does not implement `Component` or `IntoView`.
-/// Do not use it if `ElgNew<()>` is already implemented.
-#[proc_macro_attribute]
-pub fn elg_builder(attr: TokenStream, item: TokenStream) -> TokenStream {
-    methods::expand(attr.into(), item.into()).into()
-}
-
-/// The same helpers as `#[elg_builder]` for the workspace's own crates, which cannot name
+/// The same helpers as `#[component]` on an impl or a trait, for the workspace's own crates, which cannot name
 /// `::eleganceui`: it names `::elg_core` and `::elg_ui`. For an inherent impl or an extension trait
 /// whose methods take `self` by value, which is what the modifiers and builders of `elg-ui` are.
 #[proc_macro_attribute]
@@ -235,7 +222,11 @@ pub fn elg(input: TokenStream) -> TokenStream {
     dsl::expand(input.into()).into()
 }
 
-/// Makes a component from a function: its parameters become props, set by name in `elg!`
+/// Makes a component from a function, or lets `elg!` call the methods of one that is a struct.
+///
+/// # On a function
+///
+/// Its parameters become props, set by name in `elg!`
 /// (`TodoRow(id: 1, title: t)`). Props must be `Clone + 'static`; mark optional ones
 /// `#[prop(default)]` or `#[prop(default = expr)]` (an `Option<T>` prop defaults to `None`);
 /// `expr` may be a leading-dot name, `#[prop(default = .compact)]`. A prop `children: Children` takes the
@@ -243,6 +234,26 @@ pub fn elg(input: TokenStream) -> TokenStream {
 /// the component is: `#[derive(ViewExt)]` gives it the modifiers of views. A `Prop<T>` prop is
 /// reactive: its setter takes `impl IntoProp<T>` (a value, State, closure, `"{text}"`). Leading-dot names in
 /// `elg!` are looked up in each prop's type (`#[derive(DotValues)]` enums, Elegance's types).
+///
+/// # On the methods of a struct
+///
+/// `#[component(constructor)]` goes on the impl with the methods of a struct that implements `Component` itself. `elg!`
+/// makes the struct with its `pub fn new() -> Self`, and the methods are its named arguments:
+///
+/// ```ignore
+/// #[component(constructor)]
+/// impl Card {
+///     pub fn new() -> Self { Self::default() }
+///
+///     pub fn density(mut self, density: Density) -> Self { .. }
+/// }
+///
+/// elg! { Card(density: .compact) }
+/// ```
+///
+/// Leading-dot names are looked up in the types of the parameters of the public methods. Without `constructor` that is
+/// all it does, which is what the options of a modifier need, and a trait that adds modifiers of an app: neither is made
+/// by its name in `elg!`.
 #[proc_macro_attribute]
 pub fn component(attr: TokenStream, item: TokenStream) -> TokenStream {
     component::expand(attr.into(), item.into()).into()

@@ -30,10 +30,6 @@ enum Tone {
 }
 ```
 
-### Custom Builders (`#[elg_builder]`)
-
-Apply `#[elg_builder]` to an inherent `impl` block to generate typed dot-shorthand helpers for its builder methods. Use `#[elg_builder(constructor)]` if the type also has a zero-argument `pub fn new() -> Self` and should be callable as `MyView()` in `elg!`.
-
 ## Components (`#[component]`)
 
 `#[component]` turns a function into a `Component` struct that runs its body once per mount and compares props on parent updates so unchanged subtrees skip rebuilding:
@@ -55,6 +51,57 @@ fn Badge(text: String, #[prop(default)] compact: bool) -> impl IntoView {
 ```
 
 Modifiers used *on* a component are the ones it derives: `#[derive(ViewExt)]` under `#[component]` for all, `#[derive(LayoutExt, EventExt)]` for some. See [Modifiers of Your Components](modifiers.md#modifiers-of-your-components).
+
+### Components as Structs (`#[component(constructor)]`)
+
+A component that has methods of its own is a struct that implements `Component`. `#[component(constructor)]` on the `impl` with its methods lets `elg!` make it by its name, with `pub fn new() -> Self`, and takes the methods as named arguments:
+
+```rust
+use eleganceui::prelude::*;
+
+#[derive(Default, LayoutExt, ChildrenExt)]
+struct Card {
+    title: String,
+    children: Children,
+}
+
+#[component(constructor)]
+impl Card {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = title.into();
+        self
+    }
+}
+
+impl Component for Card {
+    fn body(&self) -> impl IntoView {
+        elg! {
+            VStack(spacing: 8) {
+                Text(self.title.clone())
+                { self.children.clone() }
+            }
+        }
+    }
+}
+
+fn members() -> impl IntoView {
+    elg! {
+        Card(title: "Members") {
+            Text("Ada")
+            Text("Grace")
+        }
+        .padding(16)
+    }
+}
+```
+
+Without `constructor` the attribute only makes dot shorthands work in the methods' arguments. That is for what `elg!` does not make by name: the options of a modifier of your own (`.outlined(color: .accent)`), and the trait that adds it.
+
+### Updating in Place
 
 When a component updates in place (`ViewNode::update`), `State::new` returns the existing state handle keyed by source location so local state survives prop changes.
 

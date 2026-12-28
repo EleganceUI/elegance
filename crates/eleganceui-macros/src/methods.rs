@@ -4,7 +4,7 @@ use syn::{
     FnArg, GenericArgument, Item, PathArguments, Signature, Type, TypeParamBound, Visibility,
 };
 
-/// Whose paths the generated helpers name: the facade's (`#[elg_builder]`, for apps) or those of
+/// Whose paths the generated helpers name: the facade's (`#[component]`, for apps) or those of
 /// the workspace's own crates (`#[dot_helpers]`, which `elg-ui` uses and which cannot name
 /// `::eleganceui`, a crate above it).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -242,36 +242,36 @@ fn constructor_impl(imp: &syn::ItemImpl) -> syn::Result<TokenStream> {
         .ok_or_else(|| {
             syn::Error::new_spanned(
                 &imp.self_ty,
-                "#[elg_builder(constructor)] requires fn new() -> Self in this impl",
+                "#[component(constructor)] requires fn new() -> Self in this impl",
             )
         })?;
     let sig = &method.sig;
     let error = |message| syn::Error::new_spanned(sig, message);
     if !sig.inputs.is_empty() || sig.variadic.is_some() {
         return Err(error(
-            "#[elg_builder(constructor)] requires a zero-argument constructor: fn new() -> Self",
+            "#[component(constructor)] requires a zero-argument constructor: fn new() -> Self",
         ));
     }
     if sig.asyncness.is_some() {
         return Err(error(
-            "#[elg_builder(constructor)] requires a synchronous constructor; async fn new is not supported",
+            "#[component(constructor)] requires a synchronous constructor; async fn new is not supported",
         ));
     }
     if sig.unsafety.is_some() {
         return Err(error(
-            "#[elg_builder(constructor)] requires a safe constructor; unsafe fn new is not supported",
+            "#[component(constructor)] requires a safe constructor; unsafe fn new is not supported",
         ));
     }
     if !sig.generics.params.is_empty() {
         return Err(error(
-            "#[elg_builder(constructor)] requires fn new without method generic parameters",
+            "#[component(constructor)] requires fn new without method generic parameters",
         ));
     }
     if !matches!(&sig.output, syn::ReturnType::Type(_, ty)
         if matches!(ty.as_ref(), Type::Path(path) if path.qself.is_none() && path.path.is_ident("Self")))
     {
         return Err(error(
-            "#[elg_builder(constructor)] requires fn new() -> Self (return type must be Self)",
+            "#[component(constructor)] requires fn new() -> Self (return type must be Self)",
         ));
     }
     let cfg = imp
@@ -292,19 +292,16 @@ fn constructor_impl(imp: &syn::ItemImpl) -> syn::Result<TokenStream> {
     })
 }
 
-pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
-    match expand_inner(attr, item, Mode::Facade) {
-        Ok(tokens) => tokens,
-        Err(error) => error.to_compile_error(),
-    }
+/// `#[component]` on an impl or a trait of an app.
+pub fn of_methods(attr: TokenStream, item: Item) -> syn::Result<TokenStream> {
+    expand_inner(attr, item, Mode::Facade)
 }
 
 /// `#[dot_helpers]`: the helpers of the workspace's own crates, for by-value builder methods.
 pub fn expand_workspace(item: TokenStream) -> TokenStream {
-    match expand_inner(TokenStream::new(), item, Mode::Workspace) {
-        Ok(tokens) => tokens,
-        Err(error) => error.to_compile_error(),
-    }
+    syn::parse2(item)
+        .and_then(|item| expand_inner(TokenStream::new(), item, Mode::Workspace))
+        .unwrap_or_else(|error| error.to_compile_error())
 }
 
 fn takes_self_by_value(sig: &Signature) -> bool {
@@ -316,19 +313,18 @@ fn takes_self_by_value(sig: &Signature) -> bool {
     }
 }
 
-fn expand_inner(attr: TokenStream, item: TokenStream, mode: Mode) -> syn::Result<TokenStream> {
+fn expand_inner(attr: TokenStream, item: Item, mode: Mode) -> syn::Result<TokenStream> {
     let constructor = !attr.is_empty();
     if constructor && syn::parse2::<syn::Ident>(attr.clone())? != "constructor" {
         return Err(syn::Error::new_spanned(
             attr,
-            "expected #[elg_builder] or #[elg_builder(constructor)]",
+            "expected #[component] or #[component(constructor)]",
         ));
     }
-    let item = syn::parse2::<Item>(item)?;
     if constructor && !matches!(&item, Item::Impl(imp) if imp.trait_.is_none()) {
         return Err(syn::Error::new_spanned(
             item,
-            "#[elg_builder(constructor)] expects an inherent impl",
+            "#[component(constructor)] goes on the impl with the methods of a struct itself, `new` among them",
         ));
     }
     match item {
@@ -366,7 +362,7 @@ fn expand_inner(attr: TokenStream, item: TokenStream, mode: Mode) -> syn::Result
         }
         item => Err(syn::Error::new_spanned(
             item,
-            "#[elg_builder] expects an inherent impl or trait",
+            "expected a trait, or the impl with the methods of a type itself",
         )),
     }
 }
@@ -376,10 +372,14 @@ mod tests {
     use super::*;
 
     fn expanded(mode: Mode, item: TokenStream) -> String {
-        expand_inner(TokenStream::new(), item, mode)
-            .expect("it expands")
-            .to_string()
-            .replace(' ', "")
+        expand_inner(
+            TokenStream::new(),
+            syn::parse2(item).expect("an item"),
+            mode,
+        )
+        .expect("it expands")
+        .to_string()
+        .replace(' ', "")
     }
 
     #[test]

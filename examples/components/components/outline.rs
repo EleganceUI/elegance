@@ -6,7 +6,7 @@
 //
 // In elg!, `.name(a, key: v)` calls `.name_with(a, |o| o.key(v))`. So named arguments come from
 // an `outlined_with` method that takes a closure over an options struct, and the options'
-// builder methods are the names. `#[elg_builder]` lets `.outline` resolve for `color` (which
+// builder methods are the names. `#[component]` on them lets `.outline` resolve for `color` (which
 // takes exactly a `ThemeColor`) and gives editor completion.
 
 use eleganceui::prelude::*;
@@ -28,7 +28,7 @@ impl Default for Outline {
     }
 }
 
-#[elg_builder]
+#[component]
 impl Outline {
     pub fn color(mut self, color: ThemeColor) -> Self {
         self.color = color;
@@ -51,7 +51,7 @@ impl ViewModifier for Outline {
     }
 }
 
-#[elg_builder]
+#[component]
 pub trait Outlined: IntoView + Sized {
     fn outlined_with(self, options: impl FnOnce(Outline) -> Outline) -> View {
         self.into_view().modifier(options(Outline::default()))

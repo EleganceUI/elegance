@@ -40,7 +40,7 @@ struct Panel {
     children: Children,
 }
 
-#[elg_builder(constructor)]
+#[component(constructor)]
 impl Panel {
     pub fn new() -> Self {
         Self::default()
