@@ -29,6 +29,8 @@ pub(crate) struct FloatingKind {
     /// Where in the view the content is near instead of all of it, as a menu opened at the pointer is, and a popover at
     /// a place in a text. Read as the content opens.
     pub at: Option<Rc<RefCell<Option<OpenedAt>>>>,
+    /// What is typed while it is open is for the view that it is near.
+    pub leaves_keys: bool,
     /// Bumped to reopen at a new `at` even while `is_presented` stays true across deferred effects.
     pub reopen: Option<State<u32>>,
     /// The motion that the style of the content has, for when the options give none.
@@ -295,6 +297,7 @@ impl Shared {
             }),
             environment,
             dismiss: options.dismiss,
+            leaves_keys: kind.leaves_keys,
             motion,
             since: layer.map_or(0, |layer| layer.next()),
             on_close: self.closed_by_user(),

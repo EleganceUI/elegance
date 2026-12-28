@@ -25,6 +25,9 @@ pub struct PopupRequest {
     /// The environment of the view that asks, which the content is made in.
     pub environment: EnvironmentValues,
     pub dismiss: FloatingDismiss,
+    /// It belongs to a text that goes on being written: keys and text are for the window near it, also when a press
+    /// outside closes it.
+    pub leaves_keys: bool,
     pub motion: Option<PopupMotion>,
     /// What [`FloatingLayer::next`](crate::FloatingLayer::next) said in the window as it was asked for: a sheet that
     /// opens there later is in front of it.

@@ -1156,6 +1156,95 @@ fn a_popup_goes_when_the_window_it_is_near_is_minimized_or_covered() {
 }
 
 #[test]
+fn typing_goes_on_in_a_field_while_a_popover_at_a_place_in_its_text_has_a_window_of_its_own() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let text = State::new(String::new());
+    let at = State::new(None::<usize>);
+    let keys = Rc::new(RefCell::new(Vec::new()));
+    let heard = keys.clone();
+    let view = elg_ui::TextField::new("Name", text)
+        .on_key(move |event| {
+            if event.kind == elg_ui::KeyKind::Down {
+                heard.borrow_mut().push(event.key);
+            }
+
+            false
+        })
+        .popover_at(at, || {
+            Rectangle.fill(Color::hex(0x0A84FF)).frame(80.0, 40.0)
+        })
+        .frame(200.0, 24.0);
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let send = h.control.sender();
+    let window = elg_platform::WindowId(1);
+    let opened = Rc::new(Cell::new(false));
+    let was = opened.clone();
+    let typed = move |text: &str| Event::Input {
+        window,
+        event: InputEvent::TextCommit(text.into()),
+    };
+    let key = move |key| Event::Input {
+        window,
+        event: InputEvent::Key {
+            pressed: true,
+            key,
+            modifiers: elg_platform::Modifiers::default(),
+            repeat: false,
+        },
+    };
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        send(Event::Quit);
+    });
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Typing").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(view),
+            turns: 0,
+            act: Box::new(move |turn| {
+                match turn {
+                    2 => {
+                        log.send(pointer(window, true, (200.0, 150.0)));
+                        log.send(pointer(window, false, (200.0, 150.0)));
+                    }
+                    6 => log.send(typed("@")),
+                    8 => at.set(Some(0)),
+                    14 => {
+                        was.set(log.popup_windows.borrow().len() == 1);
+                        log.send(typed("a"));
+                        log.send(key(elg_platform::Key::Down));
+                    }
+                    18 => log.send(key(elg_platform::Key::Escape)),
+                    24 => handle.quit(),
+                    _ => {}
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+    h.run().expect("the run ends well");
+
+    assert!(opened.get(), "the panel has a window");
+    assert_eq!(text.get(), "@a");
+    assert_eq!(*keys.borrow(), [elg_platform::Key::Down]);
+    assert_eq!(at.get(), None, "Escape closes it");
+}
+
+#[test]
 fn typing_in_a_popover_goes_to_its_field_though_the_window_near_it_has_the_keyboard() {
     if !have_gpu() {
         return;

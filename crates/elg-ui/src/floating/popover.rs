@@ -297,6 +297,8 @@ pub(crate) fn popover_near(
         },
         FloatingKind {
             style_motion: Some(style_motion),
+            // A place is one in a text that is written in.
+            leaves_keys: at.is_some(),
             at,
             ..FloatingKind::default()
         },

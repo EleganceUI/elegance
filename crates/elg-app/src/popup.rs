@@ -112,6 +112,8 @@ pub(crate) struct PopupLive {
     /// The side of the anchor that it is on since it opened.
     pub side: FloatingSide,
     pub dismiss: FloatingDismiss,
+    /// Keys and text are for the window near it, also when a press outside closes it.
+    pub leaves_keys: bool,
     /// A tooltip, which goes when the app loses the focus whatever its dismissal says.
     pub tooltip: bool,
     /// A menu, which is modal: it is given the keys, and closes with the others of its kind.
