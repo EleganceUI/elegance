@@ -1,11 +1,13 @@
 //! An in-memory stand-in for what an app saves, so that tests never touch a person's data.
 
 use elg_core::{Error, ErrorKind, Result};
+use elg_platform::storage::web::{Cookie, CookieJar, Expiry};
 use elg_platform::storage::{
     AppId, AppStorage, KeyValues, MemoryValues, StorageBackend, Value, use_storage,
 };
 use std::cell::{Cell, RefCell};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime};
 
 /// The id that views save under in a test that runs no app.
 const TEST_ID: &str = "com.example.test";
@@ -24,6 +26,7 @@ thread_local! {
 pub struct FakeStorage {
     saved: FakeValues,
     session: FakeValues,
+    cookies: FakeCookies,
 }
 
 impl FakeStorage {
@@ -43,6 +46,17 @@ impl FakeStorage {
     pub fn set_error(&self, message: Option<&str>) {
         self.saved.set_error(message);
         self.session.set_error(message);
+        self.cookies.lock().error = message.map(str::to_owned);
+    }
+
+    /// The cookies that are set and not over, with all that they were set with, which a page does not see. A cookie is
+    /// over by the time of the [`TestClock`](crate::TestClock).
+    pub fn cookies(&self) -> Vec<Cookie> {
+        self.cookies
+            .live()
+            .into_iter()
+            .map(|(cookie, _)| cookie)
+            .collect()
     }
 
     /// Does what the end of the app does: the values of the session go, and those that were saved stay.
@@ -58,6 +72,10 @@ impl StorageBackend for FakeStorage {
 
     fn session(&self) -> &dyn KeyValues {
         &self.session
+    }
+
+    fn cookies(&self) -> Option<&dyn CookieJar> {
+        Some(&self.cookies)
     }
 
     fn end_session(&self) {
@@ -103,6 +121,89 @@ impl KeyValues for FakeValues {
 
     fn clear(&self, app: &AppId) -> Result<()> {
         self.values()?.clear(app)
+    }
+}
+
+/// The cookies of a page that is at the root of its site.
+struct FakeCookies {
+    /// What time it was when this was made, by the calendar and by the clock of Elegance: the clock says how much later
+    /// it is now, as a test sets it.
+    made: (SystemTime, f64),
+    state: Mutex<CookieState>,
+}
+
+#[derive(Default)]
+struct CookieState {
+    /// Each with the time that it was set at.
+    cookies: Vec<(Cookie, f64)>,
+    error: Option<String>,
+}
+
+impl Default for FakeCookies {
+    fn default() -> Self {
+        Self {
+            made: (SystemTime::now(), elg_core::seconds_now()),
+            state: Mutex::default(),
+        }
+    }
+}
+
+impl FakeCookies {
+    fn lock(&self) -> MutexGuard<'_, CookieState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn live(&self) -> Vec<(Cookie, f64)> {
+        let now = elg_core::seconds_now();
+        let today = self.made.0 + Duration::from_secs_f64((now - self.made.1).max(0.0));
+        let mut state = self.lock();
+
+        state.cookies.retain(|(cookie, set)| match cookie.expiry {
+            Expiry::Session => true,
+            Expiry::After(age) => now - set < age.as_secs() as f64,
+            Expiry::At(time) => time > today,
+        });
+
+        state.cookies.clone()
+    }
+
+    fn answer(&self) -> Result<()> {
+        match &self.lock().error {
+            Some(message) => Err(Error::new(ErrorKind::Platform, message.clone())),
+            None => Ok(()),
+        }
+    }
+}
+
+impl CookieJar for FakeCookies {
+    fn all(&self) -> Result<Vec<(String, String)>> {
+        self.answer()?;
+
+        Ok(self
+            .live()
+            .into_iter()
+            .filter(|(cookie, _)| cookie.path == "/")
+            .map(|(cookie, _)| (cookie.name, cookie.value))
+            .collect())
+    }
+
+    fn set(&self, cookie: &Cookie) -> Result<()> {
+        self.remove(cookie)?;
+        self.lock()
+            .cookies
+            .push((cookie.clone(), elg_core::seconds_now()));
+
+        Ok(())
+    }
+
+    fn remove(&self, cookie: &Cookie) -> Result<()> {
+        self.answer()?;
+        self.lock().cookies.retain(|(known, _)| {
+            (&known.name, &known.path, &known.domain)
+                != (&cookie.name, &cookie.path, &cookie.domain)
+        });
+
+        Ok(())
     }
 }
 

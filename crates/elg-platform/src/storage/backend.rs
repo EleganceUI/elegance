@@ -1,5 +1,6 @@
 //! What a system gives for storage.
 
+use super::web::CookieJar;
 use super::{AppId, Value};
 use elg_core::Result;
 
@@ -31,6 +32,11 @@ pub trait StorageBackend: Send + Sync {
 
     /// The values that last as long as the app runs or, in a browser, as long as the tab.
     fn session(&self) -> &dyn KeyValues;
+
+    /// The cookies of the page, where there is one.
+    fn cookies(&self) -> Option<&dyn CookieJar> {
+        None
+    }
 
     /// The run of the app has ended: the values of the session go, where no tab keeps them.
     fn end_session(&self) {}

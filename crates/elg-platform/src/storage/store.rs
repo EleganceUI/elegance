@@ -248,6 +248,23 @@ mod tests {
     }
 
     #[test]
+    fn where_there_is_no_browser_cookies_are_not_supported_with_or_without_an_id() {
+        let backend: Arc<Memory> = Arc::default();
+
+        for id in [None, Some(AppId::new("com.example.notes"))] {
+            use_storage(AppStorage {
+                id,
+                backend: Some(backend.clone()),
+            });
+
+            let error = crate::storage::web::cookies().all().unwrap_err();
+
+            assert_eq!(error.kind(), ErrorKind::Platform);
+            assert!(error.message().contains("not supported"), "{error}");
+        }
+    }
+
+    #[test]
     fn a_key_that_is_empty_too_long_or_has_control_characters_is_refused() {
         run_as("com.example.notes", &Arc::default());
 

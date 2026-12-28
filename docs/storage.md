@@ -84,6 +84,41 @@ Nothing here is encrypted: do not save passwords or tokens in it.
 - A person can clear it, and can block it: then every call is an error.
 - Safari [deletes it](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/) after seven days in which the person used Safari and not the site.
 
+## Cookies
+
+What one platform alone has is in a module of its own, which is in every build. `storage::web::cookies()` has the cookies of the page, and answers with an `ErrorKind::Platform` error where there is no browser, so that shared code needs no `cfg`.
+
+Cookies are the one storage of a browser that a server sees too. Use them for what is shared with it, such as a language or a theme, and `storage::kv()` for all else.
+
+```rust
+use eleganceui::storage::web::{Cookie, SameSite, cookies};
+use std::time::Duration;
+
+let month = Duration::from_secs(30 * 24 * 60 * 60);
+
+cookies().set(Cookie::new("theme", "dark").max_age(month))?;
+cookies().set(
+    Cookie::new("__Host-id", id)
+        .same_site(SameSite::Strict)
+        .secure(true),
+)?;
+
+let theme: Option<String> = cookies().get("theme")?;
+
+cookies().remove("theme")?;
+```
+
+A name is used as it is, without the id of the app, so that a server finds it. A cookie is for the whole site (`Path=/`), has `SameSite=Lax`, and ends with the session of the browser, unless `path`, `domain`, `same_site`, `max_age` or `expires` say otherwise. What a value cannot hold is percent-encoded, and decoded as it is read.
+
+A browser drops a cookie that it does not take without a word, so `set` reports it: a combination that browsers refuse, such as `SameSite::None` without `secure`, is a `Usage` error before anything is set, and a cookie that is not there after it was set is a `Platform` error. That cannot be told of a cookie whose path the page is not under.
+
+What a page cannot do:
+
+- Set or read a cookie with [`HttpOnly`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie). Only a server can set one, so there is no option for it.
+- See more than the name and the value of a cookie.
+- Remove a cookie without the path and the domain that it was set with: `cookies().remove(Cookie::new("theme", "").path("/app"))`.
+- Keep a cookie for as long as it likes. Safari keeps those that a page set for seven days at most, and Chrome keeps none for more than 400 days.
+
 ## Tests
 
 A `TestWindow` and an `AppHarness` save to a `FakeStorage`, in memory, and never to a person's data. Give the same one to two windows to see that the second finds what the first saved:
@@ -100,4 +135,4 @@ let window = TestWindow::with_options(elg! { Counter() }, options());
 assert_eq!(window.text_labels(), ["Count: 1"]);
 ```
 
-`FakeStorage::set_error` makes every call fail, as storage that is full does, and `restart` ends the session.
+`FakeStorage::set_error` makes every call fail, as storage that is full does, and `restart` ends the session. `FakeStorage::cookies` gives the cookies with all that they were set with; they are over by the time of the `TestClock`.

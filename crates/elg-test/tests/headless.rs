@@ -9,6 +9,7 @@ use elg_platform::desktop::{
 };
 use elg_platform::primary_modifier;
 use elg_platform::storage;
+use elg_platform::storage::web::{Cookie, SameSite};
 use elg_test::{
     FakeClipboard, FakeDesktop, FakeStorage, Pixels, TestClock, TestWindow, TestWindowOptions,
 };
@@ -16,6 +17,7 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 #[component]
 fn Counter(initial: i32) -> impl IntoView {
@@ -423,6 +425,71 @@ fn a_view_is_told_that_the_storage_is_full_and_goes_on() {
 
     storage.set_error(None);
     assert_eq!(storage::kv().get::<i32>("count"), Ok(None));
+}
+
+#[test]
+fn cookies_are_over_by_the_test_clock_and_are_told_with_their_attributes() {
+    let clock = TestClock::at(100.0);
+    let storage = FakeStorage::new();
+    let _installed = storage.install();
+    let cookies = storage::web::cookies();
+    let minute = Duration::from_secs(60);
+    let hour_from_now = SystemTime::now() + 60 * minute;
+
+    cookies.set(Cookie::new("session", "1")).unwrap();
+    cookies
+        .set(Cookie::new("minute", "2").max_age(minute))
+        .unwrap();
+    cookies
+        .set(Cookie::new("hour", "3").expires(hour_from_now))
+        .unwrap();
+    cookies
+        .set(Cookie::new("elsewhere", "4").path("/app"))
+        .unwrap();
+
+    assert_eq!(cookies.get("minute"), Ok(Some("2".to_owned())));
+    assert_eq!(cookies.get("elsewhere"), Ok(None));
+    assert_eq!(storage.cookies().len(), 4);
+
+    clock.advance(61.0);
+    assert_eq!(cookies.get("minute"), Ok(None));
+    assert_eq!(cookies.get("hour"), Ok(Some("3".to_owned())));
+
+    clock.advance(3600.0);
+    assert_eq!(cookies.get("hour"), Ok(None));
+
+    // The path is a part of which cookie it is.
+    cookies.remove("elsewhere").unwrap();
+    assert_eq!(storage.cookies()[1].path, "/app");
+    cookies
+        .remove(Cookie::new("elsewhere", "").path("/app"))
+        .unwrap();
+    assert_eq!(
+        cookies.all().unwrap(),
+        [("session".to_owned(), "1".to_owned())]
+    );
+}
+
+#[test]
+fn a_cookie_that_a_browser_would_drop_is_an_error_and_is_not_set() {
+    let storage = FakeStorage::new();
+    let _installed = storage.install();
+    let cookies = storage::web::cookies();
+    let cookie = Cookie::new("a", "1").same_site(SameSite::None);
+
+    assert_eq!(
+        cookies.set(cookie.clone()).unwrap_err().kind(),
+        ErrorKind::Usage
+    );
+    assert!(storage.cookies().is_empty());
+
+    cookies.set(cookie.secure(true)).unwrap();
+    cookies
+        .set(Cookie::new("__Host-b", "2").secure(true))
+        .unwrap();
+    cookies.remove("__Host-b").unwrap();
+
+    assert_eq!(storage.cookies().len(), 1);
 }
 
 #[test]

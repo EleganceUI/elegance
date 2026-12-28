@@ -55,9 +55,7 @@ fn backend_of(storage: &AppStorage) -> Option<Arc<dyn StorageBackend>> {
 pub(super) fn with_backend<R>(
     ask: impl FnOnce(&dyn StorageBackend, &AppId) -> Result<R>,
 ) -> Result<R> {
-    let storage = current_storage();
-
-    let id = storage.id.clone().unwrap_or_else(|| {
+    let id = current_storage().id.unwrap_or_else(|| {
         Err(Error::new(
             ErrorKind::Usage,
             "the storage needs the id of the app, which App::id(\"com.example.notes\") gives it, and is used on the \
@@ -65,12 +63,17 @@ pub(super) fn with_backend<R>(
         ))
     })?;
 
-    let backend = backend_of(&storage).ok_or_else(|| {
+    with_any_backend(|backend| ask(backend, &id))
+}
+
+/// Asks the backend for what is not kept by the id of the app.
+pub(super) fn with_any_backend<R>(ask: impl FnOnce(&dyn StorageBackend) -> Result<R>) -> Result<R> {
+    let backend = backend_of(&current_storage()).ok_or_else(|| {
         Error::new(
             ErrorKind::Platform,
             "the storage is not supported on this platform",
         )
     })?;
 
-    ask(backend.as_ref(), &id)
+    ask(backend.as_ref())
 }
