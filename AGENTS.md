@@ -9,9 +9,8 @@ how the code is built, and how work gets checked in.
 - `cargo xtask ci` is the main check: formatting, `clippy -D warnings`, every test, and the checks of the
   generated files. Work goes in through pull requests, and `.github/workflows/ci.yml` runs it on Linux, macOS and
   Windows for each pull request and each push to `main`, and a fourth job runs `cargo xtask patched` on Linux (the build on
-  the patched wgpu-hal, below); a change is done when those pass. Run `cargo fmt` and
-  `cargo clippy --workspace --all-targets -- -D warnings` before a commit, and the tests of the crates you changed;
-  the full `ci` locally is optional.
+  the patched wgpu-hal, below); a change is done when those pass. Do not run `ci`, clippy or the
+  test suites locally: the workflow does. Run `cargo fmt` before a commit, and build what you need to try the change.
 - Window tests run in a virtual display on Linux (`xvfb-run`) and in the session of the runner elsewhere. The
   Windows job runs each test program one at a time (`test-threads` in its matrix entry): WARP, the software adapter
   there, crashes when several devices compile at once, which the renderer's tests do by making a device in each
