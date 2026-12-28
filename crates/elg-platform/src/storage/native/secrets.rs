@@ -76,7 +76,7 @@ mod tests {
     fn the_keychain_of_this_system_keeps_a_secret_until_it_is_removed() {
         let app = AppId::new("com.eleganceui.keychain-test").unwrap();
         let other = AppId::new("com.eleganceui.keychain-test.other").unwrap();
-        let keychain = SystemKeychain::default();
+        let keychain = NativeSecrets::of_user().keychain;
         let largest = Secret::from("ü".repeat(crate::storage::MAX_SECRET_BYTES / 2));
 
         keychain.remove(&app, "Token").unwrap();
