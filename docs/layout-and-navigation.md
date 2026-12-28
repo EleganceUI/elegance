@@ -22,12 +22,14 @@
 - **`ViewThatFits`:** Picks the first candidate view that fits within the offered space.
 - **Relative sizing:** `.relative_frame(...)` and `.container_relative_frame(...)` (`LayoutExt`).
 
-## Split Views (`HSplitView`, `VSplitView`, `NavigationSplitView`)
+## Split Views (`HSplitView`, `VSplitView`)
 
-- **`HSplitView` & `VSplitView`:** Place draggable dividers between panes.
-  - `.pane_size(binding)` (`Placement`): persists and restores a pane's `Option<f32>` size (`None` uses its ideal size). Double-clicking a divider resets adjacent panes to their ideal sizes. Spare room goes to the pane with the highest `.layout_priority(...)`, and to the last of equals, so give your main pane a priority if it is not the last.
-  - `.pane_visible(binding)` (`Placement`): makes a pane closable by dragging its divider well past its minimum size, reopens it if dragged back during the same drag, and restores its pre-close size when reopened.
-- **`NavigationSplitView`:** Two- or three-column master/detail shell with `ColumnWidth` constraints, animated `sidebar_visible` (`Binding<bool>` with drag-to-close/reopen support), and sidebar transitions.
+Draggable dividers between panes:
+
+- **`.pane_size(binding)`** (`Placement`): persists and restores a pane's `Option<f32>` size (`None` uses its ideal size). Double-clicking a divider resets adjacent panes to their ideal sizes. Spare room goes to the pane with the highest `.layout_priority(...)`, and to the last of equals, so give your main pane a priority if it is not the last.
+- **`.pane_visible(binding)`** (`Placement`): makes a pane closable by dragging its divider well past its minimum size, reopens it if dragged back during the same drag, and restores its pre-close size when reopened. A change of the binding in `with_animation(...)` slides the pane out or in. A pane that is not visible stays mounted, with its state.
+
+The shell of an app with a sidebar is an `HSplitView` with a list of `Link`s in one pane and the router's `Slot()` in the other (see `examples/split-view`).
 
 ```rust
 use eleganceui::prelude::*;
@@ -50,13 +52,9 @@ fn Workspace() -> impl IntoView {
 }
 ```
 
-## Stack Navigation (`NavigationStack`)
-
-`NavigationStack` manages a `Binding<Vec<Route>>` stack with animated push/pop transitions (`PageTransition`), `Alt+Left` and touchpad swipe-back gestures, and customizable `NavigationStackStyle` (`PlainNavigationStackStyle`, `BarNavigationStackStyle`).
-
 ## URL-Path Router (`Router`, `Slot`, `#[derive(Route)]`, `Navigator`)
 
-Elegance includes a full URL-path router that runs identically on desktop (in-memory history, mouse Back/Forward, `Alt+Left/Right` / `Cmd+[/]`, and `App::on_open_urls` deep links) and web (`HistoryMode::Path` with `base_path` or `HistoryMode::Hash` synced via `pushState` / `replaceState` / `popstate`).
+The router is how an app navigates: its URL says which page is shown, and links, tabs, Back and deep links all go through it. It runs identically on desktop (in-memory history, mouse Back/Forward, `Alt+Left/Right` / `Cmd+[/]`, and `App::on_open_urls` deep links) and web (`HistoryMode::Path` with `base_path` or `HistoryMode::Hash` synced via `pushState` / `replaceState` / `popstate`).
 
 ### Defining Routes with `#[derive(Route)]`
 
@@ -125,9 +123,53 @@ fn AppShell() -> impl IntoView {
 }
 ```
 
-- **Navigating programmatically:** Read the `Navigator` from `Environment::<RouterKey>::new().get()` (or pass a `Navigator` handle) for `.push(route)`, `.replace(route)`, `.back()`, `.forward()`, tracked `.current()`, `.can_go_back()`, `.can_go_forward()`, `.is_active(&route)`, and query helpers (`.replace_query`, `.push_query`, `.remove_query`, `.query`, `.query_all`) that update the active view in place without remounting.
-- **Guards:** Attach `.on_before_navigate(|req| ...)` returning `NavigateAnswer::Proceed`, `NavigateAnswer::Stay` (with `req.proceed()` for async confirmation), or `NavigateAnswer::Redirect(...)`.
-- **`NavigationStack` bridge:** Use `bind_navigation_stack` to keep a `NavigationStack`'s `Binding<Vec<R>>` synchronized with a URL router.
+- **Navigating programmatically:** Read the `Navigator` from `Environment::<RouterKey>::new().get()` (or pass a `Navigator` handle) for `.push(route)`, `.replace(route)`, `.back()`, `.forward()`, tracked `.current()`, `.can_go_back()`, `.can_go_forward()`, and query helpers (`.replace_query`, `.push_query`, `.remove_query`, `.query`, `.query_all`) that update the active view in place without remounting.
+- **Guards:** Attach `.on_before_navigate(|req| ...)` returning `NavigateAnswer::Proceed`, `NavigateAnswer::Stay` (with `req.proceed()` for async confirmation), or `NavigateAnswer::Redirect(...)`. A guard is asked when the path changes, not when only the query or the hash does.
+
+### Links & Active State
+
+`Link("Projects", to: AppRoute::Projects { .. })` goes to a route, and its style can show that it is the current one (`LinkConfiguration::is_active()`). A link is active while the current page has its path and what it names of the query and the hash: a link to `/projects` is active on `/projects?q=x`. With `section: true` it is active on the pages below its own as well, such as `/projects/42`, which is what a sidebar wants. `Navigator` answers the same for your own views: `.is_active(&route)`, `.is_path_active(&route)` and `.is_section_active(&route)`.
+
+### Tabs & Controls in the URL
+
+A control can be bound to a query parameter, so that its value is in the URL, and reloading, sharing and deep links keep it:
+
+```rust
+use eleganceui::prelude::*;
+
+#[derive(RouteParam, Clone, Copy, PartialEq, Default)]
+enum SettingsTab {
+    #[default]
+    General,
+    Audio,
+}
+
+#[component]
+fn SettingsPage() -> impl IntoView {
+    let nav = Environment::<RouterKey>::new().get();
+    let tab = nav.query_binding::<SettingsTab>("tab");
+
+    elg! {
+        TabView(tab) {
+            Tab(SettingsTab::General, "General") { Text("General") }
+            Tab(SettingsTab::Audio, "Audio") { Text("Audio") }
+        }
+    }
+}
+```
+
+- `nav.query_binding::<T>("key")` works for any control that takes a binding: tabs, pickers, toggles, search fields. The default of `T` leaves the parameter out of the URL. A change takes the place of the current history entry; `nav.push_query_binding` adds one, for Back to undo it. The page stays mounted.
+- `#[derive(RouteParam)]` lets an enum of your own be a value in a URL, as a `#[query]` field, a path parameter or a query binding. A variant is its name in kebab-case, or what `#[param("...")]` says. (`#[derive(Route)]` is for the enum of the pages themselves.)
+- Tabs that are pages of their own are a `TabBar` of `TabItem(to: route)` in a layout, above its `Slot()`. The bar stays mounted while the page changes. See [Controls & Styling](controls-and-styling.md).
+
+### Back, Kept Pages & Swiping
+
+- **Kept pages:** each `Slot` keeps the pages that Back returns to, with their state, and the scroll position of the scroll views in them. `Router::keep_pages(n)` says how many (default 10; 0 makes every page again). A page that is covered is not drawn, takes no input and is not in the accessibility tree. `nav.is_page_shown()` lets a page rest what it runs meanwhile, such as a video.
+- **Swipe back:** two fingers to the right on a touch pad drag the page away and show the one below. The page goes on as fast as the fingers were when they are lifted. `Router::swipe_back(false)` turns it off.
+- **Page slide:** `Router::page_slide()` or `Slot().page_slide()` slides a page in over the one before, and out on Back.
+- **Where pages slide:** across all that is free around the `Slot`: over the padding around it, as far as the views beside it, such as a bar above it, and to the edge of the scroll view that it is in. A swipe back can begin anywhere there, also where the page has nothing. The `Slot` goes from the size of one page to that of the other on the way.
+- **`Router::local("/")`:** a router for the steps inside a sheet, a popover or an inspector. Its history is its own: it is not in the address bar, sets no window title and takes no deep links.
+- **`nav.title()`:** the title of the current route, for a title bar of your own.
 
 ## Multi-Window Applications
 

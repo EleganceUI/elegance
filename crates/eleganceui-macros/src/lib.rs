@@ -7,6 +7,7 @@ mod dot;
 mod dsl;
 mod ext;
 mod methods;
+mod param;
 mod rewrite;
 mod route;
 
@@ -189,6 +190,16 @@ pub fn derive_children_ext(input: TokenStream) -> TokenStream {
 )]
 pub fn derive_route(input: TokenStream) -> TokenStream {
     route::expand(input.into()).into()
+}
+
+/// Derives `RouteParam` for an enum whose variants have no fields, for one to be a field of a route or the value of a
+/// query parameter: `#[query] tab: SettingsTab`, `nav.query_binding::<SettingsTab>("tab")`.
+///
+/// A variant is written in a URL as its name in kebab-case (`DateAdded` is `date-added`), or as `#[param("...")]`
+/// says.
+#[proc_macro_derive(RouteParam, attributes(param, route_crate))]
+pub fn derive_route_param(input: TokenStream) -> TokenStream {
+    param::expand(input.into()).into()
 }
 
 /// Defines dot markers, conversions, and their per-target completion namespaces.

@@ -733,13 +733,16 @@ fn write_query_and_hash_fields(spec: &VariantSpec, helpers: &TokenStream) -> Vec
         let binding = &field.binding;
 
         match &field.role {
-            FieldRole::Query { key, .. } => {
+            FieldRole::Query { key, use_default } => {
                 let stmt = match field.shape {
                     TypeShape::Option => quote! {
                         #helpers::write_query_option(&mut __url, #key, #binding);
                     },
                     TypeShape::Vec => quote! {
                         #helpers::write_query_vec(&mut __url, #key, #binding);
+                    },
+                    TypeShape::Plain if *use_default => quote! {
+                        #helpers::write_query_default(&mut __url, #key, #binding);
                     },
                     TypeShape::Plain => quote! {
                         #helpers::write_query_value(&mut __url, #key, #binding);

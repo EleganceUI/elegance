@@ -132,6 +132,35 @@ impl EnvironmentValues {
             next: self.head.take(),
         }));
     }
+
+    /// These values, which were made by setting some on `from`, as if those had been set on `onto`.
+    pub(crate) fn moved(&self, from: &Self, onto: &Self) -> Self {
+        let is_of_from = |entry: &Rc<Entry>| {
+            from.head
+                .as_ref()
+                .is_some_and(|head| Rc::ptr_eq(head, entry))
+        };
+        let mut added = Vec::new();
+        let mut entry = self.head.as_ref();
+
+        while let Some(found) = entry.filter(|entry| !is_of_from(entry)) {
+            added.push(found);
+            entry = found.next.as_ref();
+        }
+
+        let head = added
+            .into_iter()
+            .rev()
+            .fold(onto.head.clone(), |next, set| {
+                Some(Rc::new(Entry {
+                    key: set.key,
+                    value: set.value.clone(),
+                    next,
+                }))
+            });
+
+        Self { head }
+    }
 }
 
 thread_local! {

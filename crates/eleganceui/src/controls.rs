@@ -16,14 +16,14 @@ use elg_ui::GpuImageView;
 use elg_ui::GraphicsContext;
 use elg_ui::{
     AnimationValue, BasicView, CameraView, Capsule, Checkbox, Circle, ColorPicker, ComboBox,
-    CubicKeyframe, DisclosureGroup, GridItem, HGrid, HSplitView, Image, IntoBinding, IntoItemKey,
-    IntoLabel, IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack, LinearKeyframe,
-    Link, LinkStyle, Menu, MenuBarView, MenuButton, MenuItem, MoveKeyframe, NavigationSplitView,
-    NavigationStack, Number, NumberInput, PhaseAnimator, Picker, Progress, Prop, RangeSlider,
-    Routable, Router, ScrollView, Separator, Slider, Slot, SpringKeyframe, StackSeparators,
-    Stepper, Submenu, Tab, TabView, Table, TableColumn, TextArea, TextField, TimelineContext,
-    TimelineView, Toggle, UrlPath, VGrid, VSplitView, ValueKeyframeAnimator, VideoControls,
-    VideoFeedView, VideoView, View, WindowControls, canvas, keyframe_tracks_from_views,
+    CubicKeyframe, DisclosureGroup, GridItem, HGrid, HSplitView, HStack, Image, IntoBinding,
+    IntoItemKey, IntoLabel, IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack,
+    LinearKeyframe, Link, LinkStyle, Menu, MenuBarView, MenuButton, MenuItem, MoveKeyframe, Number,
+    NumberInput, PhaseAnimator, Picker, Progress, Prop, RangeSlider, Routable, Router, ScrollView,
+    Separator, Slider, Slot, SpringKeyframe, StackSeparators, Stepper, Submenu, Tab, TabBar,
+    TabItem, TabView, Table, TableColumn, TextArea, TextField, TimelineContext, TimelineView,
+    Toggle, UrlPath, VGrid, VSplitView, ValueKeyframeAnimator, VideoControls, VideoFeedView,
+    VideoView, View, WindowControls, canvas, keyframe_tracks_from_views,
 };
 use std::ops::RangeInclusive;
 
@@ -293,59 +293,6 @@ macro_rules! split_views {
 }
 
 split_views!(HSplitView, VSplitView);
-
-/// `NavigationStack(path, root, destination)` of the DSL: the pages that a path of routes puts on the
-/// root.
-impl<R, B, V, W, F> ElgNew<(B, V, F)> for NavigationStack<R>
-where
-    R: Clone + PartialEq + 'static,
-    B: IntoBinding<Vec<R>>,
-    V: IntoView,
-    W: IntoView,
-    F: Fn(&R) -> W + 'static,
-{
-    type Out = NavigationStack<R>;
-
-    fn elg_new((path, root, destination): (B, V, F)) -> NavigationStack<R> {
-        NavigationStack::new(path, root, destination)
-    }
-}
-
-/// `NavigationStack(path, destination: |route| ..) { root }` of the DSL: the root is the view of the
-/// block, the destination and the rest are named arguments.
-impl<R, B> ElgNew<(B,)> for NavigationStack<R>
-where
-    R: Clone + PartialEq + 'static,
-    B: IntoBinding<Vec<R>>,
-{
-    type Out = NavigationStack<R>;
-
-    fn elg_new((path,): (B,)) -> NavigationStack<R> {
-        NavigationStack::with_path(path)
-    }
-}
-
-impl<R: Clone + PartialEq + 'static> ChildrenExt for NavigationStack<R> {
-    fn children(self, children: Children) -> NavigationStack<R> {
-        self.root(children.into_view())
-    }
-}
-
-/// `NavigationSplitView { sidebar detail }`, or with a content column between: the views of the
-/// block are its columns, and the named arguments are its builder methods.
-impl ElgNew<()> for NavigationSplitView {
-    type Out = NavigationSplitView;
-
-    fn elg_new((): ()) -> NavigationSplitView {
-        NavigationSplitView::default()
-    }
-}
-
-impl ChildrenExt for NavigationSplitView {
-    fn children(self, children: Children) -> NavigationSplitView {
-        self.columns(children.into_vec())
-    }
-}
 
 /// `EmptyView()` of the DSL: a view that shows nothing.
 pub struct EmptyView {
@@ -627,6 +574,13 @@ impl LinkBuilder {
         self
     }
 
+    /// Whether it is active on the pages below its own too: `Link("Projects", to: AppRoute::Projects, section: true)`.
+    pub fn section(mut self, section: bool) -> Self {
+        self.0 = self.0.section(section);
+
+        self
+    }
+
     pub fn replace(mut self, replace: bool) -> Self {
         self.0 = self.0.replace(replace);
 
@@ -752,8 +706,77 @@ impl<T: PartialEq + Clone + 'static> ChildrenExt for TabView<T> {
     }
 }
 
+/// `TabBar(selection) { TabItem(id) { ... } Button("+", add) }` of the DSL.
+impl<T, B> ElgNew<(B,)> for TabBar<T>
+where
+    T: PartialEq + Clone + 'static,
+    B: IntoBinding<T>,
+{
+    type Out = TabBar<T>;
+
+    fn elg_new((selection,): (B,)) -> TabBar<T> {
+        TabBar::new(selection)
+    }
+}
+
+/// `TabBar { TabItem(to: route) { ... } }` of the DSL, for tabs that are pages of a router.
+impl ElgNew<()> for TabBar<()> {
+    type Out = TabBar<()>;
+
+    fn elg_new((): ()) -> TabBar<()> {
+        TabBar::of_routes()
+    }
+}
+
+impl<T: PartialEq + Clone + 'static> ChildrenExt for TabBar<T> {
+    fn children(self, children: Children) -> TabBar<T> {
+        self.items(children)
+    }
+}
+
+/// `TabItem(value) { ... }` inside a `TabBar`, with the views of the block side by side.
+impl<T: PartialEq + 'static> ElgNew<(T,)> for TabItem {
+    type Out = TabItem;
+
+    fn elg_new((value,): (T,)) -> TabItem {
+        TabItem::new(value)
+    }
+}
+
+/// `TabItem(to: route) { ... }` inside a `TabBar` that has no selection.
+impl ElgNew<()> for TabItem {
+    type Out = TabItem;
+
+    fn elg_new((): ()) -> TabItem {
+        TabItem::default()
+    }
+}
+
+impl ChildrenExt for TabItem {
+    fn children(self, children: Children) -> TabItem {
+        self.label(side_by_side(children))
+    }
+}
+
+/// The gap between the views of a tab.
+const TAB_LABEL_SPACING: f32 = 6.0;
+
+/// The views of the block of a tab, which are its label.
+fn side_by_side(children: Children) -> View {
+    let mut views = children.into_vec();
+
+    if views.len() == 1 {
+        return views.remove(0);
+    }
+
+    HStack::new()
+        .spacing(TAB_LABEL_SPACING)
+        .children(views)
+        .into_view()
+}
+
 /// `Tab(value, "Label") { ... }` inside a `TabView`.
-impl<T: 'static, L: IntoLabel> ElgNew<(T, L)> for Tab<T> {
+impl<T: PartialEq + 'static, L: IntoLabel> ElgNew<(T, L)> for Tab<T> {
     type Out = Tab<T>;
 
     fn elg_new((value, label): (T, L)) -> Tab<T> {
@@ -761,7 +784,7 @@ impl<T: 'static, L: IntoLabel> ElgNew<(T, L)> for Tab<T> {
     }
 }
 
-impl<T: 'static> ChildrenExt for Tab<T> {
+impl<T: PartialEq + 'static> ChildrenExt for Tab<T> {
     fn children(self, children: Children) -> Tab<T> {
         self.content(children.into_view())
     }

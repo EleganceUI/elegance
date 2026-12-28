@@ -118,14 +118,19 @@ pub trait Routable: Clone + PartialEq + 'static {
         std::any::type_name::<Self>()
     }
 
-    /// Whether `self` should be considered active when `current` is the active route (used by
-    /// `Navigator::is_active` and `LinkConfiguration::is_active`).
+    /// Whether a link to `self` is active while `current` is the route that is shown (used by
+    /// `Navigator::is_active` and `LinkConfiguration::is_active`): `current` has the same path, and
+    /// what `self` names of the query and the hash.
     fn is_active_for(&self, current: &Self) -> bool {
-        self == current
+        current.to_url().matches(&self.to_url())
     }
 }
 
-/// Single path-segment or query-value parameter codec used by `#[derive(Route)]`.
+/// How a value is written in a URL: as a segment of the path or the value of a query parameter.
+///
+/// `#[derive(Route)]` uses it for the fields of routes and
+/// [`Navigator::query_binding`](crate::Navigator::query_binding) for the query. What has `FromStr` and
+/// `Display` has it already; `#[derive(RouteParam)]` makes it for an enum.
 pub trait RouteParam: Sized {
     fn from_param(value: &str) -> Option<Self>;
     fn to_param(&self) -> String;
@@ -197,10 +202,6 @@ impl Routable for UntypedRoute {
     fn route_key(&self) -> &'static str {
         "UntypedRoute"
     }
-
-    fn is_active_for(&self, current: &Self) -> bool {
-        self.0.same_path(&current.0)
-    }
 }
 
 /// Helper functions called by `#[derive(Route)]` generated code.
@@ -246,6 +247,15 @@ pub mod route_helpers {
 
     pub fn write_query_value<T: RouteParam>(url: &mut UrlPath, key: &str, value: &T) {
         url.push_query_pair(key, value.to_param());
+    }
+
+    /// Writes `value` unless it is what a URL without `key` stands for.
+    pub fn write_query_default<T: RouteParam + Default>(url: &mut UrlPath, key: &str, value: &T) {
+        let param = value.to_param();
+
+        if param != T::default().to_param() {
+            url.push_query_pair(key, param);
+        }
     }
 
     pub fn write_query_option<T: RouteParam>(url: &mut UrlPath, key: &str, value: &Option<T>) {

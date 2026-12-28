@@ -14,6 +14,7 @@
 mod access;
 mod chrome;
 mod clipboard;
+mod coasting;
 mod handler;
 #[cfg(windows)]
 mod handles;

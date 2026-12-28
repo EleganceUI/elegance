@@ -20,7 +20,7 @@ use crate::controls::row_selection::{AnyRowStyle, HighlightRowStyle, PlainRowSty
 use crate::controls::slider::{AnySliderStyle, KnobSliderStyle};
 use crate::controls::stepper::{AnyStepperStyle, DefaultStepperStyle};
 use crate::controls::table::{AnyTableStyle, DefaultTableStyle};
-use crate::controls::tabs::{AnyTabViewStyle, UnderlineTabViewStyle};
+use crate::controls::tabs::{AnyTabStyle, CardTabStyle, PillTabStyle, UnderlineTabStyle};
 use crate::controls::toggle::{AnyToggleStyle, SwitchToggleStyle};
 use crate::floating::alert::{AnyAlertStyle, DefaultAlertStyle};
 use crate::floating::popover::{AnyPopoverStyle, DefaultPopoverStyle, PlainPopoverStyle};
@@ -28,9 +28,6 @@ use crate::floating::sheet::{AnySheetStyle, DefaultSheetStyle, PlainSheetStyle};
 use crate::floating::tooltip::{AnyTooltipStyle, DefaultTooltipStyle, PlainTooltipStyle};
 use crate::menus::menu::{AnyMenuStyle, DefaultMenuStyle, PlainMenuStyle};
 use crate::menus::menu_picker::MenuPickerStyle;
-use crate::navigation::navigation_style::{
-    AnyNavigationStackStyle, BarNavigationStackStyle, PlainNavigationStackStyle,
-};
 use crate::text::text_field::{
     AnyTextFieldStyle, PlainTextFieldStyle, RoundedBorderTextFieldStyle,
 };
@@ -77,10 +74,9 @@ impl_control_style! {
     AnySliderStyle: [KnobSliderStyle],
     AnyStepperStyle: [DefaultStepperStyle],
     AnyTableStyle: [DefaultTableStyle],
-    AnyTabViewStyle: [UnderlineTabViewStyle],
+    AnyTabStyle: [UnderlineTabStyle, PillTabStyle, CardTabStyle],
     AnyToggleStyle: [SwitchToggleStyle],
     AnyTextFieldStyle: [RoundedBorderTextFieldStyle, PlainTextFieldStyle],
-    AnyNavigationStackStyle: [PlainNavigationStackStyle, BarNavigationStackStyle],
     AnyAlertStyle: [DefaultAlertStyle],
     AnyPopoverStyle: [DefaultPopoverStyle, PlainPopoverStyle],
     AnySheetStyle: [DefaultSheetStyle, PlainSheetStyle],

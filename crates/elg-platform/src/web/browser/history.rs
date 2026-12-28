@@ -244,6 +244,10 @@ impl HistoryBackend for WebHistory {
         inner.current_index < inner.max_index
     }
 
+    fn position(&self) -> Option<usize> {
+        usize::try_from(self.state.borrow().current_index).ok()
+    }
+
     fn external_url(&self, app_url: &str) -> String {
         self.state.borrow().mode.to_external(app_url)
     }

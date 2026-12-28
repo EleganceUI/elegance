@@ -12,7 +12,7 @@ use crate::ext::BasicView;
 use crate::ext::{EnvironmentExt, LayoutExt, StyleExt, TextExt};
 use crate::graphics::shapes::{Rectangle, ShapeExt};
 use crate::layout::modifiers::FlexibleFrameOptions;
-use crate::router::{OpenInNewWindowKey, Routable, RouterKey, UrlPath};
+use crate::router::{Routable, RouteTarget, RouterKey, UrlPath};
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::text::InTextKey;
 use crate::text::typography::UnderlineKey;
@@ -61,9 +61,10 @@ impl LinkConfiguration {
         self.state.focused.get()
     }
 
-    /// Whether this link's destination route matches the active route of the enclosing
-    /// [`Router`](crate::Router). Always `false` for callback links, external URL links, or links
-    /// outside any router. This is a tracked reactive read.
+    /// Whether the enclosing [`Router`](crate::Router) shows where this link leads: the path is the same, and
+    /// what the link names of the query and the hash. A [`section`](Link::section) link is active on the pages below
+    /// as well. Always `false` for callback links, external URL links, or links outside any router. This is a
+    /// tracked reactive read.
     pub fn is_active(&self) -> bool {
         (self.active)()
     }
@@ -119,13 +120,6 @@ impl EnvironmentKey for OpenUrlKey {
 }
 
 #[derive(Clone)]
-struct RouteTarget {
-    url: UrlPath,
-    is_active: Rc<dyn Fn(&crate::router::Navigator) -> bool>,
-    replace: bool,
-}
-
-#[derive(Clone)]
 enum LinkAction {
     Callback(Rc<dyn Fn()>),
     Url(String),
@@ -170,17 +164,9 @@ impl Link {
     /// [`Router`](crate::Router), exposing [`LinkConfiguration::is_active`] and the resolved URL
     /// for styling, accessibility, and modifier-click (new tab / new window).
     pub fn to<R: Routable>(label: impl IntoLabel, route: R) -> Self {
-        let url = route.to_url();
-        let is_active: Rc<dyn Fn(&crate::router::Navigator) -> bool> =
-            Rc::new(move |nav| nav.is_active(&route));
-
         Self {
             label: label.into_label(),
-            action: LinkAction::Route(RouteTarget {
-                url,
-                is_active,
-                replace: false,
-            }),
+            action: LinkAction::Route(RouteTarget::to_route(route)),
             style: None,
         }
     }
@@ -188,18 +174,9 @@ impl Link {
     /// Creates a router link that navigates to an untyped application URL path (for example
     /// `"/settings?tab=audio"`).
     pub fn to_path(label: impl IntoLabel, path: impl Into<UrlPath>) -> Self {
-        let url = path.into();
-        let match_url = url.clone();
-        let is_active: Rc<dyn Fn(&crate::router::Navigator) -> bool> =
-            Rc::new(move |nav| nav.is_url_active(&match_url));
-
         Self {
             label: label.into_label(),
-            action: LinkAction::Route(RouteTarget {
-                url,
-                is_active,
-                replace: false,
-            }),
+            action: LinkAction::Route(RouteTarget::to_url(path.into())),
             style: None,
         }
     }
@@ -227,16 +204,24 @@ impl Link {
 
     /// Sets a typed router destination, replacing any previous action.
     pub fn route<R: Routable>(mut self, route: R) -> Self {
-        let url = route.to_url();
-        let is_active: Rc<dyn Fn(&crate::router::Navigator) -> bool> =
-            Rc::new(move |nav| nav.is_active(&route));
-        let replace = matches!(&self.action, LinkAction::Route(target) if target.replace);
+        let mut target = RouteTarget::to_route(route);
 
-        self.action = LinkAction::Route(RouteTarget {
-            url,
-            is_active,
-            replace,
-        });
+        if let LinkAction::Route(before) = &self.action {
+            target.replace = before.replace;
+            target.section = before.section;
+        }
+
+        self.action = LinkAction::Route(target);
+
+        self
+    }
+
+    /// When `true` on a router link, it is active on the pages below its own as well: a link to `/projects` is on
+    /// `/projects/42`. Every page is below `/`.
+    pub fn section(mut self, section: bool) -> Self {
+        if let LinkAction::Route(target) = &mut self.action {
+            target.section = section;
+        }
 
         self
     }
@@ -294,7 +279,7 @@ impl LiveLinkState {
             LinkAction::Route(target) => {
                 let nav = untrack(|| env.get::<RouterKey>());
 
-                nav.is_connected() && (target.is_active)(&nav)
+                target.is_active(&nav)
             }
             _ => false,
         }
@@ -337,35 +322,16 @@ impl LinkNode {
             }
             LinkAction::Route(target) => {
                 let nav = untrack(|| environment.get::<RouterKey>());
-                let url = target.url.clone();
-                let replace = target.replace;
+                let target = target.clone();
 
-                Rc::new(move || {
-                    if replace {
-                        nav.replace_url(url.clone());
-                    } else {
-                        nav.push_url(url.clone());
-                    }
-                })
+                Rc::new(move || target.go(&nav))
             }
         }
     }
 
     fn control_options(&self, environment: &EnvironmentValues) -> ControlOptions {
         let on_modified_click = match &self.action {
-            LinkAction::Route(target) => {
-                let nav = untrack(|| environment.get::<RouterKey>());
-                let override_handler = untrack(|| environment.get::<OpenInNewWindowKey>());
-                let app_url = target.url.to_string();
-
-                Some(Rc::new(move |_: elg_platform::Modifiers| {
-                    if let Some(handler) = override_handler.as_ref() {
-                        handler(&app_url);
-                    } else {
-                        nav.open_in_new_target(&app_url);
-                    }
-                }) as Rc<dyn Fn(elg_platform::Modifiers)>)
-            }
+            LinkAction::Route(target) => Some(target.open_elsewhere(environment)),
             LinkAction::Url(url) => {
                 let url = url.clone();
                 let opener = untrack(|| environment.get::<OpenUrlKey>());

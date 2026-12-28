@@ -1119,7 +1119,8 @@ impl TreeRef {
     }
 
     /// The child that the element is about: its only one, the one that others go with, or the one that says that it is the
-    /// content of the window. None where it has several beside each other. A child on its way out does not count.
+    /// content of the window. None where it has several beside each other. A child that is hidden or on its way out does not
+    /// count.
     pub(crate) fn content_of(&self, id: ElementId) -> Option<ElementId> {
         let children = {
             let tree = self.borrow();
@@ -1130,14 +1131,7 @@ impl TreeRef {
                 return content.children.first().copied();
             }
 
-            let exiting = kind.exiting_children();
-
-            content
-                .children
-                .iter()
-                .copied()
-                .filter(|child| !exiting.contains(child))
-                .collect::<Vec<_>>()
+            kind.active_children(&content.children)
         };
 
         match children[..] {
@@ -1659,6 +1653,14 @@ impl TreeRef {
             .is_some_and(|kind| kind.scrolls_content())
     }
 
+    /// Whether what is in the element is drawn only within its frame.
+    pub(crate) fn clips_drawing(&self, id: ElementId) -> bool {
+        self.borrow()
+            .get(id)
+            .and_then(|content| content.kind.as_ref())
+            .is_some_and(|kind| kind.clips_drawing())
+    }
+
     /// Where the element is in the window, as it is drawn; `None` for one that is gone or was never placed.
     pub(crate) fn drawn_frame(&self, id: ElementId) -> Option<elg_geometry::Rect> {
         let shift = self.drawn_shift(id);
@@ -1679,14 +1681,7 @@ impl TreeRef {
                 return elg_geometry::Rect::default();
             }
 
-            let clips = next.is_none()
-                || self
-                    .borrow()
-                    .get(current)
-                    .and_then(|content| content.kind.as_ref())
-                    .is_some_and(|kind| kind.clips_drawing());
-
-            if clips {
+            if next.is_none() || self.clips_drawing(current) {
                 seen = seen.intersection(self.drawn_frame(current).unwrap_or_default());
             }
         }

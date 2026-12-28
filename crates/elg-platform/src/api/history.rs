@@ -214,6 +214,12 @@ pub trait HistoryBackend {
     /// Whether stepping forward is currently possible.
     fn can_go_forward(&self) -> bool;
 
+    /// The place of the current entry among those of the history, which is higher the later the entry is. `None` where
+    /// the backend does not know; the router counts the steps it hears of then.
+    fn position(&self) -> Option<usize> {
+        None
+    }
+
     /// Returns the URL that [`back`](Self::back) would navigate to if known synchronously.
     fn peek_back(&self) -> Option<String> {
         None
@@ -433,6 +439,10 @@ impl HistoryBackend for MemoryHistory {
         let state = self.state.borrow();
 
         state.index + 1 < state.entries.len()
+    }
+
+    fn position(&self) -> Option<usize> {
+        Some(self.index())
     }
 
     fn peek_back(&self) -> Option<String> {

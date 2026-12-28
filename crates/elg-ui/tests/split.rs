@@ -10,8 +10,8 @@ use elg_reactive::{Binding, State};
 use elg_render::display::{Clip, Command};
 use elg_ui::FlexibleFrameOptions;
 use elg_ui::{
-    HSplitView, If, IntoView, LayoutExt, NavigationSplitView, Placement, PointerKind,
-    SplitViewOptions, Text, VSplitView, View,
+    HSplitView, If, IntoView, LayoutExt, Placement, PointerKind, SplitViewOptions, StyleExt, Text,
+    VSplitView, View,
 };
 
 fn near(a: f32, b: f32) -> bool {
@@ -243,113 +243,45 @@ fn the_line_takes_its_thickness_between_the_panes() {
     }
 }
 
-#[test]
-fn a_navigation_split_view_has_a_sidebar_of_its_ideal_width_and_the_detail_takes_the_rest() {
-    let window = Window::sized(
-        NavigationSplitView::new(side("Sidebar"), side("Detail")).frame(520.0, 160.0),
+/// A sidebar that `shown` hides, with a background, and a detail that takes the rest.
+fn toggled_split(shown: &elg_reactive::State<bool>) -> Window {
+    Window::sized(
+        HSplitView::new()
+            .pane(sidebar().pane_visible(*shown))
+            .pane(side("Detail").layout_priority(1.0))
+            .into_view()
+            .frame(520.0, 160.0),
         520.0,
         160.0,
-    );
-    let clips = clips(&window);
-
-    assert!(
-        rect_near(clips[0].rect, 0.0, 0.0, 240.0, 160.0),
-        "{:?}",
-        clips[0].rect
-    );
-    assert!(
-        rect_near(clips[1].rect, 241.0, 0.0, 279.0, 160.0),
-        "{:?}",
-        clips[1].rect
-    );
-    assert!(rect_near(
-        lines(&window).last().copied().unwrap(),
-        240.0,
-        0.0,
-        1.0,
-        160.0
-    ));
-
-    // The sidebar has a background of the surface colour.
-    let Command::Rect(background) = &clips[0].children[0] else {
-        panic!("{:?}", clips[0].children);
-    };
-
-    assert!(rect_near(background.rect, 0.0, 0.0, 240.0, 160.0));
+    )
 }
 
-#[test]
-fn a_navigation_split_view_of_three_columns_has_each_at_its_ideal_and_the_detail_the_rest() {
-    let window = Window::sized(
-        NavigationSplitView::three_column(side("Sidebar"), side("Content"), side("Detail"))
-            .frame(800.0, 160.0),
-        800.0,
-        160.0,
-    );
-    let clips = clips(&window);
+fn sidebar() -> View {
+    h_pane("Sidebar", 180.0, 240.0, 360.0).background(common::black())
+}
 
-    assert!(
-        rect_near(clips[0].rect, 0.0, 0.0, 240.0, 160.0),
-        "{:?}",
-        clips[0].rect
-    );
-    assert!(
-        rect_near(clips[1].rect, 241.0, 0.0, 300.0, 160.0),
-        "{:?}",
-        clips[1].rect
-    );
-    assert!(
-        rect_near(clips[2].rect, 542.0, 0.0, 258.0, 160.0),
-        "{:?}",
-        clips[2].rect
-    );
-
-    let lines = lines(&window);
-
-    assert!(
-        lines
-            .iter()
-            .any(|line| rect_near(*line, 240.0, 0.0, 1.0, 160.0))
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|line| rect_near(*line, 541.0, 0.0, 1.0, 160.0))
-    );
+/// Where the background of the sidebar is drawn, whatever it is clipped to.
+fn sidebar_drawn(window: &Window) -> Option<Rect> {
+    clips(window)
+        .iter()
+        .flat_map(|clip| &clip.children)
+        .find_map(|command| match command {
+            Command::Rect(rect) if near(rect.rect.width, 240.0) => Some(rect.rect),
+            _ => None,
+        })
 }
 
 #[test]
 fn a_hidden_sidebar_gives_its_width_to_the_others() {
     let visible = elg_reactive::State::new(true);
-    let mut window = Window::sized(
-        NavigationSplitView::new(side("Sidebar"), side("Detail"))
-            .sidebar_visible(visible)
-            .frame(520.0, 160.0),
-        520.0,
-        160.0,
-    );
+    let mut window = toggled_split(&visible);
 
-    assert_eq!(clips(&window).len(), 2);
+    assert_eq!(widths(&window), [240.0, 279.0]);
 
     visible.set(false);
-    window.frame();
-    window.relayout();
-    window.relayout();
+    settle(&mut window);
 
-    let clips = clips(&window);
-
-    assert_eq!(clips.len(), 1);
-    assert!(near(clips[0].rect.width, 520.0), "{:?}", clips[0].rect);
-}
-
-fn toggled_split(shown: &elg_reactive::State<bool>) -> Window {
-    Window::sized(
-        NavigationSplitView::new(side("Sidebar"), side("Detail"))
-            .sidebar_visible(*shown)
-            .frame(520.0, 160.0),
-        520.0,
-        160.0,
-    )
+    assert_eq!(widths(&window), [520.0]);
 }
 
 /// What the app does for a frame: the effects, then the layout under their animation.
@@ -379,18 +311,12 @@ fn the_sidebar_slides_out_while_the_detail_takes_its_width_when_it_is_hidden_ins
     set_frame_time(100.5);
 
     let drawn = clips(&window);
-    let commands = window.tree.paint(window.root, 1.0).commands;
 
     // The sidebar is still drawn, half way out to the left: 120 of its 240 are left of the window.
-    let sidebar = commands
-        .iter()
-        .find_map(|command| match command {
-            Command::Rect(rect) if rect.rect.width == 240.0 => Some(rect.rect),
-            _ => None,
-        })
-        .expect("the sidebar is still drawn");
+    let sidebar = sidebar_drawn(&window).expect("the sidebar is still drawn");
 
     assert!(near(sidebar.x, -120.0), "{sidebar:?}");
+    assert!(rect_near(drawn[0].rect, 0.0, 0.0, 120.0, 160.0));
 
     // The detail is half way from where it was to the left edge.
     let detail = drawn.last().unwrap().rect;
@@ -425,22 +351,15 @@ fn the_sidebar_slides_in_while_the_detail_gives_up_its_width_when_it_is_shown_in
     animated_frame(&mut window);
     set_frame_time(100.5);
 
-    let commands = window.tree.paint(window.root, 1.0).commands;
-    let sidebar = commands.iter().find_map(|command| match command {
-        Command::Rect(rect) if rect.rect.width == 240.0 => Some(rect.rect),
-        Command::Clip(clip) => clip.children.iter().find_map(|child| match child {
-            Command::Rect(rect) if rect.rect.width == 240.0 => Some(rect.rect),
-            _ => None,
-        }),
-        _ => None,
-    });
+    // It is half way in from the left, and the detail is half way to where it goes, with the divider at its start.
+    let sidebar = sidebar_drawn(&window).expect("the sidebar is drawn");
 
-    // It is half way in from the left, and the detail is half way to where it goes.
-    assert!(near(sidebar.expect("the sidebar is drawn").x, -120.0));
+    assert!(near(sidebar.x, -120.0), "{sidebar:?}");
 
     let detail = clips(&window).last().unwrap().rect;
 
     assert!(detail.x > 100.0 && detail.x < 241.0, "{detail:?}");
+    assert!(near(lines(&window)[0].x, detail.x - 1.0), "{detail:?}");
 
     set_frame_time(102.0);
     window.tree.paint(window.root, 1.0);
@@ -452,6 +371,63 @@ fn the_sidebar_slides_in_while_the_detail_gives_up_its_width_when_it_is_shown_in
     assert!(near(settled[0].rect.x, 0.0) && near(settled[1].rect.x, 241.0));
 
     set_frame_time(0.0);
+}
+
+/// The clips of the panes half way through a change that hides one of three.
+fn half_hidden(hidden: usize) -> Vec<Rect> {
+    use elg_animation::{Animation, set_frame_time, with_animation};
+
+    set_frame_time(100.0);
+
+    let shown = State::new(true);
+    let split = (0..3).fold(HSplitView::new(), |split, index| {
+        let pane = h_pane("Pane", 50.0, 100.0, f32::INFINITY);
+
+        split.pane(if index == hidden {
+            pane.pane_visible(shown)
+        } else {
+            pane
+        })
+    });
+    let mut window = Window::sized(split.into_view().frame(302.0, 100.0), 302.0, 100.0);
+
+    animated_frame(&mut window);
+    with_animation(Animation::linear(1.0), || shown.set(false));
+    animated_frame(&mut window);
+    set_frame_time(100.5);
+
+    let mut drawn: Vec<Rect> = clips(&window).iter().map(|clip| clip.rect).collect();
+
+    drawn.sort_by(|a, b| a.x.total_cmp(&b.x));
+
+    set_frame_time(102.0);
+    window.tree.paint(window.root, 1.0);
+    animated_frame(&mut window);
+
+    assert_eq!(clips(&window).len(), 2, "it is out of sight");
+
+    set_frame_time(0.0);
+
+    drawn
+}
+
+#[test]
+fn a_pane_that_slides_out_is_seen_only_between_those_beside_it() {
+    for hidden in 0..3 {
+        let drawn = half_hidden(hidden);
+
+        assert_eq!(drawn.len(), 3, "pane {hidden}: {drawn:?}");
+        assert!(near(drawn[0].x, 0.0), "pane {hidden}: {drawn:?}");
+        assert!(near(drawn[2].max_x(), 302.0), "pane {hidden}: {drawn:?}");
+        assert!(
+            drawn[0].max_x() <= drawn[1].x + 0.01 && drawn[1].max_x() <= drawn[2].x + 0.01,
+            "pane {hidden}: {drawn:?}"
+        );
+        assert!(
+            drawn[hidden].width > 20.0 && drawn[hidden].width < 80.0,
+            "pane {hidden}: {drawn:?}"
+        );
+    }
 }
 
 #[test]
@@ -643,23 +619,6 @@ fn a_pane_that_is_hidden_and_shown_again_has_the_size_that_it_was_dragged_to() {
         "{:?}",
         widths(&window)
     );
-}
-
-#[test]
-fn a_column_of_a_navigation_split_view_has_the_size_it_is_given_as_its_width_allows() {
-    let size = State::new(Some(300.0));
-    let mut window = Window::sized(
-        NavigationSplitView::new(side("Sidebar").pane_size(size), side("Detail"))
-            .frame(701.0, 100.0),
-        701.0,
-        100.0,
-    );
-
-    assert_eq!(widths(&window), [300.0, 400.0]);
-
-    drag_first_divider(&mut window, 500.0);
-    assert_eq!(widths(&window), [360.0, 340.0]);
-    assert_eq!(size.get(), Some(360.0));
 }
 
 /// The heights of the panes, from the top.

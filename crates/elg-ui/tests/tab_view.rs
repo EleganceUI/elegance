@@ -9,10 +9,11 @@ use elg_platform::{Key, Modifiers, PointerButton, PointerSource};
 use elg_reactive::State;
 use elg_render::display::Command;
 use elg_ui::{
-    AccessRole, AccessTree, Component, DisplayList, ElementId, ForEach, HStack, IntoView, KeyEvent,
-    KeyKind, LayoutExt, LifecycleExt, PointerKind, Prop, Rectangle, ScrollEvent, ScrollPosition,
-    ScrollView, ShapeExt, Tab, TabPlacement, TabView, TabViewConfiguration, TabViewStyle, Text,
-    TextField, TextInputEvent, VStack, View, build_accessibility_tree,
+    AccessRole, AccessTree, Component, DisplayList, ElementId, Environment, EnvironmentExt,
+    EnvironmentKey, EnvironmentValues, ForEach, IntoView, KeyEvent, KeyKind, LayoutExt,
+    LifecycleExt, PointerKind, Prop, Rectangle, ScrollEvent, ScrollPosition, ScrollView, ShapeExt,
+    Tab, TabBar, TabBarConfiguration, TabConfiguration, TabItem, TabPlacement, TabStyle, TabView,
+    Text, TextField, TextInputEvent, VStack, View, build_accessibility_tree,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -343,28 +344,22 @@ fn adding_closing_and_reordering_tabs_preserves_open_tab_state_scroll_and_focus(
 
 struct SimpleCustomTabStyle;
 
-impl TabViewStyle for SimpleCustomTabStyle {
-    fn make_body(&self, tabs: TabViewConfiguration) -> View {
-        let buttons: Vec<View> = tabs
-            .labels()
-            .iter()
-            .enumerate()
-            .map(|(index, label)| {
-                let choose = tabs.clone();
-                elg_ui::Button::new(label.clone(), move || choose.select(index)).into_view()
-            })
-            .collect();
+impl TabStyle for SimpleCustomTabStyle {
+    fn make_body(&self, tab: TabConfiguration) -> View {
+        tab.label()
+    }
 
+    fn make_bar(&self, bar: TabBarConfiguration) -> View {
         VStack::new()
             .spacing(4.0)
-            .child(HStack::new().spacing(4.0).children(buttons))
-            .child(tabs.content())
+            .child(bar.tabs())
+            .child(Rectangle.fill(elg_paint::Color::BLACK).frame(20.0, 4.0))
             .into_view()
     }
 }
 
 #[test]
-fn custom_tab_view_style_preserves_open_tab_state_and_focus_across_dynamic_tab_changes() {
+fn a_custom_tab_style_preserves_open_tab_state_and_focus_across_dynamic_tab_changes() {
     let version = State::new(0_u32);
     let selected = State::new(2_i32);
     let text = State::new(String::new());
@@ -1028,4 +1023,67 @@ fn tab_view_handles_empty_and_duplicate_tab_values_without_panicking() {
         2
     );
     assert!(access.nodes.iter().any(|n| n.info.label == "Body 0"));
+}
+
+struct ToneKey;
+
+impl EnvironmentKey for ToneKey {
+    type Value = String;
+
+    const NAME: &'static str = "test.tone";
+
+    fn default_value(_: &EnvironmentValues) -> String {
+        "none".to_owned()
+    }
+}
+
+/// A label that says which tone it is in.
+struct ToneLabel;
+
+impl Component for ToneLabel {
+    fn body(&self) -> impl IntoView {
+        Text::new(Environment::<ToneKey>::new().get())
+    }
+}
+
+struct TonedTabStyle;
+
+impl TabStyle for TonedTabStyle {
+    fn make_body(&self, tab: TabConfiguration) -> View {
+        tab.label()
+    }
+
+    fn make_bar(&self, bar: TabBarConfiguration) -> View {
+        bar.tabs().environment::<ToneKey>("bright".to_owned())
+    }
+}
+
+#[test]
+fn a_tab_that_comes_later_is_in_what_the_style_sets_around_the_tabs_too() {
+    let version = State::new(0_u32);
+    let selected = State::new(0_u32);
+    let mut window = updatable(version, 320.0, 200.0, move |version| {
+        (0..=version)
+            .fold(TabBar::new(selected).style(TonedTabStyle), |bar, tab| {
+                bar.item(TabItem::new(tab).label(ToneLabel))
+            })
+            .into_view()
+    });
+    let names = |window: &Window| -> Vec<String> {
+        access_of(window, 320.0, 200.0)
+            .nodes
+            .iter()
+            .filter(|node| node.info.role == AccessRole::Tab)
+            .map(|node| node.info.label.clone())
+            .collect()
+    };
+
+    assert_eq!(names(&window), ["bright"]);
+
+    for tabs in 1..=2 {
+        version.set(tabs);
+        refresh(&mut window);
+    }
+
+    assert_eq!(names(&window), ["bright", "bright", "bright"]);
 }

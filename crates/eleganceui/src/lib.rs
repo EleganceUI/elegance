@@ -45,6 +45,7 @@
 //! | `#[derive(ViewExt)]` | Gives a component every modifier of views; the derive of a family (`LayoutExt`, ...) gives it that one |
 //! | `#[derive(ChildrenExt)]` | Lets a struct with a field `children: Children` take a block |
 //! | `#[derive(Route)]` | Derives [`Routable`] for URL-path [`Router`] enums with stacked layouts and queries |
+//! | `#[derive(RouteParam)]` | Lets an enum of plain names be a value in a URL: a field of a route, or `nav.query_binding("tab")` |
 //! | `asset!("path")` | Embeds bytes from `<crate>/assets/<path>` as an [`ImageSource`] |
 //!
 //! # Finding View Modifiers
@@ -215,9 +216,9 @@ pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-pub use eleganceui_macros::{DotValues, Route, component, elg};
+pub use eleganceui_macros::{DotValues, Route, RouteParam, component, elg};
 pub use elg_core::Os;
-pub use elg_ui::{IntoProp, IntoView, Prop, View};
+pub use elg_ui::{IntoProp, IntoView, Prop, RouteParam, View};
 
 /// Where the macros find `Prop` and `IntoProp`.
 pub mod prop {

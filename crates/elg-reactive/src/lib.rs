@@ -109,6 +109,12 @@ impl Tracker {
     }
 }
 
+/// Whether what is read now is tracked: an effect, a computed value or a [`Tracker`] is running, and this is not in
+/// [`untrack`].
+pub fn is_tracking() -> bool {
+    with_runtime(|rt| rt.is_tracking())
+}
+
 /// Runs `f` without making the running effect or computed value depend on what `f` reads.
 pub fn untrack<R>(f: impl FnOnce() -> R) -> R {
     struct Restore;

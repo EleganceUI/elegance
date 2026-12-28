@@ -14,8 +14,11 @@ pub fn expand(input: TokenStream) -> TokenStream {
     }
 }
 
-/// `TopLeading` -> `top_leading`, `HTTPServer` -> `http_server`, `Digit0` -> `digit0`.
-fn snake_case(name: &str) -> String {
+/// The words of a name in lowercase with `between` in between: `TopLeading` -> `top_leading`, `HTTPServer` ->
+/// `http_server`, `Digit0` -> `digit0`.
+pub(crate) fn words(name: &Ident, between: char) -> String {
+    let name = name.to_string();
+    let name = name.trim_start_matches("r#");
     let chars: Vec<char> = name.chars().collect();
     let mut out = String::new();
     for (i, &c) in chars.iter().enumerate() {
@@ -26,12 +29,24 @@ fn snake_case(name: &str) -> String {
                 || prev.is_ascii_digit()
                 || (prev.is_ascii_uppercase() && next_lower)
             {
-                out.push('_');
+                out.push(between);
             }
         }
         out.push(c.to_ascii_lowercase());
     }
     out
+}
+
+/// An error for an enum with parameters, which the derive called `derive` cannot make.
+pub(crate) fn no_generics(input: &DeriveInput, derive: &str) -> syn::Result<()> {
+    if input.generics.params.is_empty() {
+        return Ok(());
+    }
+
+    Err(syn::Error::new_spanned(
+        &input.generics,
+        format!("#[derive({derive})] doesn't support generic enums"),
+    ))
 }
 
 fn expand_inner(input: TokenStream) -> syn::Result<TokenStream> {
@@ -42,12 +57,9 @@ fn expand_inner(input: TokenStream) -> syn::Result<TokenStream> {
             "#[derive(DotValues)] works on enums",
         ));
     };
-    if !input.generics.params.is_empty() {
-        return Err(syn::Error::new_spanned(
-            &input.generics,
-            "#[derive(DotValues)] doesn't support generic enums",
-        ));
-    }
+
+    no_generics(&input, "DotValues")?;
+
     let name = &input.ident;
     let vis = &input.vis;
     let values = format_ident!("{}DotValues", name);
@@ -61,8 +73,7 @@ fn expand_inner(input: TokenStream) -> syn::Result<TokenStream> {
         if !matches!(variant.fields, Fields::Unit) {
             continue;
         }
-        let raw = variant.ident.to_string();
-        let text = snake_case(raw.trim_start_matches("r#"));
+        let text = words(&variant.ident, '_');
         if matches!(text.as_str(), "self" | "Self" | "super" | "crate") {
             return Err(syn::Error::new_spanned(
                 &variant.ident,
@@ -119,15 +130,19 @@ fn expand_inner(input: TokenStream) -> syn::Result<TokenStream> {
 
 #[cfg(test)]
 mod tests {
-    use super::snake_case;
+    use super::words;
+    use quote::format_ident;
 
     #[test]
-    fn variant_names_become_snake_case() {
+    fn variant_names_become_words_in_lowercase() {
+        let snake_case = |name: &str| words(&format_ident!("{name}"), '_');
+
         assert_eq!(snake_case("Compact"), "compact");
         assert_eq!(snake_case("TopLeading"), "top_leading");
         assert_eq!(snake_case("HTTPServer"), "http_server");
         assert_eq!(snake_case("Digit0"), "digit0");
         assert_eq!(snake_case("F12"), "f12");
         assert_eq!(snake_case("Title2Bold"), "title2_bold");
+        assert_eq!(words(&format_ident!("TopLeading"), '-'), "top-leading");
     }
 }

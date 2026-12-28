@@ -16,9 +16,9 @@ mod graphics;
 mod keymap;
 mod layout;
 mod menus;
-mod navigation;
 mod router;
 mod scroll;
+mod split;
 mod stacks;
 mod styles;
 mod text;
@@ -95,8 +95,8 @@ pub use controls::table::{
     TableStyle, TableStyleKey, TableWidth,
 };
 pub use controls::tabs::{
-    AnyTabViewStyle, Tab, TabPlacement, TabView, TabViewConfiguration, TabViewStyle,
-    TabViewStyleKey, UnderlineTabViewStyle,
+    AnyTabStyle, CardTabStyle, PillTabStyle, Tab, TabBar, TabBarConfiguration, TabConfiguration,
+    TabItem, TabPlacement, TabStyle, TabStyleKey, TabView, UnderlineTabStyle,
 };
 pub use controls::toggle::{
     AnyToggleStyle, SwitchToggleStyle, Toggle, ToggleConfiguration, ToggleStyle, ToggleStyleKey,
@@ -224,27 +224,17 @@ pub use menus::menu_bar_style::{
     DefaultMenuBarStyle, MenuBarConfiguration, MenuBarStyle, MenuBarTitleConfiguration,
 };
 pub use menus::menu_picker::MenuPickerStyle;
-pub use navigation::navigation_style::{
-    AnyNavigationStackStyle, BarNavigationStackStyle, BarNavigationStackStyleOptions,
-    NavigationStackConfiguration, NavigationStackStyle, NavigationStackStyleKey,
-    PlainNavigationStackStyle,
-};
-pub use navigation::split::{
-    ColumnWidth, HSplitView, NavigationSplitView, NavigationSplitViewOptions, SplitViewOptions,
-    VSplitView,
-};
-pub use navigation::{NavigationStack, NavigationStackOptions, PageTransition, RouteTitle};
 pub use router::{
     DeepLinkChannel, DeepLinkKey, GuardHandle, LayoutLayer, LayoutStack, MAX_PATH_SEGMENTS,
     MAX_QUERY_PARAMS, MAX_URL_LENGTH, NavigateAnswer, NavigateRequest, NavigationDirection,
     NavigationGuard, Navigator, OpenInNewWindowHandler, OpenInNewWindowKey, Routable, RouteParam,
-    RouteRestParam, Router, RouterKey, Slot, UntypedRoute, UrlPath, bind_navigation_stack,
-    route_helpers,
+    RouteRestParam, Router, RouterKey, Slot, UntypedRoute, UrlPath, route_helpers,
 };
 pub use scroll::{
     ScrollAxes, ScrollMetrics, ScrollPhase, ScrollPosition, ScrollSnapBehavior, ScrollSnapRequest,
     ScrollView,
 };
+pub use split::{HSplitView, SplitViewOptions, VSplitView};
 pub use stacks::flow::{HFlow, HFlowLayout, VFlow, VFlowLayout};
 pub use stacks::grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolve_grid_tracks};
 pub use stacks::grid_view::{Grid, GridCell, GridRow, HGrid, VGrid};

@@ -49,16 +49,14 @@ fn widths_of_columns(view: View, width: f32, height: f32) -> Vec<f32> {
 }
 
 #[test]
-fn a_split_view_takes_the_width_of_its_sidebar_and_whether_it_shows_as_named_arguments() {
+fn a_split_view_has_panes_of_the_widths_that_their_frames_say() {
     let shown = State::new(true);
     let view = elg! {
-        NavigationSplitView(
-            sidebar_visible: shown,
-            sidebar_width: ColumnWidth::new(100.0, 150.0, 200.0),
-            dividers: |o| o.thickness(0),
-        ) {
+        HSplitView(dividers: |o| o.thickness(0)) {
             Rectangle()
-            Rectangle()
+                .frame(min_width: 100, ideal_width: 150, max_width: 200)
+                .pane_visible(shown)
+            Rectangle().layout_priority(1)
         }
     };
 
@@ -70,27 +68,6 @@ fn a_split_view_takes_the_width_of_its_sidebar_and_whether_it_shows_as_named_arg
 }
 
 #[test]
-fn a_split_view_of_one_column_or_four_is_a_usage_error() {
-    let one = std::panic::catch_unwind(|| {
-        let _ = elg! { NavigationSplitView { Rectangle() } }.into_view();
-    });
-    let four = std::panic::catch_unwind(|| {
-        let _ = elg! {
-            NavigationSplitView {
-                Rectangle()
-                Rectangle()
-                Rectangle()
-                Rectangle()
-            }
-        }
-        .into_view();
-    });
-
-    assert!(one.is_err());
-    assert!(four.is_err());
-}
-
-#[test]
 fn split_views_take_panes_and_divider_options() {
     let split = HSplitView::new()
         .pane(Rectangle().frame(10, 10))
@@ -98,32 +75,4 @@ fn split_views_take_panes_and_divider_options() {
         .dividers(|o| o.divider(Color::CLEAR).thickness(2).active_thickness(4));
 
     assert!(size_of(split.into_view(), 200.0, 100.0).0 >= 22.0);
-}
-
-#[test]
-fn a_navigation_stack_takes_its_path_and_its_pages_by_name() {
-    let path = State::new(vec!["a".to_string()]);
-    let view = elg! {
-        NavigationStack(
-            path,
-            destination: |route: &String| elg! { Text(route.clone()) },
-            root_title: "Home",
-            transition: .fade,
-            back_gestures: false,
-        ) {
-            Rectangle().frame(40, 30)
-        }
-    };
-
-    assert!(size_of(view.into_view(), 200.0, 100.0).0 > 0.0);
-}
-
-#[test]
-fn a_navigation_stack_without_a_destination_is_a_usage_error() {
-    let result = std::panic::catch_unwind(|| {
-        let path = State::new(Vec::<String>::new());
-        let _ = elg! { NavigationStack(path) { Rectangle() } }.into_view();
-    });
-
-    assert!(result.is_err());
 }

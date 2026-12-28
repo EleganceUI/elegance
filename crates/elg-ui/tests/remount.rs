@@ -6,8 +6,11 @@ mod common;
 use common::{Window, square};
 use elg_reactive::State;
 use elg_ui::{
-    EventExt, ForEach, If, IntoView, LayoutExt, NavigationStack, NumberInput, Text, VStack,
+    Environment, EventExt, ForEach, If, IntoView, LayoutExt, Navigator, NumberInput, Router,
+    RouterKey, Text, UntypedRoute, VStack,
 };
+use std::cell::RefCell;
+use std::rc::Rc;
 
 fn refresh(window: &mut Window) {
     window.frame();
@@ -19,7 +22,8 @@ fn refresh(window: &mut Window) {
 fn rows_pages_and_number_inputs_work_after_the_branch_they_are_in_went_and_came_back() {
     let on = State::new(true);
     let chosen = State::new(None::<i32>);
-    let path = State::new(Vec::<i32>::new());
+    let navigator: Rc<RefCell<Navigator>> = Rc::default();
+    let found = navigator.clone();
     let size = State::new(1.0_f32);
     let rows = ForEach::new(
         State::new(vec![1, 2, 3]),
@@ -29,14 +33,16 @@ fn rows_pages_and_number_inputs_work_after_the_branch_they_are_in_went_and_came_
     let content = VStack::new()
         .spacing(0.0)
         .child(VStack::new().spacing(0.0).child(rows).selection(chosen))
-        .child(NavigationStack::new(
-            path,
-            Text::new("Home"),
-            |route: &i32| Text::new(format!("page {route}")).into_view(),
-        ))
+        .child(Router::<UntypedRoute>::local("/").render(move |route| {
+            *found.borrow_mut() = Environment::<RouterKey>::new().get();
+
+            Text::new(route.url().path()).into_view()
+        }))
         .child(NumberInput::float(size).step(0.5));
     let mut window = Window::fill(If::new(on, content));
 
+    navigator.borrow().push_url("/left/at");
+    refresh(&mut window);
     on.set(false);
     refresh(&mut window);
     on.set(true);
@@ -45,9 +51,13 @@ fn rows_pages_and_number_inputs_work_after_the_branch_they_are_in_went_and_came_
     // What the second mount made reads and writes the state that the first one's end did not take.
     window.click(10.0, 10.0);
     refresh(&mut window);
-    path.set(vec![7]);
+
+    let navigator = navigator.borrow().clone();
+
+    assert_eq!(navigator.current_url().path(), "/", "it starts again");
+    navigator.push_url("/page/7");
     refresh(&mut window);
-    path.set(Vec::new());
+    assert!(navigator.back());
     refresh(&mut window);
     size.set(2.0);
     refresh(&mut window);

@@ -1,7 +1,6 @@
 //! Split views: panes side by side, or one above the other, with a divider between each two that
-//! can be dragged, and the navigation split view made of them.
+//! can be dragged.
 
-use crate::controls::control::IntoBinding;
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::events::event_element::handler_ref;
@@ -11,16 +10,14 @@ use crate::events::{
     EventHandler, EventResult, HoverDelay, PointerEvent, PointerKind, PointerStyle, contains,
 };
 use crate::ext::BasicView;
-use crate::ext::{LayoutExt, Placement, StyleExt};
-use crate::graphics::paint::DisplayList;
+use crate::graphics::paint::{DisplayList, translate};
 use crate::layout::Layout;
-use crate::layout::modifiers::{FlexibleFrameOptions, LayoutChild, LayoutModifier};
+use crate::layout::modifiers::{LayoutChild, LayoutModifier};
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::tree::{Change, ElementId, ElementKind, TreeRef, WeakTreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
-use elg_animation::Transition;
-use elg_core::{AppCode, run_app_code, throw_usage};
-use elg_geometry::{Alignment, Axis, CornerRadii, Edges, Point, ProposedSize, Rect, Size};
+use elg_core::{AppCode, run_app_code};
+use elg_geometry::{Axis, CornerRadii, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{PointerButton, PointerSource};
 use elg_reactive::{Binding, Tracker, tracker, untrack};
@@ -157,6 +154,8 @@ enum DragStep {
 struct SplitState {
     axis: Axis,
     look: DividerLook,
+    /// All the panes in their order, the hidden ones too.
+    order: Vec<ElementId>,
     /// The open panes, as layouts around them see them, and the dividers between them.
     panes: Vec<ElementId>,
     /// Closable panes whose `pane_visible` binding is currently false.
@@ -165,7 +164,7 @@ struct SplitState {
     /// The size each pane keeps unless the room says otherwise: where it started or was dragged.
     preferred: HashMap<ElementId, f32>,
     /// Saved sizes of closable panes keyed by their persistent slot, so reopening restores the size
-    /// from before closing even when an `If` (such as `NavigationSplitView`'s sidebar) remounts it.
+    /// from before closing even when an `If` remounts it.
     remembered: HashMap<ElementId, f32>,
     /// The sizes of the panes that were given one with [`Placement::pane_size`](crate::Placement::pane_size).
     given: HashMap<ElementId, Binding<Option<f32>>>,
@@ -189,6 +188,14 @@ fn along(axis: Axis, size: Size) -> f32 {
     match axis {
         Axis::Horizontal => size.width,
         Axis::Vertical => size.height,
+    }
+}
+
+/// Where `rect` starts and ends along the axis.
+fn span(axis: Axis, rect: Rect) -> (f32, f32) {
+    match axis {
+        Axis::Horizontal => (rect.x, rect.x + rect.width),
+        Axis::Vertical => (rect.y, rect.y + rect.height),
     }
 }
 
@@ -247,8 +254,8 @@ fn should_collapse(proposed: f32, min: f32) -> bool {
 }
 
 /// The element whose identity persists while a closable pane is hidden and shown again:
-/// if the pane is directly inside an `If` branch (as `NavigationSplitView`'s sidebar is),
-/// that branch element; otherwise the pane element itself.
+/// if the pane is directly inside an `If` branch, that branch element; otherwise the pane element
+/// itself.
 fn pane_slot(layout: &Layout<'_>, split_id: ElementId, pane: ElementId) -> ElementId {
     if let Some(parent) = layout.parent_of(pane)
         && parent != split_id
@@ -564,6 +571,129 @@ impl SplitState {
         }
 
         cleared
+    }
+
+    /// Puts each hidden pane out of sight, right before the next open pane, or past the end where there is none: a pane
+    /// that is hidden or shown in an animated change slides there or from there.
+    fn place_hidden(&self, layout: &mut Layout<'_>, bounds: Rect, room: f32) {
+        let (start, across_start) = match self.axis {
+            Axis::Horizontal => (bounds.x, bounds.y),
+            Axis::Vertical => (bounds.y, bounds.x),
+        };
+        let mut edge = start + along(self.axis, bounds.size());
+
+        for pane in self.order.iter().rev() {
+            if !self.hidden.contains(pane) {
+                edge = span(self.axis, layout.target_of(*pane)).0;
+
+                continue;
+            }
+
+            let placed = along(self.axis, layout.target_of(*pane).size());
+            let size = if placed > 0.0 {
+                placed
+            } else {
+                let ideal = self.preferred.get(pane).copied();
+
+                ideal
+                    .unwrap_or_else(|| limits(layout, self.axis, *pane, Some(self.across)).ideal)
+                    .min(room.max(0.0))
+            };
+            let is_last = !self
+                .order
+                .iter()
+                .skip_while(|other| *other != pane)
+                .any(|other| self.panes.contains(other));
+            let position = if is_last { edge } else { edge - size };
+            let origin = match self.axis {
+                Axis::Horizontal => Point::new(position, across_start),
+                Axis::Vertical => Point::new(across_start, position),
+            };
+
+            layout.place(
+                *pane,
+                origin,
+                proposal(self.axis, Some(size), Some(self.across)),
+            );
+        }
+    }
+
+    /// The room between the open panes around `pane` as they are drawn, without the dividers, from its start to its end.
+    fn gap(&self, layout: &Layout<'_>, split: Rect, pane: ElementId) -> (f32, f32) {
+        let at = self.order.iter().position(|other| *other == pane);
+        let (before, after) = self.order.split_at(at.unwrap_or(0));
+        let is_open = |other: &&ElementId| **other != pane && self.panes.contains(other);
+        let previous = before.iter().rev().find(is_open);
+        let next = after.iter().find(is_open);
+        let is_hidden = self.hidden.contains(&pane);
+        let (mut start, mut end) = span(self.axis, split);
+
+        if let Some(previous) = previous {
+            start = span(self.axis, layout.frame_of(*previous)).1;
+
+            // There is no divider after the last open pane.
+            if !is_hidden || next.is_some() {
+                start += self.look.thickness;
+            }
+        }
+
+        if let Some(next) = next {
+            end = span(self.axis, layout.frame_of(*next)).0;
+
+            if !is_hidden {
+                end -= self.look.thickness;
+            }
+        }
+
+        (start, end)
+    }
+
+    /// The dividers, and how far from its own place each is drawn: at the start of the pane after it, which one that was
+    /// made as a pane slides in is not on the way with.
+    fn drawn_dividers(&self, layout: &Layout<'_>) -> Vec<(ElementId, Point)> {
+        let behind = |id: ElementId| {
+            span(self.axis, layout.frame_of(id)).0 - span(self.axis, layout.target_of(id)).0
+        };
+
+        self.dividers
+            .iter()
+            .enumerate()
+            .map(|(index, divider)| {
+                let by = self
+                    .panes
+                    .get(index + 1)
+                    .map_or(0.0, |pane| behind(*pane) - behind(*divider));
+
+                match self.axis {
+                    Axis::Horizontal => (*divider, Point::new(by, 0.0)),
+                    Axis::Vertical => (*divider, Point::new(0.0, by)),
+                }
+            })
+            .collect()
+    }
+
+    /// What is seen of `pane`: its drawn frame, over the whole of the split view across. One that slides in or out is
+    /// seen only between the panes around it. `None` where nothing is.
+    fn seen(&self, layout: &Layout<'_>, split: Rect, pane: ElementId) -> Option<Rect> {
+        let (mut start, mut end) = span(self.axis, layout.frame_of(pane));
+        let slides = self.hidden.contains(&pane)
+            || (self.closable.contains_key(&pane) && layout.is_moving(pane));
+
+        if slides {
+            let gap = self.gap(layout, split, pane);
+
+            start = start.max(gap.0);
+            end = end.min(gap.1);
+
+            if end - start < 0.01 {
+                return None;
+            }
+        }
+
+        Some(match self.axis {
+            Axis::Horizontal => Rect::new(start, split.y, end - start, split.height),
+            Axis::Vertical => Rect::new(split.x, start, split.width, end - start),
+        })
     }
 
     /// Reads the `pane_visible` and `pane_size` bindings for all panes, subscribing to changes.
@@ -1060,6 +1190,7 @@ impl ElementKind for SplitElement {
         state.remembered.retain(|slot, _| layout.contains(*slot));
         state.panes = open_panes;
         state.hidden = hidden_panes;
+        state.order.clone_from(&all_panes);
         state.across = across;
 
         for pane in state.panes.clone() {
@@ -1157,6 +1288,8 @@ impl ElementKind for SplitElement {
             }
         }
 
+        state.place_hidden(layout, bounds, room);
+
         // Extra dividers kept alive during an active drag collapse to zero size so they stay out of
         // painting and hit testing without losing pointer capture.
         for divider in state.dividers.iter().skip(needed) {
@@ -1187,28 +1320,23 @@ impl ElementKind for SplitElement {
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
-        let (axis, panes, dividers) = {
-            let state = self.shared.borrow();
-
-            (state.axis, state.panes.clone(), state.dividers.clone())
-        };
         let split_frame = layout.frame_of(id);
+        let (seen, dividers) = {
+            let state = self.shared.borrow();
+            let seen: Vec<(ElementId, Rect)> = state
+                .hidden
+                .iter()
+                .chain(&state.panes)
+                .filter_map(|pane| Some((*pane, state.seen(layout, split_frame, *pane)?)))
+                .collect();
 
-        // Each pane is clipped to its drawn frame along the main axis and the split view's drawn
-        // cross-axis bounds so animations stay aligned with what is painted.
-        for pane in &panes {
-            let frame = layout.frame_of(*pane);
-            let clip = match axis {
-                Axis::Horizontal => {
-                    Rect::new(frame.x, split_frame.y, frame.width, split_frame.height)
-                }
-                Axis::Vertical => {
-                    Rect::new(split_frame.x, frame.y, split_frame.width, frame.height)
-                }
-            };
+            (seen, state.drawn_dividers(layout))
+        };
+
+        for (pane, clip) in seen {
             let mut inside = list.scratch();
 
-            layout.paint(*pane, &mut inside);
+            layout.paint(pane, &mut inside);
             list.absorb(&inside);
             list.hold_rings_of(&mut inside, clip, Point::default());
             list.commands.push(Command::Clip(Clip {
@@ -1222,8 +1350,13 @@ impl ElementKind for SplitElement {
         layout.paint_exiting(id, list);
 
         // The dividers are over the panes, which they reach into.
-        for divider in dividers {
-            layout.paint(divider, list);
+        for (divider, by) in dividers {
+            let mut line = list.scratch();
+
+            layout.paint(divider, &mut line);
+            list.absorb(&line);
+            translate(&mut line.commands, by.x, by.y);
+            list.commands.append(&mut line.commands);
         }
     }
 
@@ -1292,6 +1425,7 @@ impl ViewNode for SplitNode {
         let shared: Shared = Rc::new(RefCell::new(SplitState {
             axis: self.axis,
             look,
+            order: Vec::new(),
             panes: Vec::new(),
             hidden: Vec::new(),
             dividers: Vec::new(),
@@ -1666,240 +1800,3 @@ split_view!(
     Axis::Vertical,
     "Panes from top to bottom: like [`HSplitView`], turned."
 );
-
-/// How wide a column of a navigation split view is: at least `min`, at most `max`, and `ideal`
-/// before it is dragged.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ColumnWidth {
-    pub min: f32,
-    pub ideal: f32,
-    pub max: f32,
-}
-
-impl ColumnWidth {
-    pub const fn new(min: f32, ideal: f32, max: f32) -> Self {
-        Self { min, ideal, max }
-    }
-}
-
-/// How a navigation split view is made.
-#[derive(Clone)]
-pub struct NavigationSplitViewOptions {
-    /// Whether the sidebar shows; unset, it always does. When set, dragging the sidebar divider
-    /// well below the sidebar's least width closes it, dragging back opens it again, and reopening
-    /// restores its previous width.
-    pub sidebar_visible: Option<Binding<bool>>,
-    /// How the sidebar comes and goes, when `sidebar_visible` changes inside `with_animation`:
-    /// by default it slides out to the leading edge and in from it.
-    pub sidebar_transition: Transition,
-    /// What is behind the sidebar; clear for nothing.
-    pub sidebar_background: Prop<ShapeStyle>,
-    pub sidebar_width: ColumnWidth,
-    /// Only for the form with three columns.
-    pub content_width: ColumnWidth,
-    /// An ideal width of 0 is the rest of the width.
-    pub detail_width: ColumnWidth,
-    pub dividers: SplitViewOptions,
-}
-
-impl Default for NavigationSplitViewOptions {
-    fn default() -> Self {
-        Self {
-            sidebar_visible: None,
-            sidebar_transition: Transition::slide_to(Edges::LEADING),
-            sidebar_background: ThemeColor::Surface.into_prop(),
-            sidebar_width: ColumnWidth {
-                min: 180.0,
-                ideal: 240.0,
-                max: 360.0,
-            },
-            content_width: ColumnWidth {
-                min: 220.0,
-                ideal: 300.0,
-                max: 480.0,
-            },
-            detail_width: ColumnWidth {
-                min: 200.0,
-                ideal: 0.0,
-                max: f32::INFINITY,
-            },
-            dividers: SplitViewOptions::default(),
-        }
-    }
-}
-
-fn column(content: View, width: ColumnWidth) -> View {
-    content.frame_flexible(
-        FlexibleFrameOptions::default()
-            .min_width(width.min)
-            .ideal_width(width.ideal)
-            .max_width(width.max)
-            .max_height(f32::INFINITY)
-            .alignment(Alignment::TOP_LEADING),
-    )
-}
-
-fn sidebar_column(sidebar: View, options: &NavigationSplitViewOptions) -> View {
-    let column =
-        column(sidebar, options.sidebar_width).background(options.sidebar_background.clone());
-
-    match options.sidebar_visible {
-        // Hidden: the other columns have its width.
-        Some(visible) => crate::view::branch::If::new(
-            visible,
-            column
-                .pane_visible(visible)
-                .transition(options.sidebar_transition),
-        )
-        .into_view(),
-        None => column,
-    }
-}
-
-/// The rest of the width, from its ideal if it has one: it takes size changes first.
-fn detail_column(detail: View, width: ColumnWidth) -> View {
-    let mut options = FlexibleFrameOptions::default()
-        .min_width(width.min)
-        .max_width(width.max)
-        .max_height(f32::INFINITY);
-
-    if width.ideal > 0.0 {
-        options = options.ideal_width(width.ideal);
-    }
-
-    detail.frame_flexible(options).layout_priority(1.0)
-}
-
-/// A sidebar and a detail side by side, or a sidebar, a content column and a detail, in resizable
-/// columns.
-#[derive(Default)]
-pub struct NavigationSplitView {
-    columns: Vec<View>,
-    options: NavigationSplitViewOptions,
-}
-
-#[crate::dot_helpers]
-impl NavigationSplitView {
-    /// A sidebar and a detail.
-    pub fn new(sidebar: impl IntoView, detail: impl IntoView) -> Self {
-        Self::default().columns(vec![sidebar.into_view(), detail.into_view()])
-    }
-
-    /// A sidebar, a content column and a detail.
-    pub fn three_column(
-        sidebar: impl IntoView,
-        content: impl IntoView,
-        detail: impl IntoView,
-    ) -> Self {
-        Self::default().columns(vec![
-            sidebar.into_view(),
-            content.into_view(),
-            detail.into_view(),
-        ])
-    }
-
-    /// The columns, from the sidebar: two or three, or showing it is a usage error.
-    pub fn columns(mut self, columns: Vec<View>) -> Self {
-        self.columns = columns;
-
-        self
-    }
-
-    /// All the options at once.
-    pub fn options(mut self, options: NavigationSplitViewOptions) -> Self {
-        self.options = options;
-
-        self
-    }
-
-    /// Shows the sidebar while `visible` is true and hides it, with the other columns taking its
-    /// width, while it is false. Dragging the sidebar divider well below its least width closes the
-    /// sidebar and writes `visible`; reopening restores its previous width.
-    pub fn sidebar_visible(mut self, visible: impl IntoBinding<bool>) -> Self {
-        self.options.sidebar_visible = Some(visible.into_binding());
-
-        self
-    }
-
-    /// How the sidebar comes and goes: by default it slides out to the leading edge and the other
-    /// columns take its width.
-    pub fn sidebar_transition(mut self, transition: impl Into<Transition>) -> Self {
-        self.options.sidebar_transition = transition.into();
-
-        self
-    }
-
-    /// What is behind the sidebar; clear for nothing.
-    pub fn sidebar_background(mut self, style: impl IntoProp<ShapeStyle>) -> Self {
-        self.options.sidebar_background = style.into_prop();
-
-        self
-    }
-
-    pub fn sidebar_width(mut self, width: ColumnWidth) -> Self {
-        self.options.sidebar_width = width;
-
-        self
-    }
-
-    /// For the form with three columns only.
-    pub fn content_width(mut self, width: ColumnWidth) -> Self {
-        self.options.content_width = width;
-
-        self
-    }
-
-    /// An ideal width of 0 is the rest of the width.
-    pub fn detail_width(mut self, width: ColumnWidth) -> Self {
-        self.options.detail_width = width;
-
-        self
-    }
-
-    /// How the dividers look: `.dividers(|o| o.divider(Color::CLEAR).thickness(0))`.
-    pub fn dividers(mut self, options: impl FnOnce(SplitViewOptions) -> SplitViewOptions) -> Self {
-        self.options.dividers = options(self.options.dividers);
-
-        self
-    }
-}
-
-impl IntoView for NavigationSplitView {
-    /// Throws a usage error unless there are two or three columns.
-    fn into_view(self) -> View {
-        let options = self.options;
-        let mut columns = self.columns.into_iter();
-
-        match (
-            columns.next(),
-            columns.next(),
-            columns.next(),
-            columns.next(),
-        ) {
-            (Some(sidebar), Some(detail), None, None) => HSplitView::new()
-                .options(options.dividers.clone())
-                .pane(sidebar_column(sidebar, &options))
-                .pane(detail_column(detail, options.detail_width))
-                .into_view(),
-            (Some(sidebar), Some(content), Some(detail), None) => HSplitView::new()
-                .options(options.dividers.clone())
-                .pane(sidebar_column(sidebar, &options))
-                .pane(column(content, options.content_width))
-                .pane(detail_column(detail, options.detail_width))
-                .into_view(),
-            (first, second, third, fourth) => {
-                let count = [first, second, third, fourth]
-                    .iter()
-                    .filter(|column| column.is_some())
-                    .count();
-
-                throw_usage(format!(
-                    "NavigationSplitView takes two or three columns (got {count}{})",
-                    if count == 4 { " or more" } else { "" }
-                ))
-            }
-        }
-    }
-}
-
-impl BasicView for NavigationSplitView {}

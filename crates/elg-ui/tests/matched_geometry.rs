@@ -7,15 +7,15 @@ use elg_animation::{
     Animation, LayoutAnimationScope, Transition, set_frame_time, take_flush_animation,
     with_animation,
 };
-use elg_geometry::{Alignment, EdgeInsets, HorizontalAlignment, Point, Rect, VerticalAlignment};
+use elg_geometry::{Alignment, EdgeInsets, Point, Rect, VerticalAlignment};
 use elg_paint::{Color, ShapeStyle, UnitPoint};
 use elg_reactive::{State, end_update};
 use elg_render::display::{Command, RectCommand};
 use elg_ui::{
-    AnimationExt, Button, Component, ElementId, ForEach, HStack, If, IntoView, LayoutExt,
+    AnimationExt, Button, Component, ElementId, ForEach, HStack, If, IntoView, ItemKey, LayoutExt,
     MatchedGeometryProperties, Namespace, Picker, PickerConfiguration, PickerStyle, Placement,
-    Rectangle, ScrollPosition, ScrollView, Shape, ShapeExt, Spacer, StyleExt, TabView,
-    TabViewConfiguration, TabViewStyle, Text, VStack, View, ZStack,
+    Rectangle, ScrollPosition, ScrollView, Shape, ShapeExt, Spacer, StyleExt, TabBarConfiguration,
+    TabConfiguration, TabStyle, TabView, Text, VStack, View, ZStack,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -986,56 +986,40 @@ fn paint_and_hit_testing_follow_the_interpolated_drawn_frame_while_target_frame_
     set_frame_time(0.0);
 }
 
-struct GlidingTabStyle;
+struct GlidingTabStyle(Namespace);
 
-impl TabViewStyle for GlidingTabStyle {
-    fn make_body(&self, tabs: TabViewConfiguration) -> View {
-        let ns = Namespace::new();
-        let selected_index = tabs.clone();
-        let pill_ns = ns.clone();
-        let buttons: Vec<View> = tabs
-            .labels()
-            .iter()
-            .enumerate()
-            .map(|(index, label)| {
-                let choose = tabs.clone();
+impl TabStyle for GlidingTabStyle {
+    fn make_body(&self, tab: TabConfiguration) -> View {
+        tab.label()
+            .padding_insets(EdgeInsets::symmetric(12.0, 6.0))
+            .matched_geometry(tab.id(), &self.0)
+    }
 
-                Button::new(label.clone(), move || choose.select(index))
-                    .into_view()
-                    .padding_insets(EdgeInsets::symmetric(12.0, 6.0))
-                    .matched_geometry(index, &ns)
-            })
-            .collect();
+    fn make_bar(&self, bar: TabBarConfiguration) -> View {
+        let selected = bar.clone();
+        let line = Rectangle
+            .fill(accent())
+            .frame_with(|o| o.height(2.0))
+            .matched_geometry_with(
+                move || selected.selected_id().unwrap_or(ItemKey::Number(-1)),
+                &self.0,
+                |o| {
+                    o.properties(MatchedGeometryProperties::Frame)
+                        .anchor(UnitPoint::BOTTOM)
+                        .is_source(false)
+                },
+            );
 
-        let strip = ZStack::new()
+        ZStack::new()
             .alignment(Alignment::TOP_LEADING)
-            .child(
-                Rectangle
-                    .fill(accent())
-                    .frame_with(|o| o.height(2.0))
-                    .matched_geometry_with(
-                        move || selected_index.selected().unwrap_or(0),
-                        &pill_ns,
-                        |o| {
-                            o.properties(MatchedGeometryProperties::Frame)
-                                .anchor(UnitPoint::BOTTOM)
-                                .is_source(false)
-                        },
-                    ),
-            )
-            .child(HStack::new().spacing(4.0).children(buttons));
-
-        VStack::new()
-            .alignment(HorizontalAlignment::Leading)
-            .spacing(0.0)
-            .child(strip)
-            .child(tabs.content())
+            .child(line)
+            .child(bar.tabs())
             .into_view()
     }
 }
 
 #[test]
-fn custom_tab_view_style_with_gliding_underline_animates_across_tabs() {
+fn a_tab_style_with_a_gliding_underline_animates_across_tabs() {
     set_frame_time(100.0);
 
     let selected = State::new(0_usize);
@@ -1043,7 +1027,7 @@ fn custom_tab_view_style_with_gliding_underline_animates_across_tabs() {
         TabView::new(selected)
             .tab(0, Text::new("Home"), Text::new("Home body"))
             .tab(1, Text::new("Settings"), Text::new("Settings body"))
-            .style(GlidingTabStyle),
+            .style(GlidingTabStyle(Namespace::new())),
         240.0,
         120.0,
     );

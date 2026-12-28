@@ -4,8 +4,8 @@ use crate::ext::ModifierFn;
 use crate::graphics::effects::{Effects, effect};
 use crate::layout::layout_value::{LayoutKey, LayoutValueNode};
 use crate::layout::modifiers::{LayoutPriorityModifier, layout_modified};
-use crate::navigation::split::{PaneSizeModifier, PaneVisibleModifier};
 use crate::scroll::ScrollTargetView;
+use crate::split::{PaneSizeModifier, PaneVisibleModifier};
 use crate::stacks::grid_view::{GridCell, grid_cell};
 use crate::view::identity::IdNode;
 use crate::view::lifecycle::ObservedValue;
@@ -74,8 +74,10 @@ pub trait Placement<Out = Self>: Sized {
     /// by dragging a divider beside it well below its least size. Dragging back in the same drag
     /// opens it again, and opening a closed pane restores the size it had before it closed.
     ///
-    /// While `visible` is false, the pane is hidden and the other panes take its room. The divider
-    /// writes `visible` and follows it.
+    /// While `visible` is false, the pane is hidden and the other panes take its room; its state is
+    /// kept. The divider writes `visible` and follows it. A change inside
+    /// `with_animation` slides the pane out behind the one after it, or past the end where it
+    /// is the last, and back in.
     fn pane_visible(self, visible: impl IntoBinding<bool>) -> Out {
         self.place(layout_modified(PaneVisibleModifier(visible.into_binding())))
     }

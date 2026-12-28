@@ -38,7 +38,7 @@ See [Styling & Theming Contract](styling-and-theming.md) for the complete matrix
 ## Core Controls
 
 - **`Button`:** Takes any `IntoLabel` (string, reactive string, or arbitrary view) and an action. Built-in styles: `ProminentButtonStyle` (default), `BorderedButtonStyle`, `PlainButtonStyle`.
-- **`Link`:** Clickable link with `AccessRole::Link`. Supports `Link::new(label, action)`, `Link::url(label, "https://...")` (interceptable via `.open_url_handler(...)`), and `Link::to(label, route)` for URL `Router` navigation (exposing `LinkConfiguration::is_active()` for active link styling). Built-in styles: `DefaultLinkStyle`, `PlainLinkStyle`.
+- **`Link`:** Clickable link with `AccessRole::Link`. Supports `Link::new(label, action)`, `Link::url(label, "https://...")` (interceptable via `.open_url_handler(...)`), and `Link::to(label, route)` for URL `Router` navigation (exposing `LinkConfiguration::is_active()` for active link styling; `.section(true)` counts the pages below as well). Built-in styles: `DefaultLinkStyle`, `PlainLinkStyle`.
 - **`Toggle` & `Checkbox`:** Bound to `Binding<bool>`. `Checkbox` also supports `.mixed(bool)` for indeterminate state.
 - **`Slider` & `RangeSlider`:** Continuous or stepped numeric sliders (`f32` or `RangeInclusive<f32>` / `(f32, f32)`) with keyboard navigation and `.on_editing_changed`.
 - **`Stepper` & `NumberInput`:** Discrete stepping and typed/scrubbed numeric fields (`f64`, `f32`, `i32`) with min/max/step/wrap and custom formatter/parser support.
@@ -47,9 +47,54 @@ See [Styling & Theming Contract](styling-and-theming.md) for the complete matrix
 - **`ColorPicker`:** Swatch button with HSV square, hue/opacity sliders, and hex input.
 - **`Progress`:** Determinate (`0.0..=1.0`) or indeterminate progress indicator (`DefaultProgressStyle`, `LinearProgressStyle`, `CircularProgressStyle` with `.size`, `.line_width`, `.sweep`, `.period`).
 - **`DisclosureGroup`:** Collapsible section (controlled via `Binding<bool>` or uncontrolled); collapsed content is not mounted until expanded.
-- **`TabView`:** Tabbed container with `TabPlacement` (`Top`, `Bottom`, `Leading`, `Trailing`). Matches tabs by value across updates so the open tab preserves its state, scroll position, and focus when other tabs are added, removed, or reordered, and scrolls the tab strip automatically when tabs overflow.
+- **`TabView`:** A bar of tabs with the content of the selected one, on any side (`TabPlacement`: `Top`, `Bottom`, `Leading`, `Trailing`). Matches tabs by value across updates so the open tab preserves its state, scroll position, and focus when other tabs are added, removed, or reordered. See [Tabs](#tabs-tabview-tabbar).
+- **`TabBar` & `TabItem`:** The bar by itself, with any views in it and in its tabs.
 - **`Table`:** Virtualized multi-column data table with sortable columns, draggable column resizing, and optional row selection.
 - **`Separator` & `WindowControls`:** Horizontal/vertical dividers and platform-matched custom titlebar buttons (`WindowControlsStyle`).
+
+## Tabs (`TabView`, `TabBar`)
+
+`TabView(selection) { Tab(value, "Label") { content } }` is the short form. It is made of a `TabBar`, which you can use by itself for tabs of your own:
+
+```rust
+use eleganceui::prelude::*;
+
+#[derive(Clone, PartialEq)]
+struct Doc {
+    id: u32,
+    title: String,
+}
+
+#[component]
+fn DocTabs(docs: State<Vec<Doc>>, open: State<u32>) -> impl IntoView {
+    let close = move |id: u32| docs.update(|docs| docs.retain(|doc| doc.id != id));
+    let add = move || {
+        docs.update(|docs| {
+            let id = docs.iter().map(|doc| doc.id).max().map_or(1, |last| last + 1);
+
+            docs.push(Doc { id, title: format!("Untitled {id}") });
+        });
+    };
+
+    elg! {
+        TabBar(open, spacing: 4, style: CardTabStyle) {
+            ForEach(docs, id: |doc| doc.id) { doc in
+                TabItem(doc.id, on_close: { let id = doc.id; move || close(id) }) {
+                    Image("file-text")
+                    Text(doc.title.clone())
+                }
+            }
+            Button("+", add).style(PlainButtonStyle)
+        }
+    }
+}
+```
+
+- **What is in it:** `TabBar` takes any views in any order: tabs, a `ForEach` of them, buttons, fields and spacers. It is as long as what is in it until it runs out of room, and scrolls then; a `Spacer()` makes it as long as it is offered. A button beside the bar, not in it, stays in sight while the tabs scroll.
+- **What is in a tab:** any views. A button in a tab takes the presses on it, and the rest of the tab selects it. With `on_close`, a middle click and the Delete key close a tab too.
+- **Keys:** the arrows, Home and End go from tab to tab.
+- **What it selects:** a `State` or a `Binding`, a query parameter (`nav.query_binding`), or routes: `TabBar { TabItem(to: route) { .. } }` without a selection. See [Tabs & Controls in the URL](layout-and-navigation.md#tabs--controls-in-the-url).
+- **How it looks:** `UnderlineTabStyle` (default), `PillTabStyle`, `CardTabStyle`, or a `TabStyle` of your own. `make_body` draws one tab from its `TabConfiguration` (`is_selected`, `is_hovered`, `is_pressed`, `is_focused`, `is_enabled`, `is_closable`, `close`), and `make_bar` what is around the tabs. A style can be set on the bar, on one tab, or for a subtree with `.control_style(...)`.
 
 ## Rich Text (`Text`)
 

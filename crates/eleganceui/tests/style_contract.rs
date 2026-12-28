@@ -265,24 +265,31 @@ impl TableStyle for CustomTableStyle {
     }
 }
 
-struct CustomTabViewStyle(Rc<Cell<bool>>);
-impl TabViewStyle for CustomTabViewStyle {
-    fn make_body(&self, cfg: TabViewConfiguration) -> View {
+struct CustomTabStyle(Rc<Cell<bool>>);
+impl TabStyle for CustomTabStyle {
+    fn make_body(&self, tab: TabConfiguration) -> View {
         self.0.set(true);
-        let _ = (cfg.placement(), cfg.selected(), cfg.is_enabled());
-        let buttons: Vec<View> = cfg
-            .labels()
-            .iter()
-            .enumerate()
-            .map(|(idx, label)| {
-                let select = cfg.clone();
-                Button::new(label.clone(), move || select.select(idx)).into_view()
-            })
-            .collect();
-        VStack::new()
-            .child(HStack::new().children(buttons))
-            .child(cfg.content())
+        let _ = (
+            tab.id(),
+            tab.placement(),
+            tab.is_selected(),
+            tab.is_hovered(),
+            tab.is_pressed(),
+            tab.is_focused(),
+            tab.is_enabled(),
+            tab.is_closable(),
+        );
+        let (select, close) = (tab.clone(), tab.clone());
+        HStack::new()
+            .child(tab.label())
+            .child(Button::new("Select", move || select.select()))
+            .child(Button::new("Close", move || close.close()))
             .into_view()
+    }
+
+    fn make_bar(&self, bar: TabBarConfiguration) -> View {
+        let _ = (bar.placement(), bar.selected_id());
+        bar.tabs()
     }
 }
 
@@ -392,19 +399,6 @@ impl MenuBarStyle for CustomMenuBarStyle {
     }
 }
 
-struct CustomNavigationStackStyle(Rc<Cell<bool>>);
-impl NavigationStackStyle for CustomNavigationStackStyle {
-    fn make_body(&self, cfg: NavigationStackConfiguration) -> View {
-        self.0.set(true);
-        let _ = (cfg.titles(), cfg.can_go_back());
-        let back = cfg.clone();
-        VStack::new()
-            .child(Button::new("Back", move || back.back()))
-            .child(cfg.pages())
-            .into_view()
-    }
-}
-
 struct CustomTextFieldStyle(Rc<Cell<bool>>);
 impl TextFieldStyle for CustomTextFieldStyle {
     fn make_body(&self, cfg: TextFieldConfiguration) -> View {
@@ -439,10 +433,8 @@ fn external_consumer_can_implement_and_mount_all_public_styles() {
         table_called,
         tabs_called,
         toggle_called,
-        nav_called,
         tf_called,
     ) = (
-        flag(),
         flag(),
         flag(),
         flag(),
@@ -472,7 +464,6 @@ fn external_consumer_can_implement_and_mount_all_public_styles() {
     let step = State::new(1.0_f64);
     let tab = State::new(0_usize);
     let on = State::new(true);
-    let path = State::new(Vec::<u32>::new());
     let text = State::new(String::new());
     let selected_row = State::new(Some(0_usize));
     let shown = State::new(false);
@@ -522,13 +513,9 @@ fn external_consumer_can_implement_and_mount_all_public_styles() {
         .child(
             TabView::new(tab)
                 .tab(0, "One", Text::new("First"))
-                .style(CustomTabViewStyle(tabs_called.clone())),
+                .style(CustomTabStyle(tabs_called.clone())),
         )
         .child(Toggle::new("Switch", on).style(CustomToggleStyle(toggle_called.clone())))
-        .child(
-            NavigationStack::new(path, Text::new("Root"), |r: &u32| Text::new(r.to_string()))
-                .style(CustomNavigationStackStyle(nav_called.clone())),
-        )
         .child(TextField::new("Name", text).style(CustomTextFieldStyle(tf_called.clone())))
         .into_view()
         .control_style(AnyAlertStyle::new(CustomAlertStyle))
@@ -558,9 +545,8 @@ fn external_consumer_can_implement_and_mount_all_public_styles() {
         ("SliderStyle", slider_called),
         ("StepperStyle", step_called),
         ("TableStyle", table_called),
-        ("TabViewStyle", tabs_called),
+        ("TabStyle", tabs_called),
         ("ToggleStyle", toggle_called),
-        ("NavigationStackStyle", nav_called),
         ("TextFieldStyle", tf_called),
     ] {
         assert!(called.get(), "{name} was not invoked on mount");

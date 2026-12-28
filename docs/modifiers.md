@@ -2,7 +2,7 @@
 
 View modifiers are in families, each a trait that `eleganceui::prelude::*` re-exports. The views of the framework (`Text`, `VStack`, `Button`, a `View`, ...) have all of them. Your own components have the ones you give them, as the next section says. The rest of the page groups every modifier by task, with the family it is in.
 
-For styling an individual concrete control (such as `Button`, `TextField`, `Slider`, `Picker`, `TabView`, `Toggle`, `Checkbox`, `Progress`, `Table`, `NavigationStack`, or `Menu`), call its inherent `.style(...)` method directly. For styling all matching controls in a subtree, use `.control_style(...)`.
+For styling an individual concrete control (such as `Button`, `TextField`, `Slider`, `Picker`, `TabView`, `Toggle`, `Checkbox`, `Progress`, `Table`, or `Menu`), call its inherent `.style(...)` method directly. For styling all matching controls in a subtree, use `.control_style(...)`.
 
 ## Modifiers of Your Components
 

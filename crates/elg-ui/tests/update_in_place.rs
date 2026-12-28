@@ -9,12 +9,12 @@ use elg_paint::{Color, ShapeStyle};
 use elg_reactive::State;
 use elg_render::display::Command;
 use elg_ui::{
-    AccessRole, AccessibilityExt, AnimationExt, Component, ContainerLayout, EnvironmentExt,
-    EnvironmentKey, EnvironmentValues, EventExt, ForEach, HSplitView, HStack, If, IntoView, Layout,
-    LayoutChild, LayoutExt, LayoutKey, LazyVStack, LifecycleExt, Menu, MenuButton, MenuItem,
-    ModifierExt, NavigationStack, OverlayExt, Placement, ScrollPosition, ScrollView, StyleExt,
-    Text, TokenSet, VStack, View, ViewModifier, build_accessibility_tree, canvas, when,
-    window_layer,
+    AccessRole, AccessibilityExt, AnimationExt, Component, ContainerLayout, Environment,
+    EnvironmentExt, EnvironmentKey, EnvironmentValues, EventExt, ForEach, HSplitView, HStack, If,
+    IntoView, Layout, LayoutChild, LayoutExt, LayoutKey, LazyVStack, LifecycleExt, Menu,
+    MenuButton, MenuItem, ModifierExt, Navigator, OverlayExt, Placement, Router, RouterKey,
+    ScrollPosition, ScrollView, StyleExt, Text, TokenSet, UntypedRoute, VStack, View, ViewModifier,
+    build_accessibility_tree, canvas, when, window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -652,36 +652,58 @@ fn split_view_preserves_dragged_divider_position_and_active_drag_across_updates(
 }
 
 #[test]
-fn navigation_stack_preserves_pushed_route_state_across_updates() {
+fn a_router_keeps_its_history_and_the_state_of_its_pages_across_updates() {
     let version = State::new(0_u32);
-    let path = State::new(vec![1_u32]);
+    let navigator: Rc<RefCell<Navigator>> = Rc::default();
+    let found = navigator.clone();
 
     let mut window = updatable(version, move |v| {
-        NavigationStack::new(path, Text::new(format!("root-{v}")), move |route| {
-            KeptChild {
-                label: if v == 0 {
-                    if *route == 1 { "detail-0" } else { "other" }
-                } else {
-                    "detail-1"
-                },
-            }
-        })
-        .frame(200.0, 150.0)
+        let found = found.clone();
+
+        // The history of a local router is made with it: the first one goes on.
+        Router::<UntypedRoute>::local("/root")
+            .render(move |route| {
+                *found.borrow_mut() = Environment::<RouterKey>::new().get();
+
+                let label = match (route.url().path().as_str(), v) {
+                    ("/root", 0) => "root-0",
+                    ("/root", _) => "root-1",
+                    (_, 0) => "detail-0",
+                    _ => "detail-1",
+                };
+
+                KeptChild { label }.into_view()
+            })
+            .into_view()
+            .frame(200.0, 150.0)
     });
 
     refresh(&mut window);
-    assert_eq!(labels(&window), ["detail-0:0"]);
 
-    // Click the pushed route's component to increment its internal KeptStates counter.
-    window.click(10.0, 10.0);
+    // Each page counts the clicks on it.
+    window.click(100.0, 75.0);
     refresh(&mut window);
-    assert_eq!(labels(&window), ["detail-0:1"]);
+    assert_eq!(labels(&window), ["root-0:1"]);
 
-    // Re-render parent: pushed route stays mounted, keeps counter == 1, and shows updated label.
+    let navigator = navigator.borrow().clone();
+
+    navigator.push_url("/detail");
+    refresh(&mut window);
+    window.click(100.0, 75.0);
+    refresh(&mut window);
+    window.click(100.0, 75.0);
+    refresh(&mut window);
+    assert_eq!(labels(&window), ["detail-0:2"]);
+
+    // Re-render parent: the page stays mounted, keeps its count, and shows the updated label.
     version.set(1);
     refresh(&mut window);
+    assert_eq!(labels(&window), ["detail-1:2"]);
 
-    assert_eq!(labels(&window), ["detail-1:1"]);
+    // So is the page that was covered meanwhile, once Back shows it.
+    assert!(navigator.back());
+    refresh(&mut window);
+    assert_eq!(labels(&window), ["root-1:1"]);
 }
 
 #[test]

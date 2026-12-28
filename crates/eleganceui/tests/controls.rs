@@ -177,47 +177,6 @@ fn split_views_take_their_panes_from_the_block_and_a_navigation_split_view_its_c
     };
 
     assert_eq!(size_of(sized.into_view()), (200.0, 300.0));
-
-    let columns = elg! {
-        NavigationSplitView {
-            Rectangle().frame(10, 10)
-            Rectangle().frame(10, 10)
-        }
-    };
-
-    let _ = columns.into_view();
-}
-
-#[test]
-fn a_navigation_split_view_of_one_column_is_a_usage_error() {
-    let made = std::panic::catch_unwind(|| {
-        let one = elg! {
-            NavigationSplitView {
-                Rectangle().frame(10, 10)
-            }
-        };
-
-        let _ = one.into_view();
-    });
-    let error = made.expect_err("one column is not a split view");
-
-    assert!(error.downcast_ref::<elg_core::Error>().is_some());
-}
-
-#[test]
-fn a_navigation_stack_shows_the_root_and_makes_pages_of_routes() {
-    let path = State::new(Vec::<i32>::new());
-    let view = elg! {
-        NavigationStack(path, elg! { Rectangle().frame(30, 30) }, |route: &i32| {
-            let route = *route;
-
-            elg! { Text("page {route}") }.into_view()
-        })
-    };
-
-    let (width, height) = size_of(view.into_view());
-
-    assert!(width > 0.0 && height > 0.0);
 }
 
 #[test]
@@ -503,6 +462,19 @@ fn core_flow_controls_and_modal_overlays_work_in_the_dsl() {
                 Tab(Section::Advanced, "Advanced") {
                     Text("Advanced tab")
                 }
+                Button("+", move || {})
+            }
+            TabBar(tab, spacing: 4, placement: .top) {
+                TabItem(Section::General, on_close: move || {}) {
+                    Image("star")
+                    Text("General")
+                    Button("x", move || {})
+                }
+                ForEach(vec![Section::Advanced], id: |section| *section as usize) { section in
+                    TabItem(*section, label: "Advanced", style: PillTabStyle)
+                }
+                Spacer()
+                Button("+", move || {})
             }
         }
         .sheet(show_sheet, || Text("Sheet body"))
