@@ -341,6 +341,148 @@ fn a_run_has_the_tracking_it_asks_for_and_the_rest_that_of_the_text() {
     assert_eq!(added[..3], [5.0, 5.0, 1.0]);
 }
 
+/// An item of a list in five lines, whose lines after the first hang below the end of its number, cut to
+/// `limit` lines in `mode`.
+fn cut_item(
+    library: &FontLibrary,
+    font: FontId,
+    limit: usize,
+    mode: TruncationMode,
+    direction: TextDirection,
+) -> TextLayout {
+    let mark = StyledRun {
+        hangs: true,
+        ..StyledRun::new(0..4, font)
+    };
+    let mut options = options(font);
+
+    options.max_width = Some(WIDE);
+    options.direction = direction;
+
+    let text = "10. aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii";
+    let whole = library
+        .layout_runs(text, std::slice::from_ref(&mark), &options)
+        .unwrap();
+
+    assert_eq!(whole.lines().len(), 5);
+
+    options.line_limit = Some(limit);
+    options.truncation_mode = mode;
+
+    library.layout_runs(text, &[mark], &options).unwrap()
+}
+
+const WIDE: f32 = 116.0;
+
+/// The left of the first and the right of the last glyph of a line that is seen, with those of the ellipsis.
+fn edges(line: &Line) -> (f32, f32) {
+    let glyphs = || {
+        line.glyphs
+            .iter()
+            .chain(&line.ellipsis)
+            .filter(|g| !g.is_space)
+    };
+
+    (
+        glyphs().map(|g| g.x).fold(f32::INFINITY, f32::min),
+        glyphs().map(|g| g.x + g.advance).fold(0.0, f32::max),
+    )
+}
+
+#[test]
+fn a_line_that_hangs_does_so_wherever_the_text_is_cut() {
+    use TruncationMode::{Head, Middle, Tail};
+
+    let (library, regular, _) = library();
+    let indent = width_of(&library, regular, "10. ");
+
+    for (mode, limit, cut) in [
+        (Tail, 2, 1),
+        (Tail, 3, 2),
+        (Head, 2, 0),
+        (Head, 3, 0),
+        (Middle, 2, 1),
+        (Middle, 3, 1),
+        (Middle, 4, 2),
+    ] {
+        let layout = cut_item(&library, regular, limit, mode, TextDirection::Auto);
+
+        assert_eq!(layout.lines().len(), limit, "{mode:?} {limit}");
+
+        for (index, line) in layout.lines().iter().enumerate() {
+            let what = format!("line {index} of {limit}, {mode:?}");
+            let is_first = line.glyphs[0].cluster == 0;
+            let (left, right) = edges(line);
+
+            assert_eq!(line.ellipsis.is_empty(), index != cut, "{what}");
+            assert!(
+                (left - if is_first { 0.0 } else { indent }).abs() < 1e-3,
+                "{what} begins at {left} and not at {indent}"
+            );
+            assert!(right <= WIDE + 0.02, "{what} ends at {right}");
+            assert!(
+                (line.width - right).abs() < 1e-3,
+                "{what} is {} wide and ends at {right}",
+                line.width
+            );
+        }
+    }
+}
+
+#[test]
+fn a_cut_line_that_is_read_to_the_left_hangs_on_the_right() {
+    let (library, regular, _) = library();
+    let indent = width_of(&library, regular, "10. ");
+
+    for (mode, limit, cut) in [
+        (TruncationMode::Tail, 2, 1),
+        (TruncationMode::Head, 2, 0),
+        (TruncationMode::Middle, 3, 1),
+    ] {
+        let layout = cut_item(&library, regular, limit, mode, TextDirection::RightToLeft);
+        let line = &layout.lines()[cut];
+        let glyphs = line.glyphs.iter().chain(&line.ellipsis);
+        let last = line.glyphs.iter().max_by_key(|glyph| glyph.cluster);
+        // A space at the end of a line is not part of its width.
+        let space = last
+            .filter(|glyph| glyph.is_space)
+            .map_or(0.0, |g| g.advance);
+        let seen = glyphs.map(|glyph| glyph.advance).sum::<f32>() - space;
+
+        assert!(!line.ellipsis.is_empty(), "{mode:?}");
+        assert!(edges(line).0 < space + 1e-3, "{mode:?}: {line:?}");
+        assert!(
+            (line.width - indent - seen).abs() < 1e-3,
+            "{mode:?}: {} wide with {seen} to see",
+            line.width
+        );
+        assert!(line.width <= WIDE + 0.02, "{mode:?}: {}", line.width);
+    }
+}
+
+#[test]
+fn a_mark_without_a_width_hangs_nothing() {
+    let (library, regular, _) = library();
+    let mark = StyledRun {
+        hangs: true,
+        tracking: Some(-100.0),
+        ..StyledRun::new(0..4, regular)
+    };
+    let mut narrow = options(regular);
+
+    narrow.max_width = Some(60.0);
+
+    let layout = library
+        .layout_runs("10. aaaa bbbb cccc", &[mark], &narrow)
+        .unwrap();
+
+    assert!(layout.lines().len() > 1);
+
+    for line in layout.lines() {
+        assert!(edges(line).0 >= 0.0 && line.width <= 60.02, "{line:?}");
+    }
+}
+
 #[test]
 fn a_placeholder_that_is_higher_than_the_text_makes_its_line_higher_and_no_other() {
     let (library, regular, _) = library();

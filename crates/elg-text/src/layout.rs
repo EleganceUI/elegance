@@ -1231,7 +1231,7 @@ fn indent_of(data: &ParagraphData, runs: &[CleanRun], max_width: f32) -> f32 {
         .map(|glyph| glyph.advance + glyph.tracking)
         .sum();
 
-    if indent < max_width / 2.0 {
+    if indent > 0.0 && indent < max_width / 2.0 {
         indent
     } else {
         0.0
@@ -1432,6 +1432,7 @@ fn cut_head_lines(
     };
     let breaks = paragraph.breaks();
     let glyphs = paragraph.data.glyphs();
+    let max_width = max_width - range.indent;
     let mut start = range.begin;
     let end = range.end;
 
@@ -1447,10 +1448,12 @@ fn cut_head_lines(
     let visible = trimmed_width(breaks, start, end);
     let cut_byte = paragraph.byte_before(start);
 
+    let left = paragraph.left_of(range);
+
     if let Some(first) = lines.first_mut() {
-        first.glyphs = paragraph.place_shifted(start, end, ellipsis_width);
-        first.width = ellipsis_width + visible;
-        first.ellipsis = place_ellipsis(ellipsis, 0.0, cut_byte, paragraph.size);
+        first.glyphs = paragraph.place_shifted(start, end, left + ellipsis_width);
+        first.width = range.indent + ellipsis_width + visible;
+        first.ellipsis = place_ellipsis(ellipsis, left, cut_byte, paragraph.size);
         first.end_byte = paragraph.byte_before(end);
     }
 
@@ -1469,16 +1472,23 @@ fn cut_middle_lines(
     let head_lines = max_lines / 2;
     let tail_lines = max_lines - 1 - head_lines;
 
-    let (p_para, p_begin, p_limit) = if max_lines == 1 {
+    // The line that is cut begins where the one that wrapped there does.
+    let (p_para, p_begin, p_limit, indent, left) = if max_lines == 1 {
         let Some(first) = paragraphs.first() else {
             return Vec::new();
         };
-        (first, 0, first.data.glyphs().len())
+        (first, 0, first.data.glyphs().len(), 0.0, 0.0)
     } else {
         let Some((para, range)) = nth_line(paragraphs, head_lines) else {
             return keep_lines(paragraphs, max_lines);
         };
-        (para, range.begin, range.end)
+        (
+            para,
+            range.begin,
+            range.end,
+            range.indent,
+            para.left_of(range),
+        )
     };
 
     let (s_para, s_begin, s_end) = if tail_lines == 0 {
@@ -1504,7 +1514,7 @@ fn cut_middle_lines(
     let s_breaks = s_para.breaks();
     let s_glyphs = s_para.data.glyphs();
 
-    let budget = (max_width - ellipsis_width).max(0.0);
+    let budget = (max_width - indent - ellipsis_width).max(0.0);
     let half = budget * 0.5;
 
     let mut p_end = p_begin;
@@ -1563,14 +1573,14 @@ fn cut_middle_lines(
     p_width = trimmed_width(p_breaks, p_begin, p_end);
 
     let cut_byte = p_para.byte_before(p_end);
-    let mut combined = p_para.place_shifted(p_begin, p_end, 0.0);
-    let suffix = s_para.place_shifted(s_start, s_end, p_width + ellipsis_width);
+    let mut combined = p_para.place_shifted(p_begin, p_end, left);
+    let suffix = s_para.place_shifted(s_start, s_end, left + p_width + ellipsis_width);
     combined.extend(suffix);
 
     let middle = Line {
         glyphs: combined,
-        width: p_width + ellipsis_width + s_width,
-        ellipsis: place_ellipsis(ellipsis, p_width, cut_byte, p_para.size),
+        width: indent + p_width + ellipsis_width + s_width,
+        ellipsis: place_ellipsis(ellipsis, left + p_width, cut_byte, p_para.size),
         end_byte: s_para.byte_before(s_end),
         bounds: LineBounds::default(),
     };
