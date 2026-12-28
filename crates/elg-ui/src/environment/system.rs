@@ -34,7 +34,7 @@ impl EnvironmentKey for ReducedMotionKey {
     }
 }
 
-/// Dynamic accessibility text scale multiplier applied to `Text`, `StyledText`, and `TextField`
+/// Dynamic accessibility text scale multiplier applied to `Text` and `TextField`
 /// font sizes (defaults to `1.0`).
 pub struct DynamicTypeScaleKey;
 

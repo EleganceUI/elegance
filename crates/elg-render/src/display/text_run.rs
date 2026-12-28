@@ -17,8 +17,8 @@ impl GlyphRun {
     /// `frame_width` wide, one baseline per line snapped to device pixels at `scale`, and returns
     /// what draws them.
     ///
-    /// There is a [`Command::Glyphs`] for each font the plain glyphs are from, in the order the
-    /// fonts first appear. After them come the commands of colour glyphs, each fill in its place:
+    /// There is a [`Command::Glyphs`] for each font and size the plain glyphs are of, in the order they
+    /// first appear. After them come the commands of colour glyphs, each fill in its place:
     /// a fill of one colour is a run of glyphs from distance fields of one channel, and any other is
     /// a [`Command::Path`]. A colour of the font that is the colour of the text is `color`, and the
     /// opacity of `color` multiplies the opacity of every colour.
@@ -31,7 +31,6 @@ impl GlyphRun {
         fonts: &FontLibrary,
         layout: &TextLayout,
         kind: FieldKind,
-        size: f32,
         fill: impl Into<ShapeStyle>,
         origin: Point,
         frame_width: f32,
@@ -44,7 +43,6 @@ impl GlyphRun {
             fonts,
             layout,
             kind,
-            size,
             &look,
             origin,
             frame_width,
@@ -54,7 +52,7 @@ impl GlyphRun {
     }
 
     /// [`from_layout`](Self::from_layout) with a fill of its own for the glyphs of each run: the
-    /// plain glyphs are grouped by font and fill, and the colours of colour glyphs that are the
+    /// plain glyphs are grouped by font, size and fill, and the colours of colour glyphs that are the
     /// text's are derived from the fill of the run they are in. Placeholders, which are the room
     /// of something else, are not drawn.
     #[allow(clippy::too_many_arguments)]
@@ -62,14 +60,12 @@ impl GlyphRun {
         fonts: &FontLibrary,
         layout: &TextLayout,
         kind: FieldKind,
-        size: f32,
         look: &TextLook,
         origin: Point,
         frame_width: f32,
         alignment: TextAlignment,
         scale: f32,
     ) -> Vec<Command> {
-        let size = if size.is_finite() { size.max(0.0) } else { 0.0 };
         let mut plain: Vec<Self> = Vec::new();
         let mut colour: Vec<Command> = Vec::new();
 
@@ -82,6 +78,7 @@ impl GlyphRun {
                     continue;
                 }
 
+                let size = glyph.size;
                 let fill = look.fill_of(glyph.run);
                 let color = fallback_color(&fill);
                 let at = Point::new(left + glyph.x + glyph.x_offset, baseline - glyph.y_offset);
@@ -115,8 +112,9 @@ impl GlyphRun {
                     (look.shadow, look.stroke),
                     at,
                     |runs| {
-                        runs.iter()
-                            .position(|run| run.font == glyph.font && run.fill == fill)
+                        runs.iter().position(|run| {
+                            run.font == glyph.font && run.size == size && run.fill == fill
+                        })
                     },
                 );
             }
@@ -443,7 +441,6 @@ mod tests {
             &library,
             &layout,
             FieldKind::Multi,
-            size,
             Color::WHITE,
             origin,
             layout.width(),
@@ -518,7 +515,6 @@ mod tests {
             &library,
             &layout,
             FieldKind::Multi,
-            20.0,
             Color::WHITE,
             Point::new(0.0, 0.0),
             100.0,
@@ -584,7 +580,6 @@ mod tests {
             &library,
             &layout,
             FieldKind::Multi,
-            20.0,
             text_colour,
             Point::new(0.0, 0.0),
             layout.width(),
@@ -666,7 +661,6 @@ mod tests {
             &library,
             &layout,
             FieldKind::Multi,
-            20.0,
             &look,
             Point::new(0.0, 0.0),
             layout.width(),
@@ -714,7 +708,6 @@ mod tests {
             &library,
             &layout,
             FieldKind::Multi,
-            100.0,
             text_colour,
             Point::new(10.0, 0.0),
             layout.width(),
@@ -801,7 +794,6 @@ mod tests {
             library,
             &layout,
             FieldKind::Multi,
-            20.0,
             Color::new(1.0, 1.0, 1.0, 0.5),
             Point::new(10.0, 5.0),
             layout.width(),

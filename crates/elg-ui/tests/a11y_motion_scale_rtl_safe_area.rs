@@ -16,8 +16,8 @@ use elg_reactive::State;
 use elg_ui::{
     DynamicTypeScaleKey, ElementId, Environment, EnvironmentExt, EnvironmentValues, ForEach,
     HStack, If, ImplicitAnimationExt, IntoView, LayoutDirectionKey, ReducedMotionKey,
-    SafeAreaInsetsKey, StyledText, Text, TextAlignment, TextExt, TextField, TextRun, TextScaleKey,
-    TransitionExt, VStack, ViewExt, ZStack,
+    SafeAreaInsetsKey, Text, TextAlignment, TextExt, TextField, TextScaleKey, TransitionExt,
+    VStack, ViewExt, ZStack,
 };
 
 fn frame(window: &mut Window) {
@@ -199,13 +199,11 @@ fn dynamic_type_scale_scales_text_styled_text_and_text_field_and_rejects_bad_val
         "NaN text scale should fall back to 1.0"
     );
 
-    let base_styled = Window::sized(
-        StyledText::new([TextRun::new("Styled "), TextRun::new("Runs")]),
-        400.0,
-        100.0,
-    );
+    let base_styled = Window::sized(Text::new("Styled ").child(Text::new("Runs")), 400.0, 100.0);
     let scaled_styled = Window::sized(
-        StyledText::new([TextRun::new("Styled "), TextRun::new("Runs")]).text_scale(1.5),
+        Text::new("Styled ")
+            .child(Text::new("Runs"))
+            .text_scale(1.5),
         400.0,
         100.0,
     );

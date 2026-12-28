@@ -13,7 +13,7 @@ use elg_render::display::{Command, GlyphRun};
 use elg_ui::{
     EffectsExt, EnvironmentValues, EventDispatcher, EventExt, FocusManager, ForEach,
     ImplicitAnimationExt, IntoView, Mount, PointerKind, Prop, Rectangle, ShadowToken, Shape,
-    ShapeExt, StyledText, Text, TextExt, TreeRef, VStack, View, ViewExt, ZStack,
+    ShapeExt, Text, TextExt, TreeRef, VStack, View, ViewExt, ZStack,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -301,10 +301,10 @@ fn text_shadow_and_text_stroke_work_on_text_styled_text_and_environment_and_upda
     assert_eq!(run3.shadow, Some(shadow2));
     assert_eq!(run3.stroke, Some(TextStroke::new(Color::WHITE, 1.0)));
 
-    // Environment propagation through TextExt reaches both Text and StyledText.
+    // Environment propagation through TextExt reaches a text and the texts in it.
     let subtree = VStack::new()
         .child(Text::new("Env"))
-        .child(StyledText::new(["Styled"]))
+        .child(Text::new("").child(Text::new("Styled")))
         .text_shadow(shadow)
         .text_stroke(Color::rgb(0.0, 1.0, 0.0), 2.0);
     let tree2 = TreeRef::new();

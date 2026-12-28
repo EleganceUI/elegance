@@ -118,6 +118,13 @@ impl Font {
         self
     }
 
+    /// The same font of the family `family`, which was registered.
+    pub fn with_family(mut self, family: impl Into<String>) -> Self {
+        self.family = family.into();
+
+        self
+    }
+
     pub fn italic(mut self, italic: bool) -> Self {
         self.italic = italic;
 

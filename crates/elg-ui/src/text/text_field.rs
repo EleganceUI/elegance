@@ -6,6 +6,7 @@ use crate::controls::row_selection::SelectionController;
 use crate::controls::separator::Separator;
 use crate::environment::EnvironmentValues;
 use crate::environment::clipboard::ClipboardKey;
+use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::system::{DynamicTypeScaleKey, LayoutDirectionKey, sanitize_text_scale};
 use crate::events::callback;
@@ -33,10 +34,11 @@ use crate::styles::redacted::{
     RedactedKey, control_placeholder_radius, paint_placeholder, redaction_prop,
 };
 use crate::styles::theme::{ForegroundKey, ThemeColor, TintKey};
+use crate::text::InTextKey;
 use crate::text::editor::{InputFilter, wrap_input_filter};
-use crate::text::field_state::{FieldColors, FieldMetrics, FieldState, Shared, Styler};
+use crate::text::field_state::{FieldColors, FieldMetrics, FieldState, Room, Shared};
 use crate::text::font::{FontKey, FontsKey};
-use crate::text::run_style::TextSpan;
+use crate::text::format::{self, Format, Formatting, TextFormat, Wrap, room_of};
 use crate::text::selection::selection_color;
 use crate::text::wipe::wipe;
 use crate::tree::{Change, ElementId, ElementKind};
@@ -131,7 +133,7 @@ pub struct TextField {
     on_key: Option<KeyFilter>,
     selection_controller: Option<SelectionController>,
     on_input_filter: Option<InputFilter>,
-    styler: Option<Styler>,
+    format: Option<Format>,
     area: bool,
     style: Option<AnyTextFieldStyle>,
 }
@@ -152,7 +154,7 @@ impl TextField {
             on_key: None,
             selection_controller: None,
             on_input_filter: None,
-            styler: None,
+            format: None,
             area: false,
             style: None,
         }
@@ -212,13 +214,13 @@ impl TextField {
         self
     }
 
-    /// Styles the text: `styler` is given the text each time it changes, and says which stretches of
-    /// it have a font, a colour, a background or lines of their own. Ranges that are outside the
-    /// text, empty, or overlap an earlier one are left out, and ones that end inside a character end
-    /// before it. It is app code: what it throws leaves the text unstyled. A secure field is never
-    /// styled.
-    pub fn styler(mut self, styler: impl Fn(&str) -> Vec<TextSpan> + 'static) -> Self {
-        self.styler = Some(Rc::new(styler));
+    /// Has `format` say what is different about parts of the text: what is styled, and what a view is in
+    /// the place of ([`TextFormat`]). It runs again when the text changes, or state that it reads, and the
+    /// text stays what it is: what the binding holds, and what is copied. A secret is not formatted.
+    ///
+    /// The same function formats a text that is shown, with [`Text::format`](crate::Text::format).
+    pub fn format(mut self, format: impl Fn(&TextFormat) + 'static) -> Self {
+        self.format = Some(Rc::new(format));
 
         self
     }
@@ -317,9 +319,9 @@ impl TextArea {
         self
     }
 
-    /// As [`TextField::styler`].
-    pub fn styler(mut self, styler: impl Fn(&str) -> Vec<TextSpan> + 'static) -> Self {
-        self.field = self.field.styler(styler);
+    /// As [`TextField::format`].
+    pub fn format(mut self, format: impl Fn(&TextFormat) + 'static) -> Self {
+        self.field = self.field.format(format);
 
         self
     }
@@ -398,7 +400,6 @@ impl ViewNode for TextField {
         state.focus = focus;
         state.tree = Some(context.tree().downgrade());
         state.fonts = untrack(|| environment.get::<FontsKey>());
-        state.styler = self.styler.clone();
         state.editor.set_input_filter(self.on_input_filter.clone());
 
         let state: Shared = Rc::new(RefCell::new(state));
@@ -614,9 +615,8 @@ impl ViewNode for TextField {
             return false;
         }
 
-        let (editor_id, restyle) = {
+        {
             let mut state = state.borrow_mut();
-            let had_styler = state.styler.is_some();
             let added_selection = state.selection_binding.is_none() && self.selection.is_some();
 
             state.binding = self.text;
@@ -630,21 +630,7 @@ impl ViewNode for TextField {
             state.focus = untrack(|| environment.get::<FocusKey>());
             state.fonts = untrack(|| environment.get::<FontsKey>());
             state.metrics = metrics_of(&environment);
-            state.styler = self.styler.clone();
             state.editor.set_input_filter(self.on_input_filter.clone());
-
-            let restyle = had_styler || state.styler.is_some();
-
-            if restyle {
-                state.invalidate_styles();
-                state.refresh_geometry();
-            }
-
-            (state.editor_id, restyle)
-        };
-
-        if restyle && let Some(editor_id) = editor_id {
-            context.tree().invalidate_layout(editor_id);
         }
 
         editor_slot.update(&self.editor_view(&state, runtime.read_only));
@@ -666,6 +652,7 @@ impl TextField {
             line_limit: self.line_limit.clone(),
             max_length: self.max_length.clone(),
             area: self.area,
+            format: self.format.clone(),
         })
     }
 }
@@ -790,9 +777,30 @@ impl ElementKind for FieldElement {
         layout: &mut Layout<'_>,
         id: ElementId,
         point: Point,
-        _: &mut Vec<ElementId>,
+        path: &mut Vec<ElementId>,
     ) -> bool {
-        contains(layout.frame_of(id), point)
+        if !contains(layout.frame_of(id), point) {
+            return false;
+        }
+
+        // A view in the text takes the press if it does something with one.
+        let views = {
+            let state = self.state.borrow();
+
+            if contains(state.frame, point) {
+                state.placed_views()
+            } else {
+                Vec::new()
+            }
+        };
+
+        for (view, _) in views {
+            if layout.hit_test(view.child, point, path) {
+                break;
+            }
+        }
+
+        true
     }
 }
 
@@ -808,6 +816,12 @@ struct Editor {
     line_limit: Prop<usize>,
     max_length: Option<Prop<usize>>,
     area: bool,
+    format: Option<Format>,
+}
+
+/// The views in an input begin with the style of its text, which is that of its environment.
+fn in_input() -> Wrap {
+    Rc::new(|view| view.environment::<InTextKey>(true))
 }
 
 fn max_length_prop(prop: &Option<Prop<usize>>) -> Prop<Option<usize>> {
@@ -840,12 +854,21 @@ impl ViewNode for Editor {
         let id = context.tree().insert(EditorElement {
             state: self.state.clone(),
         });
+        let formatting = self
+            .format
+            .clone()
+            .map(|format| Formatting::new(format, in_input(), id, context));
 
         {
             let mut state = self.state.borrow_mut();
 
             state.editor_id = Some(id);
             state.metrics = metrics_of(context.environment());
+            state.set_formatting(formatting.clone());
+        }
+
+        if formatting.is_some() {
+            crate::view::update::watch_owned_children(context, id);
         }
 
         let reveal_state = self.state.clone();
@@ -853,6 +876,10 @@ impl ViewNode for Editor {
         context.tree().register_sync(
             id,
             Rc::new(move || {
+                if let Some(formatting) = &formatting {
+                    format::sync(formatting);
+                }
+
                 let (tree, editor_id, rect) = {
                     let mut state = reveal_state.borrow_mut();
 
@@ -1088,11 +1115,27 @@ impl ViewNode for Editor {
             return false;
         };
 
-        if self.area != old.area || !Rc::ptr_eq(&self.state, &old.state) {
+        if self.area != old.area
+            || !Rc::ptr_eq(&self.state, &old.state)
+            || self.format.is_some() != old.format.is_some()
+        {
             return false;
         }
 
-        self.state.borrow_mut().metrics = metrics_of(context.environment());
+        {
+            let mut state = self.state.borrow_mut();
+
+            state.metrics = metrics_of(context.environment());
+
+            if let Some(format) = &self.format {
+                state.set_format(format.clone(), in_input(), context);
+                state.refresh_geometry();
+            }
+        }
+
+        if self.format.is_some() {
+            context.tree().invalidate_layout(id);
+        }
 
         let mut ok = context.rebind::<EditorElement, crate::text::font::Font>(
             id,
@@ -1248,9 +1291,39 @@ fn colors_of(environment: &EnvironmentValues) -> FieldColors {
     }
 }
 
-/// The leaf that is the text of a field.
+/// The text of a field, with the views that are in it.
 struct EditorElement {
     state: Shared,
+}
+
+impl EditorElement {
+    /// Measures the views in the text for a column of `width`, and asks for those that are not made yet.
+    fn measure_views(&self, layout: &mut Layout<'_>, id: ElementId, width: Option<f32>) {
+        let (views, all, line_height) = {
+            let mut state = self.state.borrow_mut();
+
+            state.reformat();
+
+            let (views, all) = state.views_shown();
+
+            (views, all, state.line_height())
+        };
+
+        if !all {
+            layout.request_sync(id);
+        }
+
+        let rooms = views
+            .into_iter()
+            .map(|child| {
+                let (room, offer) = room_of(layout, child, line_height, width);
+
+                Room { child, room, offer }
+            })
+            .collect();
+
+        self.state.borrow_mut().set_rooms(rooms);
+    }
 }
 
 impl ElementKind for EditorElement {
@@ -1258,24 +1331,48 @@ impl ElementKind for EditorElement {
         "TextEditor"
     }
 
-    fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {
+    fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
+        let width = self.state.borrow().wrap_for_proposal(proposal);
+
+        self.measure_views(layout, id, width);
         self.state.borrow_mut().measure(proposal)
     }
 
     fn arrange(&mut self, layout: &mut Layout<'_>, id: ElementId, bounds: Rect, _: ProposedSize) {
-        let mut state = self.state.borrow_mut();
+        let width = self.state.borrow().wrap_for(bounds.width);
 
-        state.arranged(bounds);
+        self.measure_views(layout, id, width);
 
-        if state.pending_reveal {
+        let (views, reveal) = {
+            let mut state = self.state.borrow_mut();
+
+            state.arranged(bounds);
+
+            (state.placed_views(), state.pending_reveal)
+        };
+
+        for (view, corner) in views {
+            // The letters around it are not glided to where they go, so it is not either.
+            layout.place_snapping(view.child, corner, view.offer);
+        }
+
+        if reveal {
             layout.request_sync(id);
         }
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
         let frame = layout.frame_of(id);
+        let from = list.commands.len();
+        let views = self.state.borrow().placed_views();
 
-        self.state.borrow_mut().paint(list, frame);
+        for (view, _) in views {
+            layout.paint(view.child, list);
+        }
+
+        let views = list.commands.split_off(from);
+
+        self.state.borrow_mut().paint(list, frame, views);
     }
 }
 
@@ -1584,9 +1681,7 @@ impl EventHandler for FieldHandler {
                                 self.touch_scrolling = true;
                                 self.touch_last_y = event.window_location.y;
 
-                                if let (Some(tree), Some(id)) = (state.tree(), state.editor_id) {
-                                    tree.invalidate_paint(id);
-                                }
+                                state.scrolled();
 
                                 return EventResult {
                                     consumed: true,
@@ -1611,9 +1706,8 @@ impl EventHandler for FieldHandler {
 
                             let moved = state.scroll_by(-dy);
 
-                            if moved && let (Some(tree), Some(id)) = (state.tree(), state.editor_id)
-                            {
-                                tree.invalidate_paint(id);
+                            if moved {
+                                state.scrolled();
                             }
 
                             return EventResult {
@@ -1708,19 +1802,16 @@ impl EventHandler for FieldHandler {
     }
 
     fn scroll(&mut self, event: &ScrollEvent, _: Rect) -> EventResult {
-        let scrolled = self.state.borrow_mut().scroll_by(event.dy);
+        let scrolled = {
+            let mut state = self.state.borrow_mut();
+            let scrolled = state.scroll_by(event.dy);
 
-        if scrolled {
-            let (tree, id) = {
-                let state = self.state.borrow();
-
-                (state.tree(), state.editor_id)
-            };
-
-            if let (Some(tree), Some(id)) = (tree, id) {
-                tree.invalidate_paint(id);
+            if scrolled {
+                state.scrolled();
             }
-        }
+
+            scrolled
+        };
 
         EventResult {
             consumed: scrolled,

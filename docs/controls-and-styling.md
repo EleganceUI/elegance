@@ -51,9 +51,47 @@ See [Styling & Theming Contract](styling-and-theming.md) for the complete matrix
 - **`Table`:** Virtualized multi-column data table with sortable columns, draggable column resizing, and optional row selection.
 - **`Separator` & `WindowControls`:** Horizontal/vertical dividers and platform-matched custom titlebar buttons (`WindowControlsStyle`).
 
+## Rich Text (`Text`)
+
+A `Text` can hold other views, which are laid out as part of what is written. A `Text` and a `Link` flow and wrap with the sentence, in the style of the text around them but for what they set themselves. Any other view is in the line as one piece, at its own size, with its text on the line's; a line grows for a view that is higher.
+
+```rust
+Text {
+    Text("Build ")
+    Text("succeeded").bold().foreground_style(.success)
+    Text(" by ")
+    UserPill(user: ada)
+    Text(". ")
+    Link("Inspect output", open_log)
+}
+.selectable(true)
+```
+
+Where the text is one string, `.format(...)` says what is different about parts of it. The function is given a `TextFormat`, which reads as a `&str`, and ranges are in bytes of it. It runs again when the text changes, or state that it reads, and the same function formats what is shown and what is edited:
+
+```rust
+fn message_format(text: &TextFormat) {
+    for bold in find_bold(text) {
+        text.style(bold, |t| t.bold());
+    }
+
+    for mention in find_mentions(text) {
+        text.replace(mention.range, elg! { UserPill(user: mention.user) });
+    }
+}
+
+Text(message).format(message_format)
+TextArea("Message", draft).format(message_format)
+```
+
+- **`text.style(range, |t| ...)`:** Takes the modifiers of `Text`: font, weight, italic, foreground, `.highlight(color)`, tracking, underline and strikethrough. Styles of ranges that overlap add up, and the later one wins.
+- **`text.replace(range, view)`:** Shows a view in the place of the range. The text stays what it is: what is copied, and what the binding of an input holds. In an input the range is one piece, which the caret goes around and Backspace deletes whole.
+- **Links:** Reached with the keyboard and read as links. In a text the default style underlines the letters; a style of your own that adds something around the label makes the link one piece (`LinkConfiguration::is_in_text()` tells).
+- **Selection:** `.selectable(true)` selects the whole, with the views in it.
+
 ## Text Input (`TextField` & `TextArea`)
 
-- **`TextField`:** Single-line (or bounded multi-line via `.line_limit(n)`) input bound to `Binding<String>` with full platform editing shortcuts, IME composition, undo/redo, `.secure(true)`, `.read_only(true)`, `.max_length(n)`, `.selection(Binding<TextSelection>)`, `.on_submit(...)`, `.on_key(...)`, `.on_input_filter(...)`, and per-span styling via `.styler(|text| Vec<TextSpan>)`.
+- **`TextField`:** Single-line (or bounded multi-line via `.line_limit(n)`) input bound to `Binding<String>` with full platform editing shortcuts, IME composition, undo/redo, `.secure(true)`, `.read_only(true)`, `.max_length(n)`, `.selection(Binding<TextSelection>)`, `.on_submit(...)`, `.on_key(...)`, `.on_input_filter(...)`, and `.format(...)` to style parts of the text and show views in the place of others (see [Rich Text](#rich-text-text)).
 - **`TextArea`:** Multi-line scrolling text editor sharing the same editing capabilities and `TextFieldStyle` (`RoundedBorderTextFieldStyle`, `PlainTextFieldStyle`).
 
 ## Menus & Custom Menu Items

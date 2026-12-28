@@ -87,6 +87,8 @@ pub(crate) struct ControlOptions {
     /// Called instead of the primary action on Cmd/Ctrl+click or middle-click (for example,
     /// opening a link in a new window or tab).
     pub on_modified_click: Option<Rc<dyn Fn(elg_platform::Modifiers)>>,
+    /// In a `Text`, what the control shows flows and wraps with what is written around it.
+    pub flows_in_text: bool,
 }
 
 impl ControlHandler {
@@ -282,9 +284,17 @@ pub(crate) struct ControlElement {
     binding: EventBinding,
     focus: Option<(crate::events::focus::FocusManager, Ring)>,
     redacted: Option<ShapeStyle>,
+    /// Where it is from the corner of its frame, of one that flows in a text: a place on each line that it
+    /// is on. Empty: it is all of its frame.
+    places: RefCell<Vec<Rect>>,
 }
 
 impl ControlElement {
+    /// Says on which stretches of the lines of a text it is, from the corner of its frame.
+    pub(crate) fn set_places(&self, places: Vec<Rect>) {
+        *self.places.borrow_mut() = places;
+    }
+
     fn body(layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
         layout.children(id).first().copied()
     }
@@ -305,6 +315,10 @@ impl ElementKind for ControlElement {
 
     fn event_binding(&self) -> Option<EventBinding> {
         Some(self.binding.clone())
+    }
+
+    fn flows_in_text(&self) -> bool {
+        self.runtime.borrow().options.flows_in_text
     }
 
     fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
@@ -371,9 +385,17 @@ impl ElementKind for ControlElement {
             && focus.ring_on(id)
         {
             let frame = layout.frame_of(id);
-            let corners = corners_of(&list.commands[from..], frame);
+            let places = self.places.borrow();
 
-            ring.paint(focus, id, frame, corners, list);
+            if places.is_empty() {
+                let corners = corners_of(&list.commands[from..], frame);
+
+                ring.paint(focus, id, frame, corners, list);
+            }
+
+            for place in places.iter() {
+                ring.paint(focus, id, place.translated(frame.x, frame.y), None, list);
+            }
         }
     }
 
@@ -440,6 +462,7 @@ pub(crate) fn lower_control_with(
         },
         focus: focus.map(|focus| (focus, untrack(|| Ring::of(&environment)))),
         redacted: None,
+        places: RefCell::default(),
     });
 
     slot.set(Some(id));

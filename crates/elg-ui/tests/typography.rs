@@ -12,8 +12,8 @@ use elg_render::display::{Command, GlyphRun, RectCommand};
 use elg_text::FontLibrary;
 use elg_ui::{
     AccessibilityExt, Button, DecorationExt, EffectsExt, EnvironmentValues, Font, FontExt,
-    FontFeature, Fonts, FontsKey, HStack, IntoView, Mount, PaneExt, Rectangle, RunStyle,
-    StyledText, Text, TextExt, TextRun, TreeRef, TruncationMode, VStack, View, ViewExt, Weight,
+    FontFeature, Fonts, FontsKey, HStack, IntoView, Mount, PaneExt, Rectangle, Text, TextExt,
+    TreeRef, TruncationMode, VStack, View, ViewExt, Weight,
 };
 
 fn near(a: f32, b: f32) -> bool {
@@ -232,10 +232,11 @@ fn monospaced_digits_equalizes_digit_widths_on_bundled_inter_and_inherits_from_f
 }
 
 #[test]
-fn styled_text_supports_typography_modifiers_and_per_run_opentype_features() {
+fn a_text_with_others_in_it_takes_typography_modifiers_and_each_its_own_features() {
     let env = environment_with_bundled_fonts();
     let plain = Shown::new(
-        &StyledText::new([TextRun::new("1111\n8888")])
+        &Text::new("")
+            .child(Text::new("1111\n8888"))
             .font(Font::inter(16.0, Weight::Regular))
             .into_view(),
         env.clone(),
@@ -243,16 +244,15 @@ fn styled_text_supports_typography_modifiers_and_per_run_opentype_features() {
     .size(None);
 
     let styled = Shown::new(
-        &StyledText::new([
-            TextRun::new("1111").style(RunStyle::new().monospaced_digits()),
-            TextRun::new("\n"),
-            TextRun::new("8888").style(RunStyle::new().feature(FontFeature::TABULAR_FIGURES)),
-        ])
-        .font(Font::inter(16.0, Weight::Regular))
-        .line_spacing(10.0)
-        .tracking(2.0)
-        .underline(true)
-        .into_view(),
+        &Text::new("")
+            .child(Text::new("1111").monospaced_digits())
+            .child(Text::new("\n"))
+            .child(Text::new("8888").font_feature(FontFeature::TABULAR_FIGURES))
+            .font(Font::inter(16.0, Weight::Regular))
+            .line_spacing(10.0)
+            .tracking(2.0)
+            .underline(true)
+            .into_view(),
         env,
     );
 
