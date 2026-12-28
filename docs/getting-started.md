@@ -136,6 +136,7 @@ dx serve --hot-patch --features hotreload --example hotpatch
 | `inspector` | Yes | Live DevTools inspector (`F12`). Turn off for smaller release builds. |
 | `image-formats` | Yes | Enables JPEG, GIF, WebP, BMP, TIFF, and ICO decoding (PNG is always built). |
 | `image-jpeg`, `image-gif`, `image-webp`, `image-bmp`, `image-tiff`, `image-ico` | Via `image-formats` | Individual image decoders for minimal builds with `default-features = false`. |
+| `database` | No | `storage::database`: SQLite, which is compiled in and needs a C compiler, and IndexedDB on the web. See [Storage](storage.md#databases). |
 | `hotreload` | No | Hot patching via `subsecond` (`dx serve --hot-patch`), debug builds only. |
 | `puffin` | No | Streams profiling scopes to `puffin_viewer` when `ELG_PROFILE=puffin` is set. |
 | `webgl` | No | WebGL fallback backend on `wasm32` when WebGPU is unavailable. |

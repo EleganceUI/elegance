@@ -22,6 +22,8 @@ pub struct WebStorage {
     session: BrowserValues<true>,
     cookies: PageCookies,
     secrets: CookieSecrets,
+    #[cfg(feature = "database")]
+    databases: super::database::IndexedDatabases,
 }
 
 impl StorageBackend for WebStorage {
@@ -31,6 +33,11 @@ impl StorageBackend for WebStorage {
 
     fn session(&self) -> &dyn KeyValues {
         &self.session
+    }
+
+    #[cfg(feature = "database")]
+    fn databases(&self) -> Option<&dyn crate::storage::database::DatabaseBackend> {
+        Some(&self.databases)
     }
 
     fn secrets(&self) -> Option<&dyn SecretStore> {

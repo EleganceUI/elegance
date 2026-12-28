@@ -159,10 +159,12 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   those that it has itself. Do not change what is in `third_party` for anything else without the maintainer's
   agreement.
 - Databases (`elg-platform`'s `storage::database`) are SQLite on a desktop, through `rusqlite` with its `bundled`
-  SQLite and never that of the system, behind the feature `database`: an app without it builds no C. SQLite does not
-  sort values: `storage/database` makes keys and records into bytes whose order is that of the values, and a backend
-  keeps rows of bytes, so the results are the same everywhere. `storage/database/checks.rs` is the one set of checks that
-  every backend passes. A change to the bytes of a key or a record makes the databases that people have unreadable.
+  SQLite and never that of the system, and IndexedDB on the web, both behind the feature `database`: an app without it
+  builds no C. Neither sorts values: `storage/database` makes keys and records into bytes whose order is that of the
+  values, and a backend keeps rows of bytes, so the results are the same everywhere. `storage/database/checks.rs` is the
+  one set of checks that every backend passes: the tests run it on SQLite and on `FakeStorage`, and the example
+  `database-checks` in a browser (`cargo xtask web database-checks --serve`), which CI does not. A change to
+  the bytes of a key or a record makes the databases that people have unreadable.
 - HTTP is `ureq`, blocking, on worker threads; redirects, limits and the cache are done by `elg-net`.
 - The build is `panic = "unwind"`. Panics from app code are caught at the boundary and reported, and
   that depends on unwinding.

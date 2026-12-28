@@ -77,6 +77,7 @@
 //! |---|---|---|
 //! | `inspector` | Yes | Enables the live DevTools inspector (`F12`). Disable for smaller release binaries. |
 //! | `image-formats` | Yes | Enables JPEG, GIF, WebP, BMP, TIFF, and ICO decoders (PNG is always enabled). Individual decoders (`image-jpeg`, `image-gif`, `image-webp`, `image-bmp`, `image-tiff`, `image-ico`) can be selected with `default-features = false`. |
+//! | `database` | No | Adds `storage::database`: SQLite, which is compiled in and needs a C compiler, and IndexedDB on the web. |
 //! | `hotreload` | No | Enables live hot patching via `dx serve --hot-patch --features hotreload` (debug builds only). |
 //! | `puffin` | No | Streams frame profiling spans to `puffin_viewer` when `ELG_PROFILE=puffin` is set (desktop). |
 //! | `webgl` | No | Enables the WebGL fallback backend on `wasm32` when WebGPU is unavailable. |
@@ -138,7 +139,7 @@ pub mod storage {
         Secret, SecretAnswer, SecretError, SecureStorage, Value, kv, secure, session,
     };
 
-    /// Records in tables, with indexes and transactions: SQLite on a desktop, and not on the web yet (the feature
+    /// Records in tables, with indexes and transactions: SQLite on a desktop and IndexedDB on the web (the feature
     /// `database`).
     #[cfg(feature = "database")]
     pub mod database {
