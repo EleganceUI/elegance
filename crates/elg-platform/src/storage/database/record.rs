@@ -97,12 +97,12 @@ impl Record {
         let mut bytes = vec![FORMAT];
 
         for (name, value) in &self.fields {
-            write_long(name.as_bytes(), &mut bytes);
+            write_long(name.as_bytes(), &mut bytes)?;
 
             match value {
                 Value::Text(text) => {
                     bytes.push(TEXT);
-                    write_long(text.as_bytes(), &mut bytes);
+                    write_long(text.as_bytes(), &mut bytes)?;
                 }
                 Value::Integer(integer) => {
                     bytes.push(INTEGER);
@@ -115,14 +115,12 @@ impl Record {
                 Value::Bool(value) => bytes.extend([BOOL, u8::from(*value)]),
                 Value::Bytes(value) => {
                     bytes.push(BYTES);
-                    write_long(value, &mut bytes);
+                    write_long(value, &mut bytes)?;
                 }
             }
 
             if bytes.len() > MAX_RECORD_BYTES {
-                return Err(Error::usage(format!(
-                    "a record has at most {MAX_RECORD_BYTES} bytes"
-                )));
+                return Err(too_large());
             }
         }
 
@@ -139,13 +137,22 @@ impl Record {
     }
 }
 
-/// Writes the length of `value`, which is less than 4 GiB, and `value`.
-fn write_long(value: &[u8], bytes: &mut Vec<u8>) {
-    // One that is longer makes the record too large, whatever is written here.
-    let length = u32::try_from(value.len()).unwrap_or(u32::MAX);
+fn too_large() -> Error {
+    Error::usage(format!("a record has at most {MAX_RECORD_BYTES} bytes"))
+}
+
+/// Writes the length of `value` and `value`. One that makes the record too large is not copied first.
+fn write_long(value: &[u8], bytes: &mut Vec<u8>) -> Result<()> {
+    let room = MAX_RECORD_BYTES.saturating_sub(bytes.len());
+    let length = u32::try_from(value.len())
+        .ok()
+        .filter(|_| value.len() <= room)
+        .ok_or_else(too_large)?;
 
     bytes.extend(length.to_le_bytes());
     bytes.extend(value);
+
+    Ok(())
 }
 
 fn read_record(rest: &mut &[u8]) -> Option<Record> {
@@ -161,7 +168,11 @@ fn read_record(rest: &mut &[u8]) -> Option<Record> {
             [TEXT] => Value::Text(String::from_utf8(read_long(rest)?).ok()?),
             [INTEGER] => Value::Integer(i64::from_le_bytes(read(rest)?)),
             [NUMBER] => Value::Number(f64::from_le_bytes(read(rest)?)),
-            [BOOL] => Value::Bool(read::<1>(rest)? != [0]),
+            [BOOL] => Value::Bool(match read::<1>(rest)? {
+                [0] => false,
+                [1] => true,
+                _ => return None,
+            }),
             [BYTES] => Value::Bytes(read_long(rest)?),
             _ => return None,
         };
@@ -228,6 +239,8 @@ mod tests {
             &[2],
             &[1, 255, 255, 255, 255],
             &[1, 0, 0, 0, 0, b'?'],
+            // A boolean that is neither.
+            &[1, 0, 0, 0, 0, BOOL, 2],
         ] {
             assert!(matches!(
                 Record::from_bytes(junk),

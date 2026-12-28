@@ -494,6 +494,8 @@ async fn mistakes_of_the_app_are_usage_errors() {
     is_usage(database.query("notes", Query::by("by_mail")).await.err());
     is_usage(database.put("notes", Record::new()).await.err());
     is_usage(database.get("notes", f64::NAN).await.err());
+    is_usage(database.get("notes", Key::of([])).await.err());
+    is_usage(database.delete("notes", Key::of([])).await.err());
     is_usage(self::database("no name", notes()).await.err());
     is_usage(
         self::database(&new_name(), Schema::new(|v| v.add_index("a", "b", ["c"])))
