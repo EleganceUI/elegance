@@ -48,7 +48,9 @@ struct State {
     database: RefCell<Option<IdbDatabase>>,
     /// The app has let go of it: it is closed as soon as it is open.
     dropped: Cell<bool>,
-    /// Listens for another tab that upgrades the database.
+    /// Another tab has a later version, and this one let go of the database for it.
+    outdated: Cell<bool>,
+    /// Listens for that tab.
     upgraded: RefCell<Option<Listener>>,
 }
 
@@ -66,6 +68,7 @@ impl DatabaseBackend for IndexedDatabases {
         let state = Rc::new(State {
             database: RefCell::default(),
             dropped: Cell::new(false),
+            outdated: Cell::new(false),
             upgraded: RefCell::default(),
         });
 
@@ -145,10 +148,19 @@ impl Drop for WebConnection {
 }
 
 impl State {
-    fn opened(&self, database: IdbDatabase) {
+    fn opened(self: &Rc<Self>, database: IdbDatabase) {
         // Another tab has a later version, and waits until this one lets go. Every later call then says so.
-        let closed = database.clone();
-        let listener = Listener::on(&database, "versionchange", move |_| closed.close());
+        let listener = Listener::on(&database, "versionchange", {
+            let (closed, state) = (database.clone(), Rc::downgrade(self));
+
+            move |_| {
+                closed.close();
+
+                if let Some(state) = state.upgrade() {
+                    state.outdated.set(true);
+                }
+            }
+        });
 
         *self.upgraded.borrow_mut() = Some(listener);
         *self.database.borrow_mut() = Some(database);
@@ -164,6 +176,10 @@ impl State {
     }
 
     fn transaction(&self, tables: &[&str], mode: IdbTransactionMode) -> Result<IdbTransaction> {
+        if self.outdated.get() {
+            return Err(DatabaseError::Outdated);
+        }
+
         let database = self.database.borrow();
         let database = database.as_ref().ok_or_else(stopped)?;
         let names: Array = tables.iter().map(|name| JsValue::from_str(name)).collect();
@@ -179,20 +195,23 @@ async fn open(request: IdbOpenDbRequest, upgrade: Upgrade) -> Result<IdbDatabase
     let (reply, opened) = answer(Err(stopped()));
     let opening = Rc::new(Opening {
         reply: Cell::new(Some(reply)),
+        patience: Cell::default(),
+        transaction: Cell::default(),
         failure: Cell::default(),
         listeners: RefCell::default(),
     });
 
-    opening.listen(&request, Rc::new(upgrade));
-
     // The browser says nothing where it waits for the tab that is before this one. So it is the time that tells.
-    let _patience = Timeout::after(PATIENCE, {
-        let opening = opening.clone();
+    opening.patience.set(Some(Timeout::after(PATIENCE, {
+        let opening = Rc::downgrade(&opening);
 
         move || {
-            opening.answer(Err(DatabaseError::Blocked));
+            if let Some(opening) = opening.upgrade() {
+                opening.answer(Err(DatabaseError::Blocked));
+            }
         }
-    })?;
+    })?));
+    opening.listen(&request, Rc::new(upgrade));
 
     opened.await?;
 
@@ -203,7 +222,11 @@ async fn open(request: IdbOpenDbRequest, upgrade: Upgrade) -> Result<IdbDatabase
 /// upgraded as it has to be once the other tab lets go, and closed.
 struct Opening {
     reply: Cell<Option<Reply<Result<()>>>>,
-    /// Why the upgrade failed: the browser says only that it was ended.
+    /// Ends the wait for another tab. There is none once the database is this tab's: an upgrade takes its time.
+    patience: Cell<Option<Timeout>>,
+    /// That of the upgrade, which knows why it failed: the request says only that it was ended.
+    transaction: Cell<Option<IdbTransaction>>,
+    /// Why this ended the upgrade.
     failure: Cell<Option<DatabaseError>>,
     /// They have this too, until the request has ended.
     listeners: RefCell<Vec<Listener>>,
@@ -222,6 +245,8 @@ impl Opening {
             on(
                 "upgradeneeded",
                 Box::new(move |opening, event| {
+                    opening.patience.take();
+
                     let from = event
                         .dyn_ref::<IdbVersionChangeEvent>()
                         .map_or(0.0, IdbVersionChangeEvent::old_version);
@@ -240,6 +265,7 @@ impl Opening {
             on(
                 "success",
                 Box::new(move |opening, _| {
+                    opening.patience.take();
                     opening.listeners.take();
 
                     if !opening.answer(Ok(()))
@@ -256,11 +282,16 @@ impl Opening {
             on(
                 "error",
                 Box::new(move |opening, _| {
+                    opening.patience.take();
                     opening.listeners.take();
 
                     let error = opening.failure.take().unwrap_or_else(|| why(&request));
+                    let transaction = opening.transaction.take();
 
-                    opening.answer(Err(error));
+                    opening.answer(Err(match transaction {
+                        Some(transaction) => why_ended(&transaction, error),
+                        None => error,
+                    }));
                 }),
             )
         };
@@ -287,6 +318,8 @@ impl Opening {
             return;
         };
         let database: IdbDatabase = database.unchecked_into();
+
+        self.transaction.set(Some(transaction.clone()));
 
         for alteration in upgrade.after(from) {
             if let Err(error) = alter(&database, &transaction, alteration).await {
@@ -368,7 +401,7 @@ async fn write_all(transaction: &IdbTransaction, writes: Vec<Write>) -> Result<(
             let _ = transaction.abort();
             let _ = ended.await;
 
-            return Err(error);
+            return Err(why_ended(transaction, error));
         }
     }
 
@@ -717,6 +750,13 @@ fn why(request: &IdbRequest) -> DatabaseError {
         .map_or_else(stopped, error_of)
 }
 
+/// Why nothing of `transaction` was done, where `error` ended the work in it. A request that nobody awaited can have
+/// failed before, as where the disk is full: the later ones then say only that the transaction has ended, and it knows
+/// why. It knows of nothing where it was ended here.
+fn why_ended(transaction: &IdbTransaction, error: DatabaseError) -> DatabaseError {
+    transaction.error().map_or(error, error_of)
+}
+
 fn failed(error: JsValue) -> DatabaseError {
     match error.dyn_into::<DomException>() {
         Ok(error) => error_of(error),
@@ -727,8 +767,7 @@ fn failed(error: JsValue) -> DatabaseError {
 fn error_of(error: DomException) -> DatabaseError {
     match error.name().as_str() {
         "QuotaExceededError" => DatabaseError::Full,
-        // One that has a later version, and one that was closed for another tab to upgrade it.
-        "VersionError" | "InvalidStateError" => DatabaseError::Outdated,
+        "VersionError" => DatabaseError::Outdated,
         name => Error::platform(format!("IndexedDB: {name}: {}", error.message())).into(),
     }
 }
