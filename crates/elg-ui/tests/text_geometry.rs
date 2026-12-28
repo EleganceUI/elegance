@@ -5,7 +5,7 @@ mod common;
 use common::{Window, square};
 use elg_geometry::{HorizontalAlignment, Point, Rect};
 use elg_platform::Key;
-use elg_reactive::{State, flush_effects};
+use elg_reactive::{Binding, State, flush_effects};
 use elg_render::display::{Command, GlyphRun};
 use elg_ui::{
     EffectsExt, ForEach, PlainTextFieldStyle, Prop, ScrollPosition, ScrollView, TextArea,
@@ -320,4 +320,36 @@ fn a_view_in_the_text_is_one_character() {
         geometry.byte_at(Point::new(pill.x + 45.0, middle(pill).y)),
         Some(7)
     );
+}
+
+#[test]
+fn it_has_no_answer_for_what_is_told_in_the_middle_of_an_update() {
+    let geometry = TextGeometry::new();
+    let (selection, answers) = (State::new(TextSelection::caret(0)), State::new(Vec::new()));
+    let told = Binding::new(
+        move || selection.get(),
+        move |new| {
+            let mut all = answers.peek();
+
+            all.push(geometry.rect_at(0));
+            answers.set(all);
+            selection.set(new);
+        },
+    );
+    let mut window = Window::sized(
+        area(State::new("wide".to_owned()), geometry)
+            .selection(told)
+            .frame(200.0, 40.0),
+        200.0,
+        40.0,
+    );
+
+    glyph(&mut window, 0);
+    assert!(geometry.rect_at(0).is_some());
+
+    // It is cut back to the text that there is, which the binding is told of.
+    selection.set(TextSelection::ALL);
+    window.frame();
+    assert_eq!(selection.peek(), TextSelection::range(0, 4));
+    assert_eq!(answers.peek(), [None]);
 }

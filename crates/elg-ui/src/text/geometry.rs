@@ -12,7 +12,7 @@ use std::rc::{Rc, Weak};
 /// a [`State`] that is made in its place.
 ///
 /// It answers for the text that the input has now, in the room that the last layout gave it. Asking does not depend
-/// on it.
+/// on it. While views are laid out or updated there is no answer.
 #[derive(Clone, Copy)]
 pub struct TextGeometry {
     input: State<Option<Input>>,
@@ -80,6 +80,11 @@ impl TextGeometry {
         // An input that is laid out asks for the format of its text, which has nothing to ask here then.
         let mut input = state.try_borrow_mut().ok()?;
         let tree = input.tree.as_ref().and_then(WeakTreeRef::upgrade)?;
+
+        // The same goes for what is told while views are laid out or updated, such as a selection that was cut back.
+        if tree.is_in_use() {
+            return None;
+        }
 
         input.bring_up_to_date();
 
