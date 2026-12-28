@@ -81,20 +81,16 @@ impl Keychain for CredentialManager {
     }
 }
 
-/// The name of the credential. Windows finds one in upper and lower case alike, so that a key with an upper case letter
-/// has it percent-encoded.
+/// The name of the credential. Windows takes letters for the same that have the same upper case, as `a` and `A` and also
+/// `σ` and `ς`. So all but the lower case ones of ASCII are percent-encoded.
 fn name_of(app: &AppId, key: &str) -> HSTRING {
     let mut name = format!("{}/", app.folded());
 
-    for character in key.chars() {
-        if character == '%' || character.to_lowercase().ne([character]) {
-            let mut bytes = [0; 4];
-
-            for byte in character.encode_utf8(&mut bytes).bytes() {
-                let _ = write!(name, "%{byte:02X}");
-            }
+    for byte in key.bytes() {
+        if byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte) {
+            name.push(char::from(byte));
         } else {
-            name.push(character);
+            let _ = write!(name, "%{byte:02X}");
         }
     }
 
@@ -121,4 +117,24 @@ fn error_of(error: windows::core::Error) -> SecretError {
 
 fn code(error: WIN32_ERROR) -> HRESULT {
     HRESULT::from_win32(error.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn keys_that_windows_would_take_for_the_same_have_names_of_their_own() {
+        let app = AppId::new("com.example.notes").unwrap();
+        let keys = [
+            "k", "K", "\u{212a}", "σ", "ς", "µ", "μ", "a/b", "a%2Fb", "a b",
+        ];
+        let names: HashSet<String> = keys
+            .iter()
+            .map(|key| name_of(&app, key).to_string().to_uppercase())
+            .collect();
+
+        assert_eq!(names.len(), keys.len());
+    }
 }
