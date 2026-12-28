@@ -321,6 +321,10 @@ fn error_of(method: &str, error: &zbus::Error) -> SecretError {
         | "org.freedesktop.DBus.Error.NameHasNoOwner" => SecretError::Unavailable(
             "no Secret Service is running, such as GNOME Keyring or KWallet".to_owned(),
         ),
+        // What the bus answers for a program that left it with a call unanswered.
+        "org.freedesktop.DBus.Error.NoReply" => {
+            SecretError::Unavailable("the keyring ended before it answered".to_owned())
+        }
         name if name.starts_with("org.freedesktop.DBus.Error.Spawn") => {
             SecretError::Unavailable("the Secret Service cannot be started".to_owned())
         }
