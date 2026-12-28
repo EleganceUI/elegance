@@ -4,6 +4,8 @@
 //! names and keys are taken, and what a value is. What keeps the values is a [`StorageBackend`], which the
 //! system gives ([`system_storage_backend`](crate::system_storage_backend)) or a test.
 //!
+//! [`database`] has the records of an app that has many, in a module of its own.
+//!
 //! What one platform alone has is in a module of its own, which is in every build: [`web`] has the cookies of a page.
 //!
 //! Everything is saved under the [`AppId`] of the app, and is called on the thread that gave the app its id: the UI
@@ -13,6 +15,7 @@ mod answer;
 mod app_id;
 mod backend;
 mod current;
+pub mod database;
 mod folder;
 mod memory;
 mod secret;
