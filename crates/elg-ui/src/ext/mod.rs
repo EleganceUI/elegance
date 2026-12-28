@@ -225,26 +225,44 @@ impl<C: IntoView> IntoView for Placed<C> {
     }
 }
 
-impl<V: BasicView> Placement<View> for V {
-    fn place(self, modifier: impl ModifierFn) -> View {
+/// Who has [`Placement`], in a trait of its own as each family has one (see `modifier_family`): what is missing is said
+/// in the same way.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot say where it is placed",
+    label = "not a method of `{Self}`",
+    note = "every component and every view of the framework can: a function whose callers place what it returns, returns `View`, not `impl IntoView`"
+)]
+pub trait HasPlacement<Out>: Sized {
+    fn give(self, modifier: impl ModifierFn) -> Out;
+}
+
+impl<V: HasPlacement<Out>, Out> Placement<Out> for V {
+    fn place(self, modifier: impl ModifierFn) -> Out {
+        self.give(modifier)
+    }
+}
+
+impl<V: BasicView> HasPlacement<View> for V {
+    fn give(self, modifier: impl ModifierFn) -> View {
         modifier(self.into_view())
     }
 }
 
-impl<C: Component> Placement<Placed<C>> for C {
-    fn place(self, modifier: impl ModifierFn) -> Placed<C> {
+impl<C: Component> HasPlacement<Placed<C>> for C {
+    fn give(self, modifier: impl ModifierFn) -> Placed<C> {
         Placed::new(self, modifier)
     }
 }
 
-impl<C> Placement<Placed<Modified<C>>> for Modified<C> {
-    fn place(self, modifier: impl ModifierFn) -> Placed<Modified<C>> {
+impl<C> HasPlacement<Placed<Modified<C>>> for Modified<C> {
+    fn give(self, modifier: impl ModifierFn) -> Placed<Modified<C>> {
         Placed::new(self, modifier)
     }
 }
 
-impl<C> Placement for Placed<C> {
-    fn place(mut self, modifier: impl ModifierFn) -> Self {
+impl<C> HasPlacement<Self> for Placed<C> {
+    fn give(mut self, modifier: impl ModifierFn) -> Self {
         self.placement.push(modifier);
 
         self
