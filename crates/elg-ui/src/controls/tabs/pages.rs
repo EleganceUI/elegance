@@ -67,7 +67,7 @@ fn show(
     let page = tab.and_then(|tab| {
         let page = tab.page.borrow().clone()?;
 
-        Some((tab.id, tab.value.borrow().clone(), page))
+        Some((tab.id, tab.target.borrow().key(), page))
     });
     let Some((tab, value, page)) = page else {
         if let Some(before) = before {

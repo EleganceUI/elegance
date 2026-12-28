@@ -1,13 +1,15 @@
 //! One tab of a bar: a control that selects it, around any views, the controls among which keep their presses.
 
-use super::TabValue;
 use super::bar::{Bar, BarTab, Page, TabBarKey};
 use super::style::{AnyTabStyle, TabConfiguration, TabStyle};
+use super::{TabTarget, TabValue};
 use crate::accessibility::{AccessRole, AccessibilitySpec, wrap_element};
 use crate::controls::button::IntoLabel;
 use crate::controls::control::{ControlOptions, lower_control_with, update_control};
+use crate::environment::EnvironmentValues;
 use crate::events::callback;
 use crate::ext::BasicView;
+use crate::router::{Routable, RouteTarget, UrlPath};
 use crate::tree::ElementId;
 use crate::view::update::ViewSlot;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -16,12 +18,16 @@ use elg_reactive::{on_scope_end, untrack};
 use std::any::Any;
 use std::rc::Rc;
 
-/// A tab of a [`TabBar`](super::TabBar) that stands for a value of its selection. It holds any views; a button or
-/// another control among them takes the presses on it, and the rest of the tab selects it.
+/// A tab of a [`TabBar`](super::TabBar) that stands for a value of its selection, or for a route of the router that the
+/// bar is in. It holds any views; a button or another control among them takes the presses on it, and the rest of the
+/// tab selects it.
 ///
 /// `TabItem(doc.id) { Image(doc.icon) Text(doc.title) Button("×", move || close(doc.id)) }`
+///
+/// `TabItem(to: AppRoute::Tasks { id }) { Text("Tasks") }`
+#[derive(Default)]
 pub struct TabItem {
-    value: Option<TabValue>,
+    target: Option<TabTarget>,
     label: View,
     on_close: Option<Rc<dyn Fn()>>,
     style: Option<AnyTabStyle>,
@@ -31,11 +37,40 @@ pub struct TabItem {
 impl TabItem {
     pub fn new<T: PartialEq + 'static>(value: T) -> Self {
         Self {
-            value: Some(TabValue::new(value)),
-            label: View::empty(),
-            on_close: None,
-            style: None,
+            target: Some(TabTarget::Value(TabValue::new(value))),
+            ..Self::default()
         }
+    }
+
+    /// Has the tab go to `route`, as a [`Link`](crate::Link) does: it is selected while the router shows the route or
+    /// a page below it, unless another tab of the bar is closer.
+    pub fn to<R: Routable>(self, route: R) -> Self {
+        self.leading_to(RouteTarget::to_route(route))
+    }
+
+    /// Has the tab go to a URL of the router, such as `"/settings?tab=audio"`.
+    pub fn path(self, path: impl Into<UrlPath>) -> Self {
+        self.leading_to(RouteTarget::to_url(path.into()))
+    }
+
+    fn leading_to(mut self, mut target: RouteTarget) -> Self {
+        if let Some(TabTarget::Route(before)) = &self.target {
+            target.replace = before.replace;
+        }
+
+        self.target = Some(TabTarget::Route(target));
+
+        self
+    }
+
+    /// Whether a tab that goes to a route takes the place of the current history entry, for Back not to go through
+    /// the tabs.
+    pub fn replace(mut self, replace: bool) -> Self {
+        if let Some(TabTarget::Route(target)) = &mut self.target {
+            target.replace = replace;
+        }
+
+        self
     }
 
     /// What the tab shows: a title or any view.
@@ -65,7 +100,7 @@ impl TabItem {
 impl IntoView for TabItem {
     fn into_view(self) -> View {
         View::new(TabItemNode {
-            value: self.value,
+            target: self.target,
             label: self.label,
             page: None,
             on_close: self.on_close,
@@ -123,7 +158,7 @@ impl<T: PartialEq + 'static> Tab<T> {
 impl<T: PartialEq + 'static> IntoView for Tab<T> {
     fn into_view(self) -> View {
         View::new(TabItemNode {
-            value: Some(TabValue::new(self.value)),
+            target: Some(TabTarget::Value(TabValue::new(self.value))),
             label: self.label,
             page: Some(self.content),
             on_close: self.on_close,
@@ -135,7 +170,7 @@ impl<T: PartialEq + 'static> IntoView for Tab<T> {
 impl<T: PartialEq + 'static> BasicView for Tab<T> {}
 
 pub(super) struct TabItemNode {
-    value: Option<TabValue>,
+    target: Option<TabTarget>,
     label: View,
     /// The content of a [`Tab`].
     page: Option<View>,
@@ -152,13 +187,13 @@ struct Mounted {
 }
 
 impl TabItemNode {
-    pub(super) fn value(&self) -> Option<TabValue> {
-        self.value.clone()
+    pub(super) fn key(&self) -> Option<TabValue> {
+        self.target.as_ref().map(TabTarget::key)
     }
 
-    /// The bar the tab is in, and its value there. A tab that is in none, or in one that it does not go with, is a
+    /// The bar the tab is in, and what it stands for there. A tab that is in none, or in one that it does not go with, is a
     /// mistake of the app.
-    fn place(&self, context: &LowerContext) -> (Rc<Bar>, TabValue) {
+    fn place(&self, context: &LowerContext) -> (Rc<Bar>, TabTarget) {
         let Some(bar) = untrack(|| context.environment().get::<TabBarKey>()) else {
             if self.page.is_some() {
                 throw_usage("Tab must be placed inside a TabView");
@@ -171,22 +206,32 @@ impl TabItemNode {
             throw_usage("Tab has content, which a TabBar does not show: use a TabItem");
         }
 
-        let Some(value) = self.value.clone().filter(|value| bar.takes(value)) else {
-            throw_usage("the value of a tab must be of the type of the selection of its bar");
+        let Some(target) = self.target.clone() else {
+            throw_usage("a TabItem needs a value, or a route to go to");
         };
 
-        (bar, value)
+        if !bar.takes(&target) {
+            throw_usage("the value of a tab must be of the type of the selection of its bar");
+        }
+
+        (bar, target)
     }
 
-    fn options(bar: &Rc<Bar>, tab: &Rc<BarTab>) -> ControlOptions {
+    fn options(bar: &Rc<Bar>, tab: &Rc<BarTab>, environment: &EnvironmentValues) -> ControlOptions {
         let on_close = tab.on_close.borrow().is_some().then(|| {
             let (bar, tab) = (bar.clone(), tab.clone());
 
             Rc::new(move || bar.close(&tab)) as Rc<dyn Fn()>
         });
 
+        let on_modified_click = match &*tab.target.borrow() {
+            TabTarget::Route(target) => Some(target.open_elsewhere(environment)),
+            TabTarget::Value(_) => None,
+        };
+
         ControlOptions {
             on_close,
+            on_modified_click,
             holds_controls: true,
             ..ControlOptions::default()
         }
@@ -205,8 +250,8 @@ impl ViewNode for TabItemNode {
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let (bar, value) = self.place(context);
-        let tab = Rc::new(BarTab::new(value, self.page.clone()));
+        let (bar, target) = self.place(context);
+        let tab = Rc::new(BarTab::new(target, self.page.clone()));
 
         *tab.on_close.borrow_mut() = self.on_close.clone();
         bar.add(tab.clone());
@@ -221,7 +266,7 @@ impl ViewNode for TabItemNode {
             context,
             "Tab",
             Self::select(&bar, &tab),
-            Self::options(&bar, &tab),
+            Self::options(&bar, &tab, context.environment()),
             |state| {
                 style.0.make_body(TabConfiguration::new(
                     label.view(),
@@ -283,11 +328,11 @@ impl ViewNode for TabItemNode {
             return false;
         };
         let (bar, tab) = (&mounted.bar, &mounted.tab);
-        let Some(value) = self.value.clone().filter(|value| bar.takes(value)) else {
+        let Some(target) = self.target.clone().filter(|target| bar.takes(target)) else {
             return false;
         };
 
-        *tab.value.borrow_mut() = value;
+        *tab.target.borrow_mut() = target;
         *tab.on_close.borrow_mut() = self.on_close.clone();
 
         if let Some(view) = self.page.clone() {
@@ -302,7 +347,7 @@ impl ViewNode for TabItemNode {
             mounted.control,
             "Tab",
             Self::select(bar, tab),
-            Self::options(bar, tab),
+            Self::options(bar, tab, context.environment()),
         );
 
         if !updated {

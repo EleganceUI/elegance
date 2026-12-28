@@ -628,6 +628,13 @@ impl LinkBuilder {
         self
     }
 
+    /// Whether it is active on the pages below its own too: `Link("Projects", to: AppRoute::Projects, section: true)`.
+    pub fn section(mut self, section: bool) -> Self {
+        self.0 = self.0.section(section);
+
+        self
+    }
+
     pub fn replace(mut self, replace: bool) -> Self {
         self.0 = self.0.replace(replace);
 
@@ -766,6 +773,15 @@ where
     }
 }
 
+/// `TabBar { TabItem(to: route) { ... } }` of the DSL, for tabs that are pages of a router.
+impl ElgNew<()> for TabBar<()> {
+    type Out = TabBar<()>;
+
+    fn elg_new((): ()) -> TabBar<()> {
+        TabBar::of_routes()
+    }
+}
+
 impl<T: PartialEq + Clone + 'static> ChildrenExt for TabBar<T> {
     fn children(self, children: Children) -> TabBar<T> {
         self.items(children)
@@ -778,6 +794,15 @@ impl<T: PartialEq + 'static> ElgNew<(T,)> for TabItem {
 
     fn elg_new((value,): (T,)) -> TabItem {
         TabItem::new(value)
+    }
+}
+
+/// `TabItem(to: route) { ... }` inside a `TabBar` that has no selection.
+impl ElgNew<()> for TabItem {
+    type Out = TabItem;
+
+    fn elg_new((): ()) -> TabItem {
+        TabItem::default()
     }
 }
 

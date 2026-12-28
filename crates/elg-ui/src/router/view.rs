@@ -145,7 +145,8 @@ impl<R: Routable> Router<R> {
         self
     }
 
-    /// Registers a router-level navigation guard invoked before navigations commit.
+    /// Registers a router-level navigation guard invoked before navigations to another path commit
+    /// (see [`Navigator::on_before_navigate`]).
     pub fn on_before_navigate(
         mut self,
         guard: impl Fn(&NavigateRequest) -> NavigateAnswer + 'static,

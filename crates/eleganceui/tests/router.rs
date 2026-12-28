@@ -481,3 +481,115 @@ fn render_block_router_and_untyped_router_work_in_elg_dsl() {
         "{untyped_labels:?}"
     );
 }
+
+#[derive(RouteParam, Clone, Copy, PartialEq, Debug, Default)]
+enum Pane {
+    #[default]
+    General,
+    DateAdded,
+    #[param("hw")]
+    Hardware,
+}
+
+#[derive(Route, Clone, PartialEq, Debug)]
+#[layout(PagesLayout)]
+enum PagesRoute {
+    #[route("/pages/:pane", view: PaneView)]
+    Page { pane: Pane },
+
+    #[route("/settings", view: SettingsView)]
+    Settings {
+        #[query(default)]
+        sort: Pane,
+    },
+}
+
+/// A bar of tabs that are pages, over the page.
+#[component]
+fn PagesLayout() -> impl IntoView {
+    elg! {
+        VStack {
+            TabBar(spacing: 4) {
+                TabItem(to: PagesRoute::Page { pane: Pane::General }) { Text("General page") }
+                TabItem(to: PagesRoute::Page { pane: Pane::Hardware }, replace: true) {
+                    Text("Hardware page")
+                }
+                Spacer()
+                Button("+", || {})
+            }
+            Slot()
+        }
+    }
+}
+
+#[component]
+fn PaneView(pane: Pane) -> impl IntoView {
+    elg! { Text(format!("{pane:?}")) }
+}
+
+/// Tabs whose selection is in the query.
+#[component]
+fn SettingsView(sort: Pane) -> impl IntoView {
+    let _ = sort;
+    let nav = Environment::<RouterKey>::new().get();
+
+    elg! {
+        TabView(nav.query_binding::<Pane>("pane")) {
+            Tab(Pane::General, "General") { Text("general pane") }
+            Tab(Pane::DateAdded, "Added") { Text("added pane") }
+        }
+    }
+}
+
+#[test]
+fn an_enum_of_names_is_a_value_of_a_route() {
+    let parse = |url: &str| PagesRoute::from_url(&UrlPath::parse(url));
+    let hardware = PagesRoute::Page {
+        pane: Pane::Hardware,
+    };
+
+    assert_eq!(parse("/pages/hw"), Some(hardware.clone()));
+    assert_eq!(hardware.to_url().to_string(), "/pages/hw");
+    assert_eq!(parse("/pages/hardware"), None);
+
+    let sorted = PagesRoute::Settings {
+        sort: Pane::DateAdded,
+    };
+
+    assert_eq!(sorted.to_url().to_string(), "/settings?sort=date-added");
+    assert_eq!(parse("/settings?sort=date-added"), Some(sorted));
+
+    // A default that is left out of a URL is read from one without it.
+    let unsorted = PagesRoute::Settings {
+        sort: Pane::General,
+    };
+
+    assert_eq!(unsorted.to_url().to_string(), "/settings");
+    assert_eq!(parse("/settings"), Some(unsorted));
+}
+
+#[test]
+fn tabs_are_pages_or_values_of_the_query() {
+    let history = MemoryHistory::new("/pages/general");
+    let tree = TreeRef::new();
+    let view = elg! {
+        Router::<PagesRoute>().history(Rc::new(history.clone()))
+    }
+    .into_view();
+    let mount = Mount::new(&tree, &view, EnvironmentValues::new());
+
+    step_frame(&tree, mount.root());
+
+    let labels = labels_of(&tree, mount.root());
+
+    assert!(labels.contains(&"Hardware page".to_owned()), "{labels:?}");
+    assert!(labels.contains(&"General".to_owned()), "{labels:?}");
+
+    history.simulate_external("/settings?pane=date-added", HistoryDirection::Forward);
+    step_frame(&tree, mount.root());
+
+    let labels = labels_of(&tree, mount.root());
+
+    assert!(labels.contains(&"added pane".to_owned()), "{labels:?}");
+    assert!(!labels.contains(&"general pane".to_owned()), "{labels:?}");
+}

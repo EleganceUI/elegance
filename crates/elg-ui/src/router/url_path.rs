@@ -220,6 +220,26 @@ impl UrlPath {
         self.segments == other.segments
     }
 
+    /// Whether this URL is at `target`: it has the same path, and what `target` names of the query and the hash.
+    /// What else this URL has does not count.
+    pub fn matches(&self, target: &Self) -> bool {
+        let has = |pair: &(String, String)| self.query.contains(pair);
+
+        self.same_path(target)
+            && target.query.iter().all(has)
+            && (target.hash.is_none() || self.hash == target.hash)
+    }
+
+    /// Whether the path of this URL is that of `section` with more after it.
+    pub fn is_below(&self, section: &Self) -> bool {
+        self.segments.len() > section.segments.len() && self.segments.starts_with(&section.segments)
+    }
+
+    /// Whether this URL is at `section` ([`matches`](Self::matches)) or [below](Self::is_below) it.
+    pub fn is_within(&self, section: &Self) -> bool {
+        self.is_below(section) || self.matches(section)
+    }
+
     /// Returns a copy with `key` set to a single `value` (replacing any prior occurrences of
     /// `key`).
     pub fn with_query(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {

@@ -19,6 +19,7 @@ use crate::environment::prop::Number;
 use crate::ext::{BasicView, LayoutExt, StyleExt};
 use crate::graphics::shapes::{Rectangle, ShapeExt};
 use crate::layout::modifiers::FlexibleFrameOptions;
+use crate::router::RouteTarget;
 use crate::scroll::ScrollFit;
 use crate::stacks::{HStack, VStack};
 use crate::styles::theme::ThemeColor;
@@ -77,6 +78,25 @@ impl TabValue {
 impl PartialEq for TabValue {
     fn eq(&self, other: &Self) -> bool {
         (self.eq)(self.value.as_ref(), other.value.as_ref())
+    }
+}
+
+/// What selecting a tab does, and so what says that it is selected.
+#[derive(Clone)]
+pub(super) enum TabTarget {
+    /// Sets the selection of the bar.
+    Value(TabValue),
+    /// Goes to a route of the router that the bar is in.
+    Route(RouteTarget),
+}
+
+impl TabTarget {
+    /// What tells the tab from the others of its bar.
+    fn key(&self) -> TabValue {
+        match self {
+            Self::Value(value) => value.clone(),
+            Self::Route(target) => TabValue::new(target.url.clone()),
+        }
     }
 }
 
@@ -180,6 +200,7 @@ impl ViewNode for TabViewNode {
             self.spacing,
             style,
             true,
+            context.environment(),
         );
         let id = arranged(&bar, self.items.clone()).lower(context);
 

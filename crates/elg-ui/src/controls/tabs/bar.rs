@@ -4,7 +4,7 @@
 
 use super::item::TabItemNode;
 use super::style::{AnyTabStyle, TabBarConfiguration, TabStyle, TabStyleKey};
-use super::{DEFAULT_TAB_SPACING, TabPlacement, TabValue};
+use super::{DEFAULT_TAB_SPACING, TabPlacement, TabTarget, TabValue};
 use crate::controls::control::IntoBinding;
 use crate::environment::prop::Number;
 use crate::environment::{EnvironmentKey, EnvironmentValues};
@@ -15,6 +15,7 @@ use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::layout::container::ContainerLayout;
 use crate::layout::modifiers::{LayoutChild, LayoutModifier};
+use crate::router::{Navigator, RouterKey};
 use crate::scroll::{ScrollAxes, ScrollFit, ScrollInfoKey, ScrollPosition, ScrollView};
 use crate::stacks::{HStackLayout, VStackLayout};
 use crate::tree::{ElementId, ElementKind, TreeRef};
@@ -77,7 +78,7 @@ pub(super) struct Page {
 pub(super) struct BarTab {
     /// Its number, which no other tab of the program has.
     pub id: u64,
-    pub value: RefCell<TabValue>,
+    pub target: RefCell<TabTarget>,
     pub page: RefCell<Option<Page>>,
     pub on_close: RefCell<Option<Rc<dyn Fn()>>>,
     /// The control that takes the presses, once it is made.
@@ -85,14 +86,14 @@ pub(super) struct BarTab {
 }
 
 impl BarTab {
-    pub(super) fn new(value: TabValue, page: Option<View>) -> Self {
+    pub(super) fn new(target: TabTarget, page: Option<View>) -> Self {
         thread_local! {
             static NEXT: Cell<u64> = const { Cell::new(0) };
         }
 
         Self {
             id: NEXT.replace(NEXT.get() + 1),
-            value: RefCell::new(value),
+            target: RefCell::new(target),
             page: RefCell::new(page.map(|view| Page { view, revision: 0 })),
             on_close: RefCell::new(None),
             control: Cell::new(None),
@@ -136,6 +137,8 @@ pub(super) struct Bar {
     pub shows_pages: bool,
     spacing: Cell<f32>,
     selection: RefCell<Option<TabSelection>>,
+    /// The router that the tabs with routes go to them in.
+    navigator: RefCell<Navigator>,
     /// The tabs in it, in the order they came.
     tabs: RefCell<Vec<Rc<BarTab>>>,
     /// Rises when a tab comes, goes or changes.
@@ -152,6 +155,7 @@ impl Bar {
         spacing: f32,
         style: AnyTabStyle,
         shows_pages: bool,
+        environment: &EnvironmentValues,
     ) -> Rc<Self> {
         let bar = Rc::new(Self {
             placement,
@@ -159,6 +163,7 @@ impl Bar {
             shows_pages,
             spacing: Cell::new(spacing),
             selection: RefCell::new(selection),
+            navigator: RefCell::new(untrack(|| environment.get::<RouterKey>())),
             tabs: RefCell::default(),
             version: State::new(0),
             chosen: Cell::new(None),
@@ -174,18 +179,31 @@ impl Bar {
         bar
     }
 
-    /// The tab that is selected: the first with the value of the selection.
+    /// The tab that is selected: the first with the value of the selection, or else the first of those whose route
+    /// is the closest to where the router is.
     fn find_chosen(&self) -> Option<u64> {
         self.version.get();
 
-        let selection = self.selection.borrow().clone()?;
-        let current = (selection.current)();
+        let selection = self.selection.borrow().clone();
+        let current = selection.map(|selection| (selection.current)());
+        let navigator = self.navigator.borrow().clone();
+        let mut closest = None;
 
-        self.tabs
-            .borrow()
-            .iter()
-            .find(|tab| *tab.value.borrow() == current)
-            .map(|tab| tab.id)
+        for tab in self.tabs.borrow().iter() {
+            match &*tab.target.borrow() {
+                TabTarget::Value(value) if Some(value) == current.as_ref() => return Some(tab.id),
+                TabTarget::Value(_) => {}
+                TabTarget::Route(target) => {
+                    let closeness = target.closeness(&navigator);
+
+                    if closeness > closest.map(|(closeness, _)| closeness) {
+                        closest = closeness.map(|closeness| (closeness, tab.id));
+                    }
+                }
+            }
+        }
+
+        closest.map(|(_, id)| id)
     }
 
     /// The number of the selected tab. A tracked read.
@@ -206,8 +224,12 @@ impl Bar {
         self.tabs.borrow().iter().find(|tab| tab.id == id).cloned()
     }
 
-    /// Whether the selection of the bar is of values like `value`.
-    pub(super) fn takes(&self, value: &TabValue) -> bool {
+    /// Whether a tab with `target` can be in the bar: its value must be like those of the selection.
+    pub(super) fn takes(&self, target: &TabTarget) -> bool {
+        let TabTarget::Value(value) = target else {
+            return true;
+        };
+
         self.selection
             .borrow()
             .as_ref()
@@ -253,11 +275,24 @@ impl Bar {
     }
 
     pub(super) fn select(&self, tab: &BarTab) {
-        let selection = self.selection.borrow().clone();
-        let value = tab.value.borrow().clone();
+        let target = tab.target.borrow().clone();
 
-        if let Some(selection) = selection {
-            (selection.set)(&value);
+        match target {
+            TabTarget::Value(value) => {
+                let selection = self.selection.borrow().clone();
+
+                if let Some(selection) = selection {
+                    (selection.set)(&value);
+                }
+            }
+            TabTarget::Route(target) => {
+                let navigator = self.navigator.borrow().clone();
+
+                // A page below the route goes back up to it; the route itself is not visited again.
+                if !untrack(|| target.is_active(&navigator)) {
+                    target.go(&navigator);
+                }
+            }
         }
     }
 
@@ -370,6 +405,7 @@ impl Bar {
     ) {
         batch(|| {
             *self.selection.borrow_mut() = selection;
+            *self.navigator.borrow_mut() = untrack(|| environment.get::<RouterKey>());
             self.changed();
 
             self.update_context(environment);
@@ -413,7 +449,7 @@ impl Bar {
         }
     }
 
-    /// Makes the lane hold `views`. The elements of those that it held are kept: a tab is known by its value, and
+    /// Makes the lane hold `views`. The elements of those that it held are kept: a tab is known by its value or route, and
     /// what else is there by its place among the others that are not tabs.
     fn fill(&self, views: &[View]) {
         self.with_lane(|lane, context| {
@@ -430,7 +466,7 @@ impl Bar {
                     .iter_mut()
                     .find(|item| {
                         item.as_ref()
-                            .is_some_and(|item| tab_value(&item.view) == tab_value(view))
+                            .is_some_and(|item| tab_key(&item.view) == tab_key(view))
                     })
                     .and_then(Option::take);
                 let element = match kept {
@@ -517,10 +553,10 @@ impl Bar {
     }
 }
 
-/// The value of the tab that `view` is, if it is one itself and not a view around one.
-fn tab_value(view: &View) -> Option<TabValue> {
+/// What tells the tab that `view` is from others, if it is one itself and not a view around one.
+fn tab_key(view: &View) -> Option<TabValue> {
     view.downcast_node::<TabItemNode>()
-        .and_then(TabItemNode::value)
+        .and_then(TabItemNode::key)
 }
 
 /// Makes the element of `item` show `view`, or puts another in its place, and returns the one that is there.
@@ -601,19 +637,40 @@ fn reveal_offset(horizontal: bool, tab: Rect, viewport: Rect, current: Point) ->
 ///     Button("+", new_doc)
 /// }
 /// ```
-pub struct TabBar<T: 'static> {
-    selection: Binding<T>,
+///
+/// A bar without a selection is for tabs that are pages of a router, over the [`Slot`](crate::Slot) that shows them.
+/// The selected tab is the one whose route is the closest to the current page: the page itself, or one above it.
+///
+/// ```ignore
+/// TabBar {
+///     TabItem(to: AppRoute::Overview { id }) { Text("Overview") }
+///     TabItem(to: AppRoute::Tasks { id }) { Text("Tasks") }
+/// }
+/// ```
+pub struct TabBar<T: 'static = ()> {
+    selection: Option<Binding<T>>,
     placement: TabPlacement,
     spacing: f32,
     items: Vec<View>,
     style: Option<AnyTabStyle>,
 }
 
+impl TabBar<()> {
+    /// A bar of tabs that go to routes ([`TabItem::to`](super::TabItem::to)).
+    pub fn of_routes() -> Self {
+        Self::with_selection(None)
+    }
+}
+
 #[crate::dot_helpers]
 impl<T: PartialEq + Clone + 'static> TabBar<T> {
     pub fn new(selection: impl IntoBinding<T>) -> Self {
+        Self::with_selection(Some(selection.into_binding()))
+    }
+
+    fn with_selection(selection: Option<Binding<T>>) -> Self {
         Self {
-            selection: selection.into_binding(),
+            selection,
             placement: TabPlacement::Top,
             spacing: DEFAULT_TAB_SPACING,
             items: Vec::new(),
@@ -661,7 +718,7 @@ impl<T: PartialEq + Clone + 'static> TabBar<T> {
 impl<T: PartialEq + Clone + 'static> IntoView for TabBar<T> {
     fn into_view(self) -> View {
         View::new(TabBarNode {
-            selection: Some(TabSelection::of(self.selection)),
+            selection: self.selection.map(TabSelection::of),
             placement: self.placement,
             spacing: self.spacing,
             items: self.items,
@@ -696,6 +753,7 @@ impl ViewNode for TabBarNode {
             self.spacing,
             style,
             false,
+            context.environment(),
         );
         let id = bar_view(&bar, self.items.clone(), ScrollFit::Hug).lower(context);
 

@@ -3,11 +3,13 @@
 
 use crate::controls::control::IntoBinding;
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::router::routable::Routable;
+use crate::router::routable::{Routable, RouteParam};
 use crate::router::url_path::UrlPath;
 use elg_core::{AppCode, run_app_code};
 use elg_platform::{HistoryBackend, HistoryDirection, HistorySubscription};
-use elg_reactive::{DeferEffects, State, effect, has_scope, on_scope_end, untrack, without_scope};
+use elg_reactive::{
+    Binding, DeferEffects, State, effect, has_scope, on_scope_end, untrack, without_scope,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -416,7 +418,8 @@ impl RouterCore {
         direction: NavigationDirection,
         commit: Rc<dyn Fn()>,
     ) -> NavigateAnswer {
-        if self.in_guard.get() {
+        // The page stays when only the query or the hash changes, so there is nothing to guard.
+        if self.in_guard.get() || from.same_path(to) {
             return NavigateAnswer::Proceed;
         }
 
@@ -713,31 +716,28 @@ impl Navigator {
             .map_or(NavigationDirection::Replace, |core| core.direction())
     }
 
-    /// Whether `route` matches the currently active route. Tracked reactive read.
+    /// Whether the current route is at `route`: it has the same path, and what `route` names of the query and the
+    /// hash. Tracked reactive read.
     pub fn is_active<R: Routable>(&self, route: &R) -> bool {
         let url = self.current_url();
 
         R::from_url(&url).is_some_and(|current| route.is_active_for(&current))
     }
 
-    /// Whether the current URL has the same path segments as `route` (ignoring query and hash).
-    /// Tracked reactive read.
+    /// Whether the current route is at `route`, whatever the query and the hash of the two are. Tracked reactive
+    /// read.
     pub fn is_path_active<R: Routable>(&self, route: &R) -> bool {
         self.current_url().same_path(&route.to_url())
     }
 
-    /// Whether the current URL matches `url` (same path segments, and any query parameters
-    /// specified in `url` match). Tracked reactive read.
+    /// Whether the current route is at `route`, or on a page below it. Tracked reactive read.
+    pub fn is_section_active<R: Routable>(&self, route: &R) -> bool {
+        self.current_url().is_within(&route.to_url())
+    }
+
+    /// [`is_active`](Self::is_active) for a URL. Tracked reactive read.
     pub fn is_url_active(&self, url: &UrlPath) -> bool {
-        let current = self.current_url();
-
-        if !current.same_path(url) {
-            return false;
-        }
-
-        url.query_pairs()
-            .iter()
-            .all(|(k, v)| current.query_all(k).contains(&v.as_str()))
+        self.current_url().matches(url)
     }
 
     /// Reads the first value of query parameter `key` on the current URL. Tracked reactive read.
@@ -821,7 +821,69 @@ impl Navigator {
         }
     }
 
-    /// Registers a navigation guard invoked before navigations commit.
+    /// A binding of the query parameter `key`, for a control: what it is set to is written in the URL, and the
+    /// control follows the URL.
+    ///
+    /// The default of `T` stands for a URL without the parameter, and so does a value in the URL that is not one of
+    /// `T`. Setting it takes the place of the current history entry; [`push_query_binding`](Self::push_query_binding)
+    /// adds one, for Back to undo it.
+    ///
+    /// `TabView(nav.query_binding::<SettingsTab>("tab")) { .. }`
+    pub fn query_binding<T: RouteParam + Default + 'static>(
+        &self,
+        key: impl Into<String>,
+    ) -> Binding<T> {
+        self.bind_query(key.into(), false)
+    }
+
+    /// [`query_binding`](Self::query_binding) that adds a history entry each time it is set to another value.
+    pub fn push_query_binding<T: RouteParam + Default + 'static>(
+        &self,
+        key: impl Into<String>,
+    ) -> Binding<T> {
+        self.bind_query(key.into(), true)
+    }
+
+    fn bind_query<T: RouteParam + Default + 'static>(&self, key: String, push: bool) -> Binding<T> {
+        let (reading, writing) = (self.clone(), self.clone());
+        let written = key.clone();
+
+        Binding::new(
+            move || {
+                reading
+                    .query(&key)
+                    .and_then(|value| T::from_param(&value))
+                    .unwrap_or_default()
+            },
+            move |value| writing.write_query(&written, &value, push),
+        )
+    }
+
+    fn write_query<T: RouteParam + Default>(&self, key: &str, value: &T, push: bool) {
+        let Some(core) = self.core() else {
+            return;
+        };
+        let current = core.current_url_peek();
+        let param = value.to_param();
+        let next = if param == T::default().to_param() {
+            current.clone().without_query(key)
+        } else {
+            current.clone().with_query(key, param)
+        };
+
+        if next == current {
+            return;
+        }
+
+        if push {
+            core.navigate_push(next);
+        } else {
+            core.navigate_replace(next);
+        }
+    }
+
+    /// Registers a navigation guard invoked before navigations to another path commit. A change of
+    /// only the query or the hash leaves the page where it is, and asks no guard.
     ///
     /// When called inside a reactive `Scope` (such as a component body), the guard is removed
     /// automatically when that scope ends. The returned [`GuardHandle`] can also remove it early.
