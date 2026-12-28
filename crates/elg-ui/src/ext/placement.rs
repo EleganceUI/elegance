@@ -20,8 +20,11 @@ use std::rc::Rc;
 /// layout, which view it is, and how it comes and goes.
 ///
 /// Every view and every component has it, with nothing to derive: only the view around can use what it says.
-/// On a component it stays around the modifiers, in whatever order they are written:
+/// On a component it stays around the modifiers of its families, in whatever order they are written:
 /// `Card().grid_cell_columns(2).padding(8)` spans two columns, padding and all.
+///
+/// The methods of the component itself come before it, since what it gives is another type. The single modifiers of
+/// `#[ext(only(padding))]` are such methods: `Avatar().padding(8).grid_cell_columns(2)`.
 #[crate::dot_helpers]
 pub trait Placement<Out = Self>: Sized {
     /// Takes one modifier. The others are made of it.

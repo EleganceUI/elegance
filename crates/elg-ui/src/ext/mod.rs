@@ -68,8 +68,9 @@ macro_rules! __elg_only {
 
 /// Every family of modifiers.
 ///
-/// `#[derive(ViewExt)]` gives a component all of them. As a bound, `V: ViewExt` is a view that can be given any
-/// modifier.
+/// `#[derive(ViewExt)]` gives a component all of them, or those that `#[ext(..)]` chooses. As a bound, `V: ViewExt` is a
+/// view that can be given any modifier. How they go together with what a view says to the one it is in is said at
+/// [`Placement`].
 pub trait ViewExt<Out = Self>:
     LayoutExt<Out>
     + StyleExt<Out>

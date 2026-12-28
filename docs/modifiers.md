@@ -35,7 +35,7 @@ fn Avatar(size: f32) -> impl IntoView {
 
 The families are `LayoutExt`, `StyleExt`, `TextExt`, `EventExt`, `OverlayExt`, `AnimationExt`, `EnvironmentExt`, `LifecycleExt`, `AccessibilityExt` and `ModifierExt`. A modifier that a component does not have is a compile error that names the family to derive, wherever in the chain it is.
 
-What a component says to the view it is in (`Placement`: its cell in a grid, its pane, its `.id(...)`, ...) is not derived. Every component has it.
+What a component says to the view it is in (`Placement`: its cell in a grid, its pane, its `.id(...)`, ...) is not derived. Every component has it. It can come before or after the modifiers of a family, but after the single modifiers of `#[ext(only(...))]`, which are methods of the component itself: `Avatar().padding(8).grid_cell_columns(2)`.
 
 ### Where They Go
 
@@ -212,7 +212,7 @@ fn members() -> View {
 
 ## Placement in the Parent (`Placement`)
 
-Every component has these, one that derives nothing included. On a component they stay around the modifiers that follow, so a `.padding(...)` after a `.layout_value(...)` does not hide it from the parent.
+Every component has these, one that derives nothing included. On a component they stay around the modifiers that follow, so a `.padding(...)` after a `.layout_value(...)` does not hide it from the parent. Single modifiers, chosen with `#[ext(only(...))]`, are written before them.
 
 - `.grid_cell_columns(n)` / `.grid_cell_alignment(align)` / `.grid_column_alignment(align)`: the cell of a `Grid`.
 - `.pane_size(binding)` / `.pane_visible(binding)`: split-view pane sizing and drag-to-close visibility.

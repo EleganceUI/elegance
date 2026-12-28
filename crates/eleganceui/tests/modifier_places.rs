@@ -314,6 +314,23 @@ fn a_component_takes_only_the_modifiers_it_names() {
 }
 
 #[test]
+fn a_component_is_placed_after_its_single_modifiers() {
+    let grid = elg! {
+        Grid(horizontal_spacing: 0, vertical_spacing: 0) {
+            GridRow {
+                Avatar(size: 10.0).padding(5).grid_cell_columns(2)
+            }
+            GridRow {
+                Rectangle().frame(30, 10)
+                Rectangle().frame(30, 10)
+            }
+        }
+    };
+
+    assert_eq!(size_of(grid), (60.0, 30.0));
+}
+
+#[test]
 fn single_modifiers_go_where_the_component_says_beside_a_family() {
     let tile = Tile::default().on_appear(|| {}).frame(10.0, 10.0);
 

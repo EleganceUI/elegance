@@ -79,6 +79,9 @@ pub fn modifier_family(hook: TokenStream, input: TokenStream) -> TokenStream {
 /// modifiers that it names and no others; `shadow` brings `shadow_with`, which `elg!` calls for named options. A family
 /// can be named among them.
 ///
+/// Single modifiers are methods of the component itself, so they come before those of `Placement`, which give another
+/// type: `Avatar().padding(8).grid_cell_columns(2)`. Families are in either order.
+///
 /// # Placing them
 ///
 /// A component that says itself where its modifiers go has a prop or a field of type `ViewModifiers`, and puts it on a
