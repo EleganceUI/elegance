@@ -74,8 +74,10 @@ pub(crate) struct Shown {
 }
 
 /// What a text in another is.
+#[derive(Default)]
 pub(crate) struct WithinText {
     /// What a screen reader is told where the text is in a control. Elsewhere the text around says it.
+    /// Found with the names of the views, once all is placed.
     pub label: Option<String>,
 }
 
@@ -238,6 +240,21 @@ impl Flow {
                 }
             }
         }
+
+        for part in &self.parts {
+            let (PartKind::Flowing { controls }, Some(inner)) =
+                (&part.kind, text_in(layout, part.child))
+            else {
+                continue;
+            };
+            let label = (!controls.is_empty()).then(|| match &self.runs[part.runs.clone()] {
+                [first, .., last] => self.said(first.range.start, last.range.end),
+                [only] => self.said(only.range.start, only.range.end),
+                [] => String::new(),
+            });
+
+            inner.data.borrow_mut().within = Some(WithinText { label });
+        }
     }
 
     /// What is copied of the bytes from `start` to `end` of what is shown.
@@ -247,7 +264,12 @@ impl Flow {
 
     /// What a screen reader says for the text.
     pub fn label(&self) -> String {
-        self.told(0, self.text.len(), |stand| stand.named.as_ref())
+        self.said(0, self.text.len())
+    }
+
+    /// The same for the bytes from `start` to `end` of what is shown.
+    fn said(&self, start: usize, end: usize) -> String {
+        self.told(start, end, |stand| stand.named.as_ref())
     }
 
     /// What is shown from `start` to `end`, with what `other` gives for the stretches that stand for
@@ -426,16 +448,15 @@ impl Gathering<'_> {
                 self.add_text(&within, Some(&inner.data), inner.id, layout);
             }
 
-            let end = self.flow.text.len();
-
             if let Some(stand) = stand {
-                self.flow.stands[stand].range.end = end;
+                self.flow.stands[stand].range.end = self.flow.text.len();
             }
 
-            inner.data.borrow_mut().within = Some(WithinText {
-                label: (!inner.controls.is_empty())
-                    .then(|| self.flow.told(start, end, |stand| stand.named.as_ref())),
-            });
+            inner
+                .data
+                .borrow_mut()
+                .within
+                .get_or_insert_with(WithinText::default);
             self.flow.parts.push(Part {
                 child,
                 runs: first_run..self.flow.runs.len(),

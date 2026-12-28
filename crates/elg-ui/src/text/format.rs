@@ -73,7 +73,8 @@ impl TextFormat {
         }
     }
 
-    /// The range cut back to the text, and to the characters in it.
+    /// The range cut back to the text, and to the characters in it: one that includes its end has all of the
+    /// character there.
     fn within(&self, range: impl RangeBounds<usize>) -> Range<usize> {
         let inside = |byte: usize| {
             let mut byte = byte.min(self.text.len());
@@ -84,16 +85,23 @@ impl TextFormat {
 
             byte
         };
-        let start = inside(match range.start_bound() {
-            Bound::Included(start) => *start,
-            Bound::Excluded(start) => start.saturating_add(1),
+        // Where the character ends that `byte` is in.
+        let after = |byte: usize| {
+            let start = inside(byte);
+            let character = self.text[start..].chars().next();
+
+            start + character.map_or(0, char::len_utf8)
+        };
+        let start = match range.start_bound() {
+            Bound::Included(start) => inside(*start),
+            Bound::Excluded(start) => after(*start),
             Bound::Unbounded => 0,
-        });
-        let end = inside(match range.end_bound() {
-            Bound::Included(end) => end.saturating_add(1),
-            Bound::Excluded(end) => *end,
+        };
+        let end = match range.end_bound() {
+            Bound::Included(end) => after(*end),
+            Bound::Excluded(end) => inside(*end),
             Bound::Unbounded => self.text.len(),
-        });
+        };
 
         start..end.max(start)
     }
