@@ -5,12 +5,14 @@ mod common;
 use common::{Stops, Window};
 use elg_animation::{Animation, Transition, set_frame_time};
 use elg_geometry::{Edges, Point, Rect};
+use elg_paint::Color;
 use elg_platform::{GesturePhase, MemoryHistory};
 use elg_reactive::{Scope, State, effect, on_scope_end};
 use elg_render::display::Command;
 use elg_ui::{
-    Component, Environment, IntoView, LayoutExt, NavigateAnswer, Navigator, Rectangle, Router,
-    RouterKey, ScrollEvent, ShapeExt, UntypedRoute, View, ZStack,
+    Component, ElementId, Environment, IntoView, LayoutExt, NavigateAnswer, Navigator, Rectangle,
+    Router, RouterKey, ScrollEvent, ScrollPosition, ScrollView, ShapeExt, UntypedRoute, VStack,
+    View, ZStack,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -327,6 +329,7 @@ fn drawn_at(window: &Window) -> Vec<f32> {
         for command in commands {
             match command {
                 Command::Clip(clip) => collect(&clip.children, found),
+                Command::Scroll(scroll) => collect(&scroll.children, found),
                 Command::Rect(rect) if is_page(&rect.rect) && is_black(&rect.fill) => {
                     found.push(rect.rect.x);
                 }
@@ -394,7 +397,11 @@ fn a_page_slides_in_over_the_one_below_and_back_out() {
 }
 
 fn swipe(window: &mut Window, phase: GesturePhase, dx: f32, time: f64) {
-    let mut event = ScrollEvent::new(Point::new(150.0, 100.0), dx, 0.0);
+    swipe_at(window, Point::new(150.0, 100.0), phase, dx, time);
+}
+
+fn swipe_at(window: &mut Window, at: Point, phase: GesturePhase, dx: f32, time: f64) {
+    let mut event = ScrollEvent::new(at, dx, 0.0);
 
     event.precise = true;
     event.phase = phase;
@@ -426,7 +433,7 @@ fn a_page_follows_a_swipe_back_and_goes_when_it_was_far_enough() {
     swipe(&mut window, GesturePhase::Ended, 0.0, 2.0);
 
     assert!(navigator.can_go_back());
-    assert!(log.navigator("/a").is_page_shown());
+    assert!(!navigator.is_page_shown());
 
     set_frame_time(102.0);
     settle(&mut window);
@@ -455,6 +462,436 @@ fn a_page_follows_a_swipe_back_and_goes_when_it_was_far_enough() {
     set_frame_time(0.0);
 }
 
+/// Swipes to the right by 150 points in `steps` moves of a hundredth of a second each, from `time` on.
+fn drag_back(window: &mut Window, steps: u32, time: f64) -> f64 {
+    swipe(window, GesturePhase::Began, 0.0, time);
+
+    for step in 1..=steps {
+        let now = time + f64::from(step) * 0.01;
+
+        swipe(window, GesturePhase::Changed, -150.0 / steps as f32, now);
+    }
+
+    time + f64::from(steps) * 0.01
+}
+
+#[test]
+fn a_page_that_is_let_go_of_goes_on_as_fast_as_the_fingers_were() {
+    set_frame_time(100.0);
+
+    let log = Log::default();
+    let mut window = routed(&log, |router| router);
+    let navigator = log.navigator("/");
+
+    go(&mut window, &navigator, "/a");
+
+    // 1500 points a second.
+    let lifted = drag_back(&mut window, 10, 1.0);
+
+    swipe(&mut window, GesturePhase::Ended, 0.0, lifted + 0.01);
+    set_frame_time(100.0 + 1.0 / 60.0);
+    window.relayout();
+
+    let drawn = drawn_at(&window);
+
+    assert!(drawn[1] > 150.0 + 15.0, "{drawn:?}");
+    assert!(drawn[1] < 150.0 + 26.0, "{drawn:?}");
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn fingers_that_turn_round_do_not_go_back() {
+    set_frame_time(100.0);
+
+    let log = Log::default();
+    let mut window = routed(&log, |router| router);
+    let navigator = log.navigator("/");
+
+    go(&mut window, &navigator, "/a");
+
+    // More than half of the way there, and quickly toward where it was.
+    let turned = drag_back(&mut window, 10, 1.0) + 0.2;
+
+    swipe(&mut window, GesturePhase::Changed, 10.0, turned);
+    swipe(&mut window, GesturePhase::Changed, 10.0, turned + 0.01);
+    swipe(&mut window, GesturePhase::Changed, 10.0, turned + 0.02);
+    swipe(&mut window, GesturePhase::Ended, 0.0, turned + 0.03);
+
+    assert!(!navigator.is_page_shown());
+
+    set_frame_time(102.0);
+    settle(&mut window);
+
+    assert_eq!(drawn_at(&window), [0.0]);
+
+    set_frame_time(0.0);
+}
+
+/// The coasting that the system adds to a swipe that was let go of.
+fn coast(window: &mut Window, phase: GesturePhase, dx: f32, dy: f32, time: f64) {
+    let mut event = ScrollEvent::new(Point::new(150.0, 100.0), dx, dy);
+
+    event.precise = true;
+    event.phase = phase;
+    event.momentum = true;
+    event.time = time;
+
+    window.events.scroll(event);
+    settle(window);
+}
+
+#[test]
+fn coasting_after_a_swipe_back_moves_neither_the_next_page_nor_a_scroll_view_around() {
+    set_frame_time(100.0);
+
+    let log = Log::default();
+    let pages = log.clone();
+    let position = ScrollPosition::new();
+    let router = Router::untyped()
+        .history(Rc::new(MemoryHistory::new("/")))
+        .render(move |route| pages.page(route));
+    let below = Rectangle.fill(Color::WHITE).frame(WIDTH, 400.0);
+    let view = ScrollView::new(VStack::new().spacing(0.0).child(router).child(below))
+        .position(position.clone())
+        .frame(WIDTH, HEIGHT);
+    let mut window = Window::sized(view, WIDTH, HEIGHT);
+
+    settle(&mut window);
+
+    let navigator = log.navigator("/");
+
+    go(&mut window, &navigator, "/a");
+    go(&mut window, &navigator, "/b");
+
+    let lifted = drag_back(&mut window, 10, 1.0);
+
+    swipe(&mut window, GesturePhase::Ended, 0.0, lifted + 0.01);
+    coast(&mut window, GesturePhase::Began, -30.0, 2.0, 1.2);
+
+    // The page of the swipe is in place, and the system still coasts.
+    set_frame_time(102.0);
+    settle(&mut window);
+    settle(&mut window);
+
+    for step in 0..10 {
+        let now = 1.3 + f64::from(step) * 0.01;
+
+        coast(&mut window, GesturePhase::Changed, -20.0, 5.0, now);
+    }
+
+    coast(&mut window, GesturePhase::Ended, 0.0, 0.0, 1.5);
+
+    assert_eq!(log.ended(), ["/b"]);
+    assert!(log.navigator("/a").is_page_shown());
+    assert_eq!(drawn_at(&window), [0.0]);
+    assert!(near(position.offset().y, 0.0), "{:?}", position.offset());
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn another_swipe_does_not_wait_for_the_end_of_a_slide_that_is_all_but_over() {
+    set_frame_time(100.0);
+
+    let log = Log::default();
+    let mut window = routed(&log, |router| {
+        router.page_slide().animation(Animation::linear(1.0))
+    });
+    let navigator = log.navigator("/");
+
+    go(&mut window, &navigator, "/a");
+    set_frame_time(102.0);
+    settle(&mut window);
+    go(&mut window, &navigator, "/b");
+
+    // Half way it does wait.
+    set_frame_time(102.5);
+    swipe(&mut window, GesturePhase::Began, 0.0, 1.0);
+    swipe(&mut window, GesturePhase::Changed, -40.0, 1.1);
+
+    assert!(near(drawn_at(&window)[1], 150.0), "{:?}", drawn_at(&window));
+
+    set_frame_time(102.97);
+    swipe(&mut window, GesturePhase::Changed, -40.0, 1.2);
+
+    assert!(near(drawn_at(&window)[1], 40.0), "{:?}", drawn_at(&window));
+
+    set_frame_time(0.0);
+}
+
+/// The rectangle of each clip that is drawn, where it is in the window, and the height of each black page in it.
+fn clips(window: &Window) -> Vec<(Rect, Vec<f32>)> {
+    fn heights(commands: &[Command], found: &mut Vec<f32>) {
+        for command in commands {
+            match command {
+                Command::Clip(clip) => heights(&clip.children, found),
+                Command::Rect(rect) if is_black(&rect.fill) => found.push(rect.rect.height),
+                _ => {}
+            }
+        }
+    }
+
+    fn collect(commands: &[Command], up: f32, found: &mut Vec<(Rect, Vec<f32>)>) {
+        for command in commands {
+            match command {
+                Command::Clip(clip) => {
+                    let mut inside = Vec::new();
+
+                    heights(&clip.children, &mut inside);
+                    found.push((clip.rect.translated(0.0, -up), inside));
+                }
+                Command::Scroll(scroll) => collect(&scroll.children, up + scroll.offset.y, found),
+                _ => {}
+            }
+        }
+    }
+
+    let mut found = Vec::new();
+
+    collect(
+        &window.tree.paint(window.root, 1.0).commands,
+        0.0,
+        &mut found,
+    );
+
+    found
+}
+
+fn find(window: &Window, from: ElementId, name: &str) -> Option<ElementId> {
+    if window.tree.name(from) == Some(name) {
+        return Some(from);
+    }
+
+    window
+        .tree
+        .children(from)
+        .into_iter()
+        .find_map(|child| find(window, child, name))
+}
+
+fn slot_height(window: &Window) -> f32 {
+    let slot = find(window, window.root, "Slot").expect("a slot");
+
+    window.tree.frame(slot).expect("a frame").height
+}
+
+/// Black pages of 260 points in a window with a bar of 40 points over a scroll view, which has the router in a padding
+/// of 20 points with `above` over it. The first page is 120 points high, `/flexible` is as high as it is let be, and the others are 50.
+fn padded(above: impl IntoView) -> (Window, Navigator) {
+    let navigator: Rc<RefCell<Option<Navigator>>> = Rc::default();
+    let seen = navigator.clone();
+    let router = Router::untyped()
+        .history(Rc::new(MemoryHistory::new("/")))
+        .render(move |route| {
+            let height = match route.url().path().as_str() {
+                "/" => Some(120.0),
+                "/flexible" => None,
+                _ => Some(50.0),
+            };
+
+            Seen {
+                navigator: seen.clone(),
+                height,
+            }
+            .into_view()
+        });
+    let inside = VStack::new()
+        .spacing(0.0)
+        .child(above)
+        .child(router)
+        .padding(20.0);
+    let view = VStack::new()
+        .spacing(0.0)
+        .child(Rectangle.fill(Color::WHITE).frame(WIDTH, 40.0))
+        .child(ScrollView::new(inside).frame(WIDTH, HEIGHT - 40.0));
+    let mut window = Window::sized(view, WIDTH, HEIGHT);
+
+    settle(&mut window);
+
+    let navigator = navigator.borrow().clone().expect("a page");
+
+    (window, navigator)
+}
+
+struct Seen {
+    navigator: Rc<RefCell<Option<Navigator>>>,
+    /// As high as it is let be where there is none.
+    height: Option<f32>,
+}
+
+impl Component for Seen {
+    fn body(&self) -> impl IntoView {
+        *self.navigator.borrow_mut() = Some(Environment::<RouterKey>::new().get());
+
+        let black = Rectangle.fill(common::black());
+
+        match self.height {
+            Some(height) => black.frame(260.0, height).into_view(),
+            None => black.frame_with(|frame| frame.width(260.0)).into_view(),
+        }
+    }
+}
+
+#[test]
+fn a_page_slides_across_what_is_free_around_the_slot_over_one_that_is_not_cut_off() {
+    set_frame_time(100.0);
+
+    let (mut window, navigator) = padded(View::empty());
+
+    go(&mut window, &navigator, "/a");
+    assert!(near(slot_height(&window), 50.0));
+
+    swipe(&mut window, GesturePhase::Began, 0.0, 1.0);
+    swipe(&mut window, GesturePhase::Changed, -75.0, 1.1);
+
+    // Across the whole scroll view, and not only in the padding. The page below is as high as it is.
+    let drawn = clips(&window);
+
+    assert_eq!(drawn.len(), 2, "{drawn:?}");
+    assert_eq!(drawn[0].0, Rect::new(0.0, 40.0, 75.0, 160.0));
+    assert_eq!(drawn[0].1, [120.0]);
+    assert_eq!(drawn[1].0, Rect::new(0.0, 40.0, WIDTH, 160.0));
+    assert_eq!(drawn[1].1, [50.0]);
+
+    // The room under the slot goes with the page, and not at once as it is there.
+    assert!(near(slot_height(&window), 50.0 + 70.0 * 0.25));
+
+    swipe(&mut window, GesturePhase::Changed, -75.0, 1.2);
+    swipe(&mut window, GesturePhase::Ended, 0.0, 1.5);
+
+    assert!(near(slot_height(&window), 50.0 + 70.0 * 0.5));
+
+    let mut before = slot_height(&window);
+
+    for frame in 1..=6 {
+        set_frame_time(100.0 + f64::from(frame) * 0.02);
+        window.tree.tick_frame();
+        window.relayout();
+
+        let now = slot_height(&window);
+
+        assert!(now > before && now < 120.0, "{before} then {now}");
+
+        before = now;
+    }
+
+    set_frame_time(102.0);
+    window.tree.tick_frame();
+    settle(&mut window);
+    settle(&mut window);
+
+    assert!(near(slot_height(&window), 120.0));
+    assert!(clips(&window).is_empty());
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_swipe_that_is_taken_back_leaves_the_slot_as_high_as_it_was() {
+    set_frame_time(100.0);
+
+    let (mut window, navigator) = padded(View::empty());
+
+    // To a page that is as high as the one before, and from there to one that is higher.
+    go(&mut window, &navigator, "/a");
+    go(&mut window, &navigator, "/");
+
+    swipe(&mut window, GesturePhase::Began, 0.0, 1.0);
+    swipe(&mut window, GesturePhase::Changed, -75.0, 1.1);
+
+    // It does not get lower for a page that may not come: a scroll view around would lose its place.
+    assert!(near(slot_height(&window), 120.0));
+
+    swipe(&mut window, GesturePhase::Ended, 0.0, 1.5);
+    set_frame_time(102.0);
+    window.tree.tick_frame();
+    settle(&mut window);
+
+    assert!(near(slot_height(&window), 120.0));
+    assert!(clips(&window).is_empty());
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_page_slides_up_to_what_is_beside_the_slot() {
+    set_frame_time(100.0);
+
+    let bar = Rectangle.fill(Color::WHITE).frame(260.0, 30.0);
+    let (mut window, navigator) = padded(bar);
+
+    go(&mut window, &navigator, "/a");
+    swipe(&mut window, GesturePhase::Began, 0.0, 1.0);
+    swipe(&mut window, GesturePhase::Changed, -75.0, 1.1);
+
+    // To the sides and down it is free, and above is the bar.
+    let drawn = clips(&window);
+
+    assert_eq!(drawn[1].0, Rect::new(0.0, 90.0, WIDTH, 110.0));
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_page_that_slides_out_does_not_take_the_height_of_the_other() {
+    set_frame_time(100.0);
+
+    let (mut window, navigator) = padded(View::empty());
+
+    // One that is as high as it is let be.
+    go(&mut window, &navigator, "/flexible");
+
+    window.tree.paint(window.root, 1.0);
+
+    let height = slot_height(&window);
+    let lifted = drag_back(&mut window, 10, 1.0);
+
+    swipe(&mut window, GesturePhase::Ended, 0.0, lifted + 0.01);
+
+    let heights: Vec<f32> = clips(&window)
+        .into_iter()
+        .flat_map(|(_, heights)| heights)
+        .collect();
+
+    assert_eq!(heights, [120.0, height]);
+
+    set_frame_time(0.0);
+}
+
+/// The place of a swipe in the window of [`padded`]: on the page, beside it, under it, and on the bar over it.
+const ON_PAGE: Point = Point::new(150.0, 80.0);
+const IN_PADDING: Point = Point::new(8.0, 80.0);
+const UNDER_PAGE: Point = Point::new(150.0, 180.0);
+const ON_BAR: Point = Point::new(150.0, 20.0);
+
+/// How far the page of [`padded`] is moved by a swipe that begins at `at`, if it is.
+fn moved_from(at: Point) -> Option<f32> {
+    set_frame_time(100.0);
+
+    let (mut window, navigator) = padded(View::empty());
+
+    go(&mut window, &navigator, "/a");
+    window.tree.paint(window.root, 1.0);
+
+    swipe_at(&mut window, at, GesturePhase::Began, 0.0, 1.0);
+    swipe_at(&mut window, at, GesturePhase::Changed, -75.0, 1.1);
+
+    let drawn = clips(&window);
+
+    set_frame_time(0.0);
+
+    drawn.first().map(|(rect, _)| rect.width)
+}
+
+#[test]
+fn a_swipe_begins_wherever_the_pages_slide_and_not_on_what_is_beside_them() {
+    assert_eq!(moved_from(ON_PAGE), Some(75.0));
+    assert_eq!(moved_from(IN_PADDING), Some(75.0));
+    assert_eq!(moved_from(UNDER_PAGE), Some(75.0));
+    assert_eq!(moved_from(ON_BAR), None);
+}
+
 #[test]
 fn a_flick_goes_back_and_a_scroll_up_and_down_does_not() {
     let log = Log::default();
@@ -473,7 +910,7 @@ fn a_flick_goes_back_and_a_scroll_up_and_down_does_not() {
     swipe(&mut window, GesturePhase::Changed, -200.0, 1.1);
     swipe(&mut window, GesturePhase::Ended, 0.0, 1.2);
 
-    assert!(log.navigator("/a").is_page_shown());
+    assert!(!navigator.is_page_shown());
 
     // A short way, fast.
     swipe(&mut window, GesturePhase::Began, 0.0, 2.0);
@@ -535,7 +972,7 @@ fn a_swipe_back_that_a_guard_refuses_leaves_the_page_there() {
     swipe(&mut window, GesturePhase::Changed, -50.0, 1.2);
     swipe(&mut window, GesturePhase::Ended, 0.0, 1.5);
 
-    assert!(log.navigator("/a").is_page_shown());
+    assert!(!navigator.is_page_shown());
 
     set_frame_time(102.0);
     settle(&mut window);
@@ -557,7 +994,7 @@ fn swipes_do_nothing_where_they_are_off_or_there_is_nothing_below() {
     swipe(&mut window, GesturePhase::Changed, -200.0, 1.1);
     swipe(&mut window, GesturePhase::Ended, 0.0, 1.5);
 
-    assert!(log.navigator("/a").is_page_shown());
+    assert!(!navigator.is_page_shown());
 
     let log = Log::default();
     let mut window = routed(&log, |router| router);

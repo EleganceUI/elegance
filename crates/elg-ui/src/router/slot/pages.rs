@@ -1,7 +1,8 @@
 //! The pages of a slot: the one that is shown, and those before it in the history that are kept for Back.
 
+use super::room::Surroundings;
 use super::stage::{Leaving, SharedStage, Slide};
-use super::swipe::settling;
+use super::swipe::{LetGo, settling};
 use super::{
     PageBehavior, ResolvedRoute, ResolvedSnapshot, RouterDepthKey, RouterOutlet, RouterOutletKey,
     Slot, SlotTransition,
@@ -562,8 +563,8 @@ struct Move {
     direction: NavigationDirection,
     /// Nothing animates.
     is_still: bool,
-    /// How far a swipe back moved the page that goes.
-    swiped: Option<f32>,
+    /// Where a swipe back left the page that goes.
+    swiped: Option<LetGo>,
 }
 
 fn move_pages(
@@ -596,7 +597,7 @@ fn move_pages(
 
     // A page that a swipe moved goes on from there, however pages move here otherwise.
     let slide = match (how.swiped, &animation) {
-        (Some(start), _) => Some((start, settling())),
+        (Some(LetGo { at, speed }), _) => Some((at, settling(1.0 - at, speed))),
         (None, Some(animation)) if slides && !own_transition => Some((0.0, animation.clone())),
         _ => None,
     };
@@ -609,9 +610,16 @@ fn move_pages(
         };
 
         if let Some((start, animation)) = slide {
+            let around = Surroundings::of(tree, slot);
+
             tree.transition_to_rest(page.element);
-            shared.stage.borrow_mut().slide =
-                Some(Slide::new(leaving(false), goes_back, start, &animation));
+
+            {
+                let mut stage = shared.stage.borrow_mut();
+
+                stage.around = around;
+                stage.slide = Some(Slide::new(leaving(false), goes_back, start, &animation));
+            }
 
             return;
         }

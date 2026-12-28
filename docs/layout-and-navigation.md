@@ -165,8 +165,9 @@ fn SettingsPage() -> impl IntoView {
 ### Back, Kept Pages & Swiping
 
 - **Kept pages:** each `Slot` keeps the pages that Back returns to, with their state, and the scroll position of the scroll views in them. `Router::keep_pages(n)` says how many (default 10; 0 makes every page again). A page that is covered is not drawn, takes no input and is not in the accessibility tree. `nav.is_page_shown()` lets a page rest what it runs meanwhile, such as a video.
-- **Swipe back:** two fingers to the right on a touch pad drag the page away and show the one below. `Router::swipe_back(false)` turns it off.
+- **Swipe back:** two fingers to the right on a touch pad drag the page away and show the one below. The page goes on as fast as the fingers were when they are lifted. `Router::swipe_back(false)` turns it off.
 - **Page slide:** `Router::page_slide()` or `Slot().page_slide()` slides a page in over the one before, and out on Back.
+- **Where pages slide:** across all that is free around the `Slot`: over the padding around it, as far as the views beside it, such as a bar above it, and to the edge of the scroll view that it is in. A swipe back can begin anywhere there, also where the page has nothing. The `Slot` goes from the size of one page to that of the other on the way.
 - **`Router::local("/")`:** a router for the steps inside a sheet, a popover or an inspector. Its history is its own: it is not in the address bar, sets no window title and takes no deep links.
 - **`nav.title()`:** the title of the current route, for a title bar of your own.
 

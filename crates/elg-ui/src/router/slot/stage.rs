@@ -1,6 +1,8 @@
 //! What a slot draws: the page that is shown, and while pages change the one that comes or goes with it.
 
+use super::room::Surroundings;
 use super::swipe::Swipe;
+use crate::events::contains;
 use crate::events::target::EventBinding;
 use crate::graphics::paint::{DisplayList, translate};
 use crate::layout::Layout;
@@ -16,8 +18,11 @@ use std::rc::Rc;
 const UNDERNEATH_SHIFT: f32 = 0.3;
 /// How dark the page below is once it is covered.
 const UNDERNEATH_DIM: f32 = 0.08;
+/// How much of its way a slide has gone that another swipe need not wait for.
+const NEARLY_THERE: f32 = 0.95;
 
 /// The elements of the pages of a slot, by what is done with them.
+#[derive(Default)]
 pub(super) struct Stage {
     /// The page that is shown, which alone takes input.
     pub current: Option<ElementId>,
@@ -27,8 +32,10 @@ pub(super) struct Stage {
     pub leaving: Vec<Leaving>,
     pub slide: Option<Slide>,
     pub swipe: Swipe,
-    /// What is behind a page that slides.
-    pub background: Color,
+    /// What is around the slot, which pages slide across and a swipe can begin in.
+    pub around: Surroundings,
+    /// Whether the slot goes from the size of one page to that of another as they move.
+    pub is_resizing: bool,
 }
 
 pub(super) type SharedStage = Rc<RefCell<Stage>>;
@@ -47,6 +54,8 @@ pub(super) struct Slide {
     pub from: Leaving,
     /// Whether `from` slides out from over the current page, and not the current page in over it.
     pub back: bool,
+    /// How much of the way the page had gone as this began.
+    start: f32,
     progress: Animated<f32>,
 }
 
@@ -60,20 +69,8 @@ impl Slide {
         Self {
             from,
             back,
+            start,
             progress,
-        }
-    }
-}
-
-impl Default for Stage {
-    fn default() -> Self {
-        Self {
-            current: None,
-            below: None,
-            leaving: Vec::new(),
-            slide: None,
-            swipe: Swipe::default(),
-            background: Color::CLEAR,
         }
     }
 }
@@ -83,6 +80,32 @@ struct Pair {
     under: ElementId,
     over: ElementId,
     progress: f32,
+}
+
+/// The size of the slot while one page takes the place of another: from that of `from` to that of `to`.
+struct Resize {
+    from: ElementId,
+    to: ElementId,
+    /// How much of what it grows by it has grown.
+    grown: f32,
+    /// How much of what it shrinks by it has shrunk. A swipe that can still be taken back does not shrink it: a scroll
+    /// view around it would lose its place.
+    shrunk: f32,
+}
+
+impl Resize {
+    fn size(&self, from: Size, to: Size) -> Size {
+        let between = |from: f32, to: f32| {
+            let share = if to > from { self.grown } else { self.shrunk };
+
+            from + (to - from) * share
+        };
+
+        Size::new(
+            between(from.width, to.width),
+            between(from.height, to.height),
+        )
+    }
 }
 
 impl Stage {
@@ -95,6 +118,53 @@ impl Stage {
         self.slide
             .as_ref()
             .is_some_and(|slide| slide.progress.animating())
+    }
+
+    /// Whether what is drawn moves by itself, and not by fingers.
+    fn is_moving(&self) -> bool {
+        self.is_sliding() || self.swipe.is_moving()
+    }
+
+    /// Whether the slot is to be laid out for this frame, as its size is another one than in the last.
+    pub(super) fn takes_new_size(&self) -> bool {
+        self.is_resizing && (self.is_moving() || !self.swipe.is_shown())
+    }
+
+    /// Ends a slide that is all but over. Whether pages are at rest now.
+    pub(super) fn hurry(&mut self) -> bool {
+        if let Some(slide) = &mut self.slide
+            && slide.progress.current() > NEARLY_THERE
+        {
+            slide.progress.set(1.0, None);
+        }
+
+        !self.is_changing()
+    }
+
+    fn resize(&self) -> Option<Resize> {
+        let current = self.current?;
+
+        if self.swipe.is_shown() {
+            return Some(Resize {
+                from: current,
+                to: self.below?,
+                grown: self.swipe.offset(),
+                shrunk: 0.0,
+            });
+        }
+
+        let slide = self
+            .slide
+            .as_ref()
+            .filter(|slide| slide.progress.animating())?;
+        let progress = slide.progress.current();
+
+        Some(Resize {
+            from: slide.from.element,
+            to: current,
+            grown: progress,
+            shrunk: (progress - slide.start) / (1.0 - slide.start).max(0.001),
+        })
     }
 
     /// The pages that are drawn over each other now, for a swipe or a slide.
@@ -144,6 +214,21 @@ impl Stage {
     pub(super) fn call_back(&mut self, element: ElementId) {
         self.leaving.retain(|leaving| leaving.element != element);
         self.slide.take_if(|slide| slide.from.element == element);
+    }
+}
+
+/// Sees what is around the slot, where a swipe can begin. Runs after a frame is painted, outside the pass.
+pub(super) fn look_around(tree: &TreeRef, slot: ElementId, stage: &SharedStage) {
+    let is_needed = {
+        let stage = stage.borrow();
+
+        stage.below.is_some() && stage.pair().is_none()
+    };
+
+    if is_needed {
+        let around = Surroundings::of(tree, slot);
+
+        stage.borrow_mut().around = around;
     }
 }
 
@@ -209,52 +294,46 @@ impl SlotElement {
         content
     }
 
-    /// The page over the other moves in, opaque and with a shadow on the one below, which moves a little and dims.
-    fn paint_pair(
-        layout: &mut Layout<'_>,
-        bounds: Rect,
-        background: Color,
-        pair: &Pair,
-        list: &mut DisplayList,
-    ) {
-        let mut children = Vec::new();
-        let mut moved = Self::paint_page(layout, pair.under, list);
+    /// The page over the other moves in across `room`, with a shadow on the one below, which moves a little and dims.
+    /// The one below shows only where the other is not, so that what is behind both stays as it is.
+    fn paint_pair(layout: &mut Layout<'_>, room: Rect, pair: &Pair, list: &mut DisplayList) {
+        let by = room.width * (1.0 - pair.progress);
+        let mut under = Self::paint_page(layout, pair.under, list);
+        let mut over = Self::paint_page(layout, pair.over, list);
 
-        list.absorb(&moved);
+        list.absorb(&under);
+        list.absorb(&over);
         translate(
-            &mut moved.commands,
-            -bounds.width * UNDERNEATH_SHIFT * pair.progress,
+            &mut under.commands,
+            -room.width * UNDERNEATH_SHIFT * pair.progress,
             0.0,
         );
-        children.extend(moved.commands);
-        children.push(fill(
-            bounds,
+        translate(&mut over.commands, by, 0.0);
+
+        let mut below = under.commands;
+
+        below.push(fill(
+            room,
             Color::new(0.0, 0.0, 0.0, UNDERNEATH_DIM * pair.progress),
         ));
-
-        let by = bounds.width * (1.0 - pair.progress);
-        let over = bounds.translated(by, 0.0);
-
-        children.push(Command::BoxShadow(BoxShadowCommand {
-            rect: over,
+        below.push(Command::BoxShadow(BoxShadowCommand {
+            rect: room.translated(by, 0.0),
             radii: CornerRadii::default(),
             color: Color::new(0.0, 0.0, 0.0, 0.18),
             radius: 12.0,
         }));
-        children.push(fill(over, background));
 
-        let mut moved = Self::paint_page(layout, pair.over, list);
-
-        list.absorb(&moved);
-        translate(&mut moved.commands, by, 0.0);
-        children.extend(moved.commands);
-
-        list.commands.push(Command::Clip(Clip {
-            rect: bounds,
-            radii: CornerRadii::default(),
-            children,
-        }));
+        list.commands.push(clip(Rect { width: by, ..room }, below));
+        list.commands.push(clip(room, over.commands));
     }
+}
+
+fn clip(rect: Rect, children: Vec<Command>) -> Command {
+    Command::Clip(Clip {
+        rect,
+        radii: CornerRadii::default(),
+        children,
+    })
 }
 
 fn fill(rect: Rect, color: Color) -> Command {
@@ -297,7 +376,18 @@ impl ElementKind for SlotElement {
     }
 
     fn measure(&mut self, layout: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {
-        let current = self.stage.borrow().current;
+        let (current, resize) = {
+            let stage = self.stage.borrow();
+
+            (stage.current, stage.resize())
+        };
+
+        if let Some(resize) = resize {
+            let from = layout.size_that_fits(resize.from, proposal);
+            let to = layout.size_that_fits(resize.to, proposal);
+
+            return resize.size(from, to);
+        }
 
         current.map_or(Size::default(), |page| {
             layout.size_that_fits(page, proposal)
@@ -321,23 +411,21 @@ impl ElementKind for SlotElement {
             )
         };
         let at = Point::new(bounds.x, bounds.y);
+        let mut is_resizing = false;
 
         if let Some(page) = current {
             layout.place(page, at, proposal);
         }
 
+        // Both are what they are by themselves, whatever the size of the other.
         if let Some(pair) = pair {
-            let whole = ProposedSize {
-                width: Some(bounds.width),
-                height: Some(bounds.height),
-            };
+            layout.place(pair.under, at, proposal);
+            layout.place(pair.over, at, proposal);
 
-            for page in [pair.under, pair.over] {
-                if Some(page) != current {
-                    layout.place(page, at, whole);
-                }
-            }
+            is_resizing = layout.target_of(pair.under).size() != layout.target_of(pair.over).size();
         }
+
+        self.stage.borrow_mut().is_resizing = is_resizing;
 
         if slide_is_over {
             layout.request_sync(id);
@@ -349,21 +437,23 @@ impl ElementKind for SlotElement {
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
-        let (pair, background, moving, over) = {
+        let (pair, room, moving, over) = {
             let stage = self.stage.borrow();
+            let pair = stage.pair();
+            let room = pair.as_ref().map(|_| stage.around.area(layout, id));
 
             (
-                stage.pair(),
-                stage.background,
-                stage.is_sliding() || stage.swipe.is_moving(),
+                pair,
+                room,
+                stage.is_moving(),
                 stage.slide.is_some() && !stage.is_sliding(),
             )
         };
 
         list.animating |= moving;
 
-        if let Some(pair) = pair {
-            Self::paint_pair(layout, layout.frame_of(id), background, &pair, list);
+        if let Some((pair, room)) = pair.zip(room) {
+            Self::paint_pair(layout, room, &pair, list);
 
             return;
         }
@@ -415,8 +505,17 @@ impl ElementKind for SlotElement {
             )
         };
 
-        current.is_some_and(|page| layout.hit_test(page, point, path))
-            || ((self.catch_bounds || takes_swipes)
-                && crate::events::contains(layout.frame_of(id), point))
+        if current.is_some_and(|page| layout.hit_test(page, point, path)) {
+            return true;
+        }
+
+        if (self.catch_bounds || takes_swipes) && contains(layout.frame_of(id), point) {
+            return true;
+        }
+
+        // A swipe begins wherever the pages would slide, also where they have nothing.
+        takes_swipes
+            && layout.hit_scrolls()
+            && contains(self.stage.borrow().around.area(layout, id), point)
     }
 }

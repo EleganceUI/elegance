@@ -1653,6 +1653,14 @@ impl TreeRef {
             .is_some_and(|kind| kind.scrolls_content())
     }
 
+    /// Whether what is in the element is drawn only within its frame.
+    pub(crate) fn clips_drawing(&self, id: ElementId) -> bool {
+        self.borrow()
+            .get(id)
+            .and_then(|content| content.kind.as_ref())
+            .is_some_and(|kind| kind.clips_drawing())
+    }
+
     /// Where the element is in the window, as it is drawn; `None` for one that is gone or was never placed.
     pub(crate) fn drawn_frame(&self, id: ElementId) -> Option<elg_geometry::Rect> {
         let shift = self.drawn_shift(id);
@@ -1673,14 +1681,7 @@ impl TreeRef {
                 return elg_geometry::Rect::default();
             }
 
-            let clips = next.is_none()
-                || self
-                    .borrow()
-                    .get(current)
-                    .and_then(|content| content.kind.as_ref())
-                    .is_some_and(|kind| kind.clips_drawing());
-
-            if clips {
+            if next.is_none() || self.clips_drawing(current) {
                 seen = seen.intersection(self.drawn_frame(current).unwrap_or_default());
             }
         }

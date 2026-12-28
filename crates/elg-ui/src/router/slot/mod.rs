@@ -3,6 +3,7 @@
 //! swipe back.
 
 mod pages;
+mod room;
 mod stage;
 mod swipe;
 
@@ -17,13 +18,12 @@ use crate::ext::BasicView;
 use crate::router::navigator::{NavigationDirection, RouterKey};
 use crate::router::routable::LayoutLayer;
 use crate::router::url_path::UrlPath;
-use crate::styles::theme::ThemeColor;
 use crate::tree::{Change, ElementId};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Animation, Transition};
 use elg_reactive::{State, effect, on_scope_end, untrack};
 use pages::{SlotShared, end_pages, reconcile};
-use stage::{SharedStage, SlotElement, finish};
+use stage::{SharedStage, SlotElement, finish, look_around};
 use std::rc::Rc;
 use swipe::SwipeHandler;
 
@@ -261,6 +261,34 @@ impl ViewNode for Slot {
             }),
         );
 
+        let (resizing, weak) = (stage.clone(), tree.downgrade());
+
+        tree.register_frame_tick(
+            holder,
+            Rc::new(move |_| {
+                if resizing.borrow().takes_new_size()
+                    && let Some(tree) = weak.upgrade()
+                {
+                    tree.invalidate_layout(holder);
+                }
+
+                false
+            }),
+        );
+
+        if swipes {
+            let (looking, weak) = (stage.clone(), tree.downgrade());
+
+            tree.register_after_paint(
+                holder,
+                Rc::new(move || {
+                    if let Some(tree) = weak.upgrade() {
+                        look_around(&tree, holder, &looking);
+                    }
+                }),
+            );
+        }
+
         let shared = Rc::new(SlotShared::new(self, context, depth, stage, outlet.clone()));
 
         tree.keep_binding(holder, "slot", shared.clone());
@@ -317,16 +345,6 @@ impl ViewNode for Slot {
 
 /// What the slot takes from its environment.
 fn bind_look(context: &LowerContext, holder: ElementId) {
-    context.bind_as(
-        holder,
-        "background",
-        Prop::from_environment(|environment| environment.color(ThemeColor::Background)),
-        |element: &mut SlotElement, color| {
-            element.stage.borrow_mut().background = color;
-
-            Change::None
-        },
-    );
     context.bind_as(
         holder,
         "enabled",
