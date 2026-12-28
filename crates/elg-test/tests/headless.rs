@@ -566,6 +566,43 @@ fn an_open_database_fails_with_the_error_that_a_test_sets_and_works_again() {
     assert_eq!(block_on(notes.commit(add())), Ok(()));
 }
 
+#[test]
+fn a_change_that_opens_the_database_and_writes_to_it_does_not_undo_that() {
+    let storage = FakeStorage::new();
+    let _installed = storage.install();
+    let first = block_on(database("notes", notes())).unwrap();
+    let note = |id: i64| Record::new().with("id", id);
+    let writes_meanwhile = |schema: Schema, id: i64| {
+        Transaction::new().update("notes", 1, move |_| {
+            let same = block_on(database("notes", schema))?;
+
+            block_on(same.put("notes", note(id)))?;
+
+            Ok(Some(note(1)))
+        })
+    };
+
+    let written = first.commit(writes_meanwhile(notes(), 2));
+
+    assert_eq!(block_on(written), Err(DatabaseError::Blocked));
+    assert_eq!(
+        block_on(first.query("notes", Query::all())),
+        Ok(vec![note(2)])
+    );
+
+    let later = || notes().then(|second| second.add_table("folders", "name"));
+    let upgraded = first.commit(writes_meanwhile(later(), 3));
+
+    assert_eq!(block_on(upgraded), Err(DatabaseError::Outdated));
+
+    let last = block_on(database("notes", later())).unwrap();
+
+    assert_eq!(
+        block_on(last.query("notes", Query::all())),
+        Ok(vec![note(2), note(3)])
+    );
+}
+
 /// The answer, which the fake storage has at once.
 fn block_on<T>(answer: impl Future<Output = T>) -> T {
     let mut answer = std::pin::pin!(answer);
