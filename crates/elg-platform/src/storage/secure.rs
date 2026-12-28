@@ -78,12 +78,13 @@ fn ask<T>(
 
     let asked = check_key(key).and_then(|()| {
         with_backend(|backend, app| {
-            let secrets = backend.secrets().ok_or_else(|| {
-                Error::platform("the secure storage is not supported on this platform")
-            })?;
-
             if let Some(reply) = reply.take() {
-                ask(secrets, app, reply);
+                match backend.secrets() {
+                    Some(secrets) => ask(secrets, app, reply),
+                    None => reply.send(Err(SecretError::Unavailable(
+                        "the secure storage is not supported on this platform".to_owned(),
+                    ))),
+                }
             }
 
             Ok(())

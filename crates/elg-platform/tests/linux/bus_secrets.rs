@@ -384,6 +384,25 @@ fn a_person_without_a_keyring_is_asked_to_make_one(keyring: &Mutex<Keyring>) {
     assert_eq!(keyring.lock().unwrap().questions, 2);
 }
 
+/// Asks for a secret of a locked keyring, whose question is on the screen when this returns.
+fn ask_and_leave_the_question(keyring: &Mutex<Keyring>) -> SecretAnswer<Option<Secret>> {
+    {
+        let mut keyring = keyring.lock().unwrap();
+
+        keyring.locked = true;
+        keyring.person = Person::Waits;
+        keyring.questions = 0;
+    }
+
+    let answer = storage::secure().get("token");
+
+    while keyring.lock().unwrap().questions == 0 {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    answer
+}
+
 pub fn main() {
     let Some(bus) = support::PrivateBus::start("secrets") else {
         return;
@@ -405,27 +424,26 @@ pub fn main() {
     }));
     let builder = Builder::session()
         .and_then(|builder| builder.name(NAME))
-        .expect("a session bus");
-    let server = serve(builder, &keyring);
+        .expect("a session bus")
+        .allow_name_replacements(true);
+    let _replaced = serve(builder, &keyring);
 
     a_secret_is_kept_until_it_is_removed(&keyring);
     a_locked_keyring_asks_the_person_and_the_caller_does_not_wait(&keyring);
     a_person_without_a_keyring_is_asked_to_make_one(&keyring);
 
-    // The keyring ends while its question is on the screen: nobody waits for ever.
-    {
-        let mut keyring = keyring.lock().unwrap();
+    // Another keyring takes the place of the one whose question is on the screen: nobody waits for ever.
+    let answer = ask_and_leave_the_question(&keyring);
+    let builder = Builder::session()
+        .and_then(|builder| builder.name(NAME))
+        .expect("a session bus")
+        .replace_existing_names(true);
+    let server = serve(builder, &keyring);
 
-        keyring.locked = true;
-        keyring.person = Person::Waits;
-        keyring.questions = 0;
-    }
+    unavailable(wait(answer));
 
-    let answer = storage::secure().get("token");
-
-    while keyring.lock().unwrap().questions == 0 {
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    // And that one ends.
+    let answer = ask_and_leave_the_question(&keyring);
 
     server.close().expect("the end of the keyring");
     unavailable(wait(answer));
