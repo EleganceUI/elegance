@@ -80,6 +80,8 @@ impl EnvironmentValues {
         environment.set::<crate::events::event_element::InControlKey>(false);
         environment.set::<crate::events::event_element::PointerStyleGivenKey>(false);
         environment.set::<crate::floating::popup_host::PopupHostKey>(None);
+        #[cfg(feature = "webview")]
+        environment.set::<crate::webview::WebViewHostKey>(None);
         environment.set::<crate::window::window_host::WindowKey>(
             crate::window::window_host::WindowRef::none(),
         );

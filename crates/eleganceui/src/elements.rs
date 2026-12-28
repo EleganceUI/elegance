@@ -250,3 +250,28 @@ impl<T: Clone + PartialEq + 'static, K: IntoItemKey + 'static> ForEachKeyed<T, K
         ForEach::new(self.items, move |item| key(item), content)
     }
 }
+
+#[cfg(feature = "webview")]
+impl<F: Fn() -> String + 'static> elg_ui::IntoWebViewSource for crate::dsl::Interpolated<F> {
+    fn into_webview_source(self) -> Prop<elg_ui::WebViewSource> {
+        Prop::from_fn(move || elg_ui::WebViewSource::Url((self.0)()))
+    }
+}
+
+#[cfg(feature = "webview")]
+impl<S: elg_ui::IntoWebViewSource> ElgNew<(S,)> for elg_ui::WebView {
+    type Out = elg_ui::WebView;
+
+    fn elg_new((source,): (S,)) -> elg_ui::WebView {
+        elg_ui::WebView::new(source)
+    }
+}
+
+#[cfg(feature = "webview")]
+impl ElgNew<()> for elg_ui::WebView {
+    type Out = elg_ui::WebView;
+
+    fn elg_new((): ()) -> elg_ui::WebView {
+        elg_ui::WebView::blank()
+    }
+}

@@ -410,6 +410,10 @@ impl ViewContent {
         environment.set::<ClipboardKey>(self.clipboard.clone());
         environment.set::<FewerEffectsKey>(self.fewer_effects);
         environment.set::<PopupHostKey>(window.popup_host());
+        #[cfg(feature = "webview")]
+        if environment.get::<elg_ui::WebViewHostKey>().is_none() {
+            environment.set::<elg_ui::WebViewHostKey>(window.webview_backend());
+        }
         environment.set::<MenuBarKey>(self.menu_bar.as_ref().map(|(bar, _)| bar.clone()));
         environment.set::<WindowKey>(WindowRef::new(Rc::new(window.clone())));
         if let Some(deep_links) = &self.deep_links {

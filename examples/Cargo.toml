@@ -28,6 +28,8 @@ hotreload = ["eleganceui/hotreload"]
 puffin = ["eleganceui/puffin"]
 # For the pages of the web: WebGL where the browser has no WebGPU (`cargo xtask web` builds both).
 webgl = ["eleganceui/webgl"]
+# Embedded webview example (`cargo run -p eleganceui-examples --example webview --features webview`).
+webview = ["eleganceui/webview"]
 
 # A counter, the smallest app.
 [[example]]
@@ -64,6 +66,12 @@ path = "desktop.rs"
 [[example]]
 name = "media"
 path = "media.rs"
+
+# Embedded WebView browser with navigation controls, inline HTML, and JS <-> Rust IPC.
+[[example]]
+name = "webview"
+path = "webview.rs"
+required-features = ["webview"]
 
 # Icons, whose fonts are fetched when the first is made where they are not in the program (the web).
 [[example]]

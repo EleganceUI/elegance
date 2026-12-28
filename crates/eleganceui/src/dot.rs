@@ -547,3 +547,37 @@ impl elg_ui::Number for infinity {
         f32::INFINITY
     }
 }
+
+#[cfg(feature = "webview")]
+dots! {
+    default {
+        elg_ui::WebViewProfile => elg_ui::WebViewProfile::Default,
+    }
+    ephemeral {
+        elg_ui::WebViewProfile => elg_ui::WebViewProfile::Ephemeral,
+    }
+    user_gesture_required {
+        elg_ui::AutoplayPolicy => elg_ui::AutoplayPolicy::UserGestureRequired,
+    }
+    allow {
+        elg_ui::AutoplayPolicy => elg_ui::AutoplayPolicy::Allow,
+        elg_ui::NavigationDecision => elg_ui::NavigationDecision::Allow,
+    }
+    allow_muted {
+        elg_ui::AutoplayPolicy => elg_ui::AutoplayPolicy::AllowMuted,
+    }
+    deny {
+        elg_ui::AutoplayPolicy => elg_ui::AutoplayPolicy::Deny,
+    }
+    cancel {
+        elg_ui::NavigationDecision => elg_ui::NavigationDecision::Cancel,
+        elg_ui::NewWindowDecision => elg_ui::NewWindowDecision::Cancel,
+    }
+    open_external {
+        elg_ui::NavigationDecision => elg_ui::NavigationDecision::OpenExternal,
+        elg_ui::NewWindowDecision => elg_ui::NewWindowDecision::OpenExternal,
+    }
+    open_in_current {
+        elg_ui::NewWindowDecision => elg_ui::NewWindowDecision::OpenInCurrent,
+    }
+}

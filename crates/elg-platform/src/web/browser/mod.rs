@@ -13,6 +13,8 @@ mod schedule;
 mod shared;
 mod storage;
 mod text_field;
+#[cfg(feature = "webview")]
+mod webview;
 mod window;
 
 pub use desktop::WebDesktop;

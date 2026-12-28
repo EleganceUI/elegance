@@ -23,6 +23,8 @@ mod styles;
 mod text;
 mod tree;
 mod view;
+#[cfg(feature = "webview")]
+mod webview;
 mod window;
 
 pub use accessibility::inspect::{
@@ -293,5 +295,17 @@ pub use view::view_modifier::{
 };
 pub use view::when::when;
 pub use view::{Component, Group, IntoView, LowerContext, Mount, View, ViewNode};
+#[cfg(feature = "webview")]
+pub use webview::{
+    AutoplayPolicy, CookieSameSite, CookiesCallback, CustomProtocolHandler, DownloadDecision,
+    DownloadRequest, EvalResultCallback, IntoWebViewSource, MAX_COOKIE_FIELD_BYTES,
+    MAX_CUSTOM_HEADERS, MAX_CUSTOM_PROTOCOL_RESPONSE_BYTES, MAX_IPC_BYTES, MAX_PROFILE_NAME_BYTES,
+    MAX_URL_BYTES, NavigationDecision, NavigationDecisionRequest, NewWindowDecision,
+    NewWindowRequest, StorageEntriesCallback, StorageGetCallback, StorageKeysCallback,
+    UnavailableWebViewBackend, WebStorageHandle, WebStorageKind, WebView, WebViewBackend,
+    WebViewBounds, WebViewCallbacks, WebViewConfig, WebViewCookie, WebViewDataKinds, WebViewError,
+    WebViewHandle, WebViewHostKey, WebViewId, WebViewInstance, WebViewLoadEvent, WebViewProfile,
+    WebViewRequest, WebViewResponse, WebViewSource,
+};
 pub use window::window_controls::{WindowControls, WindowControlsStyle};
 pub use window::window_host::{WindowHost, WindowKey, WindowRef};
