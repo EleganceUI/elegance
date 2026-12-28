@@ -24,7 +24,7 @@ impl CookieJar for PageCookies {
     fn set(&self, cookie: &Cookie) -> Result<()> {
         write(cookie)?;
 
-        if is_over(cookie) || !is_seen(cookie)? {
+        if !is_seen(cookie)? {
             return Ok(());
         }
 
@@ -33,7 +33,8 @@ impl CookieJar for PageCookies {
             .iter()
             .any(|(name, value)| *name == cookie.name && *value == cookie.value);
 
-        if taken {
+        // Asked after it was read: one that is over in a moment can be so by then.
+        if taken || is_over(cookie) {
             return Ok(());
         }
 
@@ -75,7 +76,8 @@ fn is_seen(cookie: &Cookie) -> Result<bool> {
     Ok(is_sent_to(&cookie.path, &path))
 }
 
-/// Whether the cookie is over as it is set, which removes one.
+/// Whether the cookie is over by now, as one is that is set to remove another. Its date is in whole seconds, as the
+/// browser was given it.
 fn is_over(cookie: &Cookie) -> bool {
     match cookie.expiry {
         Expiry::Session => false,
@@ -83,7 +85,7 @@ fn is_over(cookie: &Cookie) -> bool {
         Expiry::At(time) => time
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(true, |since| {
-                since.as_secs_f64() * 1000.0 <= js_sys::Date::now()
+                since.as_secs() as f64 * 1000.0 <= js_sys::Date::now()
             }),
     }
 }

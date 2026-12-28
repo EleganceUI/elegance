@@ -73,8 +73,9 @@ impl Cookies {
         let mut cookie = cookie.into();
 
         cookie.value.clear();
-        // Without it a browser refuses even to remove a cookie of these names.
-        cookie.secure |= cookie.has_prefix("__Secure-") || cookie.has_prefix("__Host-");
+        // Without it a browser refuses even to remove a cookie of these names, or one that is partitioned.
+        cookie.secure |=
+            cookie.partitioned || cookie.has_prefix("__Secure-") || cookie.has_prefix("__Host-");
 
         with_jar(|jar| {
             cookie.check()?;
