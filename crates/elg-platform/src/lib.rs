@@ -1,13 +1,14 @@
 //! What the rest of Elegance needs of the system: its windows (how to ask for one, what happens to
-//! it, and how to wait for that), its desktop services, and its media.
+//! it, and how to wait for that), its desktop services, its media, and where an app saves its values.
 //!
 //! The interface is at the root of this crate (defined in `api`), and [`desktop`] has the desktop
-//! services that apps call. What talks to a system is behind the `system` feature, so that the
+//! services that apps call, and [`storage`] what an app saves. What talks to a system is behind the `system` feature, so that the
 //! layers that only need the interface do not build it:
 //!
 //! - `windowing`: the windows, input, clipboard and the tree for screen readers, with winit.
 //! - `desktop::native`: dialogs, notifications, badge and progress, and the tray icon.
 //! - `media`: cameras and video.
+//! - `storage::native`: the preferences of macOS, and files elsewhere.
 
 mod api;
 pub mod desktop;
@@ -15,6 +16,7 @@ pub mod gpu_image;
 #[cfg(feature = "system")]
 pub mod media;
 mod probe;
+pub mod storage;
 mod system;
 pub mod web;
 #[cfg(feature = "webview")]
@@ -45,5 +47,5 @@ pub use probe::{
 };
 pub use system::{
     system_desktop, system_desktop_backend, system_has_display, system_history,
-    system_media_backend, system_platform,
+    system_media_backend, system_platform, system_storage_backend,
 };

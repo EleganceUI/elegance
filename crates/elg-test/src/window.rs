@@ -5,6 +5,7 @@ use crate::clipboard::FakeClipboard;
 use crate::clock::TestClock;
 use crate::desktop::{DesktopSession, FakeDesktop};
 use crate::pixels::{Pixels, render_scene};
+use crate::storage::{FakeStorage, StorageSession};
 #[cfg(feature = "webview")]
 use crate::webview::{FakeWebView, FakeWebViewHost};
 use elg_animation::{LayoutAnimationScope, set_frame_time, take_flush_animation};
@@ -56,6 +57,7 @@ pub struct TestWindowOptions {
     fonts: Option<Fonts>,
     clipboard: Option<Rc<FakeClipboard>>,
     desktop: Option<Arc<FakeDesktop>>,
+    storage: Option<Arc<FakeStorage>>,
     #[cfg(feature = "webview")]
     webview_host: Option<Rc<FakeWebViewHost>>,
     start_time: Option<f64>,
@@ -83,6 +85,7 @@ impl TestWindowOptions {
             fonts: None,
             clipboard: None,
             desktop: None,
+            storage: None,
             #[cfg(feature = "webview")]
             webview_host: None,
             start_time: None,
@@ -176,6 +179,15 @@ impl TestWindowOptions {
         self
     }
 
+    /// What the views of the window save to, for as long as the [`TestWindow`] is there. It is the storage that the
+    /// thread has already ([`FakeStorage::install`]) or else a fresh [`FakeStorage`]; one that is given here can be
+    /// given to another window as well, which then finds what this one saved.
+    pub fn storage(mut self, storage: Arc<FakeStorage>) -> Self {
+        self.storage = Some(storage);
+
+        self
+    }
+
     /// Headless webview backend installed in [`elg_ui::WebViewHostKey`]; defaults to a fresh
     /// [`FakeWebViewHost`].
     #[cfg(feature = "webview")]
@@ -228,6 +240,7 @@ pub struct TestWindow {
     mount: Mount,
     clipboard: Rc<FakeClipboard>,
     desktop: Option<DesktopSession>,
+    storage: StorageSession,
     #[cfg(feature = "webview")]
     webview_host: Rc<FakeWebViewHost>,
     clock: Option<TestClock>,
@@ -263,6 +276,11 @@ impl TestWindow {
     pub fn with_options(view: impl IntoView, options: TestWindowOptions) -> Self {
         let clock = options.start_time.map(TestClock::at);
         let desktop = options.desktop.map(DesktopSession::new);
+        let storage = options
+            .storage
+            .or_else(StorageSession::installed)
+            .unwrap_or_default()
+            .install();
         let tree = TreeRef::new();
         let focus = FocusManager::new(&tree);
         let mut environment = options.environment;
@@ -322,6 +340,7 @@ impl TestWindow {
             mount,
             clipboard,
             desktop,
+            storage,
             #[cfg(feature = "webview")]
             webview_host,
             clock,
@@ -376,6 +395,11 @@ impl TestWindow {
     /// The fake clipboard connected to this window's environment.
     pub fn clipboard(&self) -> &Rc<FakeClipboard> {
         &self.clipboard
+    }
+
+    /// What the views of this window save to.
+    pub fn storage(&self) -> &Arc<FakeStorage> {
+        self.storage.storage()
     }
 
     /// The fake webview host connected to this window's environment.

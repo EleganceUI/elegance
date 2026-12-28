@@ -61,10 +61,10 @@ cycle or an upward dependency is a design error to fix, not to work around.
 | `elg-render` | `display`, the display list that a frame is drawn from; `gpu`, the wgpu renderer; and at its root the frame plans and the render thread |
 | `elg-net` | HTTP fetching and the HTTP cache |
 | `elg-media` | sound: decoding, mixing, players, streams, recording; the feeds that frames of video are pushed to |
-| `elg-platform` | the platform: the interface of windows and input, `desktop` (file dialogs, notifications, badge and progress, tray icon, behind a `DesktopBackend`), and with the `system` feature what talks to each system: `windowing` (winit), `desktop::native` and `media` (cameras and video, behind `elg-media`'s `MediaBackend`) |
+| `elg-platform` | the platform: the interface of windows and input, `desktop` (file dialogs, notifications, badge and progress, tray icon, behind a `DesktopBackend`), `storage` (what an app saves, behind a `StorageBackend`), and with the `system` feature what talks to each system: `windowing` (winit), `desktop::native`, `storage::native` and `media` (cameras and video, behind `elg-media`'s `MediaBackend`) |
 | `elg-ui` | elements, layout, events, focus, views, styles, accessibility |
 | `elg-app` | the app, windows and the run loop |
-| `elg-test` | headless testing helpers for views and apps without a display (`TestWindow`, `TestClock`, `FakeClipboard`, `FakeDesktop`, `FakePlatform`, `AppHarness`, optional offscreen pixels); re-exported behind `eleganceui`'s `test-utils` feature |
+| `elg-test` | headless testing helpers for views and apps without a display (`TestWindow`, `TestClock`, `FakeClipboard`, `FakeDesktop`, `FakeStorage`, `FakePlatform`, `AppHarness`, optional offscreen pixels); re-exported behind `eleganceui`'s `test-utils` feature |
 | `eleganceui-wgpu` | a companion of the facade, above `eleganceui`: shows what an app draws with wgpu in a `GpuImageView`, through memory that the app's device and the renderer's share. A core that knows no graphics API, and a backend for each (Vulkan, Metal, DX12) that makes the shareable image and the payload that the importers of `elg-platform`'s `gpu_image` take |
 
 `eleganceui-macros` depends on no crate of this workspace, so any crate may use its attributes: `elg-ui` marks its

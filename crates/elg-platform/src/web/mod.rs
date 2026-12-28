@@ -17,8 +17,8 @@ mod browser;
 
 #[cfg(target_arch = "wasm32")]
 pub use browser::{
-    Scheduler, WebDesktop, WebHistory, WebPlatform, default_mount, explain_missing_webgpu, init,
-    keep, mark, mark_state, query_param, read_kept, show_failure,
+    Scheduler, WebDesktop, WebHistory, WebPlatform, WebStorage, default_mount,
+    explain_missing_webgpu, init, keep, mark, mark_state, query_param, read_kept, show_failure,
 };
 
 /// Whether the browser says that its system is one of Apple's, by `navigator.platform` (`MacIntel`, `iPhone`,

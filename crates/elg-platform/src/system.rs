@@ -3,6 +3,7 @@
 //! none of them, as on the web, where the page is the window system and the browser has the services.
 
 use crate::desktop::DesktopBackend;
+use crate::storage::StorageBackend;
 use crate::{HistoryBackend, HistoryMode, Platform, SystemLoop};
 use elg_core::Error;
 use elg_media::MediaBackend;
@@ -49,6 +50,24 @@ pub fn system_desktop_backend() -> Option<Arc<dyn DesktopBackend>> {
     #[cfg(all(not(feature = "system"), target_arch = "wasm32"))]
     {
         Some(Arc::new(crate::web::WebDesktop))
+    }
+
+    #[cfg(all(not(feature = "system"), not(target_arch = "wasm32")))]
+    {
+        None
+    }
+}
+
+/// Where the values of an app are kept: by the system on a desktop, and by the browser on the web, none otherwise.
+pub fn system_storage_backend() -> Option<Arc<dyn StorageBackend>> {
+    #[cfg(feature = "system")]
+    {
+        Some(crate::storage::native::backend())
+    }
+
+    #[cfg(all(not(feature = "system"), target_arch = "wasm32"))]
+    {
+        Some(Arc::new(crate::web::WebStorage::default()))
     }
 
     #[cfg(all(not(feature = "system"), not(target_arch = "wasm32")))]

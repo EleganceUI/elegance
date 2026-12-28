@@ -124,6 +124,8 @@ pub struct App {
     /// What the app does with the events of its windows.
     pub(crate) events: crate::AppEvents,
     pub(crate) desktop: RefCell<Option<Arc<dyn elg_platform::desktop::DesktopBackend>>>,
+    /// The id that the app saves under, and what keeps its values where that is not the system.
+    pub(crate) storage: RefCell<elg_platform::storage::AppStorage>,
     /// Whether the inspector may open in the windows of the app.
     pub(crate) inspector: std::cell::Cell<bool>,
     /// Whether the F7 / Ctrl+F12 frame-time overlay shortcut is enabled.
@@ -424,6 +426,7 @@ impl App {
             menu_bar: elg_ui::MenuBar::new(),
             events: crate::AppEvents::default(),
             desktop: RefCell::new(elg_platform::system_desktop_backend()),
+            storage: RefCell::default(),
             inspector: std::cell::Cell::new(true),
             perf_overlay: std::cell::Cell::new(true),
             running: std::cell::Cell::new(false),
@@ -433,6 +436,40 @@ impl App {
             stop_timeout: std::cell::Cell::new(elg_render::STOP_TIMEOUT),
             glyph_cache: RefCell::new(None),
         }
+    }
+
+    /// The name that the app saves under (`eleganceui::storage`), in reverse-DNS form: `com.example.notes`. It is for
+    /// good: under another one the app does not find what it saved, and an app with the same one finds it too.
+    /// Whether a letter is upper or lower case makes no other id. An app in a bundle on macOS gives the identifier of
+    /// the bundle.
+    ///
+    /// From here on this thread saves for this app, before it runs as well, so that what was saved can say how its
+    /// first window looks.
+    ///
+    /// An id that is not two parts or more with dots between them, of ASCII letters, digits, `-` and `_`, is a usage
+    /// error that [`run`](Self::run) returns, and so does every use of the storage.
+    pub fn id(&self, id: &str) -> &Self {
+        self.storage.borrow_mut().id = Some(elg_platform::storage::AppId::new(id));
+        self.use_storage();
+
+        self
+    }
+
+    /// What keeps the values that this app saves, instead of the system: for tests, which have
+    /// `FakeStorage` for it.
+    pub fn storage_backend(
+        &self,
+        backend: Arc<dyn elg_platform::storage::StorageBackend>,
+    ) -> &Self {
+        self.storage.borrow_mut().backend = Some(backend);
+        self.use_storage();
+
+        self
+    }
+
+    /// Makes this thread save for this app.
+    pub(crate) fn use_storage(&self) {
+        elg_platform::storage::use_storage(self.storage.borrow().clone());
     }
 
     /// What paces the building of the frames of the windows. For tests, and for the comparison of the two.

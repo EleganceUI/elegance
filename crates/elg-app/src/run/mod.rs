@@ -115,6 +115,7 @@ impl Drop for Session {
     fn drop(&mut self) {
         // First, while the tasks that answer its callbacks can still be posted and dropped.
         elg_platform::desktop::end_session();
+        elg_platform::storage::end_session();
         let _ = crate::attention::take();
         cancel_all_timers();
         clear_lifecycle_actions();
@@ -381,6 +382,14 @@ fn begin<'a>(
         .borrow()
         .clone()
         .unwrap_or_else(|| Arc::new(elg_platform::desktop::NoDesktop));
+
+    // An app that was set up after this one may have made the thread save for it.
+    app.use_storage();
+
+    if let Some(Err(error)) = &app.storage.borrow().id {
+        return Err(error.clone());
+    }
+
     let session = Session::begin(platform.as_ref(), desktop)?;
 
     app.shared.quit.store(false, Ordering::SeqCst);

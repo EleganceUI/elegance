@@ -32,6 +32,7 @@ impl App {
             menu_bar: self.menu_bar.clone(),
             events: self.events.clone(),
             desktop: RefCell::new(self.desktop.take()),
+            storage: RefCell::new(self.storage.take()),
             inspector: std::cell::Cell::new(self.inspector.get()),
             perf_overlay: std::cell::Cell::new(self.perf_overlay.get()),
             running: std::cell::Cell::new(false),

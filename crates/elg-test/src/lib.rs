@@ -46,6 +46,7 @@ mod clock;
 mod desktop;
 mod pixels;
 mod platform;
+mod storage;
 #[cfg(feature = "webview")]
 mod webview;
 mod window;
@@ -59,6 +60,7 @@ pub use pixels::{Pixels, gpu_context, have_gpu, render_scene};
 pub use platform::{
     Control, FakePlatform, FakeWindow, PopupFrame, Shown, WindowLog, held_in, images_in,
 };
+pub use storage::{FakeStorage, StorageSession};
 #[cfg(feature = "webview")]
 pub use webview::{FakeHistoryAction, FakeWebView, FakeWebViewHost};
 pub use window::{
