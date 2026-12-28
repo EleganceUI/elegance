@@ -11,6 +11,7 @@ use crate::events::event_element::DisabledKey;
 use crate::events::focus::{FocusKey, FocusManager};
 use crate::events::target::EventBinding;
 use crate::events::{EventHandler, EventResult, FocusRole};
+use crate::ext::BasicView;
 use crate::floating::floating_layer::{FloatingLayer, FloatingLayerKey};
 use crate::floating::popup_host::{PopupHost, PopupHostKey};
 use crate::graphics::paint::DisplayList;
@@ -428,6 +429,8 @@ impl IntoView for WebView {
         })
     }
 }
+
+impl BasicView for WebView {}
 
 /// Shared mutable user callbacks updated in place when a `WebView` reconciles.
 struct LiveHandlers {
