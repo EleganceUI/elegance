@@ -74,35 +74,45 @@ fn expand_inner(input: TokenStream) -> syn::Result<TokenStream> {
 
 /// What `variant` is written as.
 fn param_of(variant: &Variant) -> syn::Result<String> {
-    for attribute in &variant.attrs {
-        if attribute.path().is_ident("param") {
-            let written: LitStr = attribute.parse_args()?;
+    let Some(attribute) = only(&variant.attrs, "param")? else {
+        return Ok(words(&variant.ident, '-'));
+    };
+    let written: LitStr = attribute.parse_args()?;
 
-            if written.value().is_empty() {
-                return Err(syn::Error::new_spanned(
-                    written,
-                    "a parameter of a URL cannot be empty",
-                ));
-            }
-
-            return Ok(written.value());
-        }
+    if written.value().is_empty() {
+        return Err(syn::Error::new_spanned(
+            written,
+            "a parameter of a URL cannot be empty",
+        ));
     }
 
-    Ok(words(&variant.ident, '-'))
+    Ok(written.value())
 }
 
 /// The crate the names are taken from, which `#[route_crate(..)]` says where it is not `eleganceui`.
 fn crate_path(attributes: &[Attribute]) -> syn::Result<TokenStream> {
-    for attribute in attributes {
-        if attribute.path().is_ident("route_crate") {
-            let path: Path = attribute.parse_args()?;
+    let Some(attribute) = only(attributes, "route_crate")? else {
+        return Ok(quote!(::eleganceui));
+    };
+    let path: Path = attribute.parse_args()?;
 
-            return Ok(quote!(#path));
-        }
+    Ok(quote!(#path))
+}
+
+/// The attribute called `name`, which is there once or not at all.
+fn only<'a>(attributes: &'a [Attribute], name: &str) -> syn::Result<Option<&'a Attribute>> {
+    let mut named = attributes
+        .iter()
+        .filter(|attribute| attribute.path().is_ident(name));
+    let first = named.next();
+
+    match named.next() {
+        Some(second) => Err(syn::Error::new_spanned(
+            second,
+            format!("duplicate `#[{name}(...)]`"),
+        )),
+        None => Ok(first),
     }
-
-    Ok(quote!(::eleganceui))
 }
 
 #[cfg(test)]
@@ -142,5 +152,30 @@ mod tests {
 
         assert!(with_field.to_string().contains("without fields"));
         assert!(twice.to_string().contains("written as"));
+    }
+
+    #[test]
+    fn an_attribute_that_is_there_twice_is_an_error() {
+        let names = expand(quote!(
+            enum Tab {
+                #[param("one")]
+                #[param("first")]
+                One,
+            }
+        ));
+        let crates = expand(quote!(
+            #[route_crate(::elg_ui)]
+            #[route_crate(::eleganceui)]
+            enum Tab {
+                One,
+            }
+        ));
+
+        assert!(names.to_string().contains("duplicate `#[param(...)]`"));
+        assert!(
+            crates
+                .to_string()
+                .contains("duplicate `#[route_crate(...)]`")
+        );
     }
 }
