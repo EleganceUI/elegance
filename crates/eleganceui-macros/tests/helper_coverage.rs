@@ -5,9 +5,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+/// The source files under `dir`. Hidden files are not ours: macOS keeps the attributes of `lib.rs` in a
+/// file `._lib.rs` beside it on a drive that has no place for them.
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).expect("the folder is there") {
-        let path = entry.expect("an entry").path();
+        let entry = entry.expect("an entry");
+        let path = entry.path();
+
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
 
         if path.is_dir() {
             sources(&path, out);
