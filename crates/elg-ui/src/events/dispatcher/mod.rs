@@ -19,7 +19,7 @@ use elg_platform::{
     DropEvent, GesturePhase, InputEvent, Key, Modifiers, PointerButton, PointerSource,
     primary_modifier,
 };
-use elg_reactive::DeferEffects;
+use elg_reactive::{DeferEffects, flush_effects};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 mod drag;
@@ -366,15 +366,23 @@ impl EventDispatcher {
     ///
     /// The shortcuts of the keymap come along: each has its turn after the view that its context fits, those that are for
     /// everywhere come before what is around the root, and what is behind a menu has its shortcuts too.
+    ///
+    /// What the app made of the key before it is seen first, also where both come before the next frame: a text that
+    /// it emptied does not come back with the next letter.
     pub fn key(&mut self, event: KeyEvent) -> bool {
         elg_core::elg_zone!("key");
+
+        flush_effects();
 
         self.entry(false, |this| this.key_now(&event))
     }
 
     /// Text typed, or composed by an input method. It goes to the view that has focus and the
-    /// views around it, and is dropped when nothing has focus.
+    /// views around it, and is dropped when nothing has focus. What the app made of what was typed before it is seen
+    /// first, as for a [`key`](Self::key).
     pub fn text_input(&mut self, event: &TextInputEvent) -> bool {
+        flush_effects();
+
         self.entry(false, |this| this.text_now(event))
     }
 

@@ -117,6 +117,7 @@ impl Run<'_> {
             placement: request.placement,
             side: FloatingSide::default(),
             dismiss: request.dismiss,
+            leaves_keys: request.leaves_keys,
             tooltip: request.tooltip,
             menu: request.menu,
             level: request.level,

@@ -11,10 +11,11 @@ use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, GlyphRun, RectCommand};
 use elg_ui::{
     AccessNode, AccessRole, AccessTree, EnvironmentValues, EventExt, Font, FontExt, HStack,
-    IntoView, LifecycleExt, Link, Mount, PlainLinkStyle, ShapeExt, Text, TextFormat, ThemeColor,
-    TreeRef, View, ViewExt, Weight, build_accessibility_tree,
+    IntoView, LifecycleExt, Link, LinkConfiguration, LinkStyle, Mount, PlainLinkStyle,
+    PointerStyle, ShapeExt, Text, TextFormat, ThemeColor, TreeRef, View, ViewExt, Weight,
+    build_accessibility_tree,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Bound;
 use std::rc::Rc;
 
@@ -1005,4 +1006,107 @@ fn the_links_of_a_format_are_reached_in_the_order_of_the_text_when_one_comes_bef
 
     assert_eq!(focused(&mut window).as_deref(), Some("first"));
     assert_eq!(focused(&mut window).as_deref(), Some("second"));
+}
+
+#[test]
+fn what_is_selected_stays_so_while_more_is_written_after_it() {
+    let content = State::new(String::from("one two"));
+    let mut window = Window::sized(
+        Text::new(content)
+            .format(|text| text.style(..3, |t| t.bold()))
+            .selectable(true),
+        400.0,
+        100.0,
+    );
+
+    window.double_click(5.0, 10.0);
+
+    let copied = |window: &mut Window| {
+        window.press_with(
+            elg_platform::Key::Letter('C'),
+            elg_platform::primary_modifier(),
+        );
+        window.clipboard().text()
+    };
+
+    assert_eq!(copied(&mut window).as_deref(), Some("one"));
+
+    content.set("one two three".into());
+    flush_effects();
+    window.step();
+    window.clipboard().set_text("");
+    assert_eq!(copied(&mut window).as_deref(), Some("one"));
+
+    content.set("two".into());
+    flush_effects();
+    window.step();
+    window.clipboard().set_text("");
+    assert_eq!(copied(&mut window).as_deref(), Some(""));
+}
+
+#[test]
+fn a_press_on_a_link_that_moves_on_selects_and_does_not_open_it() {
+    let opened = Rc::new(Cell::new(0));
+    let own = opened.clone();
+    let text = Text::new("Read ")
+        .child(Link::new("the whole guide", move || own.set(own.get() + 1)))
+        .selectable(true);
+    let mut window = Window::sized(text, 400.0, 100.0);
+
+    window.step();
+
+    // A hand that is not quite still presses it.
+    window.down(60.0, 10.0);
+    window.move_to(62.0, 11.0);
+    window.up(62.0, 11.0);
+    assert_eq!(opened.get(), 1);
+
+    window.down(60.0, 10.0);
+    window.move_to(100.0, 10.0);
+    window.up(100.0, 10.0);
+    window.press_with(
+        elg_platform::Key::Letter('C'),
+        elg_platform::primary_modifier(),
+    );
+    assert_eq!(opened.get(), 1);
+    assert!(
+        window
+            .clipboard()
+            .text()
+            .is_some_and(|text| !text.is_empty() && "the whole guide".contains(&text))
+    );
+}
+
+#[test]
+fn the_pointer_is_a_hand_over_a_link_also_in_a_text_that_can_be_selected() {
+    struct Boxed;
+
+    impl LinkStyle for Boxed {
+        fn make_body(&self, link: LinkConfiguration) -> View {
+            link.label().padding(3.0)
+        }
+    }
+
+    let over = |view: View| {
+        let mut window = Window::sized(view, 400.0, 30.0);
+
+        window.step();
+
+        [5.0, 60.0].map(|x| {
+            window.move_to(x, 10.0);
+            window.events().pointer_style()
+        })
+    };
+    let link = || Link::new("the whole guide", || {});
+    let within = |link: Link| Text::new("Read ").child(link).selectable(true).into_view();
+    let (hand, text) = (PointerStyle::Pointer, PointerStyle::Text);
+
+    assert_eq!(over(link().into_view()), [hand, hand]);
+    assert_eq!(over(within(link())), [text, hand]);
+    assert_eq!(over(within(link().style(PlainLinkStyle))), [text, hand]);
+    assert_eq!(over(within(link().style(Boxed))), [text, hand]);
+    assert_eq!(
+        over(within(link()).disabled(true)),
+        [PointerStyle::Arrow; 2]
+    );
 }

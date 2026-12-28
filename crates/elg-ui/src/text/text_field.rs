@@ -41,6 +41,7 @@ use crate::text::field_state::{FieldColors, FieldMetrics, FieldState, Room, Shar
 use crate::text::font::{FontKey, FontsKey};
 use crate::text::format::{self, Format, Formatting, TextFormat, Wrap, room_of};
 use crate::text::selection::selection_color;
+use crate::text::typography::{LineHeight, LineHeightKey};
 use crate::text::wipe::wipe;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::update::ViewSlot;
@@ -821,7 +822,7 @@ impl ElementKind for FieldElement {
 
         info.role = if state.editor.is_secure() {
             AccessRole::PasswordField
-        } else if state.editor.is_area() {
+        } else if state.editor.multiline() {
             AccessRole::TextArea
         } else {
             AccessRole::TextField
@@ -1066,6 +1067,19 @@ impl ViewNode for Editor {
 
         context.bind_as(
             id,
+            "line_height",
+            Prop::from_environment(|environment| environment.get::<LineHeightKey>()),
+            |element: &mut EditorElement, height| {
+                if element.state.borrow_mut().set_line_height(height) {
+                    Change::Layout
+                } else {
+                    Change::None
+                }
+            },
+        );
+
+        context.bind_as(
+            id,
             "layout_direction",
             Prop::from_environment(|environment| environment.get::<LayoutDirectionKey>()),
             |element: &mut EditorElement, direction| {
@@ -1188,11 +1202,13 @@ impl ViewNode for Editor {
                     if let (Some(binding), Some(requested)) =
                         (state.selection_binding, requested_selection)
                     {
-                        let explicitly_requested =
+                        let is_new =
                             !state.has_synced_selection || requested != state.last_synced_selection;
 
-                        if explicitly_requested {
-                            let was_initialized = state.has_synced_selection;
+                        // The caret is where its binding says also in another text: that it says the same as before
+                        // does not mean that the app did not ask for it.
+                        if text_changed || is_new {
+                            let is_moved = state.has_synced_selection && is_new;
 
                             sel_changed = state
                                 .editor
@@ -1207,16 +1223,8 @@ impl ViewNode for Editor {
                                 write_selection = Some((binding, actual));
                             }
 
-                            if was_initialized && sel_changed && state.focused {
+                            if is_moved && sel_changed && state.focused {
                                 state.pending_reveal = true;
-                            }
-                        } else if text_changed {
-                            let actual = state.editor.text_selection();
-
-                            state.last_synced_selection = actual;
-
-                            if actual != requested {
-                                write_selection = Some((binding, actual));
                             }
                         }
                     }
@@ -1292,6 +1300,11 @@ impl ViewNode for Editor {
 
                 font
             }),
+        );
+        ok &= context.rebind::<EditorElement, Option<LineHeight>>(
+            id,
+            "line_height",
+            Prop::from_environment(|environment| environment.get::<LineHeightKey>()),
         );
         ok &= context.rebind::<EditorElement, elg_geometry::LayoutDirection>(
             id,
@@ -1489,6 +1502,7 @@ impl ElementKind for EditorElement {
             let mut state = self.state.borrow_mut();
 
             state.arranged(bounds);
+            state.editor.answered();
 
             (state.placed_views(), state.pending_reveal)
         };
@@ -1991,6 +2005,8 @@ impl EventHandler for FieldHandler {
         }
 
         let on_key = self.runtime.on_key.borrow().clone();
+
+        self.state.borrow_mut().editor.answered();
 
         if let Some(filter) = on_key
             && filter(event)
