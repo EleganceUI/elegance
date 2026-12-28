@@ -431,6 +431,7 @@ impl FieldState {
                 StyledRun {
                     size: (font.size() != self.size()).then_some(font.size()),
                     tracking: piece.style.tracking,
+                    hangs: piece.style.hangs,
                     placeholder: piece.view.map(|_| {
                         self.room_of(piece)
                             .map_or(Placeholder::default(), |room| room.room)

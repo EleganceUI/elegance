@@ -32,6 +32,7 @@ pub struct TextFormat {
     text: String,
     styles: RefCell<Vec<(Range<usize>, Text)>>,
     views: RefCell<Vec<(Range<usize>, View)>>,
+    hanging: RefCell<Vec<Range<usize>>>,
 }
 
 impl TextFormat {
@@ -40,6 +41,7 @@ impl TextFormat {
             text: text.to_owned(),
             styles: RefCell::default(),
             views: RefCell::default(),
+            hanging: RefCell::default(),
         }
     }
 
@@ -70,6 +72,16 @@ impl TextFormat {
 
         if !range.is_empty() {
             self.views.borrow_mut().push((range, view.into_view()));
+        }
+    }
+
+    /// Has the lines that the paragraph of `range` wraps to begin where `range` ends, and not where the
+    /// paragraph does: the lines of an item in a list are below its words, and not below its bullet.
+    pub fn hang(&self, range: impl RangeBounds<usize>) {
+        let range = self.within(range);
+
+        if !range.is_empty() {
+            self.hanging.borrow_mut().push(range);
         }
     }
 
@@ -130,6 +142,8 @@ pub(crate) struct PartStyle {
     pub tracking: Option<f32>,
     pub underline: Option<bool>,
     pub strikethrough: Option<bool>,
+    /// The lines that its paragraph wraps to begin where it ends.
+    pub hangs: bool,
 }
 
 impl PartStyle {
@@ -149,6 +163,7 @@ impl PartStyle {
             tracking: read(&text.style.tracking, environment),
             underline: read(&text.style.underline, environment),
             strikethrough: read(&text.style.strikethrough, environment),
+            hangs: false,
         }
     }
 
@@ -161,6 +176,7 @@ impl PartStyle {
             tracking: later.tracking.or(self.tracking),
             underline: later.underline.or(self.underline),
             strikethrough: later.strikethrough.or(self.strikethrough),
+            hangs: later.hangs || self.hangs,
         }
     }
 
@@ -278,11 +294,22 @@ impl Formatting {
 
                 format(&given);
 
+                let hanging = PartStyle {
+                    hangs: true,
+                    ..PartStyle::default()
+                };
                 let styles: Vec<(Range<usize>, PartStyle)> = given
                     .styles
                     .take()
                     .into_iter()
                     .map(|(range, text)| (range, PartStyle::of(&text, &environment)))
+                    .chain(
+                        given
+                            .hanging
+                            .take()
+                            .into_iter()
+                            .map(|range| (range, hanging.clone())),
+                    )
                     .collect();
 
                 made = Some((styles, given.views.take()));

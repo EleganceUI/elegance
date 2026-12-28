@@ -790,6 +790,40 @@ fn a_screen_reader_is_told_a_view_in_its_place_and_not_a_second_time() {
     assert_eq!(labels_of(&window), ["Build by @ada."]);
 }
 
+// --- Lists ---
+
+#[test]
+fn the_lines_of_an_item_begin_below_its_words() {
+    let list = |text: &TextFormat| {
+        for (at, _) in text.match_indices("- ") {
+            text.hang(at..at + 2);
+        }
+    };
+    let lefts = |view: Text, width: f32| {
+        let mut window = Window::sized(view, width, 200.0);
+        let commands = formatted(&mut window);
+        let mut lines: Vec<(f32, f32)> = Vec::new();
+
+        for glyph in glyph_runs(&commands).iter().flat_map(|run| &run.glyphs) {
+            match lines.iter_mut().find(|(y, _)| *y == glyph.y) {
+                Some((_, x)) => *x = x.min(glyph.x),
+                None => lines.push((glyph.y, glyph.x)),
+            }
+        }
+
+        lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+        lines.into_iter().map(|(_, x)| x).collect::<Vec<_>>()
+    };
+    // Two lines each: one for the item, and one for the words below it.
+    let text = "- aaaa bbbb\ncccc dddd";
+    let hung = lefts(Text::new(text).format(list), 60.0);
+
+    assert_eq!(lefts(Text::new(text), 60.0), [0.0; 4]);
+    assert_eq!(hung.len(), 4, "{hung:?}");
+    assert!(hung[1] > 5.0, "{hung:?}");
+    assert_eq!([hung[0], hung[2], hung[3]], [0.0; 3], "{hung:?}");
+}
+
 // --- Formats ---
 
 /// Makes what is between stars bold, and puts a red square in the place of ":)".
