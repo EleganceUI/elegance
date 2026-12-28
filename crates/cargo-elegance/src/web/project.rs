@@ -65,26 +65,57 @@ impl Project {
             command.arg("--manifest-path").arg(manifest);
         }
 
-        let output = command
-            .output()
-            .map_err(|error| format!("could not run `cargo metadata`: {error}"))?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-
-            return Err(format!(
-                "`cargo metadata` failed ({}): {}",
-                output.status,
-                stderr.trim()
-            ));
-        }
-
-        let text = String::from_utf8(output.stdout)
-            .map_err(|error| format!("`cargo metadata` output was not UTF-8: {error}"))?;
+        let text = metadata_text(command)?;
         let cwd = std::env::current_dir().ok();
 
         from_metadata(&text, cwd.as_deref(), manifest_path, package, target)
     }
+}
+
+/// The folder that cargo builds the workspace at `workspace` into, which an environment variable or a config file of
+/// cargo can put anywhere.
+pub fn target_directory(workspace: &Path) -> Result<PathBuf, String> {
+    let mut command = Command::new("cargo");
+
+    command.current_dir(workspace);
+
+    target_directory_from(command)
+}
+
+/// What the `cargo` of `command` says is its target folder, in the folder and environment that `command` runs in.
+fn target_directory_from(mut command: Command) -> Result<PathBuf, String> {
+    command.args(["metadata", "--no-deps", "--format-version", "1"]);
+
+    target_directory_of(&parse(&metadata_text(command)?)?)
+}
+
+/// What a `cargo metadata` command prints.
+fn metadata_text(mut command: Command) -> Result<String, String> {
+    let output = command
+        .output()
+        .map_err(|error| format!("could not run `cargo metadata`: {error}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        return Err(format!(
+            "`cargo metadata` failed ({}): {}",
+            output.status,
+            stderr.trim()
+        ));
+    }
+
+    String::from_utf8(output.stdout)
+        .map_err(|error| format!("`cargo metadata` output was not UTF-8: {error}"))
+}
+
+fn target_directory_of(metadata: &Json) -> Result<PathBuf, String> {
+    let folder = metadata
+        .get("target_directory")
+        .ok_or("`cargo metadata` had no `target_directory`")?
+        .text()?;
+
+    Ok(PathBuf::from(folder))
 }
 
 /// Checks that the `cargo-elegance` binary matches the Elegance version the app depends on.
@@ -114,11 +145,7 @@ pub(crate) fn from_metadata(
             .ok_or("`cargo metadata` had no `workspace_root`")?
             .text()?,
     );
-    let target_dir = PathBuf::from(
-        root.get("target_directory")
-            .ok_or("`cargo metadata` had no `target_directory`")?
-            .text()?,
-    );
+    let target_dir = target_directory_of(&root)?;
     let packages = root
         .get("packages")
         .and_then(Json::array)
@@ -514,6 +541,48 @@ mod tests {
             ]
         }
     }"#;
+
+    #[test]
+    fn the_target_folder_is_the_one_that_a_config_file_of_cargo_names() {
+        let workspace =
+            std::env::temp_dir().join(format!("elegance-target-folder-{}", std::process::id()));
+        let elsewhere = workspace.join("built").join("elsewhere");
+
+        std::fs::create_dir_all(workspace.join(".cargo")).unwrap();
+        std::fs::create_dir_all(workspace.join("src")).unwrap();
+        std::fs::write(workspace.join("src/lib.rs"), "").unwrap();
+        std::fs::write(
+            workspace.join("Cargo.toml"),
+            "[package]\nname = \"app\"\nedition = \"2024\"\n\n[workspace]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            workspace.join(".cargo/config.toml"),
+            "[build]\ntarget-dir = \"built/elsewhere\"\n",
+        )
+        .unwrap();
+
+        // The variable goes before the file, and the machine that runs the tests can have it set.
+        let mut command = Command::new("cargo");
+
+        command
+            .current_dir(&workspace)
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_BUILD_TARGET_DIR");
+
+        let found = target_directory_from(command);
+
+        std::fs::remove_dir_all(&workspace).unwrap();
+
+        let found = found.unwrap();
+
+        // The temporary folder can be a link (macOS), which cargo follows.
+        assert!(
+            found.ends_with(elsewhere.strip_prefix(std::env::temp_dir()).unwrap()),
+            "{}",
+            found.display()
+        );
+    }
 
     #[test]
     fn single_binary_project_resolves_without_arguments() {

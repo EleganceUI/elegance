@@ -603,9 +603,14 @@ fn web_external(args: &[String]) -> bool {
             return false;
         }
     };
-    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| workspace.join("target"));
+    let target_dir = match cargo_elegance::web::target_directory(&workspace) {
+        Ok(folder) => folder,
+        Err(error) => {
+            eprintln!("xtask: {error}");
+
+            return false;
+        }
+    };
     let exe_name = format!("cargo-elegance{}", std::env::consts::EXE_SUFFIX);
     let cli = target_dir.join("debug").join(&exe_name);
 
@@ -699,11 +704,13 @@ fn main() -> Result<ExitCode, Error> {
     fs::write(temp.join("branding/icon.svg"), icon_svg).map_err(|e| e.to_string())?;
     fs::write(temp.join("public/hello.txt"), app_asset).map_err(|e| e.to_string())?;
 
+    let target_dir = temp.join("target");
     let mut command = Command::new(cli);
 
+    // The app's own folder, whatever the settings of cargo on this machine say: it goes with the app.
     command
         .current_dir(temp)
-        .env_remove("CARGO_TARGET_DIR")
+        .env("CARGO_TARGET_DIR", &target_dir)
         .args(["elegance", "web"]);
 
     if release {
@@ -718,7 +725,7 @@ fn main() -> Result<ExitCode, Error> {
         return Err(format!("`cargo elegance web` exited with {status}"));
     }
 
-    let out = temp.join("target").join("web").join("external-counter");
+    let out = target_dir.join("web").join("external-counter");
     let html = fs::read_to_string(out.join("index.html"))
         .map_err(|e| format!("missing index.html: {e}"))?;
 

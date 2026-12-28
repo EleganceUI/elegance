@@ -11,7 +11,7 @@ mod page;
 mod project;
 pub mod serve;
 
-pub use project::{Project, ResolvedTarget, Target, check_elegance_version};
+pub use project::{Project, ResolvedTarget, Target, check_elegance_version, target_directory};
 
 use std::collections::BTreeSet;
 use std::fs;
