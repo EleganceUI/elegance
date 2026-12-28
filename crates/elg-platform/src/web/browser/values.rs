@@ -4,7 +4,9 @@
 //! Every app on an origin has the same storage, so a key has the id of its app in front, as `com.example.notes/theme`.
 //! An id has no slash, so the keys of one app are never those of another.
 
+use super::cookies::PageCookies;
 use super::dom;
+use crate::storage::web::CookieJar;
 use crate::storage::{AppId, KeyValues, StorageBackend, Value, value_from_text, value_to_text};
 use elg_core::{Error, ErrorKind, Result};
 use wasm_bindgen::{JsCast, JsValue};
@@ -15,6 +17,7 @@ use web_sys::{DomException, Storage};
 pub struct WebStorage {
     saved: BrowserValues<false>,
     session: BrowserValues<true>,
+    cookies: PageCookies,
 }
 
 impl StorageBackend for WebStorage {
@@ -24,6 +27,10 @@ impl StorageBackend for WebStorage {
 
     fn session(&self) -> &dyn KeyValues {
         &self.session
+    }
+
+    fn cookies(&self) -> Option<&dyn CookieJar> {
+        Some(&self.cookies)
     }
 }
 

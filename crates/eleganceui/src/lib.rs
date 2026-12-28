@@ -133,6 +133,11 @@ mod shapes;
 /// its parts) is not for apps, and is not here.
 pub mod storage {
     pub use elg_platform::storage::{FromValue, KeyValueStore, MAX_KEY_BYTES, Value, kv, session};
+
+    /// What only a browser has: the cookies of the page. It is in every build, and an error that says so elsewhere.
+    pub mod web {
+        pub use elg_platform::storage::web::{Cookie, Cookies, Expiry, SameSite, cookies};
+    }
 }
 
 /// Headless helpers for testing views and apps without a display (`TestWindow`, `TestClock`,

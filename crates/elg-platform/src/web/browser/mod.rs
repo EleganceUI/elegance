@@ -2,6 +2,7 @@
 
 mod accessibility;
 mod clipboard;
+mod cookies;
 mod desktop;
 mod dom;
 mod drops;
