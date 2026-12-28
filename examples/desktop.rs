@@ -3,9 +3,10 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use eleganceui::desktop::{
-    Notification, OpenFilesOptions, ProgressState, SaveFileOptions, TrayIcon, TrayIconOptions,
-    TrayMenuItem, choose_files, choose_save_file, notify, set_badge, set_progress,
+use eleganceui::files::{OpenFilesOptions, SaveFileOptions, choose_files, choose_save_file};
+use eleganceui::platform::{
+    Notification, ProgressState, TrayIcon, TrayIconOptions, TrayMenuItem, notify, set_badge,
+    set_progress,
 };
 use eleganceui::prelude::*;
 use std::cell::RefCell;

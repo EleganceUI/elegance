@@ -120,6 +120,10 @@ ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] 
 # The window handle types wgpu uses; one version for the whole workspace.
 raw-window-handle = "0.6"
 
+# Embedded WebView2 COM bindings on Windows, behind the opt-in `webview` feature.
+# Version 0.39 pairs with `windows = "0.62"` already used by `elg-platform`.
+webview2-com = "0.39"
+
 # What a page needs, for the web target (wasm32-unknown-unknown) only. The pins are those that
 # wgpu's own use of them decides in Cargo.lock; each crate says which web-sys features it uses.
 wasm-bindgen = "=0.2.130"

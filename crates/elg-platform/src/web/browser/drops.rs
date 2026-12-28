@@ -2,13 +2,11 @@
 //!
 //! The browser tells what a drag carries only when it is dropped, and gives a file's bytes and name but no path, and
 //! the bytes only as they are read. So the drag is told as it goes (where it is), and its drop once the files are
-//! read: each is kept with the files that were given (`desktop::keep_given_file`) under a path of its own, which the
-//! drop tells as a desktop tells a file's path, and which `desktop::read_file` reads.
+//! read and kept ([`keep_files`](super::given::keep_files)), under paths that it tells as a desktop tells those of files.
 
+use super::given::{files_of, keep_files};
 use super::shared::Shared;
-use crate::desktop::{KEPT_BYTES, keep_given_file};
 use crate::{DropEvent, Event, InputEvent, WindowId};
-use elg_core::log_warning;
 use std::rc::Rc;
 use web_sys::DragEvent;
 
@@ -68,19 +66,17 @@ pub(super) fn dropped(
         .get_data("text/plain")
         .ok()
         .filter(|text| !text.is_empty());
-    let files: Vec<web_sys::File> = data
-        .files()
-        .map(|list| (0..list.length()).filter_map(|at| list.get(at)).collect())
-        .unwrap_or_default();
+    let files = files_of(data.files());
 
     wasm_bindgen_futures::spawn_local(async move {
         let mut events = vec![DropEvent::Begin, DropEvent::Position(position)];
 
-        for file in files {
-            if let Some(path) = read(&file).await {
-                events.push(DropEvent::File(path));
-            }
-        }
+        events.extend(
+            keep_files("drop", files)
+                .await
+                .into_iter()
+                .map(DropEvent::File),
+        );
 
         if let Some(text) = text {
             events.push(DropEvent::Text(text));
@@ -95,27 +91,4 @@ pub(super) fn dropped(
             });
         }
     });
-}
-
-/// Reads `file` and keeps it: the path it is read by, or none for one that is too large or cannot be read.
-async fn read(file: &web_sys::File) -> Option<std::path::PathBuf> {
-    let name = file.name();
-
-    if file.size() > KEPT_BYTES as f64 {
-        log_warning(&format!(
-            "drop: \"{name}\" is larger than the files a page keeps, and is left out"
-        ));
-
-        return None;
-    }
-
-    let Ok(buffer) = wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await else {
-        log_warning(&format!(
-            "drop: \"{name}\" could not be read, and is left out"
-        ));
-
-        return None;
-    };
-
-    keep_given_file(&name, js_sys::Uint8Array::new(&buffer).to_vec())
 }

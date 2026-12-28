@@ -511,4 +511,26 @@ impl Platform for WinitPlatform {
         // The loop that runs the program waits for it: a turn does not.
         self.event_loop.is_some()
     }
+
+    #[cfg(feature = "webview")]
+    fn webview_backend(&self, window: WindowId) -> Option<Rc<dyn crate::webview::WebViewBackend>> {
+        #[cfg(windows)]
+        {
+            let known = self.windows.get(&window)?;
+            let hwnd = super::handles::hwnd_of(&known.window)?;
+
+            Some(Rc::new(crate::webview::win32::Win32WebViewBackend::new(
+                hwnd,
+            )))
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+
+            Some(Rc::new(crate::webview::UnavailableWebViewBackend::new(
+                "native desktop WebView backend is not yet implemented for this OS",
+            )))
+        }
+    }
 }
