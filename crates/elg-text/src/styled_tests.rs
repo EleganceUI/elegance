@@ -484,6 +484,42 @@ fn a_mark_without_a_width_hangs_nothing() {
 }
 
 #[test]
+fn a_character_is_as_wide_as_what_is_drawn_of_it_in_both_directions() {
+    let (library, regular, _) = library();
+    // Digits in Hebrew are read to the right, so that the direction changes twice in the last two.
+    for text in [
+        "office 12",
+        "abc \u{05D0}\u{05D1}\u{05D2} xyz",
+        "abc \u{05D0}\u{05D1}\u{05D2} 123",
+        "\u{05D0}\u{05D1} abc \u{05D2}",
+    ] {
+        let layout = library.layout(text, &options(regular)).unwrap();
+        let stops = layout.caret_stops();
+        let mut places: Vec<(f32, f32)> = (0..stops.len() - 1)
+            .map(|index| {
+                let ends = stops[index].x + layout.character_width(index);
+
+                (stops[index].x.min(ends), stops[index].x.max(ends))
+            })
+            .collect();
+
+        places.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        // They are side by side, from one end of the line to the other.
+        assert_eq!(places[0].0, 0.0, "{text}");
+        assert!(
+            places
+                .windows(2)
+                .all(|pair| pair[0].1 > pair[0].0 && (pair[0].1 - pair[1].0).abs() < 1e-3),
+            "{text}: {places:?}"
+        );
+        assert!((places.last().unwrap().1 - layout.width()).abs() < 1e-3);
+        assert_eq!(layout.character_width(stops.len() - 1), 0.0);
+        assert_eq!(layout.character_width(usize::MAX), 0.0);
+    }
+}
+
+#[test]
 fn a_placeholder_that_is_higher_than_the_text_makes_its_line_higher_and_no_other() {
     let (library, regular, _) = library();
     let text = "ab\nc-d\nef";

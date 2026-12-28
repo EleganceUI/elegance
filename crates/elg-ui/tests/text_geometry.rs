@@ -100,6 +100,33 @@ fn a_character_is_told_where_it_is_drawn_on_every_line() {
 }
 
 #[test]
+fn characters_are_side_by_side_where_the_direction_of_reading_changes() {
+    let geometry = TextGeometry::new();
+    let text = "abc \u{05D0}\u{05D1}\u{05D2} 123";
+    let mut window = Window::sized(
+        area(State::new(text.to_owned()), geometry).frame(200.0, 40.0),
+        200.0,
+        40.0,
+    );
+
+    glyph(&mut window, 0);
+
+    let mut places: Vec<Rect> = text
+        .char_indices()
+        .map(|(byte, _)| geometry.rect_at(byte).unwrap())
+        .collect();
+
+    places.sort_by(|a, b| a.x.total_cmp(&b.x));
+
+    for pair in places.windows(2) {
+        assert!(
+            pair[0].width > 0.0 && (pair[0].x + pair[0].width - pair[1].x).abs() < 0.1,
+            "{pair:?}"
+        );
+    }
+}
+
+#[test]
 fn a_point_has_the_place_that_is_nearest_to_it() {
     let geometry = TextGeometry::new();
     let text = State::new("one two three\nfour".to_owned());

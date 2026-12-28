@@ -2060,6 +2060,46 @@ impl TextLayout {
             .count()
     }
 
+    /// How far the character that begins at the caret stop `index` goes on from there: less than 0 where it is
+    /// read to the left, and 0 at the end of a line. The next stop is not where it ends if the direction of
+    /// reading changes between them.
+    pub fn character_width(&self, index: usize) -> f32 {
+        let Some(&CaretStop { byte, line, .. }) = self.stops.get(index) else {
+            return 0.0;
+        };
+        let glyphs = &self.lines[line].glyphs;
+        let end = self.lines[line].end_byte;
+
+        if byte >= end {
+            return 0.0;
+        }
+
+        // What was cut out of the text is where the ellipsis is.
+        let clusters = || {
+            let ellipsis = self.lines[line].ellipsis.first();
+
+            glyphs.iter().chain(ellipsis).map(|glyph| glyph.cluster)
+        };
+        let begins = clusters().filter(|at| *at <= byte).max().unwrap_or(byte);
+        let ends = clusters().filter(|at| *at > byte).min().unwrap_or(end);
+        let width: f32 = glyphs
+            .iter()
+            .filter(|glyph| glyph.cluster == begins)
+            .map(|glyph| match glyph.bidi_level % 2 {
+                0 => glyph.advance,
+                _ => -glyph.advance,
+            })
+            .sum();
+        // The letters of a ligature share its width.
+        let letters = self
+            .stops
+            .iter()
+            .filter(|stop| stop.line == line && (begins..ends).contains(&stop.byte))
+            .count();
+
+        width / letters.max(1) as f32
+    }
+
     /// The nearest caret stop's byte at or after `byte` (when `up`), else at or before it. Bytes
     /// past the last stop clamp to the last stop, so text cut off by a line limit cannot be reached.
     pub fn snapped(&self, byte: usize, up: bool) -> usize {

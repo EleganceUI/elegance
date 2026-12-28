@@ -902,10 +902,7 @@ impl FieldState {
         // character.
         let begins = stops.iter().rposition(|stop| stop.byte <= byte)?;
         let stop = stops[begins];
-        let width = stops
-            .get(begins + 1)
-            .filter(|next| next.line == stop.line)
-            .map_or(0.0, |next| next.x - stop.x);
+        let width = shaped.layout.character_width(begins);
         let line = self.line(stop.line);
 
         Some((
