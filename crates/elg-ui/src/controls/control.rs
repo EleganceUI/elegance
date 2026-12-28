@@ -89,8 +89,8 @@ pub(crate) struct ControlOptions {
     pub on_modified_click: Option<Rc<dyn Fn(elg_platform::Modifiers)>>,
     /// What closes the control, where it can be closed: a middle click, Delete and Backspace do it.
     pub on_close: Option<Rc<dyn Fn()>>,
-    /// The controls inside it take the presses on them, and a screen reader is told of them. Without it all of the
-    /// control is one thing.
+    /// The controls inside it take the presses on them and the keys while they have focus, and a screen reader is told
+    /// of them. Without it all of the control is one thing.
     pub holds_controls: bool,
     /// In a `Text`, what the control shows flows and wraps with what is written around it.
     pub flows_in_text: bool,
@@ -240,7 +240,16 @@ impl EventHandler for ControlHandler {
     /// Like native buttons: Enter activates on press, and Space looks pressed while held and
     /// activates on release.
     fn key(&mut self, event: &KeyEvent) -> EventResult {
-        let extra_key = self.runtime.borrow().options.extra_key;
+        let (extra_key, holds_controls) = {
+            let options = &self.runtime.borrow().options;
+
+            (options.extra_key, options.holds_controls)
+        };
+
+        // A key that a control inside it has no use for is not one for this control.
+        if holds_controls && !self.focused.peek() {
+            return EventResult::NONE;
+        }
 
         if extra_key == Some(event.key) {
             if event.kind == KeyKind::Down && !event.repeat && self.enabled() {

@@ -326,6 +326,51 @@ fn a_middle_click_and_delete_close_a_tab_and_focus_goes_to_the_one_beside_it() {
 }
 
 #[test]
+fn the_keys_of_a_control_in_a_tab_neither_close_nor_select_the_tab() {
+    let selected = State::new(0);
+    let name = State::new(String::new());
+    let closed = Rc::new(Cell::new(0));
+    let closing = closed.clone();
+    let tab = TabItem::new(1)
+        .label(
+            HStack::new()
+                .child(TextField::new("Name", name).frame(80.0, 24.0))
+                .child(Button::new("x", || {})),
+        )
+        .on_close(move || closing.set(closing.get() + 1));
+    let bar = TabBar::new(selected).item(item(0)).item(tab);
+    let mut window = Window::sized(bar, WIDTH, HEIGHT);
+
+    for control in ["TextField", "Button"] {
+        let mut found = Vec::new();
+
+        collect(&window, window.root, control, &mut found);
+        window.focus.focus(Some(found[0]), true, true);
+        refresh(&mut window);
+
+        for key in [Key::Delete, Key::Backspace, Key::Enter, Key::Space] {
+            window.press(key);
+            refresh(&mut window);
+        }
+
+        assert_eq!(closed.get(), 0, "a key in the {control} closed the tab");
+        assert_eq!(selected.get(), 0, "a key in the {control} selected the tab");
+    }
+
+    // They are the tab's while it has focus itself.
+    let mut tabs = Vec::new();
+
+    collect(&window, window.root, "Tab", &mut tabs);
+    window.focus.focus(Some(tabs[1]), true, true);
+    window.press(Key::Enter);
+    window.press(Key::Delete);
+    refresh(&mut window);
+
+    assert_eq!(selected.get(), 1);
+    assert_eq!(closed.get(), 1);
+}
+
+#[test]
 fn a_card_that_can_be_closed_has_a_button_for_it() {
     let open = State::new(true);
     let selected = State::new(1);
