@@ -40,11 +40,16 @@ struct Draft {
 impl Draft {
     /// Puts `user` in the place of what was written of the name, and the caret after it.
     fn complete(self, user: &str) {
-        if let Some(at) = self.at.get() {
-            let mut text = self.text.get();
+        let mut text = self.text.get();
+        let caret = self.selection.get().caret;
+
+        // The text can be another one since the place was found.
+        if let Some(at) = self.at.get()
+            && text.get(at..caret).is_some()
+        {
             let name = format!("@{user} ");
 
-            text.replace_range(at..self.selection.get().caret, &name);
+            text.replace_range(at..caret, &name);
             self.text.set(text);
             self.selection.set(TextSelection::caret(at + name.len()));
         }

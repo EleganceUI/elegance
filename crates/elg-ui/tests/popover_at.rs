@@ -3,12 +3,16 @@
 mod common;
 
 use common::{Window, square};
+use elg_animation::{
+    Animation, LayoutAnimationScope, set_frame_time, take_flush_animation, with_animation,
+};
 use elg_platform::Key;
 use elg_reactive::State;
 use elg_render::display::{Command, GlyphRun};
 use elg_ui::{
-    AnyPopoverStyle, EffectsExt, EnvironmentExt, IntoView, PlainPopoverStyle, PopoverStyleKey,
-    ShapeExt, TextArea, TextField, View, ViewExt, ZStack, window_layer,
+    AnyPopoverStyle, EffectsExt, EnvironmentExt, ForEach, IntoView, PlainPopoverStyle,
+    PopoverStyleKey, Prop, ShapeExt, TextArea, TextField, VStack, View, ViewExt, ZStack,
+    window_layer,
 };
 
 const SPACING: f32 = 4.0;
@@ -244,4 +248,95 @@ fn a_place_that_is_not_in_the_text_is_at_its_end_or_before_the_character_it_is_i
     // Inside the two bytes of the second character.
     assert_eq!(place(2), place(1));
     assert!(place(0).x < place(1).x && place(1).x < place(3).x);
+}
+
+#[test]
+fn a_panel_goes_along_while_an_animated_layout_moves_the_field() {
+    set_frame_time(100.0);
+
+    let (text, at) = (State::new("hey @ada".to_owned()), State::new(Some(4)));
+    let above = State::new(100.0_f32);
+    let mut window = window(
+        VStack::new()
+            .spacing(0.0)
+            .child(square().frame(20.0, Prop::from_fn(move || above.get())))
+            .child(area(text, at).frame(300.0, 60.0))
+            .child(square().frame(20.0, Prop::from_fn(move || 100.0 - above.get()))),
+        200.0,
+        0.0,
+    );
+    // As the app makes a frame: the layout is under the animation that the effects ran in.
+    let frame = |window: &mut Window| {
+        window.frame();
+
+        let scope = LayoutAnimationScope::new(take_flush_animation());
+
+        window.relayout();
+        drop(scope);
+        elg_reactive::end_update();
+    };
+    let below = |window: &mut Window| {
+        let commands = window.tree.paint(window.root, 1.0).commands;
+        let (_, baseline) = glyph(&commands, "hey ");
+
+        (baseline, window.floats_at().y - baseline)
+    };
+
+    frame(&mut window);
+
+    let (start, distance) = below(&mut window);
+
+    with_animation(Animation::linear(1.0), || above.set(20.0));
+    frame(&mut window);
+
+    for (time, moved) in [(100.0, 0.0), (100.5, 40.0), (100.75, 60.0), (101.5, 80.0)] {
+        set_frame_time(time);
+
+        let (baseline, now) = below(&mut window);
+
+        assert!(near(start - baseline, moved), "{time}: {start} {baseline}");
+        assert!(near(now, distance), "{time}: {now} {distance}");
+    }
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_panel_that_is_open_goes_to_the_place_that_another_binding_holds_after_an_update() {
+    let text = State::new("hey @ada and @bob".to_owned());
+    let (first, second) = (State::new(Some(4)), State::new(Some(13)));
+    let version = State::new(0_u32);
+    let items = Prop::from_fn(move || vec![(1_u32, version.get())]);
+    let mut window = window(
+        ForEach::new(
+            items,
+            |item| item.0,
+            move |item| area(text, if item.1 == 0 { first } else { second }),
+        ),
+        120.0,
+        20.0,
+    );
+    let commands = layout(&mut window);
+
+    assert!(near(window.floats_at().x, glyph(&commands, "hey ").0));
+
+    version.set(1);
+
+    let commands = layout(&mut window);
+
+    assert!(is_open(&window));
+    assert!(near(
+        window.floats_at().x,
+        glyph(&commands, "hey @ada and ").0
+    ));
+
+    // The new one is what closes it, and is told of that.
+    first.set(None);
+    layout(&mut window);
+    assert!(is_open(&window));
+
+    window.press(Key::Escape);
+    layout(&mut window);
+    assert_eq!(second.get(), None);
+    assert!(!is_open(&window));
 }

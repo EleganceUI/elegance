@@ -627,7 +627,7 @@ impl ViewNode for TextField {
         *menu.anchor.borrow_mut() = Some(body_id);
         context.tree().attach(id, body_id);
 
-        self.say_where_the_popover_is(id, &state);
+        self.say_where_the_popover_is(id, &state, &popover_runtime);
 
         // The panel is put where the place is as the window is painted.
         let tree = context.tree().downgrade();
@@ -687,7 +687,7 @@ impl ViewNode for TextField {
         runtime
             .popover_at
             .set(self.popover.as_ref().map(|popover| popover.at));
-        self.say_where_the_popover_is(id, &state);
+        self.say_where_the_popover_is(id, &state, &runtime);
 
         let controller_changed = {
             let current = runtime.selection_controller.borrow();
@@ -760,12 +760,17 @@ impl ViewNode for TextField {
 
 impl TextField {
     /// Tells the popover, if there is one, where in the field `id` its place in the text is.
-    fn say_where_the_popover_is(&self, id: ElementId, state: &Shared) {
+    fn say_where_the_popover_is(&self, id: ElementId, state: &Shared, runtime: &Rc<FieldRuntime>) {
         let Some(popover) = &self.popover else {
             return;
         };
-        let (at, state) = (popover.at, Rc::downgrade(state));
-        let place = move || state.upgrade()?.borrow().place_at(at.get()?);
+        let (state, runtime) = (Rc::downgrade(state), Rc::downgrade(runtime));
+        // A panel that is open stays for as long as the field does, and the binding only until the next update.
+        let place = move || {
+            let at = runtime.upgrade()?.popover_at.get()?.get()?;
+
+            state.upgrade()?.borrow().place_at(at)
+        };
 
         *popover.place.borrow_mut() =
             Some(OpenedAt::followed(id, Point::default(), Rc::new(place)));
@@ -901,6 +906,10 @@ impl ElementKind for FieldElement {
         }
 
         if let Some(body) = Self::body(layout, id) {
+            let frame = layout.frame_of(id);
+
+            // The text is where it is drawn now too, which is on the way in a layout that is animated.
+            self.state.borrow_mut().field_corner = Point::new(frame.x, frame.y);
             layout.paint(body, list);
         }
     }
