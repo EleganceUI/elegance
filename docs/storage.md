@@ -108,7 +108,7 @@ let theme: Option<String> = cookies().get("theme")?;
 cookies().remove("theme")?;
 ```
 
-A name is used as it is, without the id of the app, so that a server finds it. A cookie is for the whole site (`Path=/`), has `SameSite=Lax`, and ends with the session of the browser, unless `path`, `domain`, `same_site`, `max_age` or `expires` say otherwise. What a value cannot hold is percent-encoded, and decoded as it is read.
+A name is used as it is, without the id of the app, so that a server finds it. A cookie is for the whole site (`Path=/`), has `SameSite=Lax`, and ends with the session of the browser, unless `path`, `domain`, `same_site`, `max_age` or `expires` say otherwise. Use `max_age` for a time from now: `SystemTime::now()` panics in a browser, so `expires` is for a date that you have, as `UNIX_EPOCH + Duration::from_secs(..)`. What a value cannot hold is percent-encoded, and decoded as it is read.
 
 A browser drops a cookie that it does not take without a word, so `set` reports it: a combination that browsers refuse, such as `SameSite::None` without `secure`, is a `Usage` error before anything is set, and a cookie that is not there after it was set is a `Platform` error. That cannot be told of a cookie whose path the page is not under.
 

@@ -89,6 +89,9 @@ impl Cookie {
     }
 
     /// Keeps it until `time`, with the limits of [`max_age`](Self::max_age).
+    ///
+    /// For a time that is counted from now, use `max_age`: `SystemTime::now()` panics in a browser. A date of a server is
+    /// `SystemTime::UNIX_EPOCH` and the time since.
     pub fn expires(mut self, time: SystemTime) -> Self {
         self.expiry = Expiry::At(time);
 
