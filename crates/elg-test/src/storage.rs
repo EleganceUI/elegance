@@ -1,5 +1,6 @@
 //! An in-memory stand-in for what an app saves, so that tests never touch a person's data.
 
+use crate::clock;
 use elg_core::{Error, ErrorKind, Result};
 use elg_platform::storage::web::{Cookie, CookieJar, Expiry};
 use elg_platform::storage::{
@@ -52,11 +53,7 @@ impl FakeStorage {
     /// The cookies that are set and not over, with all that they were set with, which a page does not see. A cookie is
     /// over by the time of the [`TestClock`](crate::TestClock).
     pub fn cookies(&self) -> Vec<Cookie> {
-        self.cookies
-            .live()
-            .into_iter()
-            .map(|(cookie, _)| cookie)
-            .collect()
+        self.cookies.live()
     }
 
     /// Does what the end of the app does: the values of the session go, and those that were saved stay.
@@ -125,27 +122,77 @@ impl KeyValues for FakeValues {
 }
 
 /// The cookies of a page that is at the root of its site.
+#[derive(Default)]
 struct FakeCookies {
-    /// What time it was when this was made, by the calendar and by the clock of Elegance: the clock says how much later
-    /// it is now, as a test sets it.
-    made: (SystemTime, f64),
     state: Mutex<CookieState>,
 }
 
 #[derive(Default)]
 struct CookieState {
-    /// Each with the time that it was set at.
-    cookies: Vec<(Cookie, f64)>,
+    /// Each with the time since 1970 that it is over at; none for one of the session.
+    cookies: Vec<(Cookie, Option<Duration>)>,
+    calendar: Calendar,
     error: Option<String>,
 }
 
-impl Default for FakeCookies {
+/// The time since 1970, which goes on from the real one as the clock of Elegance does. A test sets that clock, and one
+/// that it makes begins at any number of seconds, which makes it no later.
+struct Calendar {
+    now: Duration,
+    /// What the clock said then, and which it was.
+    seconds: f64,
+    clock: Option<u64>,
+}
+
+impl Default for Calendar {
     fn default() -> Self {
         Self {
-            made: (SystemTime::now(), elg_core::seconds_now()),
-            state: Mutex::default(),
+            now: since_1970(SystemTime::now()),
+            seconds: elg_core::seconds_now(),
+            clock: clock::running().map(|clock| clock.number),
         }
     }
+}
+
+impl Calendar {
+    fn now(&mut self) -> Duration {
+        let seconds = elg_core::seconds_now();
+        let running = clock::running();
+        let number = running.map(|clock| clock.number);
+
+        let before = if number == self.clock {
+            self.seconds
+        } else {
+            running.map_or(seconds, |clock| clock.since)
+        };
+        let later = (seconds - before).max(0.0);
+
+        self.now = self
+            .now
+            .saturating_add(Duration::try_from_secs_f64(later).unwrap_or(Duration::MAX));
+        self.seconds = seconds;
+        self.clock = number;
+
+        self.now
+    }
+}
+
+/// The time from 1970 to `time`, which is none for one before.
+fn since_1970(time: SystemTime) -> Duration {
+    time.duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+}
+
+/// What makes a cookie another one: all that a browser tells them apart by.
+fn identity(cookie: &Cookie) -> (&str, &str, Option<String>, bool) {
+    let domain = cookie.domain.as_deref().map(|domain| {
+        domain
+            .strip_prefix('.')
+            .unwrap_or(domain)
+            .to_ascii_lowercase()
+    });
+
+    (&cookie.name, &cookie.path, domain, cookie.partitioned)
 }
 
 impl FakeCookies {
@@ -153,18 +200,20 @@ impl FakeCookies {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn live(&self) -> Vec<(Cookie, f64)> {
-        let now = elg_core::seconds_now();
-        let today = self.made.0 + Duration::from_secs_f64((now - self.made.1).max(0.0));
+    /// The cookies that are not over.
+    fn live(&self) -> Vec<Cookie> {
         let mut state = self.lock();
+        let now = state.calendar.now();
 
-        state.cookies.retain(|(cookie, set)| match cookie.expiry {
-            Expiry::Session => true,
-            Expiry::After(age) => now - set < age.as_secs() as f64,
-            Expiry::At(time) => time > today,
-        });
+        state
+            .cookies
+            .retain(|(_, over)| over.is_none_or(|over| over > now));
 
-        state.cookies.clone()
+        state
+            .cookies
+            .iter()
+            .map(|(cookie, _)| cookie.clone())
+            .collect()
     }
 
     fn answer(&self) -> Result<()> {
@@ -182,26 +231,33 @@ impl CookieJar for FakeCookies {
         Ok(self
             .live()
             .into_iter()
-            .filter(|(cookie, _)| cookie.path == "/")
-            .map(|(cookie, _)| (cookie.name, cookie.value))
+            .filter(|cookie| cookie.path == "/")
+            .map(|cookie| (cookie.name, cookie.value))
             .collect())
     }
 
     fn set(&self, cookie: &Cookie) -> Result<()> {
         self.remove(cookie)?;
-        self.lock()
-            .cookies
-            .push((cookie.clone(), elg_core::seconds_now()));
+
+        let mut state = self.lock();
+        let now = state.calendar.now();
+        // A browser is told both in whole seconds.
+        let over = match cookie.expiry {
+            Expiry::Session => None,
+            Expiry::After(age) => Some(now.saturating_add(Duration::from_secs(age.as_secs()))),
+            Expiry::At(time) => Some(Duration::from_secs(since_1970(time).as_secs())),
+        };
+
+        state.cookies.push((cookie.clone(), over));
 
         Ok(())
     }
 
     fn remove(&self, cookie: &Cookie) -> Result<()> {
         self.answer()?;
-        self.lock().cookies.retain(|(known, _)| {
-            (&known.name, &known.path, &known.domain)
-                != (&cookie.name, &cookie.path, &cookie.domain)
-        });
+        self.lock()
+            .cookies
+            .retain(|(known, _)| identity(known) != identity(cookie));
 
         Ok(())
     }
