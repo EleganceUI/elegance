@@ -4,6 +4,9 @@
 //! whose preferences are meant. `UserDefaults` finds the values of the system under the same calls, and refuses to be
 //! made for the id that is the program's own, which it is in a bundle and is not under `cargo run`.
 //!
+//! They are found by the id as the app wrote it, as `UserDefaults` finds those of a bundle. So on a disk that tells
+//! upper and lower case apart, an app that changes those of its id may not find what it saved before.
+//!
 //! AppKit and the system keep values of their own there (the frames of windows, the language of the app), so the keys
 //! of an app have a prefix.
 
@@ -186,11 +189,15 @@ mod tests {
         }
     }
 
+    /// What AppKit keeps where a window was under. Not `AppleLanguages`, which macOS keeps for no app that it does not
+    /// know.
+    const OF_APPKIT: &str = "NSWindow Frame main";
+
     impl Drop for TestApp {
         fn drop(&mut self) {
             let domain = Domain::of(&self.0);
 
-            domain.put("AppleLanguages", None);
+            domain.put(OF_APPKIT, None);
 
             let _ = Preferences::of_user().clear(&self.0);
         }
@@ -227,14 +234,14 @@ mod tests {
         let app = TestApp::new("mine");
         let other = TestApp::new("other");
         let store = Preferences::of_user();
-        let system = CFString::from_str("tr");
+        let frame = CFString::from_str("0 0 800 600 0 0 1440 900 ");
 
-        Domain::of(&app.0).put("AppleLanguages", Some(&system));
+        Domain::of(&app.0).put(OF_APPKIT, Some(&frame));
         store.set(&app.0, "theme", &"dark".into()).unwrap();
         store.set(&other.0, "theme", &"light".into()).unwrap();
 
         assert_eq!(store.keys(&app.0).unwrap(), ["theme"]);
-        assert_eq!(store.get(&app.0, "AppleLanguages").unwrap(), None);
+        assert_eq!(store.get(&app.0, OF_APPKIT).unwrap(), None);
 
         store.clear(&app.0).unwrap();
 
@@ -243,7 +250,7 @@ mod tests {
         assert!(store.keys(&app.0).unwrap().is_empty());
         assert!(
             CFPreferencesCopyValue(
-                &CFString::from_str("AppleLanguages"),
+                &CFString::from_str(OF_APPKIT),
                 &domain.app,
                 domain.user,
                 domain.host
