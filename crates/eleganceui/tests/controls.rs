@@ -177,31 +177,6 @@ fn split_views_take_their_panes_from_the_block_and_a_navigation_split_view_its_c
     };
 
     assert_eq!(size_of(sized.into_view()), (200.0, 300.0));
-
-    let columns = elg! {
-        NavigationSplitView {
-            Rectangle().frame(10, 10)
-            Rectangle().frame(10, 10)
-        }
-    };
-
-    let _ = columns.into_view();
-}
-
-#[test]
-fn a_navigation_split_view_of_one_column_is_a_usage_error() {
-    let made = std::panic::catch_unwind(|| {
-        let one = elg! {
-            NavigationSplitView {
-                Rectangle().frame(10, 10)
-            }
-        };
-
-        let _ = one.into_view();
-    });
-    let error = made.expect_err("one column is not a split view");
-
-    assert!(error.downcast_ref::<elg_core::Error>().is_some());
 }
 
 #[test]

@@ -227,10 +227,7 @@ pub use navigation::navigation_style::{
     NavigationStackConfiguration, NavigationStackStyle, NavigationStackStyleKey,
     PlainNavigationStackStyle,
 };
-pub use navigation::split::{
-    ColumnWidth, HSplitView, NavigationSplitView, NavigationSplitViewOptions, SplitViewOptions,
-    VSplitView,
-};
+pub use navigation::split::{HSplitView, SplitViewOptions, VSplitView};
 pub use navigation::{NavigationStack, NavigationStackOptions, PageTransition, RouteTitle};
 pub use router::{
     DeepLinkChannel, DeepLinkKey, GuardHandle, LayoutLayer, LayoutStack, MAX_PATH_SEGMENTS,

@@ -49,16 +49,14 @@ fn widths_of_columns(view: View, width: f32, height: f32) -> Vec<f32> {
 }
 
 #[test]
-fn a_split_view_takes_the_width_of_its_sidebar_and_whether_it_shows_as_named_arguments() {
+fn a_split_view_has_panes_of_the_widths_that_their_frames_say() {
     let shown = State::new(true);
     let view = elg! {
-        NavigationSplitView(
-            sidebar_visible: shown,
-            sidebar_width: ColumnWidth::new(100.0, 150.0, 200.0),
-            dividers: |o| o.thickness(0),
-        ) {
+        HSplitView(dividers: |o| o.thickness(0)) {
             Rectangle()
-            Rectangle()
+                .frame(min_width: 100, ideal_width: 150, max_width: 200)
+                .pane_visible(shown)
+            Rectangle().layout_priority(1)
         }
     };
 
@@ -67,27 +65,6 @@ fn a_split_view_takes_the_width_of_its_sidebar_and_whether_it_shows_as_named_arg
     // The sidebar is at its ideal, and the detail has the rest of the 500 points.
     assert!(widths.contains(&150.0), "{widths:?}");
     assert!(widths.contains(&350.0), "{widths:?}");
-}
-
-#[test]
-fn a_split_view_of_one_column_or_four_is_a_usage_error() {
-    let one = std::panic::catch_unwind(|| {
-        let _ = elg! { NavigationSplitView { Rectangle() } }.into_view();
-    });
-    let four = std::panic::catch_unwind(|| {
-        let _ = elg! {
-            NavigationSplitView {
-                Rectangle()
-                Rectangle()
-                Rectangle()
-                Rectangle()
-            }
-        }
-        .into_view();
-    });
-
-    assert!(one.is_err());
-    assert!(four.is_err());
 }
 
 #[test]

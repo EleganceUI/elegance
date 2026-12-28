@@ -45,7 +45,6 @@ pub use crate::controls::{Canvas, EmptyView};
 pub use crate::images::IntoImage;
 pub use crate::layout::Cached;
 pub use crate::shapes::{CustomShape, IntoRadii, PathShape, RoundedRectangle};
-// `NavigationSplitView { .. }` of the DSL is made by the facade's builder; the view's own type is not named.
 pub use crate::{DotValues, IntoProp, IntoView, Prop, Route, RouteParam, View, component, elg};
 pub use elg_app::{ViewContent, request_attention, system_accent_color};
 // What a window description takes, which an app names to ask for a frame or a material.

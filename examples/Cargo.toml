@@ -110,7 +110,7 @@ path = "icon-strip/main.rs"
 name = "popover"
 path = "popover/main.rs"
 
-# A navigation split view with a sidebar that hides, and a pane that closes by its divider. (From the examples repository.)
+# A sidebar of links that hides, beside the page of the route, and a pane that closes by its divider. (From the examples repository.)
 [[example]]
 name = "split-view"
 path = "split-view/main.rs"

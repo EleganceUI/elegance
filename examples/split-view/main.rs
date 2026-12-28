@@ -1,11 +1,24 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-// NavigationSplitView: a sidebar list that selects what the detail column shows. In the detail column a VSplitView has
-// a pane of notes that closes when its divider is dragged well past its smallest size, and opens again from a button.
+// The shell of an app: a list of links in the sidebar of an HSplitView, and the page of the route beside it. The sidebar
+// slides out and in, and its divider sizes and closes it. A page is a VSplitView with a pane of notes that closes when
+// its divider is dragged well past its smallest size, and opens again from a button.
 
 use std::process::ExitCode;
 
 use eleganceui::prelude::*;
+
+#[derive(Clone, PartialEq, Route)]
+#[layout(Shell)]
+enum Library {
+    #[route("/")]
+    #[redirect(Library::Game { id: 1 })]
+    Home,
+
+    #[route("/games/:id", view: GamePage)]
+    #[title("Library")]
+    Game { id: i64 },
+}
 
 #[derive(Clone, PartialEq)]
 struct Game {
@@ -34,56 +47,87 @@ fn games() -> Vec<Game> {
     ]
 }
 
+/// A link that fills its row, and is marked while its page shows.
+struct SidebarLinkStyle;
+
+impl LinkStyle for SidebarLinkStyle {
+    fn make_body(&self, link: LinkConfiguration) -> View {
+        let label = link.label();
+        let marked = link.clone();
+        let filled = link;
+
+        elg! {
+            HStack { { label } }
+                .frame(max_width: .infinity, alignment: .leading)
+                .padding(horizontal: 10, vertical: 7)
+                .foreground_style(move || if marked.is_active() { ThemeColor::Accent } else { ThemeColor::Primary })
+                .background_in(
+                    Prop::from_environment(move |env| {
+                        ShapeStyle::Color(if filled.is_active() {
+                            env.color(ThemeColor::Accent).with_opacity(0.14)
+                        } else if filled.is_hovered() {
+                            env.color(ThemeColor::SurfaceRaised)
+                        } else {
+                            Color::CLEAR
+                        })
+                    }),
+                    RoundedRectangle(8),
+                )
+        }
+        .into_view()
+    }
+}
+
 #[component]
-fn Sidebar(selected: State<i64>) -> impl IntoView {
+#[derive(LayoutExt, StyleExt)]
+fn Sidebar() -> impl IntoView {
     elg! {
         ScrollView {
-            LazyVStack(spacing: 0) {
+            LazyVStack(spacing: 2) {
                 ForEach(games(), id: |g| g.id) { game in
-                    SidebarRow(game: game.clone(), selected: selected)
+                    Link(game.name, to: Library::Game { id: game.id }).style(SidebarLinkStyle)
                 }
             }
+            .padding(8)
         }
     }
 }
 
 #[component]
-fn SidebarRow(game: Game, selected: State<i64>) -> impl IntoView {
-    let id = game.id;
-    let hover = State::new(false);
+fn Shell() -> impl IntoView {
+    let sidebar_visible = State::new(true);
+
     elg! {
-        Text(game.name)
-            .frame(max_width: .infinity, alignment: .leading)
-            .content_shape(Rectangle())
-            .padding(horizontal: 12, vertical: 10)
-            .background(Prop::from_environment(move |env| {
-                let color = if hover.get() {
-                    env.color(ThemeColor::SurfaceRaised)
-                } else {
-                    Color::CLEAR
-                };
-                ShapeStyle::Color(color)
-            }))
-            .on_hover_change(move |e| hover.set(e))
-            .on_click(move |_| selected.set(id))
-            .foreground_style(move || if selected.get() == id { ThemeColor::Accent } else { ThemeColor::Primary })
+        HSplitView {
+            Sidebar()
+                .frame(min_width: 160, ideal_width: 200, max_width: 300, max_height: .infinity)
+                .background(.surface)
+                .pane_visible(sidebar_visible)
+            VStack(alignment: .leading, spacing: 0) {
+                Button(Image("sidebar"), move || {
+                    with_animation(Animation::smooth(0.25), || sidebar_visible.toggle());
+                })
+                .style(PlainButtonStyle)
+                .accessibility_label("Toggle sidebar")
+                .padding(12)
+                Slot()
+            }
+            // Spare room goes here first.
+            .layout_priority(1)
+        }
     }
 }
 
 #[component]
-fn Detail(selected: State<i64>, sidebar_visible: State<bool>) -> impl IntoView {
+fn GamePage(id: i64) -> impl IntoView {
     let notes_visible = State::new(true);
     let notes_height = State::new(Some(130.0_f32));
 
     elg! {
         VSplitView {
-            GameInfo(
-                selected: selected,
-                sidebar_visible: sidebar_visible,
-                notes_visible: notes_visible,
-            )
-            // Spare room goes here first. Without this it goes to the last pane, whatever size that was given.
-            .layout_priority(1)
+            GameInfo(id: id, notes_visible: notes_visible)
+                // Without this, spare room goes to the last pane, whatever size that was given.
+                .layout_priority(1)
             Notes()
                 .frame(min_height: 80, max_height: 260)
                 .pane_size(notes_height)
@@ -108,44 +152,32 @@ fn Notes() -> impl IntoView {
 }
 
 #[component]
-fn GameInfo(
-    selected: State<i64>,
-    sidebar_visible: State<bool>,
-    notes_visible: State<bool>,
-) -> impl IntoView {
-    let game = move || games().into_iter().find(|g| g.id == selected.get());
+fn GameInfo(id: i64, notes_visible: State<bool>) -> impl IntoView {
+    let game = games().into_iter().find(|game| game.id == id);
+    let name = game.as_ref().map_or("No such game", |game| game.name);
+    let mods = game.as_ref().map_or(0, |game| game.mods);
+
     elg! {
         VStack(alignment: .leading, spacing: 8) {
-            Text(move || game().map(|g| g.name).unwrap_or("Pick a game")).font(.title)
-            Text(move || game().map(|g| format!("{} mods installed", g.mods)).unwrap_or_default())
-                .foreground_style(.secondary)
-            HStack(spacing: 8) {
-                Button("Toggle sidebar", move || sidebar_visible.toggle())
-                Button("Toggle notes", move || notes_visible.toggle())
-                    .style(BorderedButtonStyle)
-            }
+            Text(name).font(.title)
+            Text("{mods} mods installed").foreground_style(.secondary)
+            Button("Toggle notes", move || {
+                with_animation(Animation::smooth(0.25), || notes_visible.toggle());
+            })
+            .style(BorderedButtonStyle)
         }
-        .padding(24)
+        .padding(horizontal: 24, vertical: 8)
         .frame(max_width: .infinity, max_height: .infinity, alignment: .top_leading)
     }
 }
 
 #[component]
-fn Library() -> impl IntoView {
-    let selected = State::new(1_i64);
-    let sidebar_visible = State::new(true);
-
-    elg! {
-        // Two views in the block: sidebar, detail. (Three: sidebar, content, detail.)
-        NavigationSplitView(sidebar_visible: sidebar_visible,sidebar_width: ColumnWidth::new(160.0, 200.0, 300.0)) {
-            Sidebar(selected: selected)
-            Detail(selected: selected, sidebar_visible: sidebar_visible)
-        }
-    }
+fn LibraryWindow() -> impl IntoView {
+    elg! { Router::<Library>() }
 }
 
 fn main() -> Result<ExitCode, Error> {
     App::new()
-        .window(WindowDesc::new("Library").size(720, 420), Library)
+        .window(WindowDesc::new("Library").size(720, 420), LibraryWindow)
         .run()
 }

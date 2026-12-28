@@ -19,11 +19,11 @@ use elg_ui::{
     CubicKeyframe, DisclosureGroup, GridItem, HGrid, HSplitView, HStack, Image, IntoBinding,
     IntoItemKey, IntoLabel, IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack,
     LinearKeyframe, Link, LinkStyle, Menu, MenuBarView, MenuButton, MenuItem, MoveKeyframe,
-    NavigationSplitView, NavigationStack, Number, NumberInput, PhaseAnimator, Picker, Progress,
-    Prop, RangeSlider, Routable, Router, ScrollView, Separator, Slider, Slot, SpringKeyframe,
-    StackSeparators, Stepper, Submenu, Tab, TabBar, TabItem, TabView, Table, TableColumn, TextArea,
-    TextField, TimelineContext, TimelineView, Toggle, UrlPath, VGrid, VSplitView,
-    ValueKeyframeAnimator, VideoControls, VideoFeedView, VideoView, View, WindowControls, canvas,
+    NavigationStack, Number, NumberInput, PhaseAnimator, Picker, Progress, Prop, RangeSlider,
+    Routable, Router, ScrollView, Separator, Slider, Slot, SpringKeyframe, StackSeparators,
+    Stepper, Submenu, Tab, TabBar, TabItem, TabView, Table, TableColumn, TextArea, TextField,
+    TimelineContext, TimelineView, Toggle, UrlPath, VGrid, VSplitView, ValueKeyframeAnimator,
+    VideoControls, VideoFeedView, VideoView, View, WindowControls, canvas,
     keyframe_tracks_from_views,
 };
 use std::ops::RangeInclusive;
@@ -329,22 +329,6 @@ where
 impl<R: Clone + PartialEq + 'static> ChildrenExt for NavigationStack<R> {
     fn children(self, children: Children) -> NavigationStack<R> {
         self.root(children.into_view())
-    }
-}
-
-/// `NavigationSplitView { sidebar detail }`, or with a content column between: the views of the
-/// block are its columns, and the named arguments are its builder methods.
-impl ElgNew<()> for NavigationSplitView {
-    type Out = NavigationSplitView;
-
-    fn elg_new((): ()) -> NavigationSplitView {
-        NavigationSplitView::default()
-    }
-}
-
-impl ChildrenExt for NavigationSplitView {
-    fn children(self, children: Children) -> NavigationSplitView {
-        self.columns(children.into_vec())
     }
 }
 
