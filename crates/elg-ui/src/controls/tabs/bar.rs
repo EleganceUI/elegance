@@ -632,7 +632,7 @@ fn reveal_offset(horizontal: bool, tab: Rect, viewport: Rect, current: Point) ->
 /// ```ignore
 /// TabBar(open, spacing: 4) {
 ///     ForEach(docs, id: |doc| doc.id) { doc in
-///         TabItem(doc.id, on_close: move || close(doc.id)) { Text(doc.title) }
+///         TabItem(doc.id, on_close: { let id = doc.id; move || close(id) }) { Text(doc.title.clone()) }
 ///     }
 ///     Button("+", new_doc)
 /// }

@@ -87,7 +87,7 @@ Every styleable control follows one uniform extension contract:
 | `Slider` | `SliderStyle` | `SliderConfiguration` | `Slider::style` | `AnySliderStyle` / `SliderStyleKey` |
 | `Stepper` | `StepperStyle` | `StepperConfiguration` | `Stepper::style` | `AnyStepperStyle` / `StepperStyleKey` |
 | `Table` | `TableStyle` | `TableConfiguration` | `Table::style` | `AnyTableStyle` / `TableStyleKey` |
-| `TabView` | `TabViewStyle` | `TabViewConfiguration` | `TabView::style` | `AnyTabViewStyle` / `TabViewStyleKey` |
+| `TabView` / `TabBar` / `TabItem` | `TabStyle` | `TabConfiguration`, `TabBarConfiguration` | `TabView::style` / `TabBar::style` / `TabItem::style` | `AnyTabStyle` / `TabStyleKey` |
 | `Toggle` | `ToggleStyle` | `ToggleConfiguration` | `Toggle::style` | `AnyToggleStyle` / `ToggleStyleKey` |
 | `TextField` / `TextArea` | `TextFieldStyle` | `TextFieldConfiguration` | `TextField::style` / `TextArea::style` | `AnyTextFieldStyle` / `TextFieldStyleKey` |
 | `Alert` | `AlertStyle` | `AlertConfiguration` | `AlertOptions::style` | `AnyAlertStyle` / `AlertStyleKey` |
@@ -96,4 +96,3 @@ Every styleable control follows one uniform extension contract:
 | `Tooltip` | `TooltipStyle` | `TooltipConfiguration` | `TooltipOptions::style` | `AnyTooltipStyle` / `TooltipStyleKey` |
 | `Menu` / `MenuButton` / context menu | `MenuStyle` | `MenuConfiguration`, `MenuItemConfiguration` | `Menu::style` / `MenuButton::menu_style` / `ContextMenuOptions::style` | `AnyMenuStyle` / `MenuStyleKey` |
 | `MenuBar` / `MenuBarView` | `MenuBarStyle` | `MenuBarConfiguration`, `MenuBarTitleConfiguration` | `App::menu_bar_style` / `MenuBar::set_style` | (app-level) |
-| `NavigationStack` | `NavigationStackStyle` | `NavigationStackConfiguration` | `NavigationStack::style` | `AnyNavigationStackStyle` / `NavigationStackStyleKey` |

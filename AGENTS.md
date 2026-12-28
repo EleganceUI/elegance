@@ -205,6 +205,11 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   A popup is never given the keyboard: the app routes keys and text to the deepest popup. A popup that a press outside
   closes is modal: the pointer in the app's other windows is not delivered to what is under it (that it left a window
   is), and a press there closes it. Content for a popup is made in `EnvironmentValues::for_popup()`.
+- **Pages of a router.** The URL is the one source of navigation (`router/`); tabs, links and split views only read and
+  set it. A `Slot` keeps the pages that Back returns to under it as covered children (`router/slot`): they are mounted
+  and keep their state, and are not laid out, drawn, focused or in the accessibility tree. What a covered page reads of its
+  `Navigator` stays as it was when it was covered, so its effects do not run on each navigation, and its guards are not
+  asked. A page that comes back must be at rest (`transition_to_rest`), since the transition that took it out ended elsewhere.
 - **Updating in place.** A row of a list whose item changed is kept where the view it makes now is the same as the
   one it made (`ViewNode::same_as`), and else updated in place (`ViewNode::update`, `View::update`): a component runs
   its body again, and `State::new` gives back the states it made, known by where in the source they are made

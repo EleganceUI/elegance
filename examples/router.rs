@@ -2,9 +2,11 @@
 //!
 //! Demonstrates `#[derive(Route)]`, `Router`, persistent stacked layouts with `Slot`,
 //! `#[layout(none)]` breakout routes, typed path params (`:id`), reactive query params (`#[query]`),
-//! catch-all rest paths (`/..rest`), declarative `#[redirect]`, `#[fallback]` 404 pages,
-//! `Link::to`, `Navigator` history + editable URL bar, directional route transitions, window title
-//! syncing, and an unsaved-changes navigation guard with a confirmation alert.
+//! catch-all rest paths (`/..rest`), declarative `#[redirect]`, `#[fallback]` 404 pages, a sidebar of
+//! `Link`s that are marked while their section shows, tabs in the query (`TabView` over
+//! `Navigator::query_binding`), tabs that are pages (`TabBar` with `TabItem(to: ..)`), `Navigator`
+//! history + editable URL bar, directional route transitions, window title syncing, and an
+//! unsaved-changes navigation guard with a confirmation alert.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -70,6 +72,15 @@ enum SettingsRoute {
     Focus,
 }
 
+/// The tab of a project, which is `?tab=tasks` in the URL, and nothing for the default.
+#[derive(RouteParam, Clone, Copy, PartialEq, Eq, Debug, Default)]
+enum ProjectTab {
+    #[default]
+    Overview,
+    Tasks,
+    Activity,
+}
+
 #[derive(Route, Clone, PartialEq, Debug)]
 #[layout(AppShell)]
 enum AppRoute {
@@ -84,12 +95,12 @@ enum AppRoute {
         q: String,
     },
 
-    #[route("/projects/:id", view: ProjectDetailPage)]
+    #[route("/projects/:id", view: ProjectDetailPage(id: *id))]
     #[title(format!("Project #{id}"))]
     Project {
         id: u64,
         #[query(default)]
-        tab: String,
+        tab: ProjectTab,
     },
 
     #[route("/files/..rest", view: FilesPage)]
@@ -112,62 +123,53 @@ enum AppRoute {
     NotFound { path: String },
 }
 
+/// A link that fills its row in the sidebar, and is marked while its page shows.
+struct SidebarLinkStyle;
+
+impl LinkStyle for SidebarLinkStyle {
+    fn make_body(&self, link: LinkConfiguration) -> View {
+        let label = link.label();
+        let marked = link.clone();
+        let filled = link;
+
+        elg! {
+            HStack { { label } }
+                .font(Font::platform(13.5, .medium))
+                .foreground_style(move || if marked.is_active() { ThemeColor::Accent } else { ThemeColor::Primary })
+                .padding(horizontal: 10, vertical: 7)
+                .frame(max_width: .infinity, alignment: .leading)
+                .background_in(
+                    Prop::from_environment(move |env| {
+                        ShapeStyle::Color(if filled.is_active() {
+                            env.color(ThemeColor::Accent).with_opacity(0.14)
+                        } else if filled.is_hovered() {
+                            env.color(ThemeColor::SurfaceRaised)
+                        } else {
+                            Color::CLEAR
+                        })
+                    }),
+                    RoundedRectangle(8),
+                )
+        }
+        .into_view()
+    }
+}
+
 #[component]
-fn NavItem(
+fn SidebarLink(
     label: String,
     icon: &'static str,
     route: AppRoute,
-    match_path_only: bool,
+    // Whether it is marked on the pages below its own too.
+    #[prop(default)] section: bool,
 ) -> impl IntoView {
-    let nav = Environment::<RouterKey>::new().get();
-    let check_route = route.clone();
-    let nav_active = nav.clone();
-    let is_active = Computed::new(move || {
-        if match_path_only {
-            nav_active.is_path_active(&check_route)
-        } else {
-            nav_active.is_active(&check_route)
-        }
-    });
-
     elg! {
-        Button(action: move || nav.push(route.clone())) {
+        Link(to: route, section: section, style: SidebarLinkStyle) {
             HStack(alignment: .center, spacing: 8) {
                 Image(icon)
-                    .foreground_style(Prop::from_environment(move |env| {
-                        let token = if is_active.get() {
-                            ThemeColor::Accent
-                        } else {
-                            ThemeColor::Secondary
-                        };
-                        ShapeStyle::Color(env.color(token))
-                    }))
                 Text(label)
-                    .font(Font::platform(13.5, .medium))
-                    .foreground_style(Prop::from_environment(move |env| {
-                        let token = if is_active.get() {
-                            ThemeColor::Primary
-                        } else {
-                            ThemeColor::Secondary
-                        };
-                        ShapeStyle::Color(env.color(token))
-                    }))
-                Spacer()
             }
-            .padding(horizontal: 10, vertical: 7)
-            .frame(max_width: .infinity, alignment: .leading)
-            .background_in(
-                Prop::from_environment(move |env| {
-                    if is_active.get() {
-                        ShapeStyle::Color(env.color(ThemeColor::Accent).with_opacity(0.14))
-                    } else {
-                        ShapeStyle::Color(Color::CLEAR)
-                    }
-                }),
-                RoundedRectangle(8),
-            )
         }
-        .style(PlainButtonStyle)
     }
 }
 
@@ -252,25 +254,24 @@ fn AppShell() -> impl IntoView {
                         .foreground_style(.secondary)
                         .padding(horizontal: 10, vertical: 4)
 
-                    NavItem(
+                    SidebarLink(
                         label: "Overview",
                         icon: "house",
                         route: AppRoute::Overview,
-                        match_path_only: false,
                     )
-                    NavItem(
+                    SidebarLink(
                         label: "Projects",
                         icon: "folders",
                         route: AppRoute::Projects { q: String::new() },
-                        match_path_only: true,
+                        section: true,
                     )
-                    NavItem(
+                    SidebarLink(
                         label: "Files",
                         icon: "file-code",
                         route: AppRoute::Files {
                             rest: vec!["crates".into(), "elg-ui".into(), "router.rs".into()],
                         },
-                        match_path_only: true,
+                        section: true,
                     )
 
                     Text("SETTINGS")
@@ -278,37 +279,33 @@ fn AppShell() -> impl IntoView {
                         .foreground_style(.secondary)
                         .padding(top: 12, bottom: 4, leading: 10, trailing: 10)
 
-                    NavItem(
+                    SidebarLink(
                         label: "General",
                         icon: "gear",
                         route: AppRoute::Settings {
                             section: SettingsRoute::General,
                         },
-                        match_path_only: false,
                     )
-                    NavItem(
+                    SidebarLink(
                         label: "Appearance",
                         icon: "palette",
                         route: AppRoute::Settings {
                             section: SettingsRoute::Appearance,
                         },
-                        match_path_only: false,
                     )
-                    NavItem(
+                    SidebarLink(
                         label: "Profile (Guard)",
                         icon: "user",
                         route: AppRoute::Settings {
                             section: SettingsRoute::Profile,
                         },
-                        match_path_only: false,
                     )
-                    NavItem(
+                    SidebarLink(
                         label: "Focus Mode",
                         icon: "arrows-out",
                         route: AppRoute::Settings {
                             section: SettingsRoute::Focus,
                         },
-                        match_path_only: false,
                     )
 
                     Spacer()
@@ -375,7 +372,7 @@ fn OverviewPage() -> impl IntoView {
                         "Open Project #2 (Tasks)",
                         to: AppRoute::Project {
                             id: 2,
-                            tab: "tasks".into(),
+                            tab: ProjectTab::Tasks,
                         },
                     )
                 }
@@ -506,7 +503,7 @@ fn ProjectsPage(q: String) -> impl IntoView {
                                 "Open",
                                 to: AppRoute::Project {
                                     id: project.id,
-                                    tab: "overview".into(),
+                                    tab: ProjectTab::Overview,
                                 },
                             )
                         }
@@ -520,42 +517,11 @@ fn ProjectsPage(q: String) -> impl IntoView {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ProjectTab {
-    Overview,
-    Tasks,
-    Activity,
-}
-
-impl ProjectTab {
-    fn from_query(tab: &str) -> Self {
-        match tab {
-            "tasks" => Self::Tasks,
-            "activity" => Self::Activity,
-            _ => Self::Overview,
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Overview => "overview",
-            Self::Tasks => "tasks",
-            Self::Activity => "activity",
-        }
-    }
-}
-
 #[component]
-fn ProjectDetailPage(id: u64, tab: String) -> impl IntoView {
+fn ProjectDetailPage(id: u64) -> impl IntoView {
     let nav = Environment::<RouterKey>::new().get();
+    let tab = nav.query_binding::<ProjectTab>("tab");
     let mut local_notes = State::new(0_i32);
-
-    let active_tab = ProjectTab::from_query(&tab);
-    let active_tab_label = active_tab.label();
-
-    let nav_overview = nav.clone();
-    let nav_tasks = nav.clone();
-    let nav_activity = nav.clone();
 
     let Some(project) = find_project(id) else {
         return elg! {
@@ -580,35 +546,33 @@ fn ProjectDetailPage(id: u64, tab: String) -> impl IntoView {
                 Text(project.summary).foreground_style(.secondary)
             }
 
-            // Tab buttons update ?tab= in place without remounting ProjectDetailPage
-            HStack(spacing: 8) {
-                Button("Overview", move || nav_overview.replace_query("tab", "overview"))
-                    .style(BorderedButtonStyle)
-                Button("Tasks ({project.open_tasks})", move || {
-                    nav_tasks.replace_query("tab", "tasks");
-                })
-                .style(BorderedButtonStyle)
-                Button("Activity", move || nav_activity.replace_query("tab", "activity"))
-                    .style(BorderedButtonStyle)
-            }
-
             VStack(alignment: .leading, spacing: 10) {
-                match active_tab {
-                    ProjectTab::Tasks => VStack(alignment: .leading, spacing: 6) {
-                        Text("Open Tasks ({project.open_tasks})").font(.headline)
-                        Text("- Verify route transitions across tabs")
-                        Text("- Keep local component state intact on ?tab= changes")
-                    },
-                    ProjectTab::Activity => VStack(alignment: .leading, spacing: 6) {
-                        Text("Recent Activity").font(.headline)
-                        Text("Status: {project.status} (Project ID #{project.id})")
-                            .foreground_style(.secondary)
-                    },
-                    ProjectTab::Overview => VStack(alignment: .leading, spacing: 6) {
-                        Text("Overview").font(.headline)
-                        Text("URL path param :id parsed as u64 = {project.id}, active ?tab= {active_tab_label}.")
-                            .foreground_style(.secondary)
-                    },
+                // The selected tab is ?tab= of the URL, and changes in place: the page stays mounted.
+                TabView(tab) {
+                    Tab(ProjectTab::Overview, "Overview") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Overview").font(.headline)
+                            Text("URL path param :id parsed as u64 = {project.id}. The default tab leaves the URL clean.")
+                                .foreground_style(.secondary)
+                        }
+                        .padding(vertical: 12)
+                    }
+                    Tab(ProjectTab::Tasks, "Tasks ({project.open_tasks})") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Open Tasks ({project.open_tasks})").font(.headline)
+                            Text("- Verify route transitions across tabs")
+                            Text("- Keep local component state intact on ?tab= changes")
+                        }
+                        .padding(vertical: 12)
+                    }
+                    Tab(ProjectTab::Activity, "Activity") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Recent Activity").font(.headline)
+                            Text("Status: {project.status} (Project ID #{project.id})")
+                                .foreground_style(.secondary)
+                        }
+                        .padding(vertical: 12)
+                    }
                 }
 
                 Separator()
@@ -690,34 +654,14 @@ fn SettingsLayout() -> impl IntoView {
                     .foreground_style(.secondary)
             }
 
-            HStack(spacing: 12) {
-                Link(
-                    "General",
-                    to: AppRoute::Settings {
-                        section: SettingsRoute::General,
-                    },
-                )
-                Link(
-                    "Appearance",
-                    to: AppRoute::Settings {
-                        section: SettingsRoute::Appearance,
-                    },
-                )
-                Link(
-                    "Profile",
-                    to: AppRoute::Settings {
-                        section: SettingsRoute::Profile,
-                    },
-                )
-                Link(
-                    "Focus Mode",
-                    to: AppRoute::Settings {
-                        section: SettingsRoute::Focus,
-                    },
-                )
+            // Each tab is a page of its own, which the Slot below shows.
+            TabBar(spacing: 4, style: PillTabStyle) {
+                TabItem(label: "General", to: AppRoute::Settings { section: SettingsRoute::General })
+                TabItem(label: "Appearance", to: AppRoute::Settings { section: SettingsRoute::Appearance })
+                TabItem(label: "Profile", to: AppRoute::Settings { section: SettingsRoute::Profile })
+                Spacer()
+                Link("Focus Mode", to: AppRoute::Settings { section: SettingsRoute::Focus })
             }
-
-            Separator()
 
             Slot()
         }
