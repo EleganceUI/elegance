@@ -287,9 +287,14 @@ impl Bar {
             }
             TabTarget::Route(target) => {
                 let navigator = self.navigator.borrow().clone();
+                // At the route of the selected tab there may be more in the query, which stays. A page below the route
+                // goes back up to it, and a tab that names more of the URL gives way to one that names less.
+                let is_there = untrack(|| {
+                    navigator.current_url() == target.url
+                        || self.chosen() == Some(tab.id) && target.is_active(&navigator)
+                });
 
-                // A page below the route goes back up to it; the route itself is not visited again.
-                if !untrack(|| target.is_active(&navigator)) {
+                if !is_there {
                     target.go(&navigator);
                 }
             }

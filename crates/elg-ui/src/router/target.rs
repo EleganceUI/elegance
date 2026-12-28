@@ -52,13 +52,15 @@ impl RouteTarget {
     }
 
     /// How well this describes where the router is, for one among several of which one is selected: the more of the
-    /// path and the query it names, the higher. `None` where the router is neither at it nor below it; every page
-    /// is below the root, which counts only for itself. A tracked read.
+    /// path, the query and the hash it names, the higher. `None` where the router is neither at it nor below it; every
+    /// page is below the root, which counts only for itself. A tracked read.
     pub(crate) fn closeness(&self, navigator: &Navigator) -> Option<(usize, usize)> {
         let depth = self.url.segments().len();
 
         if navigator.is_connected() && (self.is_active)(navigator) {
-            return Some((depth, 1 + self.url.query_pairs().len()));
+            let named = self.url.query_pairs().len() + usize::from(self.url.hash().is_some());
+
+            return Some((depth, 1 + named));
         }
 
         (depth > 0 && navigator.current_url().is_below(&self.url)).then_some((depth, 0))

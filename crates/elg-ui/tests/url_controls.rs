@@ -3,7 +3,7 @@
 mod common;
 
 use common::Window;
-use elg_platform::MemoryHistory;
+use elg_platform::{Key, MemoryHistory};
 use elg_ui::{
     AccessRole, Environment, IntoView, Link, LinkConfiguration, LinkStyle, NavigateAnswer,
     Navigator, RouteParam, Router, RouterKey, TabBar, TabItem, Text, UntypedRoute, UrlPath, VStack,
@@ -227,6 +227,73 @@ fn a_press_on_a_tab_goes_to_its_route_and_one_on_the_tab_of_the_page_does_not() 
     window.click(tasks.0, tasks.1);
 
     assert_eq!(navigator.current_url().to_string(), "/p/1/tasks");
+}
+
+fn click_tab(window: &mut Window, index: usize) {
+    let (x, y) = tab_at(window, index);
+
+    window.click(x, y);
+    window.frame();
+    window.relayout();
+}
+
+#[test]
+fn a_tab_that_names_less_of_the_url_than_the_selected_one_goes_to_its_own() {
+    let history = MemoryHistory::new("/settings?pane=audio&q=x");
+    let tabs = || {
+        TabBar::of_routes()
+            .item(TabItem::default().path("/settings").label("General"))
+            .item(
+                TabItem::default()
+                    .path("/settings?pane=audio")
+                    .label("Audio"),
+            )
+            .into_view()
+    };
+    let (mut window, navigator) = routed(&history, tabs, |router| router);
+
+    assert_eq!(selected(&window, AccessRole::Tab), ["Audio"]);
+
+    click_tab(&mut window, 0);
+
+    assert_eq!(navigator.current_url().to_string(), "/settings");
+    assert_eq!(selected(&window, AccessRole::Tab), ["General"]);
+
+    window.press(Key::Right);
+    window.frame();
+
+    assert_eq!(navigator.current_url().to_string(), "/settings?pane=audio");
+
+    window.press(Key::Left);
+    window.frame();
+
+    assert_eq!(navigator.current_url().to_string(), "/settings");
+
+    // What the page wrote in the query is not taken from it by a press on the tab that is selected.
+    navigator.replace_query("q", "y");
+    window.frame();
+    click_tab(&mut window, 0);
+
+    assert_eq!(navigator.current_url().to_string(), "/settings?q=y");
+}
+
+#[test]
+fn a_tab_that_names_the_hash_is_closer_than_one_that_does_not() {
+    let history = MemoryHistory::new("/docs#api");
+    let tabs = || {
+        TabBar::of_routes()
+            .item(TabItem::default().path("/docs").label("Docs"))
+            .item(TabItem::default().path("/docs#api").label("API"))
+            .into_view()
+    };
+    let (mut window, navigator) = routed(&history, tabs, |router| router);
+
+    assert_eq!(selected(&window, AccessRole::Tab), ["API"]);
+
+    click_tab(&mut window, 0);
+
+    assert_eq!(navigator.current_url().to_string(), "/docs");
+    assert_eq!(selected(&window, AccessRole::Tab), ["Docs"]);
 }
 
 /// The middle of the tab at `index`.
