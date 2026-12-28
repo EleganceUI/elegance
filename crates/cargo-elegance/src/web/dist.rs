@@ -145,15 +145,68 @@ fn is_reserved_path(rel_posix: &str) -> bool {
     };
     let second = parts.next();
 
-    if second.is_none() && RESERVED_FILES.contains(&first) {
+    if second.is_none()
+        && RESERVED_FILES
+            .iter()
+            .any(|reserved| reserved.eq_ignore_ascii_case(first))
+    {
         return true;
     }
 
-    if RESERVED_PREFIXES.contains(&first) {
+    if RESERVED_PREFIXES
+        .iter()
+        .any(|reserved| reserved.eq_ignore_ascii_case(first))
+    {
         return true;
     }
 
-    first == "assets" && matches!(second, Some("phosphor" | "fonts"))
+    first.eq_ignore_ascii_case("assets")
+        && second.is_some_and(|sub| {
+            sub.eq_ignore_ascii_case("phosphor") || sub.eq_ignore_ascii_case("fonts")
+        })
+}
+
+/// Validates that `icon` can be found either inside `assets_dir` (if configured) or inside
+/// `package_dir`, so typos fail before compiling wasm.
+pub fn validate_app_icon(
+    package_dir: &Path,
+    assets_dir: Option<&Path>,
+    icon: &str,
+) -> Result<(), String> {
+    let trimmed = icon.trim().trim_start_matches("./").trim_start_matches('/');
+
+    if trimmed.is_empty() {
+        return Err("`icon` must not be empty".to_owned());
+    }
+
+    if let Some(assets) = assets_dir
+        && is_safe_relative(trimmed)
+        && assets.join(trimmed).is_file()
+    {
+        return Ok(());
+    }
+
+    let source = package_dir.join(icon);
+
+    if !source.is_file() {
+        return Err(format!(
+            "icon `{icon}` was not found at {} or inside the configured `assets` folder",
+            source.display()
+        ));
+    }
+
+    let file_name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| format!("icon `{icon}` has an invalid file name"))?;
+
+    if is_reserved_path(file_name) {
+        return Err(format!(
+            "icon file name `{file_name}` conflicts with a path reserved by Elegance"
+        ));
+    }
+
+    Ok(())
 }
 
 /// Resolves and copies the page's configured `icon` into `output_dir`, returning the path relative
@@ -195,6 +248,12 @@ pub fn copy_app_icon(package_dir: &Path, output_dir: &Path, icon: &str) -> Resul
     }
 
     let destination = output_dir.join(file_name);
+
+    if destination.exists() {
+        return Err(format!(
+            "icon `{icon}` cannot be copied to `{file_name}` because an app asset with that name already exists"
+        ));
+    }
 
     fs::copy(&source, &destination).map_err(|error| {
         format!(
@@ -326,14 +385,39 @@ pub fn manifest(entries: &[Entry]) -> String {
 
         let _ = writeln!(
             text,
-            "    {{ \"path\": \"{}\", \"bytes\": {}, \"gzip_bytes\": {gzip}, \"brotli_bytes\": {brotli} }}{comma}",
-            entry.path, entry.bytes
+            "    {{ \"path\": {}, \"bytes\": {}, \"gzip_bytes\": {gzip}, \"brotli_bytes\": {brotli} }}{comma}",
+            json_string(&entry.path),
+            entry.bytes
         );
     }
 
     text.push_str("  ]\n}\n");
 
     text
+}
+
+fn json_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+
+    out.push('"');
+
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            other => out.push(other),
+        }
+    }
+
+    out.push('"');
+
+    out
 }
 
 /// `_headers`: what a host should send. The page is revalidated each time, the hashed builds are
@@ -446,14 +530,33 @@ mod tests {
         );
         assert_eq!(fs::read(out.join("app.svg")).unwrap(), b"<svg/>");
 
+        // Copying another icon with the same file name as an existing app asset fails instead of overwriting.
+        fs::write(pkg.join("branding/in-public.ico"), b"other").unwrap();
+        assert!(copy_app_icon(&pkg, &out, "branding/in-public.ico").is_err());
+
         // Missing icon fails clearly.
         assert!(copy_app_icon(&pkg, &out, "missing.png").is_err());
 
-        // Reserved Elegance files cannot be overwritten by app assets.
+        // Reserved Elegance files (case-insensitively) cannot be overwritten by app assets.
+        assert!(is_reserved_path("Index.html"));
+        assert!(is_reserved_path("GPU/x.png"));
+        assert!(is_reserved_path("Assets/Fonts/custom.ttf"));
         fs::write(static_dir.join("index.html"), b"override").unwrap();
         assert!(copy_app_assets(&static_dir, &out).is_err());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn manifest_escapes_special_characters_in_paths() {
+        let text = manifest(&[Entry {
+            path: "app\"quote\\slash.txt".into(),
+            bytes: 4,
+            gzip_bytes: None,
+            brotli_bytes: None,
+        }]);
+
+        assert!(crate::json::parse(&text).is_ok(), "{text}");
     }
 
     #[test]

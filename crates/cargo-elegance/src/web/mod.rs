@@ -161,15 +161,6 @@ pub fn build(options: &BuildOptions) -> Result<PathBuf, String> {
     check_bindgen_version(&project)?;
 
     let target_name = project.target.name();
-    let work = project.target_dir.join("web-work").join(target_name);
-    let folder = project.target_dir.join("web").join(target_name);
-
-    // What an earlier build left is not what is served.
-    let _ = fs::remove_dir_all(&work);
-    let _ = fs::remove_dir_all(&folder);
-    fs::create_dir_all(&folder)
-        .map_err(|error| format!("could not create {}: {error}", folder.display()))?;
-
     let web_meta = metadata::WebMeta::from_package(project.package_metadata.as_ref(), target_name);
     let named = web_meta.features();
     let fonts = outlines::outlines_from(&project.elg_ui_root).ok_or_else(|| {
@@ -179,6 +170,36 @@ pub fn build(options: &BuildOptions) -> Result<PathBuf, String> {
         )
     })?;
     let names = outlines::environment(&fonts);
+
+    // Validate page metadata, configured assets folder, and icon before running slow wasm builds.
+    let mut meta = web_meta
+        .meta(&project.elg_ui_root)
+        .map_err(|error| format!("the page metadata could not be read: {error}"))?;
+    let assets_from = web_meta
+        .assets_dir()
+        .map(|dir| project.package_dir.join(dir));
+
+    if let Some(from) = &assets_from
+        && !from.is_dir()
+    {
+        return Err(format!(
+            "assets folder `{}` does not exist or is not a directory",
+            from.display()
+        ));
+    }
+
+    if let Some(icon) = meta.icon.as_deref() {
+        dist::validate_app_icon(&project.package_dir, assets_from.as_deref(), icon)?;
+    }
+
+    let work = project.target_dir.join("web-work").join(target_name);
+    let folder = project.target_dir.join("web").join(target_name);
+
+    // What an earlier build left is not what is served.
+    let _ = fs::remove_dir_all(&work);
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder)
+        .map_err(|error| format!("could not create {}: {error}", folder.display()))?;
 
     build_variant(
         options,
@@ -217,15 +238,9 @@ pub fn build(options: &BuildOptions) -> Result<PathBuf, String> {
 
     outlines::copy(&folder, &fonts).ok_or("copying font outlines failed")?;
 
-    if let Some(assets_dir) = web_meta.assets_dir() {
-        let from = project.package_dir.join(&assets_dir);
-
-        dist::copy_app_assets(&from, &folder)?;
+    if let Some(from) = &assets_from {
+        dist::copy_app_assets(from, &folder)?;
     }
-
-    let mut meta = web_meta
-        .meta(&project.elg_ui_root)
-        .map_err(|error| format!("the page metadata could not be read: {error}"))?;
 
     if let Some(icon) = meta.icon.as_deref() {
         let placed = dist::copy_app_icon(&project.package_dir, &folder, icon)?;
@@ -415,6 +430,9 @@ fn build_variant(
     )?;
     let mut cargo = Command::new("cargo");
 
+    // Run inside the target workspace so Cargo reads that project's `.cargo/config.toml` rather
+    // than whichever directory `cargo elegance` was invoked from.
+    cargo.current_dir(&project.workspace_root);
     cargo.args(["build", "--target", TARGET]);
     cargo.arg("--manifest-path").arg(&project.manifest_path);
     cargo.args(["-p", &project.package_name]);
