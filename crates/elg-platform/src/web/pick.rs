@@ -1,6 +1,10 @@
-//! What a page asks the browser's file picker for, from what an app asks a dialog.
+//! What a page asks the browser's picker for, from what an app asks a dialog, and what it is given for a folder.
 
 use crate::desktop::DialogFilter;
+use std::collections::BTreeMap;
+
+/// The files of a folder, each by where it is in the folder, with what goes with it.
+type FolderFiles<T> = Vec<(String, T)>;
 
 /// The `accept` of an `<input type="file">` for `filters`: the extensions of all of them, as `.png,.jpg`. The picker
 /// has one list of types and no choice between them. None is all files: with no filters, with one that is all files, and
@@ -28,6 +32,24 @@ pub fn accept_of(filters: &[DialogFilter]) -> Option<String> {
     }
 
     (!tokens.is_empty()).then(|| tokens.join(","))
+}
+
+/// Puts files under the folders that were chosen, by name. A browser gives each file with its place from the chosen
+/// folder on (`Photos/2024/a.png`), and nothing for the folder itself.
+pub fn by_folder<T>(files: Vec<(String, T)>) -> BTreeMap<String, FolderFiles<T>> {
+    let mut folders = BTreeMap::<String, FolderFiles<T>>::new();
+
+    for (place, file) in files {
+        // What is in no folder was not chosen with one.
+        if let Some((folder, place)) = place.split_once('/') {
+            folders
+                .entry(folder.to_owned())
+                .or_default()
+                .push((place.to_owned(), file));
+        }
+    }
+
+    folders
 }
 
 #[cfg(test)]
@@ -69,5 +91,22 @@ mod tests {
             Some(".png")
         );
         assert_eq!(accept(&[FileFilter::new("Odd", &["p\0ng"])]), None);
+    }
+
+    #[test]
+    fn the_files_of_a_chosen_folder_are_placed_from_it_on() {
+        let folders = by_folder(vec![
+            ("Photos/a.png".to_owned(), 1),
+            ("Photos/2024/b.png".to_owned(), 2),
+            ("Music/c.mp3".to_owned(), 3),
+            ("stray.txt".to_owned(), 4),
+        ]);
+
+        assert_eq!(folders.len(), 2);
+        assert_eq!(
+            folders["Photos"],
+            [("a.png".to_owned(), 1), ("2024/b.png".to_owned(), 2)]
+        );
+        assert_eq!(folders["Music"], [("c.mp3".to_owned(), 3)]);
     }
 }

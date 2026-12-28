@@ -1,7 +1,7 @@
-//! Browser desktop backend: opens external URLs via `window.open`, and the browser's file picker.
+//! Browser desktop backend: opens external URLs via `window.open`, and the browser's picker of files and folders.
 
 use super::dom::{self, js_error};
-use super::picker;
+use super::picker::{self, Pick};
 use crate::desktop::{DesktopBackend, DialogKind, DialogRequest, Done};
 use elg_core::{Error, log_warning};
 use std::path::PathBuf;
@@ -12,20 +12,23 @@ pub struct WebDesktop;
 
 impl DesktopBackend for WebDesktop {
     fn choose(&self, request: DialogRequest, done: Done<Vec<PathBuf>>) {
-        let missing = match request.kind {
-            // Where it opens is the browser's choice: a page cannot name a folder of the system.
-            DialogKind::OpenFiles { multiple } => {
-                return picker::choose(multiple, &request.filters, done);
+        // Where the picker opens is the browser's choice: a page cannot name a folder of the system.
+        let pick = match request.kind {
+            DialogKind::OpenFiles { multiple } => Pick::Files {
+                multiple,
+                filters: &request.filters,
+            },
+            DialogKind::Folders { .. } => Pick::Folder,
+            DialogKind::SaveFile { .. } => {
+                log_warning(
+                    "choose_save_file: a page gets no path to save to from the browser; nothing is chosen",
+                );
+
+                return done(Vec::new());
             }
-            DialogKind::SaveFile { .. } => "choose_save_file",
-            DialogKind::Folders { .. } => "choose_folders",
         };
 
-        log_warning(&format!(
-            "{missing}: not supported on the web, where a page has no paths; nothing is chosen"
-        ));
-
-        done(Vec::new());
+        picker::choose(pick, done);
     }
 
     fn open_url(&self, url: &str) -> Result<(), Error> {

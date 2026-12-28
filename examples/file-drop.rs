@@ -3,14 +3,17 @@
 //!
 //! Demonstrates per-view drop zones with live `.on_drop(is_targeted: ..., files: ...)` targeting,
 //! window-level drag state (`WindowRef::is_dragging_files`), app-wide fallback handling
-//! (`App::on_drop_with`), the open dialog (`eleganceui::desktop::choose_files`), and cross-platform file reading
-//! (`eleganceui::desktop::read_file`).
+//! (`App::on_drop_with`), the dialogs for files and folders (`eleganceui::desktop::choose_files`, `choose_folders`), and
+//! reading them on every platform (`eleganceui::desktop::read_file`, `read_folder`).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use eleganceui::desktop::{FileFilter, OpenFilesOptions, choose_files, read_file};
+use eleganceui::desktop::{
+    ChooseFolderOptions, FileFilter, OpenFilesOptions, choose_files, choose_folders, read_file,
+    read_folder,
+};
 use eleganceui::prelude::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The names of the files and how large they are, read in the same way whether they were dropped or chosen.
 fn describe_files(files: &[PathBuf]) -> String {
@@ -27,6 +30,37 @@ fn describe_files(files: &[PathBuf]) -> String {
         .collect();
 
     entries.join(", ")
+}
+
+/// How many files a folder shows, so that a large one does not keep the window waiting.
+const SHOWN: usize = 20;
+
+/// The first files in `folder` and in the folders in it.
+fn files_in(folder: &Path) -> Vec<PathBuf> {
+    let mut folders = vec![folder.to_owned()];
+    let mut files = Vec::new();
+
+    while let Some(folder) = folders.pop() {
+        for entry in read_folder(&folder).unwrap_or_default() {
+            if files.len() == SHOWN {
+                return files;
+            }
+
+            if entry.is_folder {
+                folders.push(entry.path);
+            } else {
+                files.push(entry.path);
+            }
+        }
+    }
+
+    files
+}
+
+fn describe_folder(folder: &Path) -> String {
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+
+    format!("{name}/: {}", describe_files(&files_in(folder)))
 }
 
 fn summarize_files(target: &str, files: &[PathBuf], at: Point) -> String {
@@ -102,6 +136,14 @@ fn FileDropDemo(status: State<String>) -> impl IntoView {
             },
         );
     };
+    let open_folder = move || {
+        choose_folders(ChooseFolderOptions::default(), move |folders| {
+            status.set(match folders.first() {
+                Some(folder) => format!("Chose {}", describe_folder(folder)),
+                None => "No folder chosen".to_owned(),
+            });
+        });
+    };
 
     elg! {
         VStack(spacing: 16) {
@@ -134,7 +176,10 @@ fn FileDropDemo(status: State<String>) -> impl IntoView {
                     status: status,
                 )
             }
-            Button("Open files…", open)
+            HStack(spacing: 8) {
+                Button("Open files…", open)
+                Button("Open folder…", open_folder)
+            }
             Text("{status}").font(.callout)
         }
         .padding(24)

@@ -164,10 +164,10 @@ pub mod test {
 /// a platform implements (`DesktopBackend` and its parts) is not for apps, and is not here.
 pub mod desktop {
     pub use elg_platform::desktop::{
-        ChooseFolderOptions, FileFilter, Notification, OpenFilesOptions, ProgressState,
-        SaveFileOptions, TrayIcon, TrayIconOptions, TrayMenuItem, choose_files, choose_folders,
-        choose_save_file, notify, open_path, open_url, read_file, reveal_in_file_manager,
-        set_badge, set_progress,
+        ChooseFolderOptions, FileFilter, FolderEntry, Notification, OpenFilesOptions,
+        ProgressState, SaveFileOptions, TrayIcon, TrayIconOptions, TrayMenuItem, choose_files,
+        choose_folders, choose_save_file, notify, open_path, open_url, read_file, read_folder,
+        reveal_in_file_manager, set_badge, set_progress,
     };
 }
 
