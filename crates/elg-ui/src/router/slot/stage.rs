@@ -73,6 +73,11 @@ impl Slide {
             progress,
         }
     }
+
+    /// How much of the way the page has gone. A page stops at its place where its animation goes past the end.
+    fn gone(&self) -> f32 {
+        self.progress.current().clamp(0.0, 1.0)
+    }
 }
 
 /// Two pages, one of which is `over` the other by `progress` of the way.
@@ -157,7 +162,7 @@ impl Stage {
             .slide
             .as_ref()
             .filter(|slide| slide.progress.animating())?;
-        let progress = slide.progress.current();
+        let progress = slide.gone();
 
         Some(Resize {
             from: slide.from.element,
@@ -185,7 +190,7 @@ impl Stage {
             .slide
             .as_ref()
             .filter(|slide| slide.progress.animating())?;
-        let progress = slide.progress.current();
+        let progress = slide.gone();
 
         Some(if slide.back {
             Pair {
@@ -413,16 +418,14 @@ impl ElementKind for SlotElement {
         let at = Point::new(bounds.x, bounds.y);
         let mut is_resizing = false;
 
-        if let Some(page) = current {
-            layout.place(page, at, proposal);
-        }
-
-        // Both are what they are by themselves, whatever the size of the other.
         if let Some(pair) = pair {
+            // Both are what they are by themselves, whatever the size of the other.
             layout.place(pair.under, at, proposal);
             layout.place(pair.over, at, proposal);
 
             is_resizing = layout.target_of(pair.under).size() != layout.target_of(pair.over).size();
+        } else if let Some(page) = current {
+            layout.place(page, at, proposal);
         }
 
         self.stage.borrow_mut().is_resizing = is_resizing;

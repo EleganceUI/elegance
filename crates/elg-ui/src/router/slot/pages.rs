@@ -242,16 +242,7 @@ impl SlotShared {
 
         match outcome {
             UpdateOutcome::Updated => {}
-            UpdateOutcome::Replaced(made) => {
-                if page.element == page.lowered {
-                    tree.replace_child(slot, page.element, made);
-                    page.element = made;
-                } else {
-                    tree.replace_child(page.element, page.lowered, made);
-                }
-
-                page.lowered = made;
-            }
+            UpdateOutcome::Replaced(made) => page.take_element(tree, slot, made),
             UpdateOutcome::Failed => {
                 // What the page made ends, and it is made again where it was, with no transition.
                 drop(scope);
@@ -315,6 +306,23 @@ impl Page {
     /// Whether the page is for the entry at `position` with `key`.
     fn is_for(&self, key: &str, position: usize) -> bool {
         self.key == key && (self.first..=self.last).contains(&position)
+    }
+
+    /// Puts `made` in the place of what the view made before. It may have a transition of its own now, or no longer.
+    fn take_element(&mut self, tree: &TreeRef, slot: ElementId, made: ElementId) {
+        let is_wrapped = self.element != self.lowered;
+
+        if is_wrapped && !tree.is_transition(made) {
+            tree.replace_child(self.element, self.lowered, made);
+        } else {
+            let (element, own_transition) = with_page_transition(tree, made);
+
+            tree.replace_child(slot, self.element, element);
+            self.element = element;
+            self.own_transition = own_transition;
+        }
+
+        self.lowered = made;
     }
 
     /// Ends what the page made. Its element is left to be removed.

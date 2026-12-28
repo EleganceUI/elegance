@@ -11,8 +11,8 @@ use elg_reactive::{Scope, State, effect, on_scope_end, untrack};
 use elg_render::display::Command;
 use elg_ui::{
     Component, ElementId, Environment, IntoView, LayoutExt, LayoutLayer, LayoutStack,
-    NavigateAnswer, Navigator, Rectangle, Routable, Router, RouterKey, ScrollEvent, ScrollPosition,
-    ScrollView, ShapeExt, Slot, Text, UntypedRoute, UrlPath, VStack, View, ZStack,
+    NavigateAnswer, Navigator, Placement, Rectangle, Routable, Router, RouterKey, ScrollEvent,
+    ScrollPosition, ScrollView, ShapeExt, Slot, Text, UntypedRoute, UrlPath, VStack, View, ZStack,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -564,6 +564,106 @@ fn a_page_slides_in_over_the_one_below_and_back_out() {
     settle(&mut window);
 
     assert_eq!(drawn_at(&window), [0.0]);
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_page_that_slides_with_a_bounce_stops_at_its_place() {
+    set_frame_time(100.0);
+
+    let log = Log::default();
+    let mut window = routed(&log, |router| {
+        router.page_slide().animation(Animation::spring(0.5, 0.2))
+    });
+    let navigator = log.navigator("/");
+    let mut time = 100.0;
+
+    for goes_back in [false, true] {
+        if goes_back {
+            back(&mut window, &navigator);
+        } else {
+            go(&mut window, &navigator, "/a");
+        }
+
+        for _ in 0..60 {
+            time += 0.02;
+            set_frame_time(time);
+            window.relayout();
+
+            let over = drawn_at(&window).last().copied().unwrap_or(0.0);
+
+            assert!((0.0..=WIDTH).contains(&over), "{over} at {time}");
+            assert!(
+                clips(&window).iter().all(|(clip, _)| clip.width >= 0.0),
+                "{:?} at {time}",
+                clips(&window)
+            );
+        }
+
+        time += 20.0;
+        set_frame_time(time);
+        settle(&mut window);
+    }
+
+    set_frame_time(0.0);
+}
+
+/// A black page that comes with a transition of its own the first time, and with none when it is made again.
+struct OnceMoving {
+    made: Rc<Cell<u32>>,
+}
+
+impl Component for OnceMoving {
+    fn body(&self) -> impl IntoView {
+        let page = Rectangle.fill(common::black()).frame(WIDTH, HEIGHT);
+
+        if self.made.replace(self.made.get() + 1) == 0 {
+            page.transition(Transition::slide_to(Edges::TOP))
+        } else {
+            page
+        }
+    }
+}
+
+#[test]
+fn a_page_that_has_no_transition_of_its_own_any_more_leaves_by_that_of_the_slot() {
+    set_frame_time(100.0);
+
+    let made = Rc::new(Cell::new(0));
+    let page = move |path: &str| {
+        if path == "/" {
+            OnceMoving { made: made.clone() }.into_view()
+        } else {
+            Text::new("Other").into_view()
+        }
+    };
+    let (mut window, navigator) = showing(page, |router| {
+        router
+            .transition(Transition::slide_to(Edges::LEADING))
+            .animation(Animation::linear(1.0))
+    });
+    let come_to_rest = |window: &mut Window, time: f64| {
+        set_frame_time(time);
+        drawn_at(window);
+        settle(window);
+    };
+
+    go(&mut window, &navigator, "/a");
+    come_to_rest(&mut window, 105.0);
+    back(&mut window, &navigator);
+    come_to_rest(&mut window, 110.0);
+
+    assert_eq!(drawn_at(&window), [0.0]);
+
+    go(&mut window, &navigator, "/b");
+    set_frame_time(110.5);
+    window.relayout();
+
+    let drawn = drawn_at(&window);
+
+    assert_eq!(drawn.len(), 1, "it is on its way out");
+    assert!(near(drawn[0], -0.5 * WIDTH), "{drawn:?}");
 
     set_frame_time(0.0);
 }
