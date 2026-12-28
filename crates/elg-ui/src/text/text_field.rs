@@ -40,6 +40,7 @@ use crate::text::editor::{InputFilter, wrap_input_filter};
 use crate::text::field_state::{FieldColors, FieldMetrics, FieldState, Room, Shared};
 use crate::text::font::{FontKey, FontsKey};
 use crate::text::format::{self, Format, Formatting, TextFormat, Wrap, room_of};
+use crate::text::geometry::TextGeometry;
 use crate::text::selection::selection_color;
 use crate::text::wipe::wipe;
 use crate::tree::{Change, ElementId, ElementKind};
@@ -136,6 +137,7 @@ pub struct TextField {
     on_input_filter: Option<InputFilter>,
     format: Option<Format>,
     popover: Option<TextPopover>,
+    geometry: Option<TextGeometry>,
     area: bool,
     style: Option<AnyTextFieldStyle>,
 }
@@ -168,6 +170,7 @@ impl TextField {
             on_input_filter: None,
             format: None,
             popover: None,
+            geometry: None,
             area: false,
             style: None,
         }
@@ -278,6 +281,13 @@ impl TextField {
             options: options(starts_there),
             place: Rc::default(),
         });
+
+        self
+    }
+
+    /// A geometry to ask where the characters of the text are, and which one is at a point.
+    pub fn geometry(mut self, geometry: TextGeometry) -> Self {
+        self.geometry = Some(geometry);
 
         self
     }
@@ -400,6 +410,13 @@ impl TextArea {
         options: impl FnOnce(PopoverOptions) -> PopoverOptions,
     ) -> Self {
         self.field = self.field.popover_at_with(at, content, options);
+
+        self
+    }
+
+    /// As [`TextField::geometry`].
+    pub fn geometry(mut self, geometry: TextGeometry) -> Self {
+        self.field = self.field.geometry(geometry);
 
         self
     }
@@ -629,6 +646,10 @@ impl ViewNode for TextField {
 
         self.say_where_the_popover_is(id, &state, &popover_runtime);
 
+        if let Some(geometry) = &self.geometry {
+            geometry.attach(id, &state);
+        }
+
         // The panel is put where the place is as the window is painted.
         let tree = context.tree().downgrade();
 
@@ -688,6 +709,14 @@ impl ViewNode for TextField {
             .popover_at
             .set(self.popover.as_ref().map(|popover| popover.at));
         self.say_where_the_popover_is(id, &state, &runtime);
+
+        if let Some(geometry) = &old.geometry {
+            geometry.detach(&state);
+        }
+
+        if let Some(geometry) = &self.geometry {
+            geometry.attach(id, &state);
+        }
 
         let controller_changed = {
             let current = runtime.selection_controller.borrow();
@@ -768,8 +797,13 @@ impl TextField {
         // A panel that is open stays for as long as the field does, and the binding only until the next update.
         let place = move || {
             let at = runtime.upgrade()?.popover_at.get()?.get()?;
+            let state = state.upgrade()?;
+            let state = state.borrow();
+            let corner = state.field_corner;
 
-            state.upgrade()?.borrow().place_at(at)
+            let (begins, _) = state.character_at(at)?;
+
+            Some(begins.translated(-corner.x, -corner.y))
         };
 
         *popover.place.borrow_mut() =
