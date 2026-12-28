@@ -21,7 +21,7 @@ use crate::router::url_path::UrlPath;
 use crate::tree::{Change, ElementId};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Animation, Transition};
-use elg_reactive::{State, effect, on_scope_end, untrack};
+use elg_reactive::{State, on_scope_end, start_effect, untrack};
 use pages::{SlotShared, end_pages, reconcile};
 use stage::{SharedStage, SlotElement, finish, look_around};
 use std::rc::Rc;
@@ -296,11 +296,14 @@ impl ViewNode for Slot {
         if let Some(outlet) = outlet {
             let shared = shared.clone();
 
-            effect(move || {
+            // Before the other effects: a page that is left is covered by the time those in it run.
+            let follow = move || {
                 let resolved = outlet.resolved.get();
 
                 untrack(|| reconcile(&tree, holder, &shared, &resolved.0, false));
-            });
+            };
+
+            start_effect(follow, true);
         }
 
         on_scope_end(move || end_pages(&shared));

@@ -64,8 +64,10 @@ impl Presence {
         })
     }
 
-    fn see(&self, resolved: &ResolvedRoute) {
+    /// The page shows `resolved`: a covered one is in sight again.
+    fn show(&self, resolved: &ResolvedRoute) {
         self.seen.set(Seen::at(resolved));
+        self.covered.set(false);
     }
 
     /// Whether neither the page nor one around it is covered. A tracked read. A page that is gone is not covered.
@@ -74,13 +76,13 @@ impl Presence {
             || (!self.covered.get() && self.around.as_ref().is_none_or(|around| around.is_shown()))
     }
 
-    /// Whether what is in the page reads `current`, which the router is at, and not what it saw last. A tracked read.
-    pub(crate) fn follows(&self, current: &UrlPath) -> bool {
-        // The effects of a page can run before the page is covered, or is told that it is for the new path too.
-        let is_ahead =
-            || self.is_leaf && is_tracking() && !self.seen.with(|seen| seen.url.same_path(current));
-
-        self.ended.get() || (!is_ahead() && self.is_shown())
+    /// Whether the router has gone from the page to `current` and the slot has not followed it yet: a value that is
+    /// computed until then is for the page as it is. A tracked read.
+    pub(crate) fn is_behind(&self, current: &UrlPath) -> bool {
+        self.is_leaf
+            && !self.ended.get()
+            && is_tracking()
+            && !self.seen.with(|seen| seen.url.same_path(current))
     }
 
     /// What the router was at when the page was shown last. A tracked read.
@@ -217,7 +219,8 @@ impl SlotShared {
         }
     }
 
-    /// Has `page` show `view` for the route, in place where the view can be updated.
+    /// Has `page` show `view` for the route, in place where the view can be updated. What the view makes and does as it
+    /// is updated is in a page that is shown.
     fn update_page(
         &self,
         tree: &TreeRef,
@@ -226,7 +229,7 @@ impl SlotShared {
         view: View,
         resolved: &Rc<ResolvedRoute>,
     ) {
-        page.presence.see(resolved);
+        page.presence.show(resolved);
         // The slot inside reads it as the view is updated.
         page.outlet.resolved.set(ResolvedSnapshot(resolved.clone()));
 
@@ -288,11 +291,6 @@ impl SlotShared {
             page.focused = focus.focused();
             focus.focus(None, false, false);
         }
-    }
-
-    fn uncover(&self, tree: &TreeRef, page: &Page) {
-        page.presence.covered.set(false);
-        matches_return(tree, page.element);
     }
 
     /// Ends a page that is covered.
@@ -478,7 +476,7 @@ fn change(
         Some(mut page) => {
             shared.stage.borrow_mut().call_back(page.element);
             shared.update_page(tree, slot, &mut page, target.view, resolved);
-            shared.uncover(tree, &page);
+            matches_return(tree, page.element);
             page.last = position;
 
             page

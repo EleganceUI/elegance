@@ -7,12 +7,12 @@ use elg_animation::{Animation, Transition, set_frame_time};
 use elg_geometry::{Edges, Point, Rect};
 use elg_paint::Color;
 use elg_platform::{GesturePhase, MemoryHistory};
-use elg_reactive::{Scope, State, effect, on_scope_end};
+use elg_reactive::{Scope, State, effect, on_scope_end, untrack};
 use elg_render::display::Command;
 use elg_ui::{
-    Component, ElementId, Environment, IntoView, LayoutExt, NavigateAnswer, Navigator, Rectangle,
-    Router, RouterKey, ScrollEvent, ScrollPosition, ScrollView, ShapeExt, UntypedRoute, VStack,
-    View, ZStack,
+    Component, ElementId, Environment, IntoView, LayoutExt, LayoutLayer, LayoutStack,
+    NavigateAnswer, Navigator, Rectangle, Routable, Router, RouterKey, ScrollEvent, ScrollPosition,
+    ScrollView, ShapeExt, Slot, Text, UntypedRoute, UrlPath, VStack, View, ZStack,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -114,6 +114,29 @@ fn routed(
     settle(&mut window);
 
     window
+}
+
+/// A window with a router that starts at `/` and shows what `page` makes, and the navigator of the router.
+fn showing<V: IntoView>(
+    page: impl Fn(&str) -> V + 'static,
+    configure: impl FnOnce(Router<UntypedRoute>) -> Router<UntypedRoute>,
+) -> (Window, Navigator) {
+    let found: Rc<RefCell<Navigator>> = Rc::default();
+    let finding = found.clone();
+    let router = Router::untyped()
+        .history(Rc::new(MemoryHistory::new("/")))
+        .render(move |route| {
+            *finding.borrow_mut() = Environment::<RouterKey>::new().get();
+
+            page(&route.url().path())
+        });
+    let mut window = Window::sized(configure(router), WIDTH, HEIGHT);
+
+    settle(&mut window);
+
+    let navigator = found.borrow().clone();
+
+    (window, navigator)
 }
 
 fn settle(window: &mut Window) {
@@ -230,10 +253,10 @@ fn a_covered_page_goes_on_reading_the_url_that_it_was_left_at() {
     });
 
     go(&mut window, &navigator, "/a?q=two");
-    go(&mut window, &navigator, "/b");
 
     let while_covered = runs.get();
 
+    go(&mut window, &navigator, "/b");
     go(&mut window, &navigator, "/c");
 
     assert_eq!(runs.get(), while_covered, "a covered page rests");
@@ -257,6 +280,155 @@ fn a_covered_page_goes_on_reading_the_url_that_it_was_left_at() {
     settle(&mut window);
 
     assert_eq!(seen.borrow().last().map(String::as_str), Some("/?q=four"));
+}
+
+/// A URL whose pages under `/w` are in a layout.
+#[derive(Clone, PartialEq)]
+struct InLayout(UrlPath);
+
+thread_local! {
+    /// The URLs that the effect of the layout read.
+    static READ_IN_LAYOUT: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+struct Layout;
+
+impl Component for Layout {
+    fn body(&self) -> impl IntoView {
+        let navigator = Environment::<RouterKey>::new().get();
+
+        effect(move || {
+            let url = navigator.current_url().to_string();
+
+            READ_IN_LAYOUT.with_borrow_mut(|read| read.push(url));
+        });
+
+        Slot::new()
+    }
+
+    fn same_as(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Routable for InLayout {
+    fn from_url(url: &UrlPath) -> Option<Self> {
+        Some(Self(url.clone()))
+    }
+
+    fn to_url(&self) -> UrlPath {
+        self.0.clone()
+    }
+
+    fn layout_stack(&self) -> LayoutStack {
+        if self.0.path().starts_with("/w") {
+            LayoutStack::new(vec![LayoutLayer::new("w", Layout)])
+        } else {
+            LayoutStack::empty()
+        }
+    }
+}
+
+#[test]
+fn a_layout_that_is_left_does_not_read_the_url_of_the_page_after_it() {
+    let found: Rc<RefCell<Navigator>> = Rc::default();
+    let finding = found.clone();
+    let router = Router::<InLayout>::new()
+        .history(Rc::new(MemoryHistory::new("/w/1")))
+        .render(move |route| {
+            *finding.borrow_mut() = Environment::<RouterKey>::new().get();
+
+            Text::new(route.0.path())
+        });
+    let mut window = Window::sized(router, WIDTH, HEIGHT);
+
+    settle(&mut window);
+
+    let navigator = found.borrow().clone();
+
+    for url in ["/w/2", "/home", "/other"] {
+        go(&mut window, &navigator, url);
+    }
+
+    let read = READ_IN_LAYOUT.with_borrow(Vec::clone);
+
+    assert!(read.iter().all(|url| url.starts_with("/w")), "{read:?}");
+
+    let runs = read.len();
+
+    go(&mut window, &navigator, "/more");
+
+    assert_eq!(READ_IN_LAYOUT.with_borrow(Vec::len), runs);
+
+    for _ in 0..3 {
+        back(&mut window, &navigator);
+    }
+
+    go(&mut window, &navigator, "/w/3");
+
+    assert_eq!(
+        READ_IN_LAYOUT.with_borrow(|read| read.last().cloned()),
+        Some("/w/3".to_owned())
+    );
+}
+
+/// A page whose body is made again each time that the router shows it, and writes in the query when Back came to it.
+struct Restless {
+    is_back: Rc<Cell<bool>>,
+    /// Whether the page was shown as its body was made, and at each run of the effect that the body made.
+    shown: Rc<RefCell<Vec<(&'static str, bool)>>>,
+}
+
+impl Component for Restless {
+    fn body(&self) -> impl IntoView {
+        let navigator = Environment::<RouterKey>::new().get();
+        let shown = self.shown.clone();
+        let is_shown = untrack(|| navigator.is_page_shown());
+
+        shown.borrow_mut().push(("body", is_shown));
+
+        if self.is_back.take() {
+            navigator.replace_query("back", "yes");
+        }
+
+        effect(move || {
+            let is_shown = navigator.is_page_shown();
+
+            shown.borrow_mut().push(("effect", is_shown));
+        });
+
+        Text::new("Restless")
+    }
+}
+
+#[test]
+fn a_page_that_back_returns_to_is_shown_as_its_view_is_made_again() {
+    let shown: Rc<RefCell<Vec<(&'static str, bool)>>> = Rc::default();
+    let is_back = Rc::new(Cell::new(false));
+    let (log, returning) = (shown.clone(), is_back.clone());
+    let page = move |path: &str| {
+        if path == "/" {
+            Restless {
+                is_back: returning.clone(),
+                shown: log.clone(),
+            }
+            .into_view()
+        } else {
+            Text::new("Other").into_view()
+        }
+    };
+    let (mut window, navigator) = showing(page, |router| router);
+
+    go(&mut window, &navigator, "/a");
+    shown.borrow_mut().clear();
+    is_back.set(true);
+    back(&mut window, &navigator);
+
+    let shown = shown.borrow();
+
+    assert!(!shown.is_empty(), "the body was made again");
+    assert!(shown.iter().all(|(_, is_shown)| *is_shown), "{shown:?}");
+    assert_eq!(navigator.query("back").as_deref(), Some("yes"));
 }
 
 #[test]

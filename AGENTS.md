@@ -209,7 +209,8 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   set it. A `Slot` keeps the pages that Back returns to under it as covered children (`router/slot`): they are mounted
   and keep their state, and are not laid out, drawn, focused or in the accessibility tree. What a covered page reads of its
   `Navigator` stays as it was when it was covered, so its effects do not run on each navigation, and its guards are not
-  asked. A page that comes back must be at rest (`transition_to_rest`), since the transition that took it out ended elsewhere.
+  asked. The router and its slots follow the URL in priority effects (`start_effect`), so a page that is left is covered
+  before the effects in it run. A page that comes back must be at rest (`transition_to_rest`), since the transition that took it out ended elsewhere.
 - **Updating in place.** A row of a list whose item changed is kept where the view it makes now is the same as the
   one it made (`ViewNode::same_as`), and else updated in place (`ViewNode::update`, `View::update`): a component runs
   its body again, and `State::new` gives back the states it made, known by where in the source they are made

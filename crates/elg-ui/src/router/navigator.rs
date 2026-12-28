@@ -780,9 +780,7 @@ impl Navigator {
             return Some(now(&core));
         };
 
-        let is_covered = untrack(|| !page.is_shown()) && !page.is_shown();
-
-        if !is_covered && page.follows(&core.current_url()) {
+        if page.is_shown() && !page.is_behind(&core.current_url()) {
             Some(now(&core))
         } else {
             Some(last(page))

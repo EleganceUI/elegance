@@ -25,7 +25,7 @@ use elg_animation::{Animation, Transition};
 use elg_platform::{
     HistoryBackend, HistoryMode, Key, MemoryHistory, PointerButton, apple_keys, system_history,
 };
-use elg_reactive::{State, effect, on_scope_end, untrack};
+use elg_reactive::{State, on_scope_end, start_effect, untrack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -704,12 +704,12 @@ impl<R: Routable> ViewNode for RouterNode<R> {
     }
 }
 
-/// Shows what is at the URL whenever that changes.
+/// Shows what is at the URL whenever that changes, before the other effects that follow it run.
 fn follow_url<R: Routable>(live: Rc<LiveRouter<R>>) {
     let last_url = RefCell::new(live.core.current_url_peek());
     let last_generation = Cell::new(live.core.generation());
 
-    effect(move || {
+    let follow = move || {
         // Both are read, whichever of them changed.
         live.core.current_url();
 
@@ -728,7 +728,9 @@ fn follow_url<R: Routable>(live: Rc<LiveRouter<R>>) {
             last_url.replace(live.core.current_url_peek());
             last_generation.set(live.core.generation());
         });
-    });
+    };
+
+    start_effect(follow, true);
 }
 
 /// Goes to the URLs that the system opens the app with (`App::on_open_urls`), while the window is the active one.
