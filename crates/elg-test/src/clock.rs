@@ -5,6 +5,21 @@ use std::cell::Cell;
 
 thread_local! {
     static CURRENT_OVERRIDE: Cell<Option<f64>> = const { Cell::new(None) };
+    static RUNNING: Cell<Option<Running>> = const { Cell::new(None) };
+    static NEXT_NUMBER: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Which [`TestClock`] says what time it is on this thread.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Running {
+    pub(crate) number: u64,
+    /// What it said when it became the one that does.
+    pub(crate) since: f64,
+}
+
+/// The [`TestClock`] of this thread; none where the time is the real one.
+pub(crate) fn running() -> Option<Running> {
+    RUNNING.with(Cell::get)
 }
 
 /// Time that stands still until a test moves it.
@@ -14,6 +29,7 @@ thread_local! {
 /// were active before it was created.
 pub struct TestClock {
     previous_override: Option<f64>,
+    previous_running: Option<Running>,
     previous_frame_time: f64,
 }
 
@@ -28,12 +44,20 @@ impl TestClock {
         let start = if seconds.is_finite() { seconds } else { 0.0 };
         let previous_override = CURRENT_OVERRIDE.with(|slot| slot.replace(Some(start)));
         let previous_frame_time = elg_animation::frame_time();
+        let number = NEXT_NUMBER.with(|next| next.replace(next.get() + 1));
+        let previous_running = RUNNING.with(|slot| {
+            slot.replace(Some(Running {
+                number,
+                since: start,
+            }))
+        });
 
         elg_core::set_time_override(Some(start));
         elg_animation::set_frame_time(start);
 
         Self {
             previous_override,
+            previous_running,
             previous_frame_time,
         }
     }
@@ -70,8 +94,13 @@ impl Drop for TestClock {
     fn drop(&mut self) {
         let previous = self.previous_override;
         let frame_time = self.previous_frame_time;
+        let running = self
+            .previous_running
+            .zip(previous)
+            .map(|(clock, since)| Running { since, ..clock });
 
         let _ = CURRENT_OVERRIDE.try_with(|slot| slot.set(previous));
+        let _ = RUNNING.try_with(|slot| slot.set(running));
         elg_core::set_time_override(previous);
         elg_animation::set_frame_time(frame_time);
     }
