@@ -67,7 +67,7 @@ impl SecureStorage {
 }
 
 /// Asks the store of the backend, or answers why it cannot be asked.
-fn ask<T>(
+fn ask<T: Send + 'static>(
     key: &str,
     ask: impl FnOnce(&dyn SecretStore, &AppId, Reply<Result<T, SecretError>>),
 ) -> SecretAnswer<T> {

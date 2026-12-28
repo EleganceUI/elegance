@@ -23,6 +23,7 @@ elg-ui.workspace = true
 
 [dev-dependencies]
 eleganceui = { workspace = true, default-features = false }
+elg-platform = { workspace = true, features = ["database-checks"] }
 
 [features]
 default = ["app"]

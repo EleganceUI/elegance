@@ -1,6 +1,10 @@
 //! An in-memory stand-in for what an app saves, so that tests never touch a person's data.
 
 use elg_core::{Error, ErrorKind, Result};
+use elg_platform::storage::database::{
+    DatabaseBackend, DatabaseConnection, DatabaseError, MemoryDatabases, Record, Scan, Upgrade,
+    Write,
+};
 use elg_platform::storage::web::{Cookie, CookieJar, Expiry};
 use elg_platform::storage::{
     AppId, AppStorage, KeyValues, MemoryValues, Reply, Secret, SecretError, SecretStore,
@@ -8,6 +12,7 @@ use elg_platform::storage::{
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
@@ -30,6 +35,7 @@ pub struct FakeStorage {
     session: FakeValues,
     cookies: FakeCookies,
     secrets: FakeSecrets,
+    databases: FakeDatabases,
 }
 
 impl FakeStorage {
@@ -51,12 +57,19 @@ impl FakeStorage {
         self.session.set_error(message);
         self.cookies.lock().error = message.map(str::to_owned);
         self.set_secret_error(message.map(|message| Error::platform(message).into()));
+        self.set_database_error(message.map(|message| Error::platform(message).into()));
     }
 
     /// Makes every use of the secure storage alone fail with `error`, as a keychain that is locked does, or work again
     /// with `None`.
     pub fn set_secret_error(&self, error: Option<SecretError>) {
         self.secrets.lock().error = error;
+    }
+
+    /// Makes every use of the databases alone fail with `error`, those that are open included, or work again with
+    /// `None`.
+    pub fn set_database_error(&self, error: Option<DatabaseError>) {
+        *lock(&self.databases.error) = error;
     }
 
     /// The cookies that are set and not over, with all that they were set with, which a page does not see. A cookie is
@@ -82,6 +95,10 @@ impl StorageBackend for FakeStorage {
 
     fn session(&self) -> &dyn KeyValues {
         &self.session
+    }
+
+    fn databases(&self) -> Option<&dyn DatabaseBackend> {
+        Some(&self.databases)
     }
 
     fn secrets(&self) -> Option<&dyn SecretStore> {
@@ -206,6 +223,73 @@ impl SecretStore for FakeSecrets {
 
 fn name(app: &AppId, key: &str) -> (String, String) {
     (app.folded().to_owned(), key.to_owned())
+}
+
+type DatabaseResult<T> = std::result::Result<T, DatabaseError>;
+
+/// Databases in memory, that answer at once.
+#[derive(Default)]
+struct FakeDatabases {
+    databases: MemoryDatabases,
+    error: Arc<Mutex<Option<DatabaseError>>>,
+}
+
+struct FakeConnection {
+    connection: Rc<dyn DatabaseConnection>,
+    error: Arc<Mutex<Option<DatabaseError>>>,
+}
+
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl DatabaseBackend for FakeDatabases {
+    fn open(
+        &self,
+        app: &AppId,
+        name: &str,
+        upgrade: Upgrade,
+        opened: Reply<DatabaseResult<()>>,
+    ) -> DatabaseResult<Rc<dyn DatabaseConnection>> {
+        if let Some(error) = lock(&self.error).clone() {
+            return Err(error);
+        }
+
+        Ok(Rc::new(FakeConnection {
+            connection: self.databases.open(app, name, upgrade, opened)?,
+            error: self.error.clone(),
+        }))
+    }
+}
+
+impl FakeConnection {
+    /// Asks the database, or answers with the error that was set.
+    fn ask<T>(
+        &self,
+        reply: Reply<DatabaseResult<T>>,
+        ask: impl FnOnce(&dyn DatabaseConnection, Reply<DatabaseResult<T>>),
+    ) {
+        let error = lock(&self.error).clone();
+
+        match error {
+            Some(error) => reply.send(Err(error)),
+            None => ask(&*self.connection, reply),
+        }
+    }
+}
+
+impl DatabaseConnection for FakeConnection {
+    fn read(&self, scan: Scan, reply: Reply<DatabaseResult<Vec<Record>>>) {
+        self.ask(reply, |database, reply| database.read(scan, reply));
+    }
+
+    fn count(&self, scan: Scan, reply: Reply<DatabaseResult<u64>>) {
+        self.ask(reply, |database, reply| database.count(scan, reply));
+    }
+
+    fn write(&self, writes: Vec<Write>, reply: Reply<DatabaseResult<()>>) {
+        self.ask(reply, |database, reply| database.write(writes, reply));
+    }
 }
 
 /// The cookies of a page that is at the root of its site.

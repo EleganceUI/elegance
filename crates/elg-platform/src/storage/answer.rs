@@ -16,9 +16,11 @@ pub struct Answer<T> {
 
 /// The other end of an [`Answer`]: it is sent once, on any thread.
 pub struct Reply<T> {
-    state: Arc<Mutex<State<T>>>,
-    /// What is answered where this is dropped, as when the work for it panics, so that nobody waits for ever.
-    lost: Option<T>,
+    /// Hands the answer over, once.
+    put: Option<Box<dyn FnOnce(T) + Send>>,
+    /// What is answered as this is dropped: what was sent, or an error where nothing was, as when the work for it
+    /// panics, so that nobody waits for ever.
+    value: Option<T>,
 }
 
 struct State<T> {
@@ -27,14 +29,23 @@ struct State<T> {
 }
 
 /// An answer that is not there yet, and what sends it. `lost` is the answer where the reply is dropped unsent.
-pub fn answer<T>(lost: T) -> (Reply<T>, Answer<T>) {
+pub fn answer<T: Send + 'static>(lost: T) -> (Reply<T>, Answer<T>) {
+    answer_by(lost, |value| value)
+}
+
+/// As [`answer`], where `finish` makes the answer of what is sent, on the thread that sends it.
+pub fn answer_by<T: 'static, A: Send + 'static>(
+    lost: T,
+    finish: impl FnOnce(T) -> A + Send + 'static,
+) -> (Reply<T>, Answer<A>) {
     let state = Arc::new(Mutex::new(State {
         value: None,
         waker: None,
     }));
+    let sent = state.clone();
     let reply = Reply {
-        state: state.clone(),
-        lost: Some(lost),
+        put: Some(Box::new(move |value| put(&sent, finish(value)))),
+        value: Some(lost),
     };
 
     (reply, Answer { state })
@@ -42,30 +53,29 @@ pub fn answer<T>(lost: T) -> (Reply<T>, Answer<T>) {
 
 impl<T> Reply<T> {
     pub fn send(mut self, value: T) {
-        self.lost = None;
-        self.put(value);
-    }
-
-    fn put(&self, value: T) {
-        let waker = {
-            let mut state = lock(&self.state);
-
-            state.value = Some(value);
-            state.waker.take()
-        };
-
-        // Outside the lock: a waker can poll the answer at once.
-        if let Some(waker) = waker {
-            waker.wake();
-        }
+        self.value = Some(value);
     }
 }
 
 impl<T> Drop for Reply<T> {
     fn drop(&mut self) {
-        if let Some(lost) = self.lost.take() {
-            self.put(lost);
+        if let (Some(put), Some(value)) = (self.put.take(), self.value.take()) {
+            put(value);
         }
+    }
+}
+
+fn put<T>(state: &Mutex<State<T>>, value: T) {
+    let waker = {
+        let mut state = lock(state);
+
+        state.value = Some(value);
+        state.waker.take()
+    };
+
+    // Outside the lock: a waker can poll the answer at once.
+    if let Some(waker) = waker {
+        waker.wake();
     }
 }
 
@@ -92,7 +102,7 @@ fn lock<T>(state: &Mutex<State<T>>) -> MutexGuard<'_, State<T>> {
 
 /// Waits for `answer` on this thread.
 #[cfg(test)]
-pub(crate) fn wait_for<T>(answer: Answer<T>) -> T {
+pub(crate) fn wait_for<T>(answer: impl Future<Output = T>) -> T {
     struct Unpark(std::thread::Thread);
 
     impl std::task::Wake for Unpark {

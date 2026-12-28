@@ -9,6 +9,9 @@ use elg_platform::desktop::{
 };
 use elg_platform::primary_modifier;
 use elg_platform::storage;
+use elg_platform::storage::database::{
+    DatabaseError, Query, Record, Schema, Transaction, checks, database,
+};
 use elg_platform::storage::web::{Cookie, SameSite};
 use elg_platform::storage::{Secret, SecretError};
 use elg_test::{
@@ -495,8 +498,76 @@ fn a_secret_is_apart_from_the_values_and_its_text_is_in_no_debug_output() {
     ));
 }
 
+#[test]
+fn the_databases_of_the_fake_storage_pass_the_checks_of_every_backend() {
+    let storage = FakeStorage::new();
+    let _installed = storage.install();
+
+    block_on(checks::run());
+}
+
+fn notes() -> Schema {
+    Schema::new(|first| first.add_table("notes", "id"))
+}
+
+/// Adds a note as it appears, and shows how many there are.
+fn notes_view(shown: State<String>) -> impl IntoView {
+    Text::new(move || shown.get()).task(move |task| {
+        task.spawn_future(async move {
+            let count = async {
+                let notes = database("notes", notes()).await?;
+                let count = notes.count("notes", Query::all()).await?;
+
+                notes
+                    .put("notes", Record::new().with("id", count as i64))
+                    .await?;
+                notes.count("notes", Query::all()).await
+            };
+
+            shown.set(match count.await {
+                Ok(count) => format!("{count} notes"),
+                Err(error) => error.to_string(),
+            });
+        });
+    })
+}
+
+#[test]
+fn a_view_finds_the_records_of_an_earlier_window_and_shows_why_it_cannot() {
+    let storage = FakeStorage::new();
+    let labels = || {
+        let shown = State::new(String::new());
+        let options = TestWindowOptions::new().storage(storage.clone());
+        let mut window = TestWindow::with_options(notes_view(shown), options);
+
+        window.settle(10);
+        window.text_labels()
+    };
+
+    assert_eq!(labels(), ["1 notes"]);
+    assert_eq!(labels(), ["2 notes"]);
+
+    storage.set_database_error(Some(DatabaseError::Full));
+
+    assert_eq!(labels(), ["there is no room left for the database"]);
+}
+
+#[test]
+fn an_open_database_fails_with_the_error_that_a_test_sets_and_works_again() {
+    let storage = FakeStorage::new();
+    let _installed = storage.install();
+    let notes = block_on(database("notes", notes())).unwrap();
+    let add = || Transaction::new().put("notes", Record::new().with("id", 1));
+
+    storage.set_database_error(Some(DatabaseError::Outdated));
+    assert_eq!(block_on(notes.commit(add())), Err(DatabaseError::Outdated));
+
+    storage.set_database_error(None);
+    assert_eq!(block_on(notes.commit(add())), Ok(()));
+}
+
 /// The answer, which the fake storage has at once.
-fn block_on<T>(answer: storage::Answer<T>) -> T {
+fn block_on<T>(answer: impl Future<Output = T>) -> T {
     let mut answer = std::pin::pin!(answer);
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
 

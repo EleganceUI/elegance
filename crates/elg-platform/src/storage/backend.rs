@@ -1,5 +1,6 @@
 //! What a system gives for storage.
 
+use super::database::DatabaseBackend;
 use super::web::CookieJar;
 use super::{AppId, Reply, Secret, SecretError, Value};
 
@@ -47,6 +48,11 @@ pub trait StorageBackend: Send + Sync {
 
     /// The values that last as long as the app runs or, in a browser, as long as the tab.
     fn session(&self) -> &dyn KeyValues;
+
+    /// The databases, where the system has them and they were built in (the feature `database`).
+    fn databases(&self) -> Option<&dyn DatabaseBackend> {
+        None
+    }
 
     /// The secrets, where the system has a place for them.
     fn secrets(&self) -> Option<&dyn SecretStore> {

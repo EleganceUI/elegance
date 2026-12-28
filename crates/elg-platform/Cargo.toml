@@ -180,6 +180,9 @@ system = [
     "elg-media/image-jpeg",
 ]
 
+# The checks that every backend of a database passes (`storage::database::checks`), for the tests of other crates.
+database-checks = []
+
 [dev-dependencies]
 elg-geometry.workspace = true
 elg-reactive.workspace = true
