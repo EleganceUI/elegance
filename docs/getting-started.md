@@ -68,27 +68,48 @@ cargo run -p eleganceui-examples --example router
 
 ## Building for the Web
 
-Build and serve an example for WebAssembly (WebGPU + WebGL fallback):
+Every Elegance app builds for WebAssembly (WebGPU with WebGL fallback) from its own project directory using `cargo elegance web`:
 
 ```sh
-cargo xtask web counter --serve
+# One-time setup
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+cargo install --git https://github.com/EleganceUI/elegance cargo-elegance
 ```
 
-`cargo xtask web <example> [--release] [--no-webgl] [--serve [PORT]]` outputs a ready-to-deploy bundle under `target/web/<example>/` containing:
+Then, inside your app's project directory:
+
+```sh
+cargo elegance web --serve
+```
+
+In a project with a single binary target, `cargo elegance web` needs no target arguments. For workspaces or multi-target packages, pass `-p <package>`, `--bin <name>`, or `--example <name>`.
+
+`cargo elegance web [--release] [--no-webgl] [--serve [PORT]]` passes the wasm stack size and size-optimised release profile to Cargo automatically, pulls bundled fonts and default colours from your `elg-ui` dependency, and writes a ready-to-deploy bundle under `target/web/<name>/` containing:
 
 - `gpu/` (WebGPU wasm bundle) and `webgl/` (WebGL fallback unless `--no-webgl`)
 - `index.html` (with the loader inlined), `manifest.json`, `_headers`, and `Caddyfile` (with SPA fallback routing for `Router`)
 - `assets/` and `fonts/` fetched on demand (the Latin font metrics are bundled without outlines so layout runs immediately while full outlines download)
 
-The page is described in `examples/Cargo.toml`, under `[package.metadata.web.<example>]`: `title`, `lang`, `icon`, `background-light`, `background-dark`, `features`, `early-fonts`, and `base`. An app whose `Router` uses path URLs needs `base`, because the files of the page are named relative to it and a page opened at `/projects/2` would look for them under `/projects/`:
+Customize the generated page in your app's `Cargo.toml` under `[package.metadata.web]` (everything has a sensible default, so a new app needs none of it):
 
 ```toml
-[package.metadata.web.router]
-title = "Elegance Router"
-base = "/"
+[package.metadata.web]
+title = "My App"
+lang = "en"
+icon = "branding/icon.svg"    # copied into the page root and linked as <link rel="icon">
+assets = "public"             # folder copied recursively into the page output
+base = "/"                    # needed when using path-mode Router URLs
+background-light = "#F5F5F7"
+background-dark = "#1C1C1E"
+early-fonts = ["Inter"]
 ```
 
-`--serve` answers such an address with `index.html`, as the generated `Caddyfile` does. A missing file under `gpu/`, `webgl/`, `fonts/`, or `assets/` is always a 404. Try it with `cargo xtask web router --serve` and open `/projects/2`.
+In a package with multiple binaries or examples (like this repository's `examples/Cargo.toml`), per-target overrides live under `[package.metadata.web.<name>]` and override any shared keys from `[package.metadata.web]`.
+
+An app whose `Router` uses path URLs needs `base = "/"` (or the subpath it is served from), because the files of the page are named relative to it and a page opened at `/projects/2` would otherwise look for them under `/projects/`. `--serve` answers such routes with `index.html`, as the generated `Caddyfile` does; missing files under `gpu/`, `webgl/`, `fonts/`, or `assets/` return 404.
+
+Inside a clone of this repository, `cargo xtask web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]` calls the same `cargo-elegance` implementation for `examples/` (for example, `cargo xtask web router --serve`).
 
 Check WebAssembly compilation of the workspace layers at any time with:
 

@@ -1,5 +1,6 @@
-//! The server of `cargo xtask web --serve`: the files of the folder, on `localhost`, with what a host
-//! sends (compressed copies, cache headers, tags), so that what is tried here is what is deployed.
+//! The server of `cargo elegance web --serve`: the files of the folder, on `localhost`, with what
+//! a host sends (compressed copies, cache headers, tags), so that what is tried here is what is
+//! deployed.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -11,19 +12,19 @@ use std::time::{Duration, Instant};
 /// The most of a request that is read, in bytes: the request line and the headers.
 const MAX_REQUEST: u64 = 16_384;
 
-/// Serves `folder` on the port, for as long as the task runs. WebGPU is for pages that are on
+/// Serves `folder` on the port, for as long as the command runs. WebGPU is for pages that are on
 /// `localhost` or on `https`, which the address is.
 pub fn serve(folder: &Path, port: u16) -> bool {
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(listener) => listener,
         Err(error) => {
-            eprintln!("xtask: port {port} cannot be used: {error}");
+            eprintln!("cargo-elegance: port {port} cannot be used: {error}");
 
             return false;
         }
     };
 
-    println!("xtask: serving http://localhost:{port}/ (stop with Ctrl-C)");
+    println!("cargo-elegance: serving http://localhost:{port}/ (stop with Ctrl-C)");
 
     for stream in listener.incoming().flatten() {
         let folder = folder.to_owned();
@@ -47,8 +48,6 @@ struct Request {
 
 /// Reads the request line and the headers, up to a limit, with a time limit.
 fn read_request(stream: &TcpStream) -> std::io::Result<Request> {
-    // A client that is slow or says nothing holds only its own thread, and not for long; what is read
-    // is limited.
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
 
     let mut reader = BufReader::new(stream.try_clone()?.take(MAX_REQUEST));
@@ -147,15 +146,12 @@ fn answer(mut stream: TcpStream, folder: &Path) -> std::io::Result<()> {
     result
 }
 
-/// How long, and how much, a connection that is being closed is read for what the client still sends.
+/// How long, and how much, a connection that is being closed is read for what the client still
+/// sends.
 const LINGER: Duration = Duration::from_secs(1);
 const LINGER_LIMIT: usize = 4 * 1024 * 1024;
 
-/// Ends a connection that has been answered, as a web server does (nginx calls it a lingering close): the sending
-/// side is shut, so the client sees the end of the answer, and what the client goes on sending is read for a
-/// moment. A socket that is closed with bytes in it that nobody read resets the connection, and a reset takes
-/// away an answer that the client has not read yet. A browser sends more on a connection that it was told to
-/// close (a request that it made before the answer came).
+/// Ends a connection that has been answered, as a web server does (lingering close).
 fn close(stream: &TcpStream) {
     let _ = stream.shutdown(Shutdown::Write);
 
@@ -252,10 +248,6 @@ fn etag(metadata: &fs::Metadata) -> String {
 }
 
 /// Whether a missing request path should fall back to `index.html` for client-side routing.
-/// Paths inside the static asset folders (`/gpu/`, `/webgl/`, `/fonts/`, `/assets/`) always 404
-/// when missing (matching the generated `Caddyfile`). Elsewhere, a browser navigation requesting
-/// `text/html` falls back even if the final segment contains a dot (such as `/files/router.rs`);
-/// non-HTML requests fall back only when the final segment has no dot.
 fn is_spa_route(path: &str, accept: &str) -> bool {
     let first = path.trim_start_matches('/').split('/').next().unwrap_or("");
     if matches!(first, "gpu" | "webgl" | "fonts" | "assets") {
@@ -286,7 +278,6 @@ fn file_for(folder: &Path, path: &str) -> Option<PathBuf> {
     let mut file = folder.to_owned();
 
     for part in relative.split('/') {
-        // A colon is a drive on Windows, and a path that has one is not inside the folder.
         if part.is_empty() || part == "." || part == ".." || part.contains(['\\', ':']) {
             return None;
         }
@@ -298,20 +289,41 @@ fn file_for(folder: &Path, path: &str) -> Option<PathBuf> {
 }
 
 fn content_type(file: &Path) -> &'static str {
-    match file.extension().and_then(|extension| extension.to_str()) {
+    match file
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
         Some("html") => "text/html; charset=utf-8",
-        Some("js") => "text/javascript",
+        Some("js" | "mjs") => "text/javascript",
         Some("wasm") => "application/wasm",
         Some("css") => "text/css",
         Some("json") => "application/json",
         Some("ttf") => "font/ttf",
+        Some("otf") => "font/otf",
+        Some("woff") => "font/woff",
+        Some("woff2") => "font/woff2",
         Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("ico") => "image/x-icon",
         Some("svg") => "image/svg+xml",
+        Some("mp3") => "audio/mpeg",
+        Some("wav") => "audio/wav",
+        Some("ogg") => "audio/ogg",
+        Some("mp4") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("txt") => "text/plain; charset=utf-8",
+        Some("xml") => "application/xml",
+        Some("pdf") => "application/pdf",
         _ => "application/octet-stream",
     }
 }
 
-/// Writes the answer: the status, the headers, and the body unless it is for a HEAD request or empty.
+/// Writes the answer: the status, the headers, and the body unless it is for a HEAD request or
+/// empty.
 fn respond(
     stream: &mut TcpStream,
     status: &str,
@@ -352,10 +364,7 @@ mod tests {
 
     use std::net::TcpListener;
 
-    /// A folder with a page (and its gzipped copy) and a hashed file, served on a port of its own.
     fn served() -> (std::net::SocketAddr, PathBuf) {
-        // One folder for each call: the tests run side by side, and the tag of a file is its size and
-        // time, which another test writing the same file would change.
         static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
         let number = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -387,7 +396,6 @@ mod tests {
         (address, folder)
     }
 
-    /// What the server says to a request: the head, lower-cased, and the body.
     fn ask(address: std::net::SocketAddr, request: &str) -> (String, Vec<u8>) {
         let mut stream = TcpStream::connect(address).unwrap();
 
@@ -427,9 +435,6 @@ mod tests {
         let (address, _folder) = served();
         let mut stream = TcpStream::connect(address).unwrap();
 
-        // A browser that has more to say on the connection (another request, which the answer's `Connection: close`
-        // does not stop it from sending): a server that closes with that unread resets the connection, and a reset
-        // takes away an answer that the client has not read yet.
         let request = b"GET /app.js HTTP/1.1\r\nHost: x\r\nAccept-Encoding: br\r\n\r\n";
         let mut more = request.to_vec();
 
@@ -450,7 +455,6 @@ mod tests {
         let get =
             |path: &str, extra: &str| format!("GET {path} HTTP/1.1\r\nHost: x\r\n{extra}\r\n");
 
-        // A client that takes gzip gets the copy, marked as such, and the page is not cached.
         let (head, body) = ask(address, &get("/", "Accept-Encoding: gzip, br\r\n"));
 
         assert!(head.starts_with("http/1.1 200"), "{head}");
@@ -459,13 +463,11 @@ mod tests {
         assert!(head.contains("vary: accept-encoding"), "{head}");
         assert_eq!(body, b"gzipped bytes");
 
-        // One that does not gets the file as it is.
         let (head, body) = ask(address, &get("/index.html", ""));
 
         assert!(!head.contains("content-encoding"), "{head}");
         assert_eq!(body, b"<html>plain</html>");
 
-        // The tag of the first answer makes the second a 304 with no body.
         let tag = head
             .lines()
             .find_map(|line| line.strip_prefix("etag: "))
@@ -479,7 +481,6 @@ mod tests {
         assert!(head.starts_with("http/1.1 304"), "{head}");
         assert!(body.is_empty());
 
-        // A hashed build is kept for a year.
         let (head, _) = ask(address, &get("/gpu/a.0123456789.js", ""));
 
         assert!(
@@ -488,7 +489,6 @@ mod tests {
         );
         assert!(head.contains("content-type: text/javascript"), "{head}");
 
-        // HEAD has the headers and no body; what is not asked for is refused or missing.
         let (head, body) = ask(address, "HEAD / HTTP/1.1\r\nHost: x\r\n\r\n");
 
         assert!(head.starts_with("http/1.1 200") && body.is_empty());
@@ -501,15 +501,12 @@ mod tests {
 
         assert!(head.starts_with("http/1.1 404"), "{head}");
 
-        // A clean SPA route path without a file extension falls back to index.html.
         let (head, body) = ask(address, &get("/channels/general", ""));
 
         assert!(head.starts_with("http/1.1 200"), "{head}");
         assert!(head.contains("cache-control: no-cache"), "{head}");
         assert_eq!(body, b"<html>plain</html>");
 
-        // A browser navigation to a deep SPA route containing a dot (such as `/files/router.rs`)
-        // also falls back to index.html, while missing files inside static folders still 404.
         let (head, body) = ask(
             address,
             &get(
@@ -551,13 +548,11 @@ mod tests {
         );
         assert_eq!(file_for(folder, "/../secret"), None);
         assert_eq!(file_for(folder, "/gpu/../../secret"), None);
-        // An absolute path is read as one inside the folder, which is not where the system has it.
         assert_eq!(
             file_for(folder, "//etc/passwd"),
             Some(folder.join("etc").join("passwd"))
         );
         assert_eq!(file_for(folder, "/a\\b"), None);
-        // A drive of Windows: a part with a colon is no name of a file.
         assert_eq!(file_for(folder, "/C:/Windows/win.ini"), None);
         assert_eq!(file_for(folder, "/gpu/C:"), None);
     }

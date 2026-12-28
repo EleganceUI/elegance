@@ -4,7 +4,7 @@ Welcome to the Elegance documentation. Elegance is a declarative, reactive, GPU-
 
 ## Guides
 
-1. [Getting Started](getting-started.md): installation, toolchain setup, first app, desktop runs, web builds (`cargo xtask web`), hot patching, Cargo features, and platform notes.
+1. [Getting Started](getting-started.md): installation, toolchain setup, first app, desktop runs, web builds (`cargo elegance web`), hot patching, Cargo features, and platform notes.
 2. [Core Model](core-model.md): the `elg!` DSL, `#[component]`, fine-grained reactivity (`State`, `Binding`, `Computed`, `effect`, `Scope`, `untrack`), `Prop`, `Environment`, and view identity/lifecycle (`.on_appear`, `.on_disappear`, `.on_change`, `.task`, `.id`).
 3. [View Modifiers Reference](modifiers.md): every view modifier grouped by task (with the exact extension trait and `elg!` usage), plus control `.style(...)` and `ShapeExt`.
 4. [Layout & Navigation](layout-and-navigation.md): stacks, `HFlow`/`VFlow`, grids, lazy lists, `ScrollView`, responsive & geometry primitives, `NavigationStack`, `HSplitView`/`VSplitView`/`NavigationSplitView` (including drag-to-close panes), URL-path `Router` & `Slot`, and multi-window apps.

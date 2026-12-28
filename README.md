@@ -166,11 +166,14 @@ cargo run -p eleganceui-examples --example effects-gallery
 cargo run -p eleganceui-examples --example router
 ```
 
-Build and serve any example for WebAssembly locally with:
+Build and serve your own Elegance app for WebAssembly from its project directory with [`cargo-elegance`](docs/getting-started.md#building-for-the-web):
 
 ```sh
-cargo xtask web counter --serve
+cargo install --git https://github.com/EleganceUI/elegance cargo-elegance
+cargo elegance web --serve
 ```
+
+Inside this repository, `cargo xtask web counter --serve` builds any example through the same tool.
 
 See [Getting Started](docs/getting-started.md) for Cargo feature flags (`inspector`, `image-formats`, `hotreload`, `webgl`, `test-utils`, `puffin`, `embedded-icons`, `dxc`, `patched-wgpu-hal`) and platform notes.
 

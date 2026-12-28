@@ -23,20 +23,24 @@ how the code is built, and how work gets checked in.
   (and `cargo clippy --target wasm32-unknown-unknown -p elg-platform -p elg-app -- -D warnings`) when a change could
   bring in what the web has not: a thread to wait on, `Instant`, a desktop-only library. The web build has no
   unwinding: a panic ends it.
-- `cargo xtask web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]` builds an example (default `counter`) for the
-  browser into `target/web/<example>/`. An app is written once and `App::run()` starts it on every platform; no
-  example is written for the web. The task writes `index.html` itself (`xtask/src/web/page.rs`, `loader.js`; there is no
-  template), with the title and language from `[package.metadata.web.<example>]` in `examples/Cargo.toml` and the
-  colours from the token files. It builds `gpu/` (WebGPU) and `webgl/` (the `webgl` feature, which `--no-webgl`
-  leaves out), `assets/` and `fonts/` that the page fetches, compressed copies, `manifest.json`, `_headers` and a
-  `Caddyfile`. The page runs the loop a turn at a time (`SteppedRun`). Image decoders are features of `elg-media`
-  (`image-jpeg`, `image-gif`, ...; PNG is always built): a crate takes `elg-media` without its defaults, and an
-  example names the `eleganceui` features its page has (`features = [...]` in its `[package.metadata.web.<example>]`).
-  `cargo xtask web-perf` loads the page on a slowed network and CPU and prints marks and zones (needs Node and a
-  Chromium; its numbers compare one change with the next). The `wasm-bindgen` CLI must be the version `Cargo.lock` has
-  for the library. The window follows the system's colour scheme (`Window::dark_mode`, `Event::DarkModeChanged`) and
-  `WindowHandle::set_title` sets the tab's title. To try a change in a browser without a GUI, drive headless Chromium over
-  its debugging port and take a screenshot.
+- `cargo elegance web [-p PACKAGE] [--bin NAME | --example NAME] [--release] [--no-webgl] [--serve [PORT]]`
+  (`crates/cargo-elegance`) builds any Elegance app for the browser into `<target>/web/<name>/`, reading fonts and
+  default colours from the app's `elg-ui` dependency via `cargo metadata`, passing the wasm stack size and `web` size
+  profile via Cargo `--config`, copying optional app `assets` and `icon` from `[package.metadata.web]` (or
+  `[package.metadata.web.<target>]`), and checking that `cargo-elegance` matches the app's Elegance version and
+  `wasm-bindgen` CLI matches `Cargo.lock`. `cargo xtask web [EXAMPLE] ...` and `cargo xtask web-perf` call the same
+  implementation for `examples/`, and `cargo xtask web-external` tests a standalone app outside this workspace. An app
+  is written once and `App::run()` starts it on every platform; no example is written for the web. The build writes
+  `index.html` itself (`crates/cargo-elegance/src/web/page.rs`, `loader.js`; there is no template), `gpu/` (WebGPU)
+  and `webgl/` (unless `--no-webgl`), `assets/` and `fonts/` that the page fetches, compressed copies, `manifest.json`,
+  `_headers` and a `Caddyfile`. The page runs the loop a turn at a time (`SteppedRun`). Image decoders are features of
+  `elg-media` (`image-jpeg`, `image-gif`, ...; PNG is always built): a crate takes `elg-media` without its defaults,
+  and an example names the `eleganceui` features its page has (`features = [...]` in its
+  `[package.metadata.web.<example>]`). `cargo xtask web-perf` loads the page on a slowed network and CPU and prints
+  marks and zones (needs Node and a Chromium; its numbers compare one change with the next). The window follows the
+  system's colour scheme (`Window::dark_mode`, `Event::DarkModeChanged`) and `WindowHandle::set_title` sets the tab's
+  title. To try a change in a browser without a GUI, drive headless Chromium over its debugging port and take a
+  screenshot.
 - On Linux the build links with `ld.lld` (Debian package `lld`), on Windows with `rust-lld`, as `.cargo/config.toml`
   says; debug builds keep only line tables.
 - Generated files, never edited by hand: `cargo xtask design-tokens` writes
