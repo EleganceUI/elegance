@@ -15,6 +15,7 @@ use elg_ui::{
     TreeRef, View, ViewExt, Weight, build_accessibility_tree,
 };
 use std::cell::RefCell;
+use std::ops::Bound;
 use std::rc::Rc;
 
 fn near(a: f32, b: f32) -> bool {
@@ -467,6 +468,38 @@ fn a_link_in_a_text_is_reached_with_the_keyboard_and_read_as_a_link() {
 }
 
 #[test]
+fn a_link_is_read_with_the_names_of_the_views_in_it_also_after_it_was_only_measured_again() {
+    let label = Text::new("Ask ")
+        .child(
+            HStack::new()
+                .child(Text::new("@ada"))
+                .into_view()
+                .padding(4.0),
+        )
+        .child(Text::new(" too"));
+    let window = Window::sized(
+        Text::new("See, or ")
+            .child(Link::new(label.into_view(), || {}))
+            .child(Text::new(".")),
+        400.0,
+        100.0,
+    );
+
+    assert_eq!(labels_of(&window), ["See, or Ask @ada too."]);
+    assert!(window.find(AccessRole::Link, "Ask @ada too").is_some());
+
+    window.tree.size_that_fits(
+        window.root,
+        ProposedSize {
+            width: Some(123.0),
+            height: None,
+        },
+    );
+
+    assert!(window.find(AccessRole::Link, "Ask @ada too").is_some());
+}
+
+#[test]
 fn a_link_whose_style_adds_something_around_it_is_one_piece() {
     struct Boxed;
 
@@ -793,6 +826,31 @@ fn a_format_styles_parts_of_a_text_and_puts_views_in_the_place_of_others() {
     assert_eq!(counts, [2, 3], "{runs:?}");
     assert_ne!(runs[0].font, runs[1].font);
     assert_eq!(reds(&commands).len(), 1);
+}
+
+#[test]
+fn a_range_that_includes_its_end_has_all_of_the_character_that_is_there() {
+    let shown = |format: fn(&TextFormat)| {
+        let text = Text::new("a\u{ab}b\u{bb}cd").format(format);
+        let mut window = Window::sized(text, 400.0, 100.0);
+
+        formatted(&mut window);
+
+        labels_of(&window)
+    };
+    let quoted = shown(|text| {
+        let (from, to) = (text.find('\u{ab}').unwrap(), text.find('\u{bb}').unwrap());
+
+        text.replace(from..=to, Text::new("1"));
+    });
+    let after = shown(|text| {
+        let to = text.find('\u{bb}').unwrap();
+
+        text.replace((Bound::Excluded(to), Bound::Unbounded), Text::new("2"));
+    });
+
+    assert_eq!(quoted, ["a1cd"]);
+    assert_eq!(after, ["a\u{ab}b\u{bb}2"]);
 }
 
 #[test]
