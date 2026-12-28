@@ -60,6 +60,17 @@ database = ["elg-app/database"]
 # Headless testing helpers (`eleganceui::test`, re-exporting `elg-test`) for testing views and apps
 # without a display.
 test-utils = ["dep:elg-test"]
+# Embedded cross-platform WebView support (`WebView`, `WebViewHandle`).
+webview = [
+    "elg-platform/webview",
+    "elg-ui/webview",
+    "elg-app/webview",
+    "elg-test?/webview",
+]
 
 [lints]
 workspace = true
+
+[[test]]
+name = "webview"
+required-features = ["webview", "test-utils"]

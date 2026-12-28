@@ -1,16 +1,22 @@
-//! OS file drag-and-drop: `cargo run -p eleganceui-examples --example file-drop`.
+//! Files from the person, dropped or chosen: `cargo run -p eleganceui-examples --example file-drop`, and in a browser
+//! `cargo xtask web file-drop --serve`.
 //!
 //! Demonstrates per-view drop zones with live `.on_drop(is_targeted: ..., files: ...)` targeting,
 //! window-level drag state (`WindowRef::is_dragging_files`), app-wide fallback handling
-//! (`App::on_drop_with`), and cross-platform file reading (`eleganceui::desktop::read_file`).
+//! (`App::on_drop_with`), the dialogs for files and folders (`eleganceui::files::choose_files`, `choose_folders`), and
+//! reading them on every platform (`eleganceui::files::read_file`, `read_folder`).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use eleganceui::desktop::read_file;
+use eleganceui::files::{
+    ChooseFolderOptions, FileFilter, OpenFilesOptions, choose_files, choose_folders, read_file,
+    read_folder,
+};
 use eleganceui::prelude::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-fn summarize_files(target: &str, files: &[PathBuf], at: Point) -> String {
+/// The names of the files and how large they are, read in the same way whether they were dropped or chosen.
+fn describe_files(files: &[PathBuf]) -> String {
     let entries: Vec<String> = files
         .iter()
         .map(|path| {
@@ -23,9 +29,44 @@ fn summarize_files(target: &str, files: &[PathBuf], at: Point) -> String {
         })
         .collect();
 
+    entries.join(", ")
+}
+
+/// How many files a folder shows, so that a large one does not keep the window waiting.
+const SHOWN: usize = 20;
+
+/// The first files in `folder` and in the folders in it.
+fn files_in(folder: &Path) -> Vec<PathBuf> {
+    let mut folders = vec![folder.to_owned()];
+    let mut files = Vec::new();
+
+    while let Some(folder) = folders.pop() {
+        for entry in read_folder(&folder).unwrap_or_default() {
+            if files.len() == SHOWN {
+                return files;
+            }
+
+            if entry.is_folder {
+                folders.push(entry.path);
+            } else {
+                files.push(entry.path);
+            }
+        }
+    }
+
+    files
+}
+
+fn describe_folder(folder: &Path) -> String {
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+
+    format!("{name}/: {}", describe_files(&files_in(folder)))
+}
+
+fn summarize_files(target: &str, files: &[PathBuf], at: Point) -> String {
     format!(
         "{target} received {} at ({:.0}, {:.0})",
-        entries.join(", "),
+        describe_files(files),
         at.x,
         at.y
     )
@@ -79,6 +120,30 @@ fn DropZone(title: String, accent: Color, status: State<String>) -> impl IntoVie
 fn FileDropDemo(status: State<String>) -> impl IntoView {
     let window = Environment::<WindowKey>::new();
     let window_color = window.clone();
+    let open = move || {
+        choose_files(
+            OpenFilesOptions {
+                filters: vec![FileFilter::new("Text and images", &["txt", "md", "png"])],
+                multiple: true,
+                ..Default::default()
+            },
+            move |files| {
+                status.set(if files.is_empty() {
+                    "No files chosen".to_owned()
+                } else {
+                    format!("Chose {}", describe_files(&files))
+                });
+            },
+        );
+    };
+    let open_folder = move || {
+        choose_folders(ChooseFolderOptions::default(), move |folders| {
+            status.set(match folders.first() {
+                Some(folder) => format!("Chose {}", describe_folder(folder)),
+                None => "No folder chosen".to_owned(),
+            });
+        });
+    };
 
     elg! {
         VStack(spacing: 16) {
@@ -111,6 +176,10 @@ fn FileDropDemo(status: State<String>) -> impl IntoView {
                     status: status,
                 )
             }
+            HStack(spacing: 8) {
+                Button("Open files…", open)
+                Button("Open folder…", open_folder)
+            }
             Text("{status}").font(.callout)
         }
         .padding(24)
@@ -127,7 +196,7 @@ fn main() -> Result<std::process::ExitCode, Error> {
         })
     });
     app.window(
-        WindowDesc::new("File Drop").size(620, 320),
+        WindowDesc::new("File Drop").size(620, 380),
         FileDropDemo { status },
     );
     app.run()

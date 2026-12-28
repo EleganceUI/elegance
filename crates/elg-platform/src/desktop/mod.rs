@@ -29,7 +29,9 @@ pub use files::{
     ChooseFolderOptions, DialogFilter, FileFilter, OpenFilesOptions, SaveFileOptions,
     normalise_filters, save_file_name,
 };
-pub use given::{KEPT_BYTES, keep_given_file, read_file};
+pub use given::{
+    FolderEntry, KEPT_BYTES, keep_given_file, keep_given_folder, read_file, read_folder,
+};
 pub use launcher::{ProgressState, clamp_progress, set_badge, set_progress};
 pub use notify::Notification;
 pub use open::{open_path, open_url, reveal_in_file_manager};

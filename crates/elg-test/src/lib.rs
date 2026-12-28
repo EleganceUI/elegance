@@ -47,6 +47,8 @@ mod desktop;
 mod pixels;
 mod platform;
 mod storage;
+#[cfg(feature = "webview")]
+mod webview;
 mod window;
 
 #[cfg(feature = "app")]
@@ -59,6 +61,8 @@ pub use platform::{
     Control, FakePlatform, FakeWindow, PopupFrame, Shown, WindowLog, held_in, images_in,
 };
 pub use storage::{FakeStorage, StorageSession};
+#[cfg(feature = "webview")]
+pub use webview::{FakeHistoryAction, FakeWebView, FakeWebViewHost};
 pub use window::{
     DEFAULT_HEIGHT, DEFAULT_WIDTH, TestWindow, TestWindowOptions, bundled_fonts,
     pointer_button_event, pointer_moved_event,

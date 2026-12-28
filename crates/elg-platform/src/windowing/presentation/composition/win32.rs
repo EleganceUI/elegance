@@ -204,8 +204,10 @@ struct Visual {
 impl Visual {
     fn over(window: HWND) -> windows::core::Result<Self> {
         let device = shared_dcomp()?;
-        // SAFETY: the window is a live one of this process; the visual goes above its own surface.
-        let target = unsafe { device.0.CreateTargetForHwnd(window, true)? };
+        // SAFETY: the window is a live one of this process; `topmost = false` places the visual
+        // above the window's own redirection surface and below native child HWNDs (such as
+        // embedded WebView2 hosts).
+        let target = unsafe { device.0.CreateTargetForHwnd(window, false)? };
         // SAFETY: a new visual of the device.
         let visual = unsafe { device.0.CreateVisual()? };
 
