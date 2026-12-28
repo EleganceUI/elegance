@@ -8,7 +8,7 @@
 
 ## Drag & Drop
 
-### In-App Drag & Drop (`DraggableExt`, `DropDestinationExt`)
+### In-App Drag & Drop (`EventExt`)
 
 Transfer typed Rust payloads between views with optional custom previews and targeting state:
 
@@ -30,7 +30,7 @@ elg! {
 }
 ```
 
-### OS File & Text Drops (`DropExt`)
+### OS File & Text Drops (`EventExt`)
 
 Accept files or text dragged from outside the application with `.on_drop_with(|o| ...)` (or `.on_drop(is_targeted: ..., files: ..., text: ...)` in `elg!`). Always read dropped files using `eleganceui::desktop::read_file(&path)` so the same code works on desktop and web (see `examples/file-drop.rs`).
 
@@ -41,7 +41,7 @@ Accept files or text dragged from outside the application with `.on_drop_with(|o
 - **System integration:** `desktop::notify` (OS notifications), `desktop::set_badge`, `desktop::set_progress`, `desktop::TrayIcon` (system tray with menus), `desktop::open_url`, `desktop::open_path`, `desktop::reveal_in_file_manager`.
 - **Deep links:** Handle OS URL launches (`myapp://...`) with `App::on_open_urls` (forwarded automatically to mounted `Router` views).
 
-## Focus Management (`FocusExt`, `EventExt`)
+## Focus Management (`EventExt`)
 
 - `.focusable(true)` and `.focused(binding)` opt views into Tab traversal and two-way focus binding.
 - `.focus_scope()` / `.focus_scope_with(...)` provides a `FocusHandle` via `FocusScopeKey` and restores previous focus on unmount.

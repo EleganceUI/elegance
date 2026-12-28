@@ -15,7 +15,7 @@
 // outline.rs for one every view has). It recolors the title, which only the card can reach.
 // In elg!, `.name(key: v)` calls `.name_with(|o| o.key(v))`, so the named arguments are the
 // builder methods of `Highlight`, the options `highlighted_with` takes. It works where the
-// expression is still a `Card`: put it before modifiers that make the card a plain `View`.
+// expression is still a `Card`: put it before the modifiers that go around the card.
 
 use eleganceui::prelude::*;
 

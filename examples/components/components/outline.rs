@@ -1,8 +1,8 @@
 // A modifier every view has: `.outlined(color: .outline, radius: 10, width: 1)`.
 //
-// A trait implemented for everything that's `IntoView` adds the method to every view, as
-// Elegance's own modifiers are. (A modifier for one component is a method on that component
-// instead: see `.highlighted` in card.rs.)
+// A trait implemented for everything that's `IntoView` adds the method to every view, components
+// that derive nothing included. (Elegance's own modifiers are only on the components that derive
+// them. A modifier for one component is a method on that component: see `.highlighted` in card.rs.)
 //
 // In elg!, `.name(a, key: v)` calls `.name_with(a, |o| o.key(v))`. So named arguments come from
 // an `outlined_with` method that takes a closure over an options struct, and the options'

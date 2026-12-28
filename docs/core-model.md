@@ -54,6 +54,8 @@ fn Badge(text: String, #[prop(default)] compact: bool) -> impl IntoView {
 }
 ```
 
+Modifiers used *on* a component are the ones it derives: `#[derive(ViewExt)]` under `#[component]` for all, `#[derive(LayoutExt, EventExt)]` for some. See [Modifiers of Your Components](modifiers.md#modifiers-of-your-components).
+
 When a component updates in place (`ViewNode::update`), `State::new` returns the existing state handle keyed by source location so local state survives prop changes.
 
 ## Fine-Grained Reactivity
@@ -89,9 +91,9 @@ impl EnvironmentKey for CompactKey {
 }
 ```
 
-## View Lifecycle, Tasks, and Identity (`LifecycleExt`)
+## View Lifecycle, Tasks, and Identity (`LifecycleExt`, `Placement`)
 
-Every `IntoView` supports lifecycle and identity modifiers from `LifecycleExt` (imported via `eleganceui::prelude::*`):
+The views of the framework, and components that derive `LifecycleExt`, have the lifecycle modifiers. `.id(...)` is in `Placement`, which every view has (both are imported via `eleganceui::prelude::*`):
 
 - **`.on_appear(action)`:** Runs once after the update that mounts the view, in the view's own scope (timers and effects started inside it end when the view unmounts).
 - **`.on_disappear(action)`:** Runs when a mounted view unmounts (branch closes, list item removed, window closes).
