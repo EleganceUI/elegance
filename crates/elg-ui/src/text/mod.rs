@@ -973,7 +973,7 @@ impl GestureRecognizer for TextSelector {
                     && event.source != PointerSource::Touch
                     && self.data.borrow().selectable;
 
-                self.begun = selects.then(|| *event);
+                self.begun = selects.then_some(*event);
             }
             PointerKind::Move => {
                 let far = |begun: &PointerEvent| {
