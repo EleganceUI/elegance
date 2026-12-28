@@ -232,6 +232,13 @@ pub trait Platform {
     fn can_wait(&self) -> bool {
         true
     }
+
+    /// Returns a webview backend bound to `window`, when embedded webviews are supported on this
+    /// platform and window.
+    #[cfg(feature = "webview")]
+    fn webview_backend(&self, _window: WindowId) -> Option<Rc<dyn crate::webview::WebViewBackend>> {
+        None
+    }
 }
 
 #[cfg(test)]

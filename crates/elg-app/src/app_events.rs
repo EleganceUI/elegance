@@ -227,7 +227,7 @@ impl App {
     /// that kind of drop, with locations in window points from the top left corner of the window.
     ///
     /// Throws a usage error if the app is already running or if `options` takes neither files nor
-    /// text. Use `eleganceui::desktop::read_file` to read dropped file paths across desktop and
+    /// text. Use `eleganceui::files::read_file` to read dropped file paths across desktop and
     /// web.
     ///
     /// ```no_run

@@ -38,6 +38,10 @@ impl Run<'_> {
         state
             .popups
             .set_supported(self.platform().supports_popups());
+        #[cfg(feature = "webview")]
+        if !popup_made {
+            *state.webview_backend.borrow_mut() = self.platform().webview_backend(id);
+        }
         state.facts.set_current_monitor(
             self.platform()
                 .window(id)

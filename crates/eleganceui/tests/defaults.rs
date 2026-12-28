@@ -1,6 +1,6 @@
 //! Default values: what an event, a pose and a tray entry are before anything is set.
 
-use eleganceui::desktop::TrayMenuItem;
+use eleganceui::platform::TrayMenuItem;
 use eleganceui::prelude::*;
 
 #[test]

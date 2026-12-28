@@ -19,6 +19,8 @@ mod probe;
 pub mod storage;
 mod system;
 pub mod web;
+#[cfg(feature = "webview")]
+pub mod webview;
 #[cfg(all(feature = "system", windows))]
 pub(crate) mod win32_util;
 #[cfg(feature = "system")]
