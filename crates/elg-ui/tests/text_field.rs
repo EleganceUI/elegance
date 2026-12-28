@@ -1506,3 +1506,14 @@ fn scroll_to_caret_reveals_active_caret_inside_enclosing_scroll_views() {
 
     set_frame_time(0.0);
 }
+
+#[test]
+fn a_field_of_several_lines_is_told_as_one() {
+    for (lines, role) in [(1, AccessRole::TextField), (4, AccessRole::TextArea)] {
+        let field = TextField::new("Note", text("")).line_limit(lines);
+        let window = Window::sized(field.into_view(), 200.0, 100.0);
+        let access = access_of(&window, 200.0, 100.0);
+
+        assert!(access.nodes.iter().any(|node| node.info.role == role));
+    }
+}

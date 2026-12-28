@@ -822,7 +822,7 @@ impl ElementKind for FieldElement {
 
         info.role = if state.editor.is_secure() {
             AccessRole::PasswordField
-        } else if state.editor.is_area() {
+        } else if state.editor.multiline() {
             AccessRole::TextArea
         } else {
             AccessRole::TextField
