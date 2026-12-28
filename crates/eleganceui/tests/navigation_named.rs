@@ -76,31 +76,3 @@ fn split_views_take_panes_and_divider_options() {
 
     assert!(size_of(split.into_view(), 200.0, 100.0).0 >= 22.0);
 }
-
-#[test]
-fn a_navigation_stack_takes_its_path_and_its_pages_by_name() {
-    let path = State::new(vec!["a".to_string()]);
-    let view = elg! {
-        NavigationStack(
-            path,
-            destination: |route: &String| elg! { Text(route.clone()) },
-            root_title: "Home",
-            transition: .fade,
-            back_gestures: false,
-        ) {
-            Rectangle().frame(40, 30)
-        }
-    };
-
-    assert!(size_of(view.into_view(), 200.0, 100.0).0 > 0.0);
-}
-
-#[test]
-fn a_navigation_stack_without_a_destination_is_a_usage_error() {
-    let result = std::panic::catch_unwind(|| {
-        let path = State::new(Vec::<String>::new());
-        let _ = elg! { NavigationStack(path) { Rectangle() } }.into_view();
-    });
-
-    assert!(result.is_err());
-}

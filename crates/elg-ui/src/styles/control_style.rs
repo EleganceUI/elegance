@@ -28,9 +28,6 @@ use crate::floating::sheet::{AnySheetStyle, DefaultSheetStyle, PlainSheetStyle};
 use crate::floating::tooltip::{AnyTooltipStyle, DefaultTooltipStyle, PlainTooltipStyle};
 use crate::menus::menu::{AnyMenuStyle, DefaultMenuStyle, PlainMenuStyle};
 use crate::menus::menu_picker::MenuPickerStyle;
-use crate::navigation::navigation_style::{
-    AnyNavigationStackStyle, BarNavigationStackStyle, PlainNavigationStackStyle,
-};
 use crate::text::text_field::{
     AnyTextFieldStyle, PlainTextFieldStyle, RoundedBorderTextFieldStyle,
 };
@@ -80,7 +77,6 @@ impl_control_style! {
     AnyTabStyle: [UnderlineTabStyle, PillTabStyle, CardTabStyle],
     AnyToggleStyle: [SwitchToggleStyle],
     AnyTextFieldStyle: [RoundedBorderTextFieldStyle, PlainTextFieldStyle],
-    AnyNavigationStackStyle: [PlainNavigationStackStyle, BarNavigationStackStyle],
     AnyAlertStyle: [DefaultAlertStyle],
     AnyPopoverStyle: [DefaultPopoverStyle, PlainPopoverStyle],
     AnySheetStyle: [DefaultSheetStyle, PlainSheetStyle],

@@ -1,16 +1,13 @@
 //! Reactive [`Navigator`] (`Environment<RouterKey>`), navigation guards (`on_before_navigate`),
-//! deep-link dispatch (`DeepLinkChannel`), and `NavigationStack` bridge.
+//! and deep-link dispatch (`DeepLinkChannel`).
 
-use crate::controls::control::IntoBinding;
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::router::routable::{Routable, RouteParam};
 use crate::router::slot::Presence;
 use crate::router::url_path::UrlPath;
 use elg_core::{AppCode, run_app_code};
 use elg_platform::{HistoryBackend, HistoryDirection, HistorySubscription};
-use elg_reactive::{
-    Binding, DeferEffects, State, effect, has_scope, on_scope_end, untrack, without_scope,
-};
+use elg_reactive::{Binding, DeferEffects, State, has_scope, on_scope_end, untrack, without_scope};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -341,6 +338,10 @@ impl RouterCore {
 
     pub(crate) fn external_url(&self, app_url: &str) -> String {
         self.backend.external_url(app_url)
+    }
+
+    pub(crate) fn set_open_handler(&self, handler: Option<OpenInNewWindowHandler>) {
+        self.open_new_target.replace(handler);
     }
 
     pub(crate) fn open_in_new_target(&self, app_url: &str) {
@@ -1010,12 +1011,6 @@ impl Navigator {
             core.open_in_new_target(app_url);
         }
     }
-
-    /// Bridges this router with a [`NavigationStack`](crate::NavigationStack)'s `Binding<Vec<R>>`
-    /// so pushes, pops, and swipe-back gestures stay synchronized with URLs.
-    pub fn sync_stack<R: Routable>(&self, root: R, path: impl IntoBinding<Vec<R>>) {
-        bind_navigation_stack(self.clone(), root, path);
-    }
 }
 
 /// Environment key providing the active [`Navigator`] inside a [`Router`](crate::Router).
@@ -1028,147 +1023,5 @@ impl EnvironmentKey for RouterKey {
 
     fn default_value(_: &EnvironmentValues) -> Navigator {
         Navigator::none()
-    }
-}
-
-/// Bridges a URL [`Navigator`] with a [`NavigationStack`](crate::NavigationStack)'s
-/// `Binding<Vec<R>>`.
-///
-/// Must be called inside a reactive `Scope` (such as a component body); the synchronization
-/// effects clean up automatically when that scope ends.
-pub fn bind_navigation_stack<R: Routable>(
-    navigator: Navigator,
-    root: R,
-    path: impl IntoBinding<Vec<R>>,
-) {
-    let path = path.into_binding();
-    let syncing = Rc::new(Cell::new(false));
-    let last_len = Rc::new(Cell::new(0_usize));
-
-    // Seed initial stack state from the router's current route.
-    untrack(|| {
-        if let Some(current) = navigator.current::<R>() {
-            syncing.set(true);
-
-            if current == root {
-                path.set(Vec::new());
-                last_len.set(0);
-            } else {
-                path.set(vec![current]);
-                last_len.set(1);
-            }
-
-            syncing.set(false);
-        }
-    });
-
-    // Router -> NavigationStack.
-    {
-        let nav = navigator.clone();
-        let root = root.clone();
-        let syncing = syncing.clone();
-        let last_len = last_len.clone();
-
-        effect(move || {
-            let url = nav.current_url();
-
-            if syncing.get() {
-                return;
-            }
-
-            let Some(route) = R::from_url(&url) else {
-                return;
-            };
-
-            let direction = nav.direction();
-
-            untrack(|| {
-                let mut stack = path.get();
-
-                if route == root {
-                    if stack.is_empty() {
-                        return;
-                    }
-                    stack.clear();
-                } else if stack.last() == Some(&route) {
-                    return;
-                } else {
-                    match direction {
-                        NavigationDirection::Forward => {
-                            stack.push(route);
-                        }
-                        NavigationDirection::Back => {
-                            if let Some(pos) = stack.iter().rposition(|item| item == &route) {
-                                stack.truncate(pos + 1);
-                            } else if !stack.is_empty() {
-                                stack.pop();
-                                if stack.last() != Some(&route) {
-                                    stack.push(route);
-                                }
-                            } else {
-                                stack.push(route);
-                            }
-                        }
-                        NavigationDirection::Replace => {
-                            if let Some(last) = stack.last_mut() {
-                                *last = route;
-                            } else {
-                                stack.push(route);
-                            }
-                        }
-                    }
-                }
-
-                syncing.set(true);
-                last_len.set(stack.len());
-                path.set(stack);
-                syncing.set(false);
-            });
-        });
-    }
-
-    // NavigationStack -> Router.
-    {
-        let nav = navigator;
-
-        effect(move || {
-            let stack = path.get();
-
-            if syncing.get() {
-                return;
-            }
-
-            let prev_len = last_len.replace(stack.len());
-
-            untrack(|| {
-                let target = stack.last().cloned().unwrap_or_else(|| root.clone());
-                let current = nav.current::<R>();
-
-                if current.as_ref() == Some(&target) {
-                    return;
-                }
-
-                syncing.set(true);
-
-                if stack.len() < prev_len {
-                    // User popped or swiped back in NavigationStack.
-                    if nav.can_go_back() {
-                        let target_url = target.to_url();
-
-                        if nav.back() && nav.current_url() != target_url {
-                            nav.replace(target);
-                        }
-                    } else {
-                        nav.replace(target);
-                    }
-                } else if stack.len() > prev_len {
-                    nav.push(target);
-                } else {
-                    nav.replace(target);
-                }
-
-                syncing.set(false);
-            });
-        });
     }
 }

@@ -15,7 +15,7 @@ mod tests;
 pub use navigator::{
     DeepLinkChannel, DeepLinkKey, GuardHandle, NavigateAnswer, NavigateRequest,
     NavigationDirection, NavigationGuard, Navigator, OpenInNewWindowHandler, OpenInNewWindowKey,
-    RouterKey, bind_navigation_stack,
+    RouterKey,
 };
 pub use routable::{
     LayoutLayer, LayoutStack, Routable, RouteParam, RouteRestParam, UntypedRoute, route_helpers,

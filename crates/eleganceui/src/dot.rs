@@ -39,9 +39,9 @@ use elg_platform::{AccessRole, Key, LiveRegion, PointerButton, TitleBar};
 use elg_ui::{
     ColorScheme, ContentMode, CoordinateSpace, DragActivation, DragAxis, FloatingAlignment,
     FloatingBoundary, FloatingEdge, FloatingOverflow, Font, GesturePriority, ImageInterpolation,
-    ImageRenderingMode, LayoutAxes, MatchedGeometryProperties, PageTransition, PointerStyle, Prop,
-    ScrollAxes, ScrollSnapBehavior, StrokePaintOrder, TabPlacement, TextAlignment, ThemeBlur,
-    ThemeColor, TruncationMode, Weight, WindowControlsStyle,
+    ImageRenderingMode, LayoutAxes, MatchedGeometryProperties, PointerStyle, Prop, ScrollAxes,
+    ScrollSnapBehavior, StrokePaintOrder, TabPlacement, TextAlignment, ThemeBlur, ThemeColor,
+    TruncationMode, Weight, WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -247,9 +247,6 @@ dots! {
     local { CoordinateSpace => CoordinateSpace::Local }
     container { FloatingBoundary => FloatingBoundary::Container }
 
-    // Navigation stacks.
-    fade { PageTransition => PageTransition::Fade }
-
     // Gestures, clicks, and text truncation.
     high { GesturePriority => GesturePriority::High }
     head { TruncationMode => TruncationMode::Head }
@@ -336,7 +333,7 @@ dots! {
     skew_x { KeyframeProperty => KeyframeProperty::SkewX }
     skew_y { KeyframeProperty => KeyframeProperty::SkewY }
     blur { KeyframeProperty => KeyframeProperty::Blur }
-    slide { Transition => Transition::slide(), PageTransition => PageTransition::Slide }
+    slide { Transition => Transition::slide() }
     animation { TimelineSchedule => TimelineSchedule::animation() }
     pause_animation { ReducedMotionPolicy => ReducedMotionPolicy::PauseAnimation }
     pause_all { ReducedMotionPolicy => ReducedMotionPolicy::PauseAll }
@@ -418,7 +415,6 @@ dots! {
     not_allowed { PointerStyle => PointerStyle::NotAllowed }
     none {
         AccessRole => AccessRole::None,
-        PageTransition => PageTransition::None,
         ScrollSnapBehavior => ScrollSnapBehavior::None,
     }
     group { AccessRole => AccessRole::Group }

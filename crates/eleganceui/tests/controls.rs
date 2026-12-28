@@ -180,22 +180,6 @@ fn split_views_take_their_panes_from_the_block_and_a_navigation_split_view_its_c
 }
 
 #[test]
-fn a_navigation_stack_shows_the_root_and_makes_pages_of_routes() {
-    let path = State::new(Vec::<i32>::new());
-    let view = elg! {
-        NavigationStack(path, elg! { Rectangle().frame(30, 30) }, |route: &i32| {
-            let route = *route;
-
-            elg! { Text("page {route}") }.into_view()
-        })
-    };
-
-    let (width, height) = size_of(view.into_view());
-
-    assert!(width > 0.0 && height > 0.0);
-}
-
-#[test]
 fn lazy_stacks_take_a_for_each_as_their_block_and_options_by_name() {
     let items = State::new(vec![1, 2, 3]);
     let view = elg! {

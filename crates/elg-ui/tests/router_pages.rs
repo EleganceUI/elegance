@@ -74,7 +74,7 @@ impl Log {
 
     fn page_with(&self, route: &UntypedRoute, content: View) -> View {
         Page {
-            path: route.url().path().to_owned(),
+            path: route.url().path(),
             log: self.clone(),
             content,
         }
@@ -453,6 +453,35 @@ fn a_page_follows_a_swipe_back_and_goes_when_it_was_far_enough() {
     assert_eq!(drawn_at(&window), [0.0]);
 
     set_frame_time(0.0);
+}
+
+#[test]
+fn a_flick_goes_back_and_a_scroll_up_and_down_does_not() {
+    let log = Log::default();
+    let mut window = routed(&log, |router| router);
+    let navigator = log.navigator("/");
+
+    go(&mut window, &navigator, "/a");
+
+    let mut event = ScrollEvent::new(Point::new(150.0, 100.0), -20.0, 200.0);
+
+    event.precise = true;
+    event.phase = GesturePhase::Began;
+    event.time = 1.0;
+
+    window.events.scroll(event);
+    swipe(&mut window, GesturePhase::Changed, -200.0, 1.1);
+    swipe(&mut window, GesturePhase::Ended, 0.0, 1.2);
+
+    assert!(log.navigator("/a").is_page_shown());
+
+    // A short way, fast.
+    swipe(&mut window, GesturePhase::Began, 0.0, 2.0);
+    swipe(&mut window, GesturePhase::Changed, -20.0, 2.02);
+    swipe(&mut window, GesturePhase::Changed, -20.0, 2.04);
+    swipe(&mut window, GesturePhase::Ended, 0.0, 2.05);
+
+    assert!(navigator.is_page_shown());
 }
 
 #[test]

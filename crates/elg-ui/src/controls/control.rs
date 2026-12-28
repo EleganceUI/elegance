@@ -729,7 +729,7 @@ impl ControlMotion {
 }
 
 /// Maps a typed selection `Binding<T>` and a list of values `Vec<T>` onto tracked index-based
-/// read/write closures shared by [`Picker`](crate::Picker) and [`TabView`](crate::TabView).
+/// read/write closures for [`Picker`](crate::Picker).
 #[derive(Clone)]
 pub(crate) struct IndexedSelection {
     selected: Rc<dyn Fn() -> Option<usize>>,
@@ -779,9 +779,9 @@ impl IndexedSelection {
     }
 }
 
-/// Reactive wrapper around [`IndexedSelection`] created inside `lower` so controls like
-/// [`Picker`](crate::Picker) and [`TabView`](crate::TabView) can swap selection bindings and
-/// option values in place without rebuilding their style bodies.
+/// Reactive wrapper around [`IndexedSelection`] created inside `lower` so that
+/// [`Picker`](crate::Picker) can swap its selection binding and option values in place without
+/// rebuilding its style body.
 #[derive(Clone)]
 pub(crate) struct LiveIndexedSelection {
     inner: Rc<RefCell<IndexedSelection>>,

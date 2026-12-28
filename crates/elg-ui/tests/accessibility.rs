@@ -11,7 +11,7 @@ use elg_ui::{
     Progress, ScrollView, Separator, Slider, Text, TextField, Toggle, ToggleState, VStack,
     build_accessibility_tree, perform_access_request,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 fn tree_of(window: &Window) -> AccessTree {
@@ -308,21 +308,17 @@ fn a_separator_a_scroll_view_and_the_focus_have_nodes_and_focus_is_taken_by_what
 }
 
 #[test]
-fn a_covered_page_of_a_navigation_stack_is_left_out() {
-    let path = State::new(Vec::<i32>::new());
-    let mut window = Window::fill(
-        elg_ui::NavigationStack::new(path, Text::new("Root"), |_: &i32| {
-            Text::new("Page").into_view()
-        })
-        .options(elg_ui::NavigationStackOptions {
-            transition: elg_ui::PageTransition::None,
-            animation: None,
-            ..elg_ui::NavigationStackOptions::default()
-        })
-        .into_view(),
-    );
+fn a_covered_page_of_a_router_is_left_out() {
+    let navigator: Rc<RefCell<elg_ui::Navigator>> = Rc::default();
+    let found = navigator.clone();
+    let router = elg_ui::Router::<elg_ui::UntypedRoute>::local("/root").render(move |route| {
+        *found.borrow_mut() = elg_ui::Environment::<elg_ui::RouterKey>::new().get();
 
-    path.set(vec![1]);
+        Text::new(route.url().path()).into_view()
+    });
+    let mut window = Window::fill(router);
+
+    navigator.borrow().push_url("/page");
     window.frame();
     window.relayout();
 
@@ -331,7 +327,7 @@ fn a_covered_page_of_a_navigation_stack_is_left_out() {
         .map(|node| node.info.label.clone())
         .collect();
 
-    assert_eq!(labels, ["Page"]);
+    assert_eq!(labels, ["/page"]);
 }
 
 #[test]

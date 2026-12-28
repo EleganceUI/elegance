@@ -70,7 +70,7 @@ impl PartialEq for ResolvedSnapshot {
 }
 
 /// What the pages of a router do besides showing the route.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PageBehavior {
     /// How many pages each slot keeps alive for Back.
     pub keep: usize,

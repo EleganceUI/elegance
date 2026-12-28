@@ -18,6 +18,7 @@ use crate::router::slot::{
 use crate::router::url_path::UrlPath;
 use crate::text::Text;
 use crate::tree::ElementId;
+use crate::view::update::UpdateOutcome;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use crate::window::window_host::WindowKey;
 use elg_animation::{Animation, Transition};
@@ -25,7 +26,7 @@ use elg_platform::{
     HistoryBackend, HistoryMode, Key, MemoryHistory, PointerButton, apple_keys, system_history,
 };
 use elg_reactive::{State, effect, on_scope_end, untrack};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 type RenderOverride<R> = Rc<dyn Fn(&R) -> View>;
@@ -105,7 +106,7 @@ impl<R: Routable> Router<R> {
     /// route here, as nothing else can show it.
     pub fn local(initial_url: impl Into<String>) -> Self {
         Self {
-            history: Some(Rc::new(MemoryHistory::new(initial_url))),
+            initial_url: Some(initial_url.into()),
             sync_title: false,
             deep_links: false,
             is_local: true,
@@ -281,46 +282,182 @@ impl<R: Routable> Router<R> {
 
 impl<R: Routable> IntoView for Router<R> {
     fn into_view(self) -> View {
-        View::new(RouterNode {
-            mode: self.mode,
-            initial_url: self.initial_url,
-            history: self.history,
-            render: self.render,
-            fallback: self.fallback,
-            guards: self.guards,
-            sync_title: self.sync_title,
-            title_template: self.title_template,
-            keyboard_shortcuts: self.keyboard_shortcuts,
-            mouse_navigation: self.mouse_navigation,
-            deep_links: self.deep_links,
-            slot_transition: self.slot_transition,
-            slot_animation: self.slot_animation,
-            on_open_new_target: self.on_open_new_target,
-            pages: self.pages,
-            is_local: self.is_local,
-        })
+        View::new(RouterNode(Rc::new(self)))
     }
 }
 
 impl<R: Routable> BasicView for Router<R> {}
 
-struct RouterNode<R: Routable> {
-    mode: HistoryMode,
-    initial_url: Option<String>,
-    history: Option<Rc<dyn HistoryBackend>>,
-    render: Option<RenderOverride<R>>,
-    fallback: Option<FallbackBuilder>,
-    guards: Vec<NavigationGuard>,
-    sync_title: bool,
-    title_template: Option<TitleTemplate>,
-    keyboard_shortcuts: bool,
-    mouse_navigation: bool,
-    deep_links: bool,
-    slot_transition: SlotTransition,
-    slot_animation: Option<Animation>,
-    on_open_new_target: Option<OpenInNewWindowHandler>,
-    pages: PageBehavior,
-    is_local: bool,
+struct RouterNode<R: Routable>(Rc<Router<R>>);
+
+/// A router that is mounted, which goes on when the view around it describes it anew.
+struct LiveRouter<R: Routable> {
+    core: Rc<RouterCore>,
+    resolved: State<ResolvedSnapshot>,
+    /// What describes it now.
+    router: RefCell<Rc<Router<R>>>,
+    /// What its pages are in.
+    environment: RefCell<EnvironmentValues>,
+    /// The slot of the pages, with what it listens for.
+    root: RefCell<View>,
+}
+
+/// What the element of a router keeps its [`LiveRouter`] under.
+const ROUTER_BINDING: &str = "router";
+
+impl<R: Routable> LiveRouter<R> {
+    /// Gives the slots what the current URL shows, and the window its title. `last` is the URL that was shown before.
+    fn show(&self, last: Option<&UrlPath>, direction: NavigationDirection) {
+        let router = self.router.borrow().clone();
+        let environment = self.environment.borrow().clone();
+        let (resolved, title) = {
+            let _environment = crate::environment::EnvironmentScope::enter(&environment);
+
+            resolve_route::<R>(
+                &self.core,
+                &self.core.current_url_peek(),
+                last,
+                self.core.generation(),
+                direction,
+                &router.render,
+                &router.fallback,
+            )
+        };
+
+        self.core.set_title(title.clone());
+        self.resolved.set(ResolvedSnapshot(Rc::new(resolved)));
+
+        if router.sync_title
+            && let Some(title) = title
+        {
+            let formatted = match &router.title_template {
+                Some(template) => template(&title),
+                None => title,
+            };
+
+            environment.get::<WindowKey>().set_title(formatted);
+        }
+    }
+
+    /// The answer of the guards that the router was described with: that of the first that does not let the
+    /// navigation proceed.
+    fn ask_guards(&self, request: &NavigateRequest) -> NavigateAnswer {
+        let router = self.router.borrow().clone();
+
+        router
+            .guards
+            .iter()
+            .map(|guard| guard(request))
+            .find(|answer| !matches!(answer, NavigateAnswer::Proceed))
+            .unwrap_or(NavigateAnswer::Proceed)
+    }
+}
+
+impl<R: Routable> Router<R> {
+    /// The history of a router that starts now.
+    fn backend(&self) -> Rc<dyn HistoryBackend> {
+        let initial_url = self.initial_url.as_deref();
+
+        match &self.history {
+            Some(history) => history.clone(),
+            None if self.is_local => Rc::new(MemoryHistory::new(initial_url.unwrap_or("/"))),
+            None => system_history(self.mode.clone(), initial_url),
+        }
+    }
+
+    /// What handles a link that is to open elsewhere.
+    fn open_handler(&self, context: &LowerContext) -> Option<OpenInNewWindowHandler> {
+        self.on_open_new_target
+            .clone()
+            .or_else(|| untrack(|| context.environment().get::<OpenInNewWindowKey>()))
+    }
+
+    /// What the pages are in: the environment of the router with what the slots and the navigator read.
+    fn page_environment(
+        &self,
+        context: &LowerContext,
+        navigator: &Navigator,
+        resolved: State<ResolvedSnapshot>,
+    ) -> EnvironmentValues {
+        let mut environment = context.environment().clone();
+
+        environment.set::<RouterKey>(navigator.clone());
+        environment.set::<RouterDepthKey>(0);
+        environment.set::<RouterOutletKey>(Some(RouterOutlet {
+            resolved,
+            behavior: self.pages,
+        }));
+
+        if self.is_local {
+            let here = navigator.clone();
+            let open_here: OpenInNewWindowHandler = Rc::new(move |url: &str| here.push_url(url));
+
+            environment.set::<OpenInNewWindowKey>(Some(open_here));
+        }
+
+        environment
+    }
+
+    /// The root slot, with the keys and the buttons of the mouse that go back and forward.
+    fn root_slot(&self, navigator: &Navigator) -> View {
+        let mut root = Slot {
+            transition: self.slot_transition.clone(),
+            animation: self.slot_animation.clone(),
+            catch_bounds: self.mouse_navigation,
+        }
+        .into_view();
+
+        if self.mouse_navigation {
+            let navigator = navigator.clone();
+
+            root = root.on_pointer(move |event: &PointerEvent| {
+                if event.kind != PointerKind::Down {
+                    return false;
+                }
+
+                match event.button {
+                    PointerButton::Back => navigator.back(),
+                    PointerButton::Forward => navigator.forward(),
+                    _ => false,
+                }
+            });
+        }
+
+        if self.keyboard_shortcuts {
+            let navigator = navigator.clone();
+
+            root = root.on_key(move |event: &KeyEvent| {
+                if is_back_shortcut(event) {
+                    return navigator.back();
+                }
+
+                if is_forward_shortcut(event) {
+                    return navigator.forward();
+                }
+
+                false
+            });
+        }
+
+        root
+    }
+
+    /// Whether a router that `old` described can go on as this one: it is of the same history, and listens for the same.
+    /// Where a router starts says nothing of one that has started.
+    fn goes_on(&self, old: &Self) -> bool {
+        let same_history = match (&self.history, &old.history) {
+            (Some(new), Some(old)) => Rc::ptr_eq(new, old),
+            (None, None) => self.mode == old.mode,
+            _ => false,
+        };
+
+        same_history
+            && self.is_local == old.is_local
+            && self.pages == old.pages
+            && self.keyboard_shortcuts == old.keyboard_shortcuts
+            && self.mouse_navigation == old.mouse_navigation
+            && self.deep_links == old.deep_links
+    }
 }
 
 fn resolve_route<R: Routable>(
@@ -462,181 +599,156 @@ impl<R: Routable> ViewNode for RouterNode<R> {
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let backend = self
-            .history
-            .clone()
-            .unwrap_or_else(|| system_history(self.mode.clone(), self.initial_url.as_deref()));
-
-        let open_handler = self
-            .on_open_new_target
-            .clone()
-            .or_else(|| untrack(|| context.environment().get::<OpenInNewWindowKey>()));
-
-        let core = RouterCore::new(backend, open_handler);
-
-        for guard in &self.guards {
-            let _ = core.add_guard(guard.clone(), None);
-        }
-
+        let router = &self.0;
+        let backend = router.backend();
+        let core = RouterCore::new(backend, router.open_handler(context));
         let navigator = Navigator::from_core(&core);
-        let resolved_state = State::new(ResolvedSnapshot::default());
+        let resolved = State::new(ResolvedSnapshot::default());
+        let environment = router.page_environment(context, &navigator, resolved);
+        let root = router.root_slot(&navigator);
+        let live = Rc::new(LiveRouter {
+            core: core.clone(),
+            resolved,
+            router: RefCell::new(router.clone()),
+            environment: RefCell::new(environment.clone()),
+            root: RefCell::new(root.clone()),
+        });
 
-        let mut env: EnvironmentValues = context.environment().clone();
-        env.set::<RouterKey>(navigator.clone());
-        env.set::<RouterOutletKey>(Some(RouterOutlet {
-            resolved: resolved_state,
-            behavior: self.pages,
-        }));
-        env.set::<RouterDepthKey>(0);
+        let guarded = Rc::downgrade(&live);
 
-        if self.is_local {
-            let here = navigator.clone();
-            let open_here: OpenInNewWindowHandler = Rc::new(move |url: &str| here.push_url(url));
+        core.add_guard(
+            Rc::new(move |request| {
+                guarded
+                    .upgrade()
+                    .map_or(NavigateAnswer::Proceed, |live| live.ask_guards(request))
+            }),
+            None,
+        );
 
-            env.set::<OpenInNewWindowKey>(Some(open_here));
+        untrack(|| live.show(None, NavigationDirection::Replace));
+        follow_url(live.clone());
+
+        if router.deep_links {
+            take_deep_links(context, navigator);
         }
 
-        let initial_url = core.current_url_peek();
-        let (initial_resolved, initial_title) = {
-            let _env_scope = crate::environment::EnvironmentScope::enter(&env);
-            resolve_route::<R>(
-                &core,
-                &initial_url,
-                None,
-                0,
-                NavigationDirection::Replace,
-                &self.render,
-                &self.fallback,
-            )
+        let element = root.lower(&context.with_environment(environment));
+
+        context
+            .tree()
+            .keep_binding(element, ROUTER_BINDING, live.clone());
+
+        // The core lives as long as the scope that the router is mounted in: a navigator holds it weakly.
+        on_scope_end(move || drop(live));
+
+        element
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        matches!(
+            self.update_outcome(old, id, depth, context),
+            UpdateOutcome::Updated
+        )
+    }
+
+    fn update_outcome(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> UpdateOutcome {
+        let router = &self.0;
+        let goes_on = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<Self>())
+            .is_some_and(|old| router.goes_on(&old.0));
+        let live = context
+            .tree()
+            .binding(id, ROUTER_BINDING)
+            .and_then(|live| live.downcast::<LiveRouter<R>>().ok())
+            .filter(|_| goes_on);
+        let Some(live) = live else {
+            return UpdateOutcome::Failed;
         };
 
-        core.set_title(initial_title.clone());
-        resolved_state.set(ResolvedSnapshot(Rc::new(initial_resolved)));
+        let navigator = Navigator::from_core(&live.core);
+        let environment = router.page_environment(context, &navigator, live.resolved);
+        let root = router.root_slot(&navigator);
+        let shown = live.root.replace(root.clone());
 
-        let window_ref = untrack(|| context.environment().get::<WindowKey>());
+        live.core.set_open_handler(router.open_handler(context));
+        live.router.replace(router.clone());
+        live.environment.replace(environment.clone());
 
-        if self.sync_title
-            && let Some(title) = initial_title
-        {
-            let formatted = self
-                .title_template
-                .as_ref()
-                .map_or(title.clone(), |template| template(&title));
+        // What the current page shows is made again of the new description, and updated where it is.
+        untrack(|| {
+            live.show(
+                Some(&live.core.current_url_peek()),
+                NavigationDirection::Replace,
+            );
+        });
 
-            window_ref.set_title(formatted);
-        }
-
-        // Reactive route resolution effect whenever the URL or generation changes.
-        {
-            let core_eff = core.clone();
-            let render = self.render.clone();
-            let fallback = self.fallback.clone();
-            let sync_title = self.sync_title;
-            let title_template = self.title_template.clone();
-            let window_eff = window_ref.clone();
-            let router_env = env.clone();
-            let last_url = RefCell::new(Some(core.current_url_peek()));
-            let last_gen = RefCell::new(core.generation());
-
-            effect(move || {
-                let url = core_eff.current_url();
-                let generation = core_eff.generation();
-
-                if *last_gen.borrow() == generation {
-                    return;
-                }
-
-                *last_gen.borrow_mut() = generation;
-
-                let direction = core_eff.direction();
-                let prev = last_url.borrow().clone();
-
-                untrack(|| {
-                    let _env_scope = crate::environment::EnvironmentScope::enter(&router_env);
-                    let (resolved, title) = resolve_route::<R>(
-                        &core_eff,
-                        &url,
-                        prev.as_ref(),
-                        generation,
-                        direction,
-                        &render,
-                        &fallback,
-                    );
-
-                    *last_url.borrow_mut() = Some(core_eff.current_url_peek());
-                    *last_gen.borrow_mut() = core_eff.generation();
-                    core_eff.set_title(title.clone());
-                    resolved_state.set(ResolvedSnapshot(Rc::new(resolved)));
-
-                    if sync_title && let Some(title) = title {
-                        let formatted = title_template
-                            .as_ref()
-                            .map_or(title.clone(), |template| template(&title));
-
-                        window_eff.set_title(formatted);
-                    }
-                });
-            });
-        }
-
-        // Connect automatic OS deep-link handoff (`App::on_open_urls`) when enabled.
-        if self.deep_links
-            && let Some(channel) = untrack(|| context.environment().get::<DeepLinkKey>())
-        {
-            let nav_dl = navigator.clone();
-            let window_dl = window_ref.clone();
-            let sub = channel.subscribe(move |raw_url| {
-                if window_dl.is_active() {
-                    nav_dl.push_url(UrlPath::parse(raw_url));
-                }
-            });
-
-            on_scope_end(move || drop(sub));
-        }
-
-        // Keep `core` alive for the lifetime of this mounted router's scope.
-        let keep_core = core.clone();
-        on_scope_end(move || drop(keep_core));
-
-        let mut root_slot = Slot {
-            transition: self.slot_transition.clone(),
-            animation: self.slot_animation.clone(),
-            catch_bounds: self.mouse_navigation,
-        }
-        .into_view();
-
-        if self.mouse_navigation {
-            let nav = navigator.clone();
-
-            root_slot = root_slot.on_pointer(move |event: &PointerEvent| {
-                if event.kind != PointerKind::Down {
-                    return false;
-                }
-
-                match event.button {
-                    PointerButton::Back => nav.back(),
-                    PointerButton::Forward => nav.forward(),
-                    _ => false,
-                }
-            });
-        }
-
-        if self.keyboard_shortcuts {
-            let nav = navigator;
-
-            root_slot = root_slot.on_key(move |event: &KeyEvent| {
-                if is_back_shortcut(event) {
-                    return nav.back();
-                }
-
-                if is_forward_shortcut(event) {
-                    return nav.forward();
-                }
-
-                false
-            });
-        }
-
-        root_slot.lower(&context.with_environment(env))
+        root.update_outcome(
+            &shown,
+            id,
+            depth + 1,
+            &context.with_environment(environment),
+        )
     }
+}
+
+/// Shows what is at the URL whenever that changes.
+fn follow_url<R: Routable>(live: Rc<LiveRouter<R>>) {
+    let last_url = RefCell::new(live.core.current_url_peek());
+    let last_generation = Cell::new(live.core.generation());
+
+    effect(move || {
+        // Both are read, whichever of them changed.
+        live.core.current_url();
+
+        let generation = live.core.generation();
+
+        if last_generation.replace(generation) == generation {
+            return;
+        }
+
+        untrack(|| {
+            let last = last_url.borrow().clone();
+
+            live.show(Some(&last), live.core.direction());
+
+            // A redirect that was followed is a change too.
+            last_url.replace(live.core.current_url_peek());
+            last_generation.set(live.core.generation());
+        });
+    });
+}
+
+/// Goes to the URLs that the system opens the app with (`App::on_open_urls`), while the window is the active one.
+fn take_deep_links(context: &LowerContext, navigator: Navigator) {
+    let (channel, window) = untrack(|| {
+        let environment = context.environment();
+
+        (
+            environment.get::<DeepLinkKey>(),
+            environment.get::<WindowKey>(),
+        )
+    });
+    let Some(channel) = channel else {
+        return;
+    };
+    let subscription = channel.subscribe(move |url| {
+        if window.is_active() {
+            navigator.push_url(UrlPath::parse(url));
+        }
+    });
+
+    on_scope_end(move || drop(subscription));
 }

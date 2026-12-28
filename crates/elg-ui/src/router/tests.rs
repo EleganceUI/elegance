@@ -4,7 +4,7 @@ use crate::controls::link::{Link, LinkConfiguration, LinkStyle};
 use crate::environment::{Environment, EnvironmentValues};
 use crate::events::dispatcher::EventDispatcher;
 use crate::events::focus::FocusManager;
-use crate::ext::{EnvironmentExt, LayoutExt, Placement, StyleExt};
+use crate::ext::{LayoutExt, Placement, StyleExt};
 use crate::scroll::ScrollView;
 use crate::stacks::VStack;
 use crate::text::Text;
@@ -15,10 +15,10 @@ use elg_animation::{Animation, LayoutAnimationScope, Transition, set_frame_time,
 use elg_geometry::{Alignment, Edges, Point, Size};
 use elg_paint::Color;
 use elg_platform::{
-    HistoryBackend, HistoryDirection, HistoryMode, InputEvent, Key, MemoryHistory, Modifiers,
-    PointerButton, PointerSource, TitleBar,
+    HistoryBackend, HistoryMode, InputEvent, Key, MemoryHistory, Modifiers, PointerButton,
+    PointerSource, TitleBar,
 };
-use elg_reactive::{Binding, State, flush_effects, on_scope_end};
+use elg_reactive::{State, flush_effects, on_scope_end};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -1208,146 +1208,4 @@ fn keyboard_shortcuts_mouse_back_forward_and_deep_links_drive_router() {
         "/workspace/beta/settings/billing",
         "inactive window router must not steal deep links"
     );
-}
-
-#[test]
-fn bind_navigation_stack_synchronizes_router_and_stack_path_bidirectionally() {
-    let history = MemoryHistory::new("/");
-    let stack_path: Rc<RefCell<Option<State<Vec<DemoRoute>>>>> = Rc::default();
-    let stack_capture = stack_path.clone();
-    let captured_nav: Rc<RefCell<Option<Navigator>>> = Rc::default();
-    let nav_capture = captured_nav.clone();
-
-    struct StackLayout {
-        stack_capture: Rc<RefCell<Option<State<Vec<DemoRoute>>>>>,
-        nav_capture: Rc<RefCell<Option<Navigator>>>,
-    }
-
-    impl Component for StackLayout {
-        fn body(&self) -> impl IntoView {
-            let nav = Environment::<RouterKey>::new().get();
-            let path = State::new(Vec::<DemoRoute>::new());
-
-            nav.sync_stack(DemoRoute::Home, path);
-            *self.stack_capture.borrow_mut() = Some(path);
-            *self.nav_capture.borrow_mut() = Some(nav);
-
-            VStack::new()
-                .child(Text::new("stack-host"))
-                .child(Slot::new())
-        }
-
-        fn same_as(&self, _other: &Self) -> bool {
-            true
-        }
-    }
-
-    #[derive(Clone)]
-    struct StackRoute {
-        inner: DemoRoute,
-        stack_capture: Rc<RefCell<Option<State<Vec<DemoRoute>>>>>,
-        nav_capture: Rc<RefCell<Option<Navigator>>>,
-    }
-
-    impl PartialEq for StackRoute {
-        fn eq(&self, other: &Self) -> bool {
-            self.inner == other.inner
-        }
-    }
-
-    #[derive(Clone)]
-    struct StackCaptures {
-        stack_capture: Rc<RefCell<Option<State<Vec<DemoRoute>>>>>,
-        nav_capture: Rc<RefCell<Option<Navigator>>>,
-    }
-
-    thread_local! {
-        static STACK_CAP: RefCell<Option<StackCaptures>> = const { RefCell::new(None) };
-    }
-
-    impl Routable for StackRoute {
-        fn from_url(url: &UrlPath) -> Option<Self> {
-            let inner = DemoRoute::from_url(url)?;
-            let captures = STACK_CAP.with(|c| c.borrow().clone().unwrap());
-            Some(Self {
-                inner,
-                stack_capture: captures.stack_capture,
-                nav_capture: captures.nav_capture,
-            })
-        }
-
-        fn to_url(&self) -> UrlPath {
-            self.inner.to_url()
-        }
-
-        fn layout_stack(&self) -> LayoutStack {
-            LayoutStack::new(vec![LayoutLayer::new(
-                "StackLayout",
-                StackLayout {
-                    stack_capture: self.stack_capture.clone(),
-                    nav_capture: self.nav_capture.clone(),
-                },
-            )])
-        }
-
-        fn render(&self) -> View {
-            Text::new(self.inner.to_url().path()).into_view()
-        }
-    }
-
-    STACK_CAP.with(|c| {
-        *c.borrow_mut() = Some(StackCaptures {
-            stack_capture: stack_capture.clone(),
-            nav_capture: nav_capture.clone(),
-        });
-    });
-
-    let view = Router::<StackRoute>::new()
-        .history(Rc::new(history.clone()))
-        .into_view();
-
-    let mut host = TestHost::new(view, EnvironmentValues::new());
-    let nav = captured_nav.borrow().clone().unwrap();
-    let path = stack_path.borrow().unwrap();
-
-    assert!(path.get().is_empty());
-
-    // Router push -> NavigationStack path grows.
-    let overview = DemoRoute::WorkspaceOverview {
-        workspace: "acme".into(),
-    };
-    let billing = DemoRoute::WorkspaceBilling {
-        workspace: "acme".into(),
-    };
-
-    nav.push(overview.clone());
-    host.frame();
-    assert_eq!(path.get(), vec![overview.clone()]);
-
-    nav.push(billing.clone());
-    host.frame();
-    assert_eq!(path.get(), vec![overview.clone(), billing.clone()]);
-
-    // NavigationStack pop (e.g. swipe-back) -> Router goes back.
-    path.update(|entries| {
-        entries.pop();
-    });
-    host.frame();
-    assert_eq!(nav.current::<DemoRoute>(), Some(overview.clone()));
-
-    // Popping to empty returns Router to root (`Home`).
-    path.set(Vec::new());
-    host.frame();
-    assert_eq!(nav.current::<DemoRoute>(), Some(DemoRoute::Home));
-
-    // Also test external popstate via MemoryHistory.
-    history.simulate_external(
-        "/workspace/acme/settings/billing",
-        HistoryDirection::Forward,
-    );
-    host.frame();
-    assert_eq!(nav.current::<DemoRoute>(), Some(billing));
-
-    let _ = Binding::read_only(|| 0_usize);
-    let _ = Text::new("ok").open_in_new_window_handler(|_| {});
 }

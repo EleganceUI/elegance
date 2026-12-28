@@ -18,13 +18,12 @@ use elg_ui::{
     AnimationValue, BasicView, CameraView, Capsule, Checkbox, Circle, ColorPicker, ComboBox,
     CubicKeyframe, DisclosureGroup, GridItem, HGrid, HSplitView, HStack, Image, IntoBinding,
     IntoItemKey, IntoLabel, IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack,
-    LinearKeyframe, Link, LinkStyle, Menu, MenuBarView, MenuButton, MenuItem, MoveKeyframe,
-    NavigationStack, Number, NumberInput, PhaseAnimator, Picker, Progress, Prop, RangeSlider,
-    Routable, Router, ScrollView, Separator, Slider, Slot, SpringKeyframe, StackSeparators,
-    Stepper, Submenu, Tab, TabBar, TabItem, TabView, Table, TableColumn, TextArea, TextField,
-    TimelineContext, TimelineView, Toggle, UrlPath, VGrid, VSplitView, ValueKeyframeAnimator,
-    VideoControls, VideoFeedView, VideoView, View, WindowControls, canvas,
-    keyframe_tracks_from_views,
+    LinearKeyframe, Link, LinkStyle, Menu, MenuBarView, MenuButton, MenuItem, MoveKeyframe, Number,
+    NumberInput, PhaseAnimator, Picker, Progress, Prop, RangeSlider, Routable, Router, ScrollView,
+    Separator, Slider, Slot, SpringKeyframe, StackSeparators, Stepper, Submenu, Tab, TabBar,
+    TabItem, TabView, Table, TableColumn, TextArea, TextField, TimelineContext, TimelineView,
+    Toggle, UrlPath, VGrid, VSplitView, ValueKeyframeAnimator, VideoControls, VideoFeedView,
+    VideoView, View, WindowControls, canvas, keyframe_tracks_from_views,
 };
 use std::ops::RangeInclusive;
 
@@ -294,43 +293,6 @@ macro_rules! split_views {
 }
 
 split_views!(HSplitView, VSplitView);
-
-/// `NavigationStack(path, root, destination)` of the DSL: the pages that a path of routes puts on the
-/// root.
-impl<R, B, V, W, F> ElgNew<(B, V, F)> for NavigationStack<R>
-where
-    R: Clone + PartialEq + 'static,
-    B: IntoBinding<Vec<R>>,
-    V: IntoView,
-    W: IntoView,
-    F: Fn(&R) -> W + 'static,
-{
-    type Out = NavigationStack<R>;
-
-    fn elg_new((path, root, destination): (B, V, F)) -> NavigationStack<R> {
-        NavigationStack::new(path, root, destination)
-    }
-}
-
-/// `NavigationStack(path, destination: |route| ..) { root }` of the DSL: the root is the view of the
-/// block, the destination and the rest are named arguments.
-impl<R, B> ElgNew<(B,)> for NavigationStack<R>
-where
-    R: Clone + PartialEq + 'static,
-    B: IntoBinding<Vec<R>>,
-{
-    type Out = NavigationStack<R>;
-
-    fn elg_new((path,): (B,)) -> NavigationStack<R> {
-        NavigationStack::with_path(path)
-    }
-}
-
-impl<R: Clone + PartialEq + 'static> ChildrenExt for NavigationStack<R> {
-    fn children(self, children: Children) -> NavigationStack<R> {
-        self.root(children.into_view())
-    }
-}
 
 /// `EmptyView()` of the DSL: a view that shows nothing.
 pub struct EmptyView {

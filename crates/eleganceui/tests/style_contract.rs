@@ -399,19 +399,6 @@ impl MenuBarStyle for CustomMenuBarStyle {
     }
 }
 
-struct CustomNavigationStackStyle(Rc<Cell<bool>>);
-impl NavigationStackStyle for CustomNavigationStackStyle {
-    fn make_body(&self, cfg: NavigationStackConfiguration) -> View {
-        self.0.set(true);
-        let _ = (cfg.titles(), cfg.can_go_back());
-        let back = cfg.clone();
-        VStack::new()
-            .child(Button::new("Back", move || back.back()))
-            .child(cfg.pages())
-            .into_view()
-    }
-}
-
 struct CustomTextFieldStyle(Rc<Cell<bool>>);
 impl TextFieldStyle for CustomTextFieldStyle {
     fn make_body(&self, cfg: TextFieldConfiguration) -> View {
@@ -446,10 +433,8 @@ fn external_consumer_can_implement_and_mount_all_public_styles() {
         table_called,
         tabs_called,
         toggle_called,
-        nav_called,
         tf_called,
     ) = (
-        flag(),
         flag(),
         flag(),
         flag(),
@@ -479,7 +464,6 @@ fn external_consumer_can_implement_and_mount_all_public_styles() {
     let step = State::new(1.0_f64);
     let tab = State::new(0_usize);
     let on = State::new(true);
-    let path = State::new(Vec::<u32>::new());
     let text = State::new(String::new());
     let selected_row = State::new(Some(0_usize));
     let shown = State::new(false);
@@ -532,10 +516,6 @@ fn external_consumer_can_implement_and_mount_all_public_styles() {
                 .style(CustomTabStyle(tabs_called.clone())),
         )
         .child(Toggle::new("Switch", on).style(CustomToggleStyle(toggle_called.clone())))
-        .child(
-            NavigationStack::new(path, Text::new("Root"), |r: &u32| Text::new(r.to_string()))
-                .style(CustomNavigationStackStyle(nav_called.clone())),
-        )
         .child(TextField::new("Name", text).style(CustomTextFieldStyle(tf_called.clone())))
         .into_view()
         .control_style(AnyAlertStyle::new(CustomAlertStyle))
@@ -567,7 +547,6 @@ fn external_consumer_can_implement_and_mount_all_public_styles() {
         ("TableStyle", table_called),
         ("TabStyle", tabs_called),
         ("ToggleStyle", toggle_called),
-        ("NavigationStackStyle", nav_called),
         ("TextFieldStyle", tf_called),
     ] {
         assert!(called.get(), "{name} was not invoked on mount");
