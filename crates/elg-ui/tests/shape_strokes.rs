@@ -13,8 +13,8 @@ use elg_paint::{AngularGradient, Color, LinearGradient, ShapeStyle, Stops, UnitP
 use elg_reactive::State;
 use elg_render::display::{Command, PathCommand, RectCommand};
 use elg_ui::{
-    Circle, DecorationExt, EnvironmentValues, ForEach, IntoView, Mount, Prop, Rectangle, Shape,
-    ShapeExt, StrokePaintOrder, TreeRef, VStack, View, ViewExt,
+    Circle, EnvironmentValues, ForEach, IntoView, LayoutExt, Mount, Prop, Rectangle, Shape,
+    ShapeExt, StrokePaintOrder, StyleExt, TreeRef, VStack, View,
 };
 
 fn red() -> Color {

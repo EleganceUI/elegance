@@ -5,7 +5,7 @@ mod common;
 use common::Window;
 use elg_geometry::{Alignment, Rect, Size};
 use elg_reactive::State;
-use elg_ui::{Prop, Rectangle, ViewExt};
+use elg_ui::{LayoutExt, Prop, Rectangle};
 
 /// The frame and its content (a square of 10 by 10) after the effects ran and the layout was made.
 fn laid_out(window: &mut Window) -> (Rect, Rect) {

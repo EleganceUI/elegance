@@ -34,10 +34,10 @@ use crate::navigation::navigation_style::{
 use crate::text::text_field::{
     AnyTextFieldStyle, PlainTextFieldStyle, RoundedBorderTextFieldStyle,
 };
-use crate::view::{IntoView, View};
+use crate::view::View;
 
 /// A control or surface style that can be applied to every matching view in a subtree via
-/// [`ControlStyleExt::control_style`].
+/// [`EnvironmentExt::control_style`](crate::EnvironmentExt::control_style).
 ///
 /// Every built-in style struct (such as [`BorderedButtonStyle`] or [`PlainRowStyle`]) and every
 /// type-erased `Any*Style` wrapper (such as [`AnyButtonStyle::new`]) implements this trait.
@@ -47,50 +47,6 @@ pub trait ControlStyle: 'static {
     /// Wraps `view` so descendants inherit this style from the environment.
     fn apply(self, view: View) -> View;
 }
-
-/// Subtree-wide styling for controls and floating surfaces.
-///
-/// Control-specific `.style(...)` builders are inherent methods on their concrete control types,
-/// so misplaced styles fail at compile time:
-///
-/// ```compile_fail
-/// use elg_ui::{PlainButtonStyle, Text};
-///
-/// let _ = Text::new("hello").style(PlainButtonStyle);
-/// ```
-///
-/// ```compile_fail
-/// use elg_ui::{BoxCheckboxStyle, Button};
-///
-/// let _ = Button::new("Save", || {}).style(BoxCheckboxStyle::new());
-/// ```
-///
-/// ```compile_fail
-/// use elg_ui::{Circle, PlainButtonStyle};
-///
-/// let _ = Circle.style(PlainButtonStyle);
-/// ```
-///
-/// ```compile_fail
-/// use elg_ui::{PlainButtonStyle, Text};
-///
-/// let _ = Text::new("hello").button_style(PlainButtonStyle);
-/// ```
-#[doc(alias = "control_style")]
-#[doc(alias = "style")]
-#[crate::dot_helpers]
-pub trait ControlStyleExt: IntoView + Sized {
-    /// Sets a control or surface style for matching views inside this subtree.
-    ///
-    /// Pass any built-in style struct directly (for example `.control_style(BorderedButtonStyle)`),
-    /// or wrap a custom style in its `Any*Style` wrapper (for example
-    /// `.control_style(AnyButtonStyle::new(MyButtonStyle))`).
-    fn control_style(self, style: impl ControlStyle) -> View {
-        style.apply(self.into_view())
-    }
-}
-
-impl<V: IntoView> ControlStyleExt for V {}
 
 macro_rules! impl_control_style {
     ($($any:ident: [$($style:ty),+ $(,)?]),+ $(,)?) => {

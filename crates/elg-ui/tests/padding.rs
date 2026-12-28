@@ -2,7 +2,7 @@
 
 use elg_geometry::{EdgeInsets, Edges, Point, ProposedSize, Rect, Size};
 use elg_reactive::{State, flush_effects};
-use elg_ui::{EnvironmentValues, Mount, Rectangle, TreeRef, View, ViewExt};
+use elg_ui::{EnvironmentValues, LayoutExt, Mount, Rectangle, TreeRef, View};
 
 const INFINITY: f32 = f32::INFINITY;
 

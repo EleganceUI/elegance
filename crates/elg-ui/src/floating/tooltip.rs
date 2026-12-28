@@ -1,20 +1,19 @@
 //! Tooltips: a hint that is shown near a view while the pointer rests on it.
 
-use crate::environment::prop::{IntoProp, Number, Prop};
+use crate::environment::prop::Number;
 use crate::environment::{Environment, EnvironmentValues};
 use crate::events::event_element::handled;
 use crate::events::{EventHandler, EventResult, HoverDelay, PointerEvent, PointerKind};
+use crate::ext::{LayoutExt, TextExt};
 use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
 use crate::floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
     FloatingOverflow, FloatingPlacement, PopupMotion,
 };
-use crate::layout::modifiers::ViewExt;
 use crate::styles::theme::ThemeColor;
-use crate::text::Text;
-use crate::text::font::{Font, FontExt, Weight};
+use crate::text::font::{Font, Weight};
 use crate::tree::ElementId;
-use crate::view::{IntoView, LowerContext, View, ViewNode};
+use crate::view::{LowerContext, View, ViewNode};
 use elg_geometry::{EdgeInsets, Point, Rect};
 use elg_reactive::{State, untrack};
 use std::rc::Rc;
@@ -165,10 +164,10 @@ struct TooltipShared {
     inner: std::cell::RefCell<View>,
 }
 
-struct TooltipNode {
-    anchor: View,
-    content: Rc<dyn Fn() -> View>,
-    options: TooltipOptions,
+pub(crate) struct TooltipNode {
+    pub(crate) anchor: View,
+    pub(crate) content: Rc<dyn Fn() -> View>,
+    pub(crate) options: TooltipOptions,
 }
 
 impl TooltipNode {
@@ -374,41 +373,3 @@ impl TooltipOptions {
         self
     }
 }
-
-/// Tooltips for a view.
-#[crate::dot_helpers]
-pub trait TooltipExt: IntoView + Sized {
-    /// Shows a text near this view while the pointer rests on it, static or reactive:
-    /// `.tooltip("Settings")`.
-    fn tooltip(self, text: impl IntoProp<String>) -> View {
-        self.tooltip_with(text, |options| options)
-    }
-
-    /// The same, with the options that `options` sets on the defaults: `.tooltip("Settings",
-    /// delay: 0.3)` in `elg!`.
-    fn tooltip_with(
-        self,
-        text: impl IntoProp<String>,
-        options: impl FnOnce(TooltipOptions) -> TooltipOptions,
-    ) -> View {
-        let text: Prop<String> = text.into_prop();
-
-        self.tooltip_view(move || Text::new(text.clone()), options)
-    }
-
-    /// Shows what `content` makes near this view while the pointer rests on it, with the options
-    /// that `options` sets on the defaults. Screen readers do not see it.
-    fn tooltip_view<V: IntoView>(
-        self,
-        content: impl Fn() -> V + 'static,
-        options: impl FnOnce(TooltipOptions) -> TooltipOptions,
-    ) -> View {
-        View::new(TooltipNode {
-            anchor: self.into_view(),
-            content: Rc::new(move || content().into_view()),
-            options: options(TooltipOptions::default()),
-        })
-    }
-}
-
-impl<V: IntoView> TooltipExt for V {}

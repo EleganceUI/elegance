@@ -5,10 +5,10 @@ use crate::controls::separator::Separator;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
 use crate::events::callback;
-use crate::events::handlers::{EventExt, keeps_focus_on_press};
+use crate::events::handlers::keeps_focus_on_press;
+use crate::ext::BasicView;
+use crate::ext::{EventExt, LayoutExt, Placement};
 use crate::keymap::{KeySequence, Keymap};
-use crate::layout::layout_value::LayoutValueExt;
-use crate::layout::modifiers::ViewExt;
 use crate::menus::menu::{Menu, MenuButton, MenuButtonOptions, MenuItem, Submenu};
 use crate::menus::menu_bar_style::{
     DefaultMenuBarStyle, MenuBarConfiguration, MenuBarStyle, MenuBarTitleConfiguration,
@@ -1138,6 +1138,8 @@ impl IntoView for MenuBarView {
         })
     }
 }
+
+impl BasicView for MenuBarView {}
 
 /// The bar across the top of a window: a button for each menu, which opens it.
 pub fn menu_bar_view(

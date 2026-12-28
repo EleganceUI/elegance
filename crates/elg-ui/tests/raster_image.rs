@@ -12,9 +12,9 @@ use elg_paint::{Color, UnitPoint};
 use elg_reactive::State;
 use elg_render::display::Command;
 use elg_ui::{
-    ContentMode, EffectsExt, EnvironmentExt, FlexibleFrameOptions, FontExt, If, Image,
-    ImageInterpolation, ImageLimits, ImageRenderingMode, IntoView, ReducedMotionKey, ViewExt,
-    decode_image, probe_image, set_max_texture_side, when,
+    ContentMode, EnvironmentExt, FlexibleFrameOptions, If, Image, ImageInterpolation, ImageLimits,
+    ImageRenderingMode, IntoView, LayoutExt, ReducedMotionKey, StyleExt, TextExt, decode_image,
+    probe_image, set_max_texture_side, when,
 };
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};

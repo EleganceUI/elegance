@@ -14,9 +14,9 @@ use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, Layer, RectCommand};
 use elg_ui::{
-    CircularProgressStyle, EffectsExt, EnvironmentExt, EnvironmentValues, Frame, If, IntoView,
-    Mount, PhaseAnimator, Progress, Rectangle, ReducedMotionKey, ShapeExt, Text, TimelineView,
-    TreeRef, ValueKeyframeAnimator, ViewExt, build_frame, when,
+    CircularProgressStyle, EnvironmentExt, EnvironmentValues, Frame, If, IntoView, LayoutExt,
+    Mount, PhaseAnimator, Progress, Rectangle, ReducedMotionKey, ShapeExt, StyleExt, Text,
+    TimelineView, TreeRef, ValueKeyframeAnimator, build_frame, when,
 };
 use std::cell::Cell;
 use std::rc::Rc;

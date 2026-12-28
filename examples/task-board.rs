@@ -119,6 +119,7 @@ fn set_label(tasks: State<Vec<Task>>, id: u32, label: Option<Label>) {
 }
 
 #[component]
+#[derive(EventExt)]
 fn LabelChip(label: Label) -> impl IntoView {
     elg! {
         Text(label.title())

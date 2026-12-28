@@ -8,19 +8,16 @@ use crate::environment::EnvironmentValues;
 use crate::environment::prop::Prop;
 use crate::events::event_element::DisabledKey;
 use crate::events::gestures::{AxisDragTracker, AxisDragUpdate, DragAxis};
-use crate::events::handlers::EventExt;
 use crate::events::{PointerKind, PointerStyle};
-use crate::floating::popover::PopoverExt;
+use crate::ext::BasicView;
+use crate::ext::{EventExt, LayoutExt, OverlayExt, StyleExt, TextExt};
 use crate::floating::{FloatingAlignment, FloatingEdge};
 use crate::graphics::canvas::canvas;
-use crate::graphics::decoration::DecorationExt;
-use crate::graphics::effects::EffectsExt;
 use crate::graphics::shapes::Shape;
-use crate::layout::modifiers::ViewExt;
 use crate::stacks::{HStack, Spacer, VStack};
 use crate::styles::theme::ThemeColor;
 use crate::text::Text;
-use crate::text::font::{Font, FontExt, Weight};
+use crate::text::font::{Font, Weight};
 use crate::text::text_field::TextField;
 use crate::tree::ElementId;
 use crate::view::update::ViewSlot;
@@ -331,6 +328,8 @@ impl IntoView for ColorPicker {
         )
     }
 }
+
+impl BasicView for ColorPicker {}
 
 struct ColorPickerNode {
     label: Option<View>,

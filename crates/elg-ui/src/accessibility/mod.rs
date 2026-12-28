@@ -4,11 +4,11 @@
 pub(crate) mod inspect;
 
 use crate::environment::EnvironmentValues;
-use crate::environment::prop::{IntoProp, Prop};
-use crate::events::callback;
+use crate::environment::prop::Prop;
 use crate::events::event_element::DisabledKey;
+use crate::ext::ModifierFn;
 use crate::tree::{ElementId, ElementKind, TreeRef};
-use crate::view::{IntoView, LowerContext, View, ViewNode};
+use crate::view::{LowerContext, View, ViewNode};
 use elg_geometry::{ProposedSize, Rect, Size};
 use elg_reactive::untrack;
 use std::collections::HashMap;
@@ -775,104 +775,6 @@ pub(crate) fn with_accessibility(content: View, spec: AccessibilitySpec) -> View
     View::new(AccessibilityNode { content, spec })
 }
 
-/// What a view is to a screen reader.
-#[doc(alias = "a11y")]
-#[doc(alias = "aria")]
-#[doc(alias = "live_region")]
-#[doc(alias = "accessibility_live_region")]
-#[crate::dot_helpers]
-pub trait AccessibilityExt: IntoView + Sized {
-    /// The name of the view, instead of what its text says.
-    fn accessibility_label(self, label: impl IntoProp<String>) -> View {
-        with_accessibility(
-            self.into_view(),
-            AccessibilitySpec {
-                label: Some(label.into_prop()),
-                ..AccessibilitySpec::default()
-            },
-        )
-    }
-
-    /// What the view holds, such as a number as text.
-    fn accessibility_value(self, value: impl IntoProp<String>) -> View {
-        with_accessibility(
-            self.into_view(),
-            AccessibilitySpec {
-                value: Some(value.into_prop()),
-                ..AccessibilitySpec::default()
-            },
-        )
-    }
-
-    /// What using the view does, where its name does not say.
-    fn accessibility_hint(self, hint: impl IntoProp<String>) -> View {
-        with_accessibility(
-            self.into_view(),
-            AccessibilitySpec {
-                hint: Some(hint.into_prop()),
-                ..AccessibilitySpec::default()
-            },
-        )
-    }
-
-    /// Leaves the view, and what is inside it, out: it only decorates.
-    fn accessibility_hidden(self, hidden: bool) -> View {
-        with_accessibility(
-            self.into_view(),
-            AccessibilitySpec {
-                hidden: Some(hidden),
-                ..AccessibilitySpec::default()
-            },
-        )
-    }
-
-    /// What the view is.
-    fn accessibility_role(self, role: impl Into<AccessRole>) -> View {
-        with_accessibility(
-            self.into_view(),
-            AccessibilitySpec {
-                role: Some(role.into()),
-                ..AccessibilitySpec::default()
-            },
-        )
-    }
-
-    /// Marks the view as a live region so screen readers announce changes without moving focus.
-    fn accessibility_live_region(self, live: impl IntoProp<LiveRegion>) -> View {
-        with_accessibility(
-            self.into_view(),
-            AccessibilitySpec {
-                live: Some(live.into_prop()),
-                ..AccessibilitySpec::default()
-            },
-        )
-    }
-
-    /// The view and what is inside it are one thing, named by the text inside.
-    fn accessibility_element(self) -> View {
-        with_accessibility(
-            self.into_view(),
-            AccessibilitySpec {
-                combine: true,
-                ..AccessibilitySpec::default()
-            },
-        )
-    }
-
-    /// What a click on the view does, for a view that is a control of its own making.
-    fn accessibility_action(self, action: impl FnMut() + 'static) -> View {
-        with_accessibility(
-            self.into_view(),
-            AccessibilitySpec {
-                action: Some(callback::action(action)),
-                ..AccessibilitySpec::default()
-            },
-        )
-    }
-}
-
-impl<V: IntoView> AccessibilityExt for V {}
-
 /// Does what a screen reader asked of a node of `tree`, which was built from the elements under
 /// `root`. A node whose element is gone does nothing, and a click does nothing to a disabled one.
 /// Returns whether anything was done.
@@ -925,4 +827,9 @@ pub fn perform_access_request(
     });
 
     acted
+}
+
+/// The modifier that makes a view what `spec` says.
+pub(crate) fn described(spec: AccessibilitySpec) -> impl ModifierFn {
+    move |content: View| with_accessibility(content, spec)
 }

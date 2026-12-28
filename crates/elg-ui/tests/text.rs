@@ -9,7 +9,7 @@ use elg_paint::Color;
 use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, GlyphRun};
 use elg_ui::{
-    EnvironmentValues, Font, FontExt, IntoView, Mount, Text, TextAlignment, ThemeColor, TreeRef,
+    EnvironmentValues, Font, IntoView, Mount, Text, TextAlignment, TextExt, ThemeColor, TreeRef,
     View, Weight,
 };
 
@@ -298,7 +298,7 @@ fn text_of_spaces_has_a_line_and_no_glyphs_to_draw() {
 
 #[test]
 fn a_tint_set_for_a_view_is_the_tint_of_what_is_inside() {
-    use elg_ui::{ShapeExt, TintExt, TintKey};
+    use elg_ui::{ShapeExt, StyleExt, TintKey};
 
     let seen = std::rc::Rc::new(std::cell::Cell::new(None));
     let probe = {

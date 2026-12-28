@@ -14,6 +14,7 @@ pub(crate) mod when;
 use crate::controls::row_selection::RowSelection;
 use crate::environment::prop::Prop;
 use crate::environment::{EnvironmentScope, EnvironmentValues};
+use crate::ext::BasicView;
 use crate::layout::container::container;
 use crate::stacks::VStackLayout;
 use crate::tree::{Change, ElementId, ElementKind, TreeRef};
@@ -236,29 +237,26 @@ pub trait ViewNode {
 ///
 /// # Finding View Modifiers
 ///
-/// View modifiers are implemented as extension traits on every [`IntoView`] (all re-exported in
-/// `eleganceui::prelude::*`). Control-specific `.style(...)` methods live directly on each
-/// concrete control (for example [`crate::Button::style`]), while subtree-wide styling uses
-/// [`crate::ControlStyleExt::control_style`].
+/// The modifiers are in families, each a trait (all re-exported in `eleganceui::prelude::*`). A `View` and the views
+/// of the framework have all of them; a [`Component`] has those that it derives, and
+/// [`Placement`](crate::Placement), which every view has. See [`crate::ext`].
 ///
-/// | Category | Common Modifiers | Extension Trait |
+/// Control-specific `.style(...)` methods live directly on each concrete control (for example
+/// [`crate::Button::style`]), while subtree-wide styling uses [`crate::EnvironmentExt::control_style`].
+///
+/// | What it is for | Modifiers | Trait |
 /// |---|---|---|
-/// | **Layout & Sizing** | `.padding`, `.frame`, `.frame_flexible`, `.relative_frame`, `.container_relative_frame`, `.fixed_size`, `.aspect_ratio`, `.layout_priority`, `.safe_area_padding`, `.ignores_safe_area` | [`crate::ViewExt`] |
-/// | **Backgrounds & Borders** | `.background`, `.background_in`, `.background_view`, `.overlay`, `.border`, `.hairline_border`, `.outline`, `.mask` | [`crate::DecorationExt`] |
-/// | **Backdrop Blur** | `.backdrop_blur`, `.backdrop_blur_in` | [`crate::BackdropExt`] |
-/// | **Visual Effects & Transforms** | `.opacity`, `.corner_radius`, `.continuous_corner_radius`, `.clip_shape`, `.clipped`, `.shadow`, `.inner_shadow`, `.blur`, `.offset`, `.rotation_effect`, `.scale_effect`, `.skew_effect`, `.blend_mode`, `.z_index`, `.allows_hit_testing`, `.content_shape` | [`crate::EffectsExt`] |
-/// | **Lifecycle, Identity & Tasks** | `.on_appear`, `.on_disappear`, `.on_change`, `.task`, `.task_id`, `.id` | [`crate::LifecycleExt`] |
-/// | **Events & Gestures** | `.on_click`, `.on_double_click`, `.on_activate`, `.on_hover_change`, `.hovered`, `.on_pointer`, `.on_key`, `.on_command`, `.on_scroll`, `.on_drag`, `.on_long_press`, `.on_magnify`, `.on_rotate`, `.focused`, `.focusable`, `.disabled`, `.pointer_style`, `.window_drag_area` | [`crate::EventExt`] |
-/// | **Focus & Focus Rings** | `.focus_scope`, `.focus_trap`, `.focus_visible`, `.focus_ring` | [`crate::FocusExt`] |
-/// | **Animation & Transitions** | `.transition`, `.animation`, `.animates_layout`, `.keyframe_animator`, `.matched_geometry` | [`crate::TransitionExt`], [`crate::ImplicitAnimationExt`], [`crate::LayoutAnimationExt`], [`crate::KeyframeAnimatorExt`], [`crate::MatchedGeometryExt`] |
-/// | **Typography & Text** | `.font`, `.font_weight`, `.foreground_style`, `.italic`, `.monospaced_digits`, `.line_spacing`, `.line_height`, `.line_limit`, `.tracking`, `.underline`, `.strikethrough`, `.text_shadow`, `.text_stroke` | [`crate::FontExt`], [`crate::TextExt`] |
-/// | **Styling, Theming & Environment** | `.control_style`, `.theme`, `.color_scheme`, `.tint`, `.tokens`, `.redacted`, `.unredacted`, `.environment`, `.reduced_motion`, `.layout_direction`, `.safe_area_insets` | [`crate::ControlStyleExt`], [`crate::EnvironmentExt`], [`crate::TintExt`], [`crate::TokensExt`], [`crate::RedactedExt`] |
-/// | **Overlays & Menus** | `.popover`, `.sheet`, `.alert`, `.tooltip`, `.context_menu`, `.floating`, `.floating_container` | [`crate::PopoverExt`], [`crate::SheetExt`], [`crate::AlertExt`], [`crate::TooltipExt`], [`crate::ContextMenuExt`], [`crate::FloatingExt`], [`crate::FloatingContainerExt`] |
-/// | **Drag & Drop** | `.draggable`, `.drop_destination` (in-app), `.on_drop` (OS files & text) | [`crate::DraggableExt`], [`crate::DropDestinationExt`], [`crate::DropExt`] |
-/// | **Selection & Child Hints** | `.selection`, `.grid_cell_columns`, `.grid_cell_alignment`, `.pane_size`, `.pane_visible`, `.scroll_target`, `.layout_value` | [`crate::SelectionExt`], [`crate::GridExt`], [`crate::PaneExt`], [`crate::ScrollExt`], [`crate::LayoutValueExt`] |
-/// | **Geometry & Size Observation** | `.on_size_change`, `.on_geometry_change`, `.coordinate_space` | [`crate::SizeObserverExt`], [`crate::GeometryExt`] |
-/// | **Accessibility** | `.accessibility_label`, `.accessibility_value`, `.accessibility_hint`, `.accessibility_role`, `.accessibility_live_region`, `.accessibility_hidden`, `.accessibility_action` | [`crate::AccessibilityExt`] |
-/// | **Custom Modifiers & Links** | `.modifier`, `.decoration_modifier`, `.effect_modifier`, `.event_modifier`, `.open_url_handler`, `.open_in_new_window_handler` | [`crate::ViewModifierExt`], [`crate::ModifierProtocolsExt`], [`crate::LinkExt`] |
+/// | Padding, frames, safe areas, the size and geometry it has | `.padding`, `.frame`, `.frame_flexible`, `.relative_frame`, `.container_relative_frame`, `.fixed_size`, `.aspect_ratio`, `.safe_area_padding`, `.ignores_safe_area`, `.on_size_change`, `.on_geometry_change`, `.coordinate_space` | [`crate::LayoutExt`] |
+/// | Backgrounds, borders, clips, shadows, filters, transforms | `.background`, `.background_in`, `.background_view`, `.overlay`, `.border`, `.hairline_border`, `.outline`, `.mask`, `.backdrop_blur`, `.opacity`, `.corner_radius`, `.clip_shape`, `.clipped`, `.shadow`, `.inner_shadow`, `.blur`, `.offset`, `.rotation_effect`, `.scale_effect`, `.blend_mode`, `.allows_hit_testing`, `.content_shape`, `.tint`, `.redacted` | [`crate::StyleExt`] |
+/// | Fonts and typography | `.font`, `.font_weight`, `.foreground_style`, `.italic`, `.monospaced_digits`, `.line_spacing`, `.line_height`, `.line_limit`, `.tracking`, `.underline`, `.strikethrough`, `.text_shadow`, `.text_stroke` | [`crate::TextExt`] |
+/// | Pointer, keys, gestures, focus, drag and drop, selection | `.on_click`, `.on_double_click`, `.on_activate`, `.on_hover_change`, `.hovered`, `.on_pointer`, `.on_key`, `.on_command`, `.on_scroll`, `.on_drag`, `.on_long_press`, `.on_magnify`, `.on_rotate`, `.disabled`, `.pointer_style`, `.window_drag_area`, `.focused`, `.focusable`, `.focus_scope`, `.focus_trap`, `.focus_visible`, `.focus_ring`, `.draggable`, `.drop_destination`, `.on_drop`, `.selection` | [`crate::EventExt`] |
+/// | Overlays and menus | `.popover`, `.sheet`, `.alert`, `.tooltip`, `.context_menu`, `.floating`, `.floating_container` | [`crate::OverlayExt`] |
+/// | Animations and keyframes | `.animation`, `.animates_layout`, `.keyframe_animator`, `.matched_geometry` | [`crate::AnimationExt`] |
+/// | Theme, tokens, control styles, links, environment | `.control_style`, `.theme`, `.color_scheme`, `.tokens`, `.environment`, `.reduced_motion`, `.layout_direction`, `.open_url_handler`, `.open_in_new_window_handler` | [`crate::EnvironmentExt`] |
+/// | What runs as it appears or changes, and tasks | `.on_appear`, `.on_disappear`, `.on_change`, `.task`, `.task_id` | [`crate::LifecycleExt`] |
+/// | Accessibility and live regions | `.accessibility_label`, `.accessibility_value`, `.accessibility_hint`, `.accessibility_role`, `.accessibility_live_region`, `.accessibility_hidden`, `.accessibility_action` | [`crate::AccessibilityExt`] |
+/// | Modifiers of your own | `.modifier`, `.modifiers`, `.apply`, `.layout_modifier`, `.decoration_modifier`, `.effect_modifier`, `.event_modifier` | [`crate::ModifierExt`] |
+/// | What it says to the view it is in, and its identity | `.grid_cell_columns`, `.grid_cell_alignment`, `.grid_column_alignment`, `.pane_size`, `.pane_visible`, `.scroll_target`, `.layout_value`, `.layout_priority`, `.z_index`, `.id`, `.transition` | [`crate::Placement`] |
 ///
 /// For shapes ([`crate::Shape`] / [`crate::IntoShape`]), `.fill`, `.stroke`, `.stroke_border`, and
 /// `.trim` live on [`crate::ShapeExt`].
@@ -357,12 +355,17 @@ pub(crate) fn same_value<T: PartialEq + 'static>(one: &T, other: &dyn Any) -> bo
 
 /// What can be made into a view.
 ///
-/// Every view modifier in Elegance (`.padding`, `.background`, `.on_appear`, `.on_click`,
-/// `.tooltip`, `.transition`, `.animation`, `.accessibility_label`, and more) is implemented for
-/// all `V: IntoView` via the modifier extension traits listed in [`View#finding-view-modifiers`].
+/// The modifiers that a view has depend on what it is: see [`View#finding-view-modifiers`]. Where only
+/// `impl IntoView` is known of a view, [`into_view`](Self::into_view) gives a [`View`], which has all of them.
 pub trait IntoView {
     fn into_view(self) -> View;
 }
+
+impl BasicView for View {}
+
+impl BasicView for () {}
+
+impl<V: IntoView> BasicView for Option<V> {}
 
 impl IntoView for View {
     fn into_view(self) -> View {

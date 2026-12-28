@@ -50,6 +50,92 @@ pub fn derive_dot_values(input: TokenStream) -> TokenStream {
     derive::expand(input.into()).into()
 }
 
+/// Defines a family of modifiers of `elg-ui`. Not for use.
+#[doc(hidden)]
+#[proc_macro_attribute]
+pub fn modifier_family(hook: TokenStream, input: TokenStream) -> TokenStream {
+    ext::modifier_family(hook.into(), input.into()).into()
+}
+
+/// Gives a component every modifier that the views of the framework have. See the derive of a family, such as
+/// [`macro@LayoutExt`], for some of them.
+///
+/// The modifiers go around the component. On a function, write it under `#[component]`:
+///
+/// ```ignore
+/// #[component]
+/// #[derive(ViewExt)]
+/// fn Badge(text: String) -> impl IntoView {
+///     elg! { Text(text) }
+/// }
+///
+/// elg! { Badge(text: "New").padding(8).background(.accent) }
+/// ```
+#[proc_macro_derive(ViewExt)]
+pub fn derive_view_ext(input: TokenStream) -> TokenStream {
+    ext::derive_every_family(input.into()).into()
+}
+
+/// Gives a component one family of modifiers: padding, frames and ratios, and what observes the size.
+#[proc_macro_derive(LayoutExt)]
+pub fn derive_layout_ext(input: TokenStream) -> TokenStream {
+    ext::derive_family("LayoutExt", input.into()).into()
+}
+
+/// Gives a component one family of modifiers: backgrounds, borders, overlays, clipping, shadows, filters and transforms.
+#[proc_macro_derive(StyleExt)]
+pub fn derive_style_ext(input: TokenStream) -> TokenStream {
+    ext::derive_family("StyleExt", input.into()).into()
+}
+
+/// Gives a component one family of modifiers: the font, the color and the lines of text.
+#[proc_macro_derive(TextExt)]
+pub fn derive_text_ext(input: TokenStream) -> TokenStream {
+    ext::derive_family("TextExt", input.into()).into()
+}
+
+/// Gives a component one family of modifiers: clicks, the pointer, keys, gestures, focus, drag and drop, and selection.
+#[proc_macro_derive(EventExt)]
+pub fn derive_event_ext(input: TokenStream) -> TokenStream {
+    ext::derive_family("EventExt", input.into()).into()
+}
+
+/// Gives a component one family of modifiers: popovers, sheets, alerts, tooltips and menus.
+#[proc_macro_derive(OverlayExt)]
+pub fn derive_overlay_ext(input: TokenStream) -> TokenStream {
+    ext::derive_family("OverlayExt", input.into()).into()
+}
+
+/// Gives a component one family of modifiers: animations, keyframes and matched geometry.
+#[proc_macro_derive(AnimationExt)]
+pub fn derive_animation_ext(input: TokenStream) -> TokenStream {
+    ext::derive_family("AnimationExt", input.into()).into()
+}
+
+/// Gives a component one family of modifiers: the environment, the theme, tokens and the styles of controls.
+#[proc_macro_derive(EnvironmentExt)]
+pub fn derive_environment_ext(input: TokenStream) -> TokenStream {
+    ext::derive_family("EnvironmentExt", input.into()).into()
+}
+
+/// Gives a component one family of modifiers: what runs as it appears, disappears or changes, and tasks.
+#[proc_macro_derive(LifecycleExt)]
+pub fn derive_lifecycle_ext(input: TokenStream) -> TokenStream {
+    ext::derive_family("LifecycleExt", input.into()).into()
+}
+
+/// Gives a component one family of modifiers: what it is to a screen reader.
+#[proc_macro_derive(AccessibilityExt)]
+pub fn derive_accessibility_ext(input: TokenStream) -> TokenStream {
+    ext::derive_family("AccessibilityExt", input.into()).into()
+}
+
+/// Gives a component one family of modifiers: modifiers of the app's own.
+#[proc_macro_derive(ModifierExt)]
+pub fn derive_modifier_ext(input: TokenStream) -> TokenStream {
+    ext::derive_family("ModifierExt", input.into()).into()
+}
+
 /// Lets a struct take a block in `elg!`, in its field `children: Children`.
 #[proc_macro_derive(ChildrenExt)]
 pub fn derive_children_ext(input: TokenStream) -> TokenStream {
@@ -116,7 +202,8 @@ pub fn elg(input: TokenStream) -> TokenStream {
 /// (`TodoRow(id: 1, title: t)`). Props must be `Clone + 'static`; mark optional ones
 /// `#[prop(default)]` or `#[prop(default = expr)]` (an `Option<T>` prop defaults to `None`);
 /// `expr` may be a leading-dot name, `#[prop(default = .compact)]`. A prop `children: Children` takes the
-/// block of the component, and is empty without one. A `Prop<T>` prop is
+/// block of the component, and is empty without one. A `#[derive(..)]` under `#[component]` is on the struct that
+/// the component is: `#[derive(ViewExt)]` gives it the modifiers of views. A `Prop<T>` prop is
 /// reactive: its setter takes `impl IntoProp<T>` (a value, State, closure, `"{text}"`). Leading-dot names in
 /// `elg!` are looked up in each prop's type (`#[derive(DotValues)]` enums, Elegance's types).
 #[proc_macro_attribute]

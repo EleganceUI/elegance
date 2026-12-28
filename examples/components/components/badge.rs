@@ -29,6 +29,7 @@ impl Tone {
 }
 
 #[component]
+#[derive(StyleExt)]
 pub fn Badge(text: Prop<String>, #[prop(default = .neutral)] tone: Tone) -> impl IntoView {
     elg! {
         Text(text.clone())

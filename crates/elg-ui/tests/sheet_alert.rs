@@ -9,8 +9,8 @@ use elg_paint::Color;
 use elg_platform::{Key, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
-    AlertAction, AlertExt, EventExt, KeyEvent, KeyKind, PointerKind, PopupMotion, Rectangle,
-    ShapeExt, SheetExt, View, ViewExt, ZStack, window_layer,
+    AlertAction, EventExt, KeyEvent, KeyKind, LayoutExt, OverlayExt, PointerKind, PopupMotion,
+    Rectangle, ShapeExt, View, ZStack, window_layer,
 };
 use std::cell::Cell;
 use std::rc::Rc;

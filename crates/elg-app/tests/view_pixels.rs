@@ -8,8 +8,8 @@ use elg_paint::{Color, linear_to_srgb, srgb_to_linear};
 use elg_render::gpu::{EffectsSetting, GpuContext, GpuOptions};
 use elg_test::{Pixels, TestWindow, TestWindowOptions};
 use elg_ui::{
-    DecorationExt, EffectsExt, EnvironmentValues, HStack, IntoShape, IntoView, Rectangle,
-    ScrollView, Shape, ShapeExt, VStack, View, ViewExt,
+    EnvironmentValues, HStack, IntoShape, IntoView, LayoutExt, Rectangle, ScrollView, Shape,
+    ShapeExt, StyleExt, VStack, View,
 };
 
 mod common;

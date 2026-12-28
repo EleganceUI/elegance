@@ -7,8 +7,8 @@ use common::*;
 use elg_app::{Built, FrameRequest, ViewContent, WindowContent, WindowDesc};
 use elg_geometry::SafeAreaInsets;
 use elg_ui::{
-    Component, DynamicTypeScaleKey, EffectsExt, Environment, IntoView, Rectangle, ReducedMotionKey,
-    SafeAreaInsetsKey, ShapeExt, ThemeColor, ViewExt,
+    Component, DynamicTypeScaleKey, Environment, IntoView, LayoutExt, Rectangle, ReducedMotionKey,
+    SafeAreaInsetsKey, ShapeExt, StyleExt, ThemeColor,
 };
 use std::cell::RefCell;
 use std::rc::Rc;

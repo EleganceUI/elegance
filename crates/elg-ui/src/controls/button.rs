@@ -5,14 +5,13 @@ use crate::environment::prop::IntoProp;
 use crate::environment::prop::Prop;
 use crate::environment::{Environment, EnvironmentValues};
 use crate::events::callback;
-use crate::graphics::decoration::DecorationExt;
-use crate::graphics::effects::EffectsExt;
+use crate::ext::BasicView;
+use crate::ext::{LayoutExt, StyleExt, TextExt};
 use crate::graphics::shapes::Shape;
-use crate::layout::modifiers::ViewExt;
 use crate::styles::theme::{ColorSchemeKey, ThemeColor, TintKey};
 use crate::styles::tokens::TokensKey;
 use crate::text::Text;
-use crate::text::font::{Font, FontExt, FontKey, Weight};
+use crate::text::font::{Font, FontKey, Weight};
 use crate::tree::ElementId;
 use crate::view::update::ViewSlot;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -181,6 +180,8 @@ impl IntoView for Button {
         })
     }
 }
+
+impl BasicView for Button {}
 
 struct ButtonNode {
     label: View,

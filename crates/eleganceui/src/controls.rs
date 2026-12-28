@@ -15,10 +15,10 @@ use elg_reactive::{Binding, Signal, State};
 use elg_ui::GpuImageView;
 use elg_ui::GraphicsContext;
 use elg_ui::{
-    AnimationValue, CameraView, Capsule, Checkbox, Circle, ColorPicker, ComboBox, CubicKeyframe,
-    DisclosureGroup, GridItem, HGrid, HSplitView, Image, IntoBinding, IntoItemKey, IntoLabel,
-    IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack, LinearKeyframe, Link,
-    LinkStyle, Menu, MenuBarView, MenuButton, MenuItem, MoveKeyframe, NavigationSplitView,
+    AnimationValue, BasicView, CameraView, Capsule, Checkbox, Circle, ColorPicker, ComboBox,
+    CubicKeyframe, DisclosureGroup, GridItem, HGrid, HSplitView, Image, IntoBinding, IntoItemKey,
+    IntoLabel, IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack, LinearKeyframe,
+    Link, LinkStyle, Menu, MenuBarView, MenuButton, MenuItem, MoveKeyframe, NavigationSplitView,
     NavigationStack, Number, NumberInput, PhaseAnimator, Picker, Progress, Prop, RangeSlider,
     Routable, Router, ScrollView, Separator, Slider, Slot, SpringKeyframe, StackSeparators,
     Stepper, Submenu, Tab, TabView, Table, TableColumn, TextArea, TextField, TimelineContext,
@@ -645,6 +645,8 @@ impl IntoView for LinkBuilder {
         self.0.into_view()
     }
 }
+
+impl BasicView for LinkBuilder {}
 
 impl ChildrenExt for LinkBuilder {
     fn children(self, children: Children) -> LinkBuilder {

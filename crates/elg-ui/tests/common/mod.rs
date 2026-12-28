@@ -6,8 +6,8 @@ use elg_paint::Color;
 use elg_platform::{Key, Modifiers, PointerButton};
 use elg_test::{TestWindow, TestWindowOptions};
 use elg_ui::{
-    EnvironmentValues, EventExt, EventHandler, EventResult, IntoView, KeyEvent, KeyKind,
-    PointerKind, Rectangle, ShapeExt, View, ViewExt, ZStack,
+    EnvironmentValues, EventExt, EventHandler, EventResult, IntoView, KeyEvent, KeyKind, LayoutExt,
+    PointerKind, Rectangle, ShapeExt, View, ZStack,
 };
 use std::cell::{Cell, RefCell};
 use std::ops::{Deref, DerefMut};

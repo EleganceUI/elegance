@@ -1,16 +1,14 @@
 use super::*;
 use crate::accessibility::{AccessRole, build_accessibility_tree};
-use crate::controls::link::{Link, LinkConfiguration, LinkExt, LinkStyle};
+use crate::controls::link::{Link, LinkConfiguration, LinkStyle};
 use crate::environment::{Environment, EnvironmentValues};
 use crate::events::dispatcher::EventDispatcher;
 use crate::events::focus::FocusManager;
-use crate::graphics::effects::EffectsExt;
-use crate::layout::modifiers::ViewExt;
+use crate::ext::{EnvironmentExt, LayoutExt, Placement, StyleExt};
 use crate::scroll::ScrollView;
 use crate::stacks::VStack;
 use crate::text::Text;
 use crate::tree::{ElementId, TreeRef, frame::build_frame};
-use crate::view::transition::TransitionExt;
 use crate::view::{Component, IntoView, Mount, View};
 use crate::window::window_host::{WindowHost, WindowKey, WindowRef};
 use elg_animation::{Animation, LayoutAnimationScope, Transition, set_frame_time, with_animation};

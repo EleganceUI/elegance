@@ -9,7 +9,7 @@ use elg_app::{App, ViewContent, WindowDesc};
 use elg_core::ErrorKind;
 use elg_paint::Color;
 use elg_reactive::State;
-use elg_ui::{FloatingExt, FloatingOptions, IntoView, Rectangle, ShapeExt, ViewExt, canvas};
+use elg_ui::{FloatingOptions, IntoView, LayoutExt, OverlayExt, Rectangle, ShapeExt, canvas};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;

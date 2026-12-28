@@ -1,21 +1,18 @@
 //! Focus scopes, focus traps, focus visibility observation, and focus ring styling modifiers.
 
-use crate::controls::control::IntoBinding;
 use crate::environment::EnvironmentValues;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::events::focus::{FocusHandle, FocusKey, FocusManager, FocusScopeKey, SavedFocus};
-use crate::events::focus_ring::{FocusRingKey, FocusRingStyle};
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::tree::{ElementId, ElementKind};
-use crate::view::{IntoView, LowerContext, View, ViewNode};
+use crate::view::{LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_reactive::{Binding, State, effect, on_scope_end, untrack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// Configuration for [`FocusExt::focus_scope_with`].
+/// Configuration for [`EventExt::focus_scope_with`](crate::EventExt::focus_scope_with).
 #[derive(Clone)]
 pub struct FocusScopeOptions {
     /// Whether Tab / Shift+Tab traversal is trapped inside this scope.
@@ -74,7 +71,7 @@ impl FocusScopeOptions {
     }
 }
 
-/// Configuration for [`FocusExt::focus_trap_with`].
+/// Configuration for [`EventExt::focus_trap_with`](crate::EventExt::focus_trap_with).
 #[derive(Clone)]
 pub struct FocusTrapOptions {
     /// Whether activating the trap moves focus inside it when focus is outside (default `true`).
@@ -269,9 +266,9 @@ impl FocusScopeShared {
     }
 }
 
-struct FocusScopeNode {
-    content: View,
-    options: FocusScopeOptions,
+pub(crate) struct FocusScopeNode {
+    pub(crate) content: View,
+    pub(crate) options: FocusScopeOptions,
 }
 
 impl ViewNode for FocusScopeNode {
@@ -449,9 +446,9 @@ struct FocusVisibleShared {
     focus: Option<FocusManager>,
 }
 
-struct FocusVisibleNode {
-    content: View,
-    is_visible: Binding<bool>,
+pub(crate) struct FocusVisibleNode {
+    pub(crate) content: View,
+    pub(crate) is_visible: Binding<bool>,
 }
 
 impl ViewNode for FocusVisibleNode {
@@ -526,82 +523,3 @@ impl ViewNode for FocusVisibleNode {
         crate::view::update::update_only_child(&self.content, &old.content, id, context)
     }
 }
-
-/// Focus scopes, focus traps, keyboard focus visibility observation, and focus ring styling.
-#[doc(alias = "focus_scope")]
-#[doc(alias = "focus_trap")]
-#[doc(alias = "focus_ring")]
-#[crate::dot_helpers]
-pub trait FocusExt: IntoView + Sized {
-    /// Marks this view subtree as a focus scope: provides a [`FocusHandle`] via [`FocusScopeKey`]
-    /// and restores previous focus on unmount if focus is inside the scope.
-    fn focus_scope(self) -> View {
-        self.focus_scope_with(|options| options)
-    }
-
-    /// Marks this view subtree as a focus scope with customized [`FocusScopeOptions`].
-    fn focus_scope_with(
-        self,
-        options: impl FnOnce(FocusScopeOptions) -> FocusScopeOptions,
-    ) -> View {
-        View::new(FocusScopeNode {
-            content: self.into_view(),
-            options: options(FocusScopeOptions::default()),
-        })
-    }
-
-    /// Traps Tab / Shift+Tab traversal inside this view while `active` is true, moving focus
-    /// into the subtree on activation and restoring previous focus on deactivation or dismissal.
-    fn focus_trap(self, active: impl IntoProp<bool>) -> View {
-        self.focus_trap_with(active, |options| options)
-    }
-
-    /// Traps Tab / Shift+Tab traversal inside this view while `active` is true, with customized
-    /// [`FocusTrapOptions`].
-    fn focus_trap_with(
-        self,
-        active: impl IntoProp<bool>,
-        options: impl FnOnce(FocusTrapOptions) -> FocusTrapOptions,
-    ) -> View {
-        let trap_options = options(FocusTrapOptions::default());
-
-        View::new(FocusScopeNode {
-            content: self.into_view(),
-            options: FocusScopeOptions {
-                trap: active.into_prop(),
-                auto_focus: trap_options.auto_focus,
-                restore_focus: trap_options.restore_focus,
-                handle: trap_options.handle,
-            },
-        })
-    }
-
-    /// Tracks whether keyboard focus is inside this view and should show a focus ring (true for
-    /// Tab or programmatic keyboard focus, false for pointer clicks or when unfocused).
-    fn focus_visible(self, is_visible: impl IntoBinding<bool>) -> View {
-        View::new(FocusVisibleNode {
-            content: self.into_view(),
-            is_visible: is_visible.into_binding(),
-        })
-    }
-
-    /// Overrides focus ring styling for this view and its descendants, merging any set fields
-    /// over the outer [`FocusRingStyle`].
-    fn focus_ring(self, style: impl IntoProp<FocusRingStyle>) -> View {
-        let style = style.into_prop();
-
-        self.environment::<FocusRingKey>(Prop::from_environment(move |environment| {
-            environment
-                .get::<FocusRingKey>()
-                .merged_with(style.get(environment))
-        }))
-    }
-
-    /// Overrides focus ring styling with customized [`FocusRingStyle`] builder options:
-    /// `.focus_ring(color: ..., width: ..., offset: ..., corner_radius: ...)` in `elg!`.
-    fn focus_ring_with(self, style: impl FnOnce(FocusRingStyle) -> FocusRingStyle) -> View {
-        self.focus_ring(style(FocusRingStyle::default()))
-    }
-}
-
-impl<V: IntoView> FocusExt for V {}

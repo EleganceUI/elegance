@@ -3,6 +3,7 @@
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::events::contains;
+use crate::ext::BasicView;
 use crate::graphics::paint::{DisplayList, translate};
 use crate::graphics::svg::parse::SvgDocument;
 use crate::layout::Layout;
@@ -203,6 +204,8 @@ impl IntoView for Svg {
         View::new(self)
     }
 }
+
+impl BasicView for Svg {}
 
 struct CachedCommands {
     size: Size,

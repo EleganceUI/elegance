@@ -10,6 +10,7 @@
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
+use crate::ext::BasicView;
 use crate::graphics::paint::DisplayList;
 use crate::graphics::shapes::stroke_command;
 use crate::layout::Layout;
@@ -141,6 +142,8 @@ impl IntoView for Progress {
         View::new(self)
     }
 }
+
+impl BasicView for Progress {}
 
 impl ViewNode for Progress {
     fn as_any(&self) -> Option<&dyn std::any::Any> {

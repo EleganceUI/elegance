@@ -9,6 +9,7 @@ fn initials(name: &str) -> String {
 }
 
 #[component]
+#[derive(ViewExt)]
 pub fn ProfileCard(name: String, role: String) -> impl IntoView {
     let initials = initials(&name);
 

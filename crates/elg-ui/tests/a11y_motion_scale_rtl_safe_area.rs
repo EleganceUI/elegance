@@ -14,10 +14,9 @@ use elg_geometry::{
 };
 use elg_reactive::State;
 use elg_ui::{
-    DynamicTypeScaleKey, ElementId, Environment, EnvironmentExt, EnvironmentValues, ForEach,
-    HStack, If, ImplicitAnimationExt, IntoView, LayoutDirectionKey, ReducedMotionKey,
-    SafeAreaInsetsKey, Text, TextAlignment, TextExt, TextField, TextScaleKey, TransitionExt,
-    VStack, ViewExt, ZStack,
+    AnimationExt, DynamicTypeScaleKey, ElementId, Environment, EnvironmentExt, EnvironmentValues,
+    ForEach, HStack, If, IntoView, LayoutDirectionKey, LayoutExt, Placement, ReducedMotionKey,
+    SafeAreaInsetsKey, Text, TextAlignment, TextExt, TextField, TextScaleKey, VStack, ZStack,
 };
 
 fn frame(window: &mut Window) {

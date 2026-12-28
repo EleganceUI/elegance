@@ -7,7 +7,7 @@ mod common;
 use common::{Window, square};
 use elg_platform::web::translate::TouchTranslator;
 use elg_platform::{InputEvent, Modifiers, WindowId};
-use elg_ui::{DragGesture, EventExt, MagnifyGesture, RotateGesture, ViewExt};
+use elg_ui::{DragGesture, EventExt, LayoutExt, MagnifyGesture, RotateGesture};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

@@ -5,7 +5,8 @@ mod common;
 
 use common::Window;
 use elg_platform::{DropEvent, InputEvent};
-use elg_ui::{DropExt, DropOptions, EventExt, ViewExt};
+use elg_ui::DropOptions;
+use elg_ui::{EventExt, LayoutExt};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;

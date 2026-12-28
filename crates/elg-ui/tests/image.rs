@@ -5,7 +5,7 @@ mod common;
 use common::Window;
 use elg_core::{Error, ErrorKind};
 use elg_ui::{
-    Font, FontExt, IconFont, IconNames, IconSetOptions, IconVariant, Image, IntoView, Label,
+    Font, IconFont, IconNames, IconSetOptions, IconVariant, Image, IntoView, Label, TextExt,
     register_icon_set,
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};

@@ -1,7 +1,7 @@
 //! A view that opens content near itself, in the layer of the window, while a binding says so.
 
-use crate::controls::control::IntoBinding;
 use crate::environment::{EnvironmentScope, EnvironmentValues};
+use crate::ext::ModifierFn;
 use crate::floating::FloatingBoundary;
 use crate::floating::floating_layer::{
     ContainerLayerKey, FloatingLayer, FloatingLayerKey, MenuLevelKey, NewPanel,
@@ -13,7 +13,7 @@ use crate::floating::{FloatingOptions, PopupMotion};
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::tree::{ElementId, ElementKind};
-use crate::view::{IntoView, LowerContext, View, ViewNode};
+use crate::view::{LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_reactive::{Binding, DeferEffects, Scope, State, effect, on_scope_end, untrack};
 use std::cell::{Cell, RefCell};
@@ -742,36 +742,12 @@ pub(crate) fn floating_view(
     })
 }
 
-/// Content that floats near a view.
-#[crate::dot_helpers]
-pub trait FloatingExt: IntoView + Sized {
-    /// Shows what `content` makes near this view, above the views of the window, while
-    /// `is_presented` is true. A press outside it, or Escape, sets `is_presented` to false. The
-    /// content is made each time it opens, where this view is.
-    fn floating(
-        self,
-        is_presented: impl IntoBinding<bool>,
-        content: impl Fn() -> View + 'static,
-        options: FloatingOptions,
-    ) -> View {
-        floating_view(
-            self.into_view(),
-            is_presented.into_binding(),
-            Rc::new(move |_| content()),
-            options,
-            FloatingKind::default(),
-        )
-    }
-
-    /// The same, with the options that `options` sets on the defaults.
-    fn floating_with(
-        self,
-        is_presented: impl IntoBinding<bool>,
-        content: impl Fn() -> View + 'static,
-        options: impl FnOnce(FloatingOptions) -> FloatingOptions,
-    ) -> View {
-        self.floating(is_presented, content, options(FloatingOptions::default()))
-    }
+/// The modifier that shows `content` floating at a view.
+pub(crate) fn floating(
+    is_presented: Binding<bool>,
+    content: Rc<dyn Fn(&EnvironmentValues) -> View>,
+    options: FloatingOptions,
+    kind: FloatingKind,
+) -> impl ModifierFn {
+    move |anchor: View| floating_view(anchor, is_presented, content, options, kind)
 }
-
-impl<V: IntoView> FloatingExt for V {}

@@ -28,6 +28,11 @@ pub use crate::asset;
 // What takes a block of views: the trait and its derive.
 pub use crate::children::ChildrenExt;
 pub use eleganceui_macros::ChildrenExt;
+// The derives of the families of modifiers, which have the names of the traits.
+pub use eleganceui_macros::{
+    AccessibilityExt, AnimationExt, EnvironmentExt, EventExt, LayoutExt, LifecycleExt, ModifierExt,
+    OverlayExt, StyleExt, TextExt, ViewExt,
+};
 // The elements as functions, for where one is an argument: they shadow the types of the same names
 // that the glob below brings in, in the namespace of values only.
 pub use crate::constructors::{

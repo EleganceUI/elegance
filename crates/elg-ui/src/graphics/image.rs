@@ -5,7 +5,9 @@ use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::system::ReducedMotionKey;
 use crate::events::contains;
-use crate::graphics::effects::{AnchorOptions, EffectsExt};
+use crate::ext::BasicView;
+use crate::ext::StyleExt;
+use crate::graphics::effects::AnchorOptions;
 use crate::graphics::icons::resolve;
 use crate::graphics::paint::DisplayList;
 use crate::graphics::raster::{
@@ -376,6 +378,8 @@ impl IntoView for Image {
         }
     }
 }
+
+impl BasicView for Image {}
 
 /// Clamps an optional crop UV rect to `[0, 1]`; returns `None` when the resulting region is empty
 /// or non-finite.
@@ -1096,3 +1100,5 @@ impl IntoView for Label {
             .into_view()
     }
 }
+
+impl BasicView for Label {}

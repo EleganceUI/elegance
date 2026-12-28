@@ -4,23 +4,21 @@
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle};
 use crate::controls::control::IntoBinding;
-use crate::controls::row_selection::{PlainRowStyle, SelectionController, SelectionExt};
+use crate::controls::row_selection::{PlainRowStyle, SelectionController};
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::events::event_element::DisabledKey;
-use crate::events::handlers::EventExt;
 use crate::events::{KeyKind, PointerStyle};
-use crate::floating::popover::PopoverExt;
+use crate::ext::BasicView;
+use crate::ext::{EventExt, LayoutExt, OverlayExt, StyleExt, TextExt};
 use crate::floating::{FloatingAlignment, FloatingBoundary, FloatingEdge, FloatingOverflow};
-use crate::graphics::decoration::DecorationExt;
 use crate::graphics::shapes::{PathShapeOptions, Shape};
-use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
-use crate::layout::size_observer::SizeObserverExt;
+use crate::layout::modifiers::FlexibleFrameOptions;
 use crate::scroll::ScrollView;
 use crate::stacks::{HStack, VStack};
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::text::Text;
-use crate::text::font::{Font, FontExt, Weight};
+use crate::text::font::{Font, Weight};
 use crate::text::text_field::{PlainTextFieldStyle, TextField};
 use crate::tree::ElementId;
 use crate::view::foreach::ForEach;
@@ -175,6 +173,8 @@ impl IntoView for ComboBox {
         )
     }
 }
+
+impl BasicView for ComboBox {}
 
 fn filter_options(options: &[String], query: &str, case_sensitive: bool) -> Vec<String> {
     if query.is_empty() {

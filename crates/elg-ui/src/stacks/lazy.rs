@@ -5,6 +5,7 @@
 use crate::controls::control::length_here;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
+use crate::ext::BasicView;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::scroll::{ScrollInfo, ScrollInfoKey};
@@ -154,6 +155,8 @@ macro_rules! lazy_stack {
                 View::new(self.0)
             }
         }
+
+        impl BasicView for $name {}
     };
 }
 

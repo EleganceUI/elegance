@@ -286,7 +286,8 @@ fn fills(commands: &[Command], found: &mut Vec<Color>) {
 
 #[test]
 fn a_check_and_a_dash_of_the_style_are_shown_in_place_of_the_marks_while_checked_and_mixed() {
-    use elg_ui::{ShapeExt, ViewExt};
+    use elg_ui::LayoutExt;
+    use elg_ui::ShapeExt;
 
     let red = Color::new(1.0, 0.0, 0.0, 1.0);
     let blue = Color::new(0.0, 0.0, 1.0, 1.0);
@@ -341,7 +342,8 @@ fn red_alpha(window: &Window) -> Option<f32> {
 }
 
 fn clicked(style: BoxCheckboxStyle) -> Window {
-    use elg_ui::{ShapeExt, ViewExt};
+    use elg_ui::LayoutExt;
+    use elg_ui::ShapeExt;
 
     elg_animation::set_frame_time(100.0);
 
@@ -453,7 +455,8 @@ struct Plain;
 
 impl elg_ui::CheckboxStyle for Plain {
     fn make_body(&self, checkbox: elg_ui::CheckboxConfiguration) -> elg_ui::View {
-        use elg_ui::{ShapeExt, ViewExt};
+        use elg_ui::LayoutExt;
+        use elg_ui::ShapeExt;
 
         elg_ui::Rectangle
             .fill(elg_ui::Prop::from_fn(move || {

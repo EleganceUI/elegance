@@ -13,7 +13,7 @@ use elg_platform::{Event, WindowId};
 use elg_reactive::State;
 use elg_render::display::{Command, Scene};
 use elg_ui::{
-    EffectsExt, EventExt, HoverDelay, IntoView, Rectangle, ShapeExt, Text, TextField, View, ViewExt,
+    EventExt, HoverDelay, IntoView, LayoutExt, Rectangle, ShapeExt, StyleExt, Text, TextField, View,
 };
 use std::cell::RefCell;
 use std::rc::Rc;

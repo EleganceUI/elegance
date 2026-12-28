@@ -7,11 +7,11 @@
 #[rustfmt::skip]
 mod default_tokens;
 
-use crate::environment::prop::{IntoProp, Prop};
+use crate::environment::prop::Prop;
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::styles::theme::{ColorScheme, ColorSchemeKey, Theme};
 use crate::tree::ElementId;
-use crate::view::{IntoView, LowerContext, View, ViewNode};
+use crate::view::{LowerContext, View, ViewNode};
 use elg_core::throw_usage;
 use elg_paint::Color;
 use elg_reactive::{Computed, untrack};
@@ -422,7 +422,7 @@ struct Layer {
 ///
 /// - Shipped token names use dot-separated lowercase segments (for example `color.accent`,
 ///   `classic.radius.button`) and preserve their [`TokenKind`] across minor releases.
-/// - Overrides installed with [`.tokens(...)`](TokensExt::tokens) layer on top of outer tokens:
+/// - Overrides installed with [`.tokens(...)`](crate::EnvironmentExt::tokens) layer on top of outer tokens:
 ///   existing tokens must keep their [`TokenKind`], and application-defined tokens must use the
 ///   `app.` prefix (for example `app.brand.surface`).
 /// - Reading tokens through [`EnvironmentValues`] (`token_colour`, `token_length`, etc.) is a
@@ -630,9 +630,9 @@ struct SharedTokensSlot {
     swapped: elg_reactive::State<u64>,
 }
 
-struct Replaced {
-    content: View,
-    set: Prop<TokenSet>,
+pub(crate) struct Replaced {
+    pub(crate) content: View,
+    pub(crate) set: Prop<TokenSet>,
 }
 
 impl ViewNode for Replaced {
@@ -722,19 +722,3 @@ impl ViewNode for Replaced {
         outcome
     }
 }
-
-/// The modifier that replaces tokens.
-#[crate::dot_helpers]
-pub trait TokensExt: IntoView + Sized {
-    /// Replaces tokens for this view and what is inside it: each token of `set` has the value it
-    /// gives, the others keep theirs, and the nearest replacement applies. A token of your own has
-    /// a name that starts with `app.`.
-    fn tokens(self, set: impl IntoProp<TokenSet>) -> View {
-        View::new(Replaced {
-            content: self.into_view(),
-            set: set.into_prop(),
-        })
-    }
-}
-
-impl<V: IntoView> TokensExt for V {}

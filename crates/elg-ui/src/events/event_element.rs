@@ -7,6 +7,7 @@ use crate::events::focus::FocusManager;
 use crate::events::focus_ring::Ring;
 use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{EventHandler, HoverDelay, contains};
+use crate::ext::ModifierFn;
 use crate::graphics::paint::{DisplayList, corners_of};
 use crate::layout::Layout;
 use crate::tree::{Change, ElementId, ElementKind};
@@ -380,4 +381,30 @@ pub(crate) fn handled_marking(
         make: Rc::new(make),
         mark: Some(mark),
     })
+}
+
+/// The modifier that gives a view the handler that `make` makes for each mount.
+pub(crate) fn handling(make: impl Fn(&LowerContext) -> HandlerRef + 'static) -> impl ModifierFn {
+    handling_as(Rc::new(make), None)
+}
+
+/// The same, and `mark` is set in the environment of the view.
+pub(crate) fn handling_marking(
+    make: impl Fn(&LowerContext) -> HandlerRef + 'static,
+    mark: MarkContent,
+) -> impl ModifierFn {
+    handling_as(Rc::new(make), Some(mark))
+}
+
+fn handling_as(
+    make: Rc<dyn Fn(&LowerContext) -> HandlerRef>,
+    mark: Option<MarkContent>,
+) -> impl ModifierFn {
+    move |content: View| {
+        View::new(Handled {
+            content,
+            make,
+            mark,
+        })
+    }
 }

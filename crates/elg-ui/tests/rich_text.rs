@@ -10,9 +10,9 @@ use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, GlyphRun, RectCommand};
 use elg_ui::{
-    AccessNode, AccessRole, AccessTree, EnvironmentValues, EventExt, Font, FontExt, HStack,
-    IntoView, LifecycleExt, Link, LinkConfiguration, LinkStyle, Mount, PlainLinkStyle,
-    PointerStyle, ShapeExt, Text, TextFormat, ThemeColor, TreeRef, View, ViewExt, Weight,
+    AccessNode, AccessRole, AccessTree, EnvironmentValues, EventExt, Font, HStack, IntoView,
+    LayoutExt, LifecycleExt, Link, LinkConfiguration, LinkStyle, Mount, PlainLinkStyle,
+    PointerStyle, ShapeExt, Text, TextExt, TextFormat, ThemeColor, TreeRef, View, Weight,
     build_accessibility_tree,
 };
 use std::cell::{Cell, RefCell};

@@ -5,8 +5,8 @@ use elg_core::{Error, ErrorKind};
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{State, flush_effects};
 use elg_ui::{
-    ColorScheme, ColorSchemeKey, EnvironmentValues, IntoView, Mount, Rectangle, ShapeExt,
-    TokenKind, TokenSet, TokenValue, Tokens, TokensExt, TreeRef, View,
+    ColorScheme, ColorSchemeKey, EnvironmentExt, EnvironmentValues, IntoView, Mount, Rectangle,
+    ShapeExt, TokenKind, TokenSet, TokenValue, Tokens, TreeRef, View,
 };
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -368,7 +368,8 @@ trait SchemeExt: IntoView + Sized {
     fn environment_scheme(self, scheme: State<ColorScheme>) -> View {
         use elg_ui::EnvironmentExt;
 
-        self.environment::<ColorSchemeKey>(elg_ui::Prop::from_fn(move || scheme.get()))
+        self.into_view()
+            .environment::<ColorSchemeKey>(elg_ui::Prop::from_fn(move || scheme.get()))
     }
 }
 

@@ -4,18 +4,17 @@
 use crate::accessibility::{AccessRole, AccessibilitySpec, wrap_element};
 use crate::controls::button::IntoLabel;
 use crate::controls::control::{ControlOptions, ControlState, lower_control_with, update_control};
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::PointerStyle;
 use crate::events::callback;
-use crate::graphics::decoration::DecorationExt;
+use crate::ext::BasicView;
+use crate::ext::{EnvironmentExt, LayoutExt, StyleExt, TextExt};
 use crate::graphics::shapes::{Rectangle, ShapeExt};
-use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
-use crate::router::{OpenInNewWindowHandler, OpenInNewWindowKey, Routable, RouterKey, UrlPath};
+use crate::layout::modifiers::FlexibleFrameOptions;
+use crate::router::{OpenInNewWindowKey, Routable, RouterKey, UrlPath};
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::text::InTextKey;
-use crate::text::font::FontExt;
 use crate::text::typography::UnderlineKey;
 use crate::tree::ElementId;
 use crate::view::update::ViewSlot;
@@ -101,7 +100,7 @@ crate::environment::define_style_key! {
     key_doc = "The style of the links below, which is read when a link is made.",
 }
 
-/// Custom URL opener installed via [`OpenUrlKey`] or [`LinkExt::open_url_handler`].
+/// Custom URL opener installed via [`OpenUrlKey`] or [`EnvironmentExt::open_url_handler`](crate::EnvironmentExt::open_url_handler).
 pub type OpenUrlHandler = Rc<dyn Fn(&str)>;
 
 /// Environment key overriding how [`Link::url`] opens URLs in a view subtree.
@@ -118,27 +117,6 @@ impl EnvironmentKey for OpenUrlKey {
         None
     }
 }
-
-/// URL handling for links inside a view subtree.
-#[crate::dot_helpers]
-pub trait LinkExt: IntoView + Sized {
-    /// Overrides how [`Link::url`] opens URLs inside this view subtree.
-    fn open_url_handler(self, handler: impl Fn(&str) + 'static) -> View {
-        let handler: OpenUrlHandler = Rc::new(handler);
-
-        self.environment::<OpenUrlKey>(Some(handler))
-    }
-
-    /// Overrides how modifier-clicked router links (`Cmd+Click`, `Ctrl+Click`, middle-click on
-    /// [`Link::to`]) open a destination URL in a new window on Desktop.
-    fn open_in_new_window_handler(self, handler: impl Fn(&str) + 'static) -> View {
-        let handler: OpenInNewWindowHandler = Rc::new(handler);
-
-        self.environment::<OpenInNewWindowKey>(Some(handler))
-    }
-}
-
-impl<V: IntoView> LinkExt for V {}
 
 #[derive(Clone)]
 struct RouteTarget {
@@ -290,6 +268,8 @@ impl IntoView for Link {
         })
     }
 }
+
+impl BasicView for Link {}
 
 struct LinkNode {
     label: View,

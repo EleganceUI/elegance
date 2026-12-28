@@ -13,8 +13,8 @@ use elg_platform::{Event, WindowId};
 use elg_reactive::{Scope, State, effect, untrack};
 use elg_render::gpu::GpuOptions;
 use elg_ui::{
-    Button, ColorScheme, ColorSchemeKey, Component, Environment, IntoView, LifecycleExt,
-    MenuBarItem, Text, VStack, ViewExt, WindowKey,
+    Button, ColorScheme, ColorSchemeKey, Component, Environment, IntoView, LayoutExt, LifecycleExt,
+    MenuBarItem, Text, VStack, WindowKey,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

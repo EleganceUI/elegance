@@ -1,5 +1,6 @@
 //! The views that an element is given in its block, as a value that a component takes.
 
+use crate::ext::BasicView;
 use crate::layout::container::container;
 use crate::stacks::VStackLayout;
 use crate::tree::ElementId;
@@ -125,6 +126,8 @@ impl IntoView for Children {
         })
     }
 }
+
+impl BasicView for Children {}
 
 /// The view that children are: `whole` where it is shown as it is, and `children` for a block it is
 /// written in.

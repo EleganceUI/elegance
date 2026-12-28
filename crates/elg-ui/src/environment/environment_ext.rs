@@ -1,21 +1,21 @@
 //! Setting a value of the environment for a view and what is inside it.
 
 use crate::environment::prop::{IntoProp, Prop};
-use crate::environment::system::{LayoutDirectionKey, ReducedMotionKey, SafeAreaInsetsKey};
+use crate::environment::system::{LayoutDirectionKey, ReducedMotionKey};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::ext::ModifierFn;
 use crate::tree::ElementId;
 use crate::view::update::UpdateOutcome;
-use crate::view::{IntoView, LowerContext, View, ViewNode};
-use elg_geometry::{LayoutDirection, SafeAreaInsets};
+use crate::view::{LowerContext, View, ViewNode};
 use elg_reactive::{State, effect};
 use std::any::TypeId;
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-struct EnvironmentSet {
-    content: View,
-    set: Rc<dyn Fn(&mut EnvironmentValues)>,
+pub(crate) struct EnvironmentSet {
+    pub(crate) content: View,
+    pub(crate) set: Rc<dyn Fn(&mut EnvironmentValues)>,
 }
 
 struct EnvironmentSetSlot {
@@ -95,10 +95,10 @@ struct KeyedSlot<K: EnvironmentKey> {
     innermost_tree_flag: Rc<Cell<bool>>,
 }
 
-struct KeyedEnvironment<K: EnvironmentKey> {
-    content: View,
-    value: Prop<K::Value>,
-    _key: PhantomData<K>,
+pub(crate) struct KeyedEnvironment<K: EnvironmentKey> {
+    pub(crate) content: View,
+    pub(crate) value: Prop<K::Value>,
+    pub(crate) _key: PhantomData<K>,
 }
 
 /// Keeps `Tree` element-level layout direction and reduced-motion flags synchronized with
@@ -266,51 +266,17 @@ pub trait EnvironmentModifier: 'static {
     fn apply(&self, values: &mut EnvironmentValues);
 }
 
-#[crate::dot_helpers]
+/// The modifier that sets the value of `K` in the environment of a view.
+pub(crate) fn environment_value<K: EnvironmentKey>(
+    value: impl IntoProp<K::Value>,
+) -> impl ModifierFn {
+    let value = value.into_prop();
 
-pub trait EnvironmentExt: IntoView + Sized {
-    /// Applies a modifier of the app's own that changes the environment of this view.
-    fn environment_modifier(self, modifier: impl EnvironmentModifier) -> View {
-        View::new(EnvironmentSet {
-            content: self.into_view(),
-            set: Rc::new(move |environment| modifier.apply(environment)),
-        })
-    }
-
-    /// Sets `K` for this view and everything inside it.
-    fn environment<K: EnvironmentKey>(self, value: impl IntoProp<K::Value>) -> View {
+    move |content: View| {
         View::new(KeyedEnvironment::<K> {
-            content: self.into_view(),
-            value: value.into_prop(),
+            content,
+            value,
             _key: PhantomData,
         })
     }
-
-    /// Draws this view and everything inside it in `scheme`, light or dark, whatever the views
-    /// around it are in.
-    fn color_scheme(self, scheme: impl IntoProp<crate::styles::theme::ColorScheme>) -> View {
-        self.environment::<crate::styles::theme::ColorSchemeKey>(scheme)
-    }
-
-    /// Sets whether reduced motion is active for this view and everything inside it.
-    fn reduced_motion(self, reduced: impl IntoProp<bool>) -> View {
-        self.environment::<ReducedMotionKey>(reduced)
-    }
-
-    /// Sets the horizontal layout and reading direction for this view and everything inside it.
-    fn layout_direction(self, direction: impl IntoProp<LayoutDirection>) -> View {
-        self.environment::<LayoutDirectionKey>(direction)
-    }
-
-    /// Overrides the safe-area insets reported to this view and everything inside it.
-    fn safe_area_insets(self, insets: impl IntoProp<SafeAreaInsets>) -> View {
-        self.environment::<SafeAreaInsetsKey>(insets)
-    }
-
-    /// Sets the [`Theme`](crate::Theme) for this view and everything inside it.
-    fn theme(self, theme: impl IntoProp<crate::styles::theme::Theme>) -> View {
-        self.environment::<crate::styles::theme::ThemeKey>(theme)
-    }
 }
-
-impl<V: IntoView> EnvironmentExt for V {}

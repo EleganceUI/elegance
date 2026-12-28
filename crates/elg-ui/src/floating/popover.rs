@@ -1,16 +1,15 @@
 //! Popovers: content shown near a view, in a panel that a style draws.
 
-use crate::controls::control::IntoBinding;
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::environment::{Environment, EnvironmentValues};
+use crate::ext::LayoutExt;
 use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
 use crate::floating::opened_at::OpenedAt;
 use crate::floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
     FloatingOverflow, FloatingPlacement, PopupMotion,
 };
-use crate::layout::modifiers::ViewExt;
-use crate::view::{IntoView, View};
+use crate::view::View;
 use elg_geometry::Point;
 use elg_paint::{Color, Shadow};
 use elg_reactive::{Binding, untrack};
@@ -222,39 +221,6 @@ impl PopoverOptions {
         self
     }
 }
-
-/// Popovers near a view.
-#[crate::dot_helpers]
-pub trait PopoverExt: IntoView + Sized {
-    /// Shows what `content` makes in a panel near this view while `is_presented` is true. A press
-    /// outside it, or Escape, sets `is_presented` to false.
-    fn popover<V: IntoView>(
-        self,
-        is_presented: impl IntoBinding<bool>,
-        content: impl Fn() -> V + 'static,
-    ) -> View {
-        self.popover_with(is_presented, content, |options| options)
-    }
-
-    /// The same, with the options that `options` sets on the defaults: `.popover(shown, content,
-    /// edge: .trailing)` in `elg!`.
-    fn popover_with<V: IntoView>(
-        self,
-        is_presented: impl IntoBinding<bool>,
-        content: impl Fn() -> V + 'static,
-        options: impl FnOnce(PopoverOptions) -> PopoverOptions,
-    ) -> View {
-        popover_near(
-            self.into_view(),
-            is_presented.into_binding(),
-            Rc::new(move || content().into_view()),
-            options(PopoverOptions::default()),
-            None,
-        )
-    }
-}
-
-impl<V: IntoView> PopoverExt for V {}
 
 /// `view`, with what `content` makes in a panel near it while `is_presented` is true: near the place in it that `at`
 /// holds then, if one is given.

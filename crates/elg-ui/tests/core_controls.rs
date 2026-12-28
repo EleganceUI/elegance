@@ -8,8 +8,9 @@ use elg_geometry::Size;
 use elg_platform::Key;
 use elg_reactive::State;
 use elg_ui::{
-    AccessRole, AccessTree, DisclosureGroup, IntoView, KeyEvent, KeyKind, Link, LinkExt, Picker,
-    RadioPickerStyle, Stepper, Tab, TabPlacement, TabView, Text, ViewExt, build_accessibility_tree,
+    AccessRole, AccessTree, DisclosureGroup, EnvironmentExt, IntoView, KeyEvent, KeyKind,
+    LayoutExt, Link, Picker, RadioPickerStyle, Stepper, Tab, TabPlacement, TabView, Text,
+    build_accessibility_tree,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

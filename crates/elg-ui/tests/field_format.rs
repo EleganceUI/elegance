@@ -11,8 +11,8 @@ use elg_platform::Key;
 use elg_reactive::State;
 use elg_render::display::{Clip, Command, GlyphRun, RectCommand};
 use elg_ui::{
-    EventExt, IntoView, KeyEvent, KeyKind, Rectangle, ShapeExt, Text, TextArea, TextExt, TextField,
-    TextFormat, TextInputEvent, ViewExt,
+    EventExt, IntoView, KeyEvent, KeyKind, LayoutExt, Rectangle, ShapeExt, Text, TextArea, TextExt,
+    TextField, TextFormat, TextInputEvent,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

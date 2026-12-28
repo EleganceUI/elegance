@@ -7,13 +7,13 @@
 //! matched source changes or moves.
 
 use crate::environment::EnvironmentValues;
-use crate::environment::prop::{IntoProp, Prop};
+use crate::environment::prop::Prop;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};
 use crate::view::foreach::ItemKey;
 use crate::view::update::{update_only_child, watch_owned_children};
-use crate::view::{IntoView, LowerContext, View, ViewNode};
+use crate::view::{LowerContext, View, ViewNode};
 use elg_animation::{Animation, current_animation, frame_time, layout_animation};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::UnitPoint;
@@ -90,7 +90,7 @@ struct NamespaceInner {
 /// A scoped registry pairing views that participate in matched-geometry transitions.
 ///
 /// Create a namespace with [`Namespace::new`] and pass it (by value or reference) to
-/// [`MatchedGeometryExt::matched_geometry`] or [`MatchedGeometryExt::matched_geometry_with`].
+/// [`AnimationExt::matched_geometry`](crate::AnimationExt::matched_geometry) or [`AnimationExt::matched_geometry_with`](crate::AnimationExt::matched_geometry_with).
 /// Inside a component body, [`Namespace::new`] preserves the same namespace across in-place
 /// updates. All recorded entries are released automatically as elements unmount and handles drop.
 #[derive(Clone)]
@@ -358,7 +358,7 @@ impl MatchedGeometryProperties {
     }
 }
 
-/// Configuration for [`MatchedGeometryExt::matched_geometry_with`].
+/// Configuration for [`AnimationExt::matched_geometry_with`](crate::AnimationExt::matched_geometry_with).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MatchedGeometryOptions {
     /// Which geometry properties are matched (default [`MatchedGeometryProperties::Frame`]).
@@ -795,11 +795,11 @@ impl MatchedGeometryShared {
     }
 }
 
-struct MatchedGeometryNode {
-    content: View,
-    id: Prop<ItemKey>,
-    namespace: Namespace,
-    options: MatchedGeometryOptions,
+pub(crate) struct MatchedGeometryNode {
+    pub(crate) content: View,
+    pub(crate) id: Prop<ItemKey>,
+    pub(crate) namespace: Namespace,
+    pub(crate) options: MatchedGeometryOptions,
 }
 
 impl ViewNode for MatchedGeometryNode {
@@ -981,33 +981,6 @@ impl ViewNode for MatchedGeometryNode {
     }
 }
 
-/// Shared-element / matched-geometry transitions across view branches and containers.
-#[crate::dot_helpers]
-pub trait MatchedGeometryExt: IntoView + Sized {
-    /// Matches this view's geometry with other views sharing `id` in `namespace` using the default
-    /// options ([`MatchedGeometryProperties::Frame`], [`UnitPoint::CENTER`], `is_source: true`).
-    fn matched_geometry(self, id: impl IntoProp<ItemKey>, namespace: impl Into<Namespace>) -> View {
-        self.matched_geometry_with(id, namespace, |options| options)
-    }
-
-    /// Matches this view's geometry with customized [`MatchedGeometryOptions`].
-    fn matched_geometry_with(
-        self,
-        id: impl IntoProp<ItemKey>,
-        namespace: impl Into<Namespace>,
-        options: impl FnOnce(MatchedGeometryOptions) -> MatchedGeometryOptions,
-    ) -> View {
-        View::new(MatchedGeometryNode {
-            content: self.into_view(),
-            id: id.into_prop(),
-            namespace: namespace.into(),
-            options: options(MatchedGeometryOptions::default()),
-        })
-    }
-}
-
-impl<V: IntoView> MatchedGeometryExt for V {}
-
 fn is_fresh(departed: &DepartedRecord) -> bool {
     departed.update == current_update() && departed.frame_time == frame_time()
 }
@@ -1056,8 +1029,9 @@ fn matched_rect(
 mod tests {
     use super::*;
     use crate::environment::EnvironmentValues;
+    use crate::ext::AnimationExt;
+    use crate::ext::LayoutExt;
     use crate::graphics::shapes::{Rectangle, ShapeExt};
-    use crate::layout::modifiers::ViewExt;
     use crate::tree::TreeRef;
     use crate::view::Mount;
     use elg_animation::set_frame_time;

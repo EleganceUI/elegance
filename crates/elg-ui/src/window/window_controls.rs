@@ -1,17 +1,15 @@
 //! The buttons of a custom title bar: minimize, maximize or restore, and close.
 
-use crate::accessibility::AccessibilityExt;
 use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle};
 use crate::environment::prop::Prop;
 use crate::environment::{Environment, EnvironmentValues};
-use crate::events::handlers::EventExt;
-use crate::graphics::decoration::DecorationExt;
+use crate::ext::BasicView;
+use crate::ext::{AccessibilityExt, EventExt, LayoutExt, StyleExt, TextExt};
 use crate::graphics::icon::{Icon, icon};
 use crate::graphics::shapes::Circle;
-use crate::layout::modifiers::ViewExt;
 use crate::stacks::HStack;
 use crate::styles::theme::ThemeColor;
-use crate::text::font::{FontExt, Weight};
+use crate::text::font::Weight;
 use crate::view::branch::If;
 use crate::view::{IntoView, View};
 use crate::window::window_host::{WindowKey, WindowRef};
@@ -114,6 +112,8 @@ impl IntoView for WindowControls {
         })
     }
 }
+
+impl BasicView for WindowControls {}
 
 fn caption_icon(which: Icon) -> View {
     icon(which, 10.0, Weight::Regular)

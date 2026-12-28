@@ -9,8 +9,8 @@ use elg_platform::{Key, Modifiers, PointerButton};
 use elg_reactive::State;
 use elg_render::display::Command;
 use elg_ui::{
-    DragGesture, EventExt, KeyEvent, KeyKind, PointerKind, PointerStyle, Text, TextAlignment,
-    VStack, ViewExt,
+    DragGesture, EventExt, KeyEvent, KeyKind, LayoutExt, PointerKind, PointerStyle, Text,
+    TextAlignment, VStack,
 };
 use std::cell::Cell;
 use std::rc::Rc;

@@ -6,29 +6,27 @@ use crate::controls::row_selection::SelectionController;
 use crate::controls::separator::Separator;
 use crate::environment::EnvironmentValues;
 use crate::environment::clipboard::ClipboardKey;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::system::{DynamicTypeScaleKey, LayoutDirectionKey, sanitize_text_scale};
 use crate::events::callback;
 use crate::events::event_element::DisabledKey;
 use crate::events::focus::{FocusKey, FocusManager};
 use crate::events::gestures::{AxisDragTracker, AxisDragUpdate, DragAxis};
-use crate::events::handlers::EventExt;
 use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
     PointerStyle, ScrollEvent, TextInputEvent, contains,
 };
+use crate::ext::BasicView;
+use crate::ext::{EnvironmentExt, EventExt, LayoutExt, StyleExt};
 use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
 use crate::floating::opened_at::OpenedAt;
 use crate::floating::popover::{PopoverOptions, popover_near};
 use crate::floating::{FloatingBoundary, FloatingOptions};
-use crate::graphics::decoration::{DecorationExt, ringed};
-use crate::graphics::effects::EffectsExt;
+use crate::graphics::decoration::ringed;
 use crate::graphics::paint::DisplayList;
 use crate::graphics::shapes::Shape;
 use crate::layout::Layout;
-use crate::layout::modifiers::ViewExt;
 use crate::menus::menu::{Menu, MenuItem, menu_motion};
 use crate::menus::menu_bar::{MenuRole, shortcut_text, standard_shortcut};
 use crate::styles::redacted::{
@@ -419,6 +417,8 @@ impl IntoView for TextArea {
     }
 }
 
+impl BasicView for TextArea {}
+
 impl IntoView for TextField {
     fn into_view(self) -> View {
         // A secret is one line.
@@ -447,6 +447,8 @@ impl IntoView for TextField {
         }
     }
 }
+
+impl BasicView for TextField {}
 
 /// Mutable callbacks and environment shared by a mounted field and its event handler so
 /// [`TextField::update`] can refresh them without replacing the field or losing editing state.

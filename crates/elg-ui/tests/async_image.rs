@@ -8,8 +8,8 @@ use elg_core::ui_tasks::run_ui_tasks;
 use elg_geometry::Rect;
 use elg_paint::{Color, UnitPoint};
 use elg_ui::{
-    AsyncImageOptions, AsyncImagePhase, ContentMode, FontExt, ImageCacheOptions,
-    ImageInterpolation, ImageRenderingMode, View, async_image, async_image_with, clear_image_cache,
+    AsyncImageOptions, AsyncImagePhase, ContentMode, ImageCacheOptions, ImageInterpolation,
+    ImageRenderingMode, TextExt, View, async_image, async_image_with, clear_image_cache,
     set_image_cache,
 };
 use std::cell::RefCell;

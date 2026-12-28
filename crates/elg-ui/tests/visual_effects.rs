@@ -11,9 +11,9 @@ use elg_platform::{Modifiers, PointerButton};
 use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, GlyphRun};
 use elg_ui::{
-    EffectsExt, EnvironmentValues, EventDispatcher, EventExt, FocusManager, ForEach,
-    ImplicitAnimationExt, IntoView, Mount, PointerKind, Prop, Rectangle, ShadowToken, Shape,
-    ShapeExt, Text, TextExt, TreeRef, VStack, View, ViewExt, ZStack,
+    AnimationExt, EnvironmentValues, EventDispatcher, EventExt, FocusManager, ForEach, IntoView,
+    LayoutExt, Mount, PointerKind, Prop, Rectangle, ShadowToken, Shape, ShapeExt, StyleExt, Text,
+    TextExt, TreeRef, VStack, View, ZStack,
 };
 use std::cell::RefCell;
 use std::rc::Rc;

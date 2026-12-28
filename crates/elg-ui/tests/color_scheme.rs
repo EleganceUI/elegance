@@ -8,8 +8,8 @@ use elg_paint::ShapeStyle;
 use elg_reactive::{State, flush_effects};
 use elg_render::display::Command;
 use elg_ui::{
-    ColorScheme, EnvironmentExt, IntoView, Rectangle, ShapeExt, Theme, ThemeColor, ThemeKey,
-    ViewExt,
+    ColorScheme, EnvironmentExt, IntoView, LayoutExt, Rectangle, ShapeExt, Theme, ThemeColor,
+    ThemeKey,
 };
 
 fn background(window: &Window) -> ShapeStyle {

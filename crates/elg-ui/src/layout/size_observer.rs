@@ -1,9 +1,8 @@
 //! Telling a view how big it is in device pixels: after it is laid out, and when its size or the
 //! scale of the display changes.
 
-use crate::events::callback;
 use crate::tree::{ElementId, TreeRef};
-use crate::view::{IntoView, LowerContext, View, ViewNode};
+use crate::view::{LowerContext, View, ViewNode};
 use elg_geometry::PixelSize;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -48,9 +47,9 @@ pub(crate) fn pixel_size(width: f32, height: f32, scale: f32) -> PixelSize {
     }
 }
 
-struct Observed {
-    content: View,
-    action: Rc<dyn Fn(PixelSize)>,
+pub(crate) struct Observed {
+    pub(crate) content: View,
+    pub(crate) action: Rc<dyn Fn(PixelSize)>,
 }
 
 impl ViewNode for Observed {
@@ -112,24 +111,6 @@ impl ViewNode for Observed {
         }
     }
 }
-
-/// The modifier that observes the size of a view in device pixels.
-#[doc(alias = "on_size_change")]
-#[crate::dot_helpers]
-pub trait SizeObserverExt: IntoView + Sized {
-    /// Calls `action` with the size of the view in device pixels once it is laid out, and again when
-    /// that size changes, as the view is resized or moved to a display of another scale. It is not
-    /// called for what is measured on the way to a layout, nor for a change of place alone, and it
-    /// asks for no frame of its own.
-    fn on_size_change(self, action: impl FnMut(PixelSize) + 'static) -> View {
-        View::new(Observed {
-            content: self.into_view(),
-            action: callback::action_of(action),
-        })
-    }
-}
-
-impl<V: IntoView> SizeObserverExt for V {}
 
 impl TreeRef {
     /// Tells the observers of the sizes of their views at `scale` device pixels to the point: those

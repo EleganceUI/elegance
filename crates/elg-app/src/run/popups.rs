@@ -1,6 +1,7 @@
 //! Popups as windows of their own.
 
 use super::*;
+use elg_ui::LayoutExt;
 
 impl Run<'_> {
     /// Does what views asked of the host of popups: opens the windows, takes them away, and tells

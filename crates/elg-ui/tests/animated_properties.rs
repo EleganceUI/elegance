@@ -11,9 +11,7 @@ use elg_animation::{
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::State;
 use elg_render::display::Command;
-use elg_ui::{
-    EffectsExt, ImplicitAnimationExt, Prop, Rectangle, ShapeExt, TransitionExt, ViewExt, Watch,
-};
+use elg_ui::{AnimationExt, LayoutExt, Placement, Prop, Rectangle, ShapeExt, StyleExt, Watch};
 
 fn near(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-3
@@ -50,7 +48,7 @@ fn drawn(window: &Window) -> (f32, f32, bool) {
     (color.a, rect.rect.x, painted.animating)
 }
 
-fn square() -> impl elg_ui::IntoView {
+fn square() -> elg_ui::View {
     Rectangle
         .fill(Color::new(0.8, 0.4, 0.2, 1.0))
         .frame(40.0, 20.0)

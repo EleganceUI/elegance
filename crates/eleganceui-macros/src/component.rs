@@ -182,6 +182,13 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
         .collect();
     let docs: Vec<syn::Attribute> = docs.into_iter().cloned().collect();
     function.attrs.retain(|a| !a.path().is_ident("doc"));
+
+    // What is derived is of the component, which is a struct, and not of the function of its body.
+    let (derives, rest): (Vec<syn::Attribute>, Vec<syn::Attribute>) = function
+        .attrs
+        .drain(..)
+        .partition(|a| a.path().is_ident("derive"));
+    function.attrs = rest;
     function.sig.ident = body_fn.clone();
     function.vis = syn::Visibility::Inherited;
 
@@ -194,6 +201,7 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
 
             #(#docs)*
             #[derive(Clone, Copy, Debug, Default)]
+            #(#derives)*
             #vis struct #name;
 
             impl #private::ElgNew<()> for #name {
@@ -320,6 +328,7 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
         #function
 
         #(#docs)*
+        #(#derives)*
         #vis struct #name<#(#defaults),*> {
             #(#fields),*
         }

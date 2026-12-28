@@ -13,7 +13,6 @@ pub(crate) mod typography;
 #[allow(dead_code)]
 pub(crate) mod wipe;
 
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::drag_drop::DEFAULT_MINIMUM_DISTANCE;
@@ -24,6 +23,8 @@ use crate::events::{
     EventHandler, EventResult, GestureOptions, GestureRecognizer, PointerEvent, PointerKind,
     PointerStyle, contains,
 };
+use crate::ext::BasicView;
+use crate::ext::EnvironmentExt;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::styles::redacted::{RedactedKey, paint_text_placeholder, redaction_prop};
@@ -375,6 +376,8 @@ impl IntoView for Text {
         View::new(self)
     }
 }
+
+impl BasicView for Text {}
 
 /// What a `Text` knows, shared by its element, which draws it, and its handler, which selects in
 /// it from where the dispatcher calls it, outside the tree.

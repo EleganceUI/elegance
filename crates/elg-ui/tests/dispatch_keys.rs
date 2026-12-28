@@ -10,8 +10,8 @@ use elg_geometry::Point;
 use elg_platform::{GesturePhase, Key, Modifiers};
 use elg_reactive::State;
 use elg_ui::{
-    EffectsExt, EventExt, EventHandler, EventResult, HStack, KeyEvent, KeyKind, MagnifyEvent,
-    RotateEvent, ScrollEvent, TextInputEvent, VStack, ViewExt,
+    EventExt, EventHandler, EventResult, HStack, KeyEvent, KeyKind, LayoutExt, MagnifyEvent,
+    RotateEvent, ScrollEvent, StyleExt, TextInputEvent, VStack,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

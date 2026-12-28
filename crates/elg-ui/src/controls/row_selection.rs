@@ -2,7 +2,6 @@
 //! their keys in the list, drawn by a style.
 
 use crate::accessibility::{AccessRole, AccessibilitySpec, access_id, with_accessibility};
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
@@ -12,16 +11,16 @@ use crate::events::focus::{FocusKey, FocusManager};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
 };
-use crate::graphics::decoration::DecorationExt;
+use crate::ext::ModifierFn;
+use crate::ext::{EnvironmentExt, LayoutExt, StyleExt, TextExt};
 use crate::graphics::shapes::Shape;
-use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::layout::modifiers::FlexibleFrameOptions;
 use crate::scroll::ScrollInfoKey;
 use crate::styles::theme::{ForegroundKey, ThemeColor, TintKey};
-use crate::text::font::FontExt;
 use crate::tree::{ElementId, WeakTreeRef};
 use crate::view::foreach::{ForEachItem, IntoItemKey, ItemKey, Items};
 use crate::view::update::{UpdateOutcome, ViewSlot, update_only_child, watch_owned_children};
-use crate::view::{IntoView, LowerContext, View, ViewNode};
+use crate::view::{LowerContext, View, ViewNode};
 use elg_core::log_warning;
 use elg_geometry::{Alignment, Axis, EdgeInsets, Rect};
 use elg_paint::{Color, ShapeStyle};
@@ -1871,40 +1870,6 @@ impl ViewNode for RowsScope {
     }
 }
 
-/// Makes the rows of a stack over a `ForEach` selectable.
-#[crate::dot_helpers]
-pub trait SelectionExt: IntoView + Sized {
-    /// Puts the selection in `selection`, by the keys of the `ForEach`: with an `Option<K>` one row
-    /// can be selected, with a `BTreeSet<K>` any number, by Ctrl or Cmd with a click, by Shift with
-    /// a click, and by Ctrl or Cmd with A. Put it on the stack that holds the `ForEach`, which is
-    /// one stop of Tab; its other children are not rows. The rows are drawn by `row_style`.
-    fn selection<S: Selection>(self, selection: S) -> View {
-        make_selection(self.into_view(), selection, None, None)
-    }
-
-    /// The same, with the options that `options` makes: `on_activate` is called with the key of the
-    /// row that Enter or a double click activates, `row_style` overrides the row style, and
-    /// `controller` connects the list to a text field that drives it while keeping focus.
-    fn selection_with<S: Selection>(
-        self,
-        selection: S,
-        options: impl FnOnce(SelectionOptions<S::Key>) -> SelectionOptions<S::Key>,
-    ) -> View {
-        let options = options(SelectionOptions::default());
-        let selected = make_selection(
-            self.into_view(),
-            selection,
-            options.on_activate,
-            options.controller,
-        );
-
-        match options.row_style {
-            Some(style) => selected.environment::<RowStyleKey>(style),
-            None => selected,
-        }
-    }
-}
-
 /// What a selection does besides selecting.
 pub struct SelectionOptions<K> {
     on_activate: Option<ActivateKey<K>>,
@@ -1947,9 +1912,7 @@ impl<K: 'static> SelectionOptions<K> {
     }
 }
 
-impl<V: IntoView> SelectionExt for V {}
-
-fn make_selection<S: Selection>(
+pub(crate) fn make_selection<S: Selection>(
     content: View,
     selection: S,
     activate: Option<ActivateKey<S::Key>>,
@@ -1960,4 +1923,25 @@ fn make_selection<S: Selection>(
         make: Rc::new(move |_| Model::new(selection.clone(), activate.clone())),
         controller,
     })
+}
+
+/// The modifier that makes the rows of a view selectable, with `options`.
+pub(crate) fn selected_with<S: Selection>(
+    selection: S,
+    options: SelectionOptions<S::Key>,
+) -> impl ModifierFn {
+    let SelectionOptions {
+        on_activate,
+        row_style,
+        controller,
+    } = options;
+
+    move |content: View| {
+        let selected = make_selection(content, selection, on_activate, controller);
+
+        match row_style {
+            Some(style) => selected.environment::<RowStyleKey>(style),
+            None => selected,
+        }
+    }
 }

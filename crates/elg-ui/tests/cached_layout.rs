@@ -7,8 +7,8 @@ use common::{Window, square};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_reactive::State;
 use elg_ui::{
-    CachedLayout, EnvironmentValues, ForEach, If, IntoView, Layout, LayoutChild, Mount, Prop,
-    TreeRef, View, ViewExt, cached_container,
+    CachedLayout, EnvironmentValues, ForEach, If, IntoView, Layout, LayoutChild, LayoutExt, Mount,
+    Prop, TreeRef, View, cached_container,
 };
 use std::cell::Cell;
 use std::rc::Rc;

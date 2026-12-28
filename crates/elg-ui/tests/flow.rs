@@ -7,7 +7,7 @@ use common::Window;
 use elg_geometry::{HorizontalAlignment, Point, ProposedSize, Size, VerticalAlignment};
 use elg_paint::Color;
 use elg_ui::{
-    EnvironmentValues, HFlow, IntoView, Mount, Rectangle, ShapeExt, TreeRef, VFlow, View, ViewExt,
+    EnvironmentValues, HFlow, IntoView, LayoutExt, Mount, Rectangle, ShapeExt, TreeRef, VFlow, View,
 };
 
 fn box_view(width: f32, height: f32) -> View {

@@ -11,7 +11,7 @@ use elg_platform::desktop::{
     open_url, reveal_in_file_manager, set_badge, set_progress,
 };
 use elg_platform::{Event, WindowId};
-use elg_ui::{ClipboardKey, EnvironmentValues, IntoView, Link, Rectangle, Text, ViewExt};
+use elg_ui::{ClipboardKey, EnvironmentValues, IntoView, LayoutExt, Link, Rectangle, Text};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

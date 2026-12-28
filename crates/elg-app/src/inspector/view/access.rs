@@ -5,8 +5,8 @@ use super::super::model::{AccessRow, Model};
 use elg_geometry::{Alignment, EdgeInsets};
 use elg_paint::Color;
 use elg_ui::{
-    DecorationExt, EffectsExt, EventExt, Font, ForEach, HStack, IntoView, LazyVStack, Rectangle,
-    ScrollView, Shape, Spacer, Text, ThemeColor, VStack, View, ViewExt, Weight,
+    EventExt, Font, ForEach, HStack, IntoView, LayoutExt, LazyVStack, Rectangle, ScrollView, Shape,
+    Spacer, StyleExt, Text, ThemeColor, VStack, View, Weight,
 };
 use std::rc::Rc;
 

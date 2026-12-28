@@ -12,9 +12,9 @@ use super::model::{DetailTab, InspectorTab, Model};
 use elg_geometry::Alignment;
 use elg_platform::Key;
 use elg_ui::{
-    AccessibilityExt, Button, DecorationExt, EffectsExt, EventExt, Font, FontExt, HSplitView,
-    HStack, If, Image, IntoProp, IntoView, KeyEvent, KeyKind, PlainButtonStyle, Prop, Rectangle,
-    Separator, Shape, Spacer, Text, ThemeColor, VStack, View, ViewExt, Weight,
+    AccessibilityExt, Button, EventExt, Font, HSplitView, HStack, If, Image, IntoProp, IntoView,
+    KeyEvent, KeyKind, LayoutExt, PlainButtonStyle, Prop, Rectangle, Separator, Shape, Spacer,
+    StyleExt, Text, TextExt, ThemeColor, VStack, View, Weight,
 };
 use std::rc::Rc;
 

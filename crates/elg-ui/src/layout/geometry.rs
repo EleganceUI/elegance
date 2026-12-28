@@ -1,6 +1,6 @@
 //! Logical geometry observation, named coordinate spaces, and reactive geometry reading.
 
-use crate::events::callback;
+use crate::ext::BasicView;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::tree::{ElementId, ElementKind, TreeRef};
@@ -77,7 +77,7 @@ impl GeometrySnapshot {
 }
 
 /// Reactive logical geometry handle for a view, given to [`GeometryReader`] and
-/// [`GeometryExt::on_geometry_change_of`].
+/// [`LayoutExt::on_geometry_change_of`](crate::LayoutExt::on_geometry_change_of).
 ///
 /// `GeometryProxy` is `Copy` and lives as long as its owning view is mounted. Reading [`size`](Self::size)
 /// or [`frame`](Self::frame) inside a reactive closure tracks geometry changes across resizes,
@@ -119,9 +119,9 @@ pub(crate) struct CoordinateSpaceEntry {
     pub(crate) name: RefCell<Cow<'static, str>>,
 }
 
-struct CoordinateSpaceNode {
-    content: View,
-    name: Cow<'static, str>,
+pub(crate) struct CoordinateSpaceNode {
+    pub(crate) content: View,
+    pub(crate) name: Cow<'static, str>,
 }
 
 impl ViewNode for CoordinateSpaceNode {
@@ -290,10 +290,10 @@ fn rects_equal(a: Rect, b: Rect) -> bool {
         && a.height.to_bits() == b.height.to_bits()
 }
 
-struct RectGeometryObserved {
-    content: View,
-    space: CoordinateSpace,
-    action: Rc<dyn Fn(Rect)>,
+pub(crate) struct RectGeometryObserved {
+    pub(crate) content: View,
+    pub(crate) space: CoordinateSpace,
+    pub(crate) action: Rc<dyn Fn(Rect)>,
 }
 
 impl ViewNode for RectGeometryObserved {
@@ -380,10 +380,10 @@ impl ViewNode for RectGeometryObserved {
     }
 }
 
-struct DerivedGeometryObserved<T: Clone + PartialEq + 'static> {
-    content: View,
-    select: Rc<dyn Fn(GeometryProxy) -> T>,
-    action: Rc<dyn Fn(T)>,
+pub(crate) struct DerivedGeometryObserved<T: Clone + PartialEq + 'static> {
+    pub(crate) content: View,
+    pub(crate) select: Rc<dyn Fn(GeometryProxy) -> T>,
+    pub(crate) action: Rc<dyn Fn(T)>,
 }
 
 struct DerivedSlots<T: Clone + PartialEq + 'static> {
@@ -487,52 +487,6 @@ impl<T: Clone + PartialEq + 'static> ViewNode for DerivedGeometryObserved<T> {
     }
 }
 
-/// The modifiers that name coordinate spaces and observe logical geometry.
-#[doc(alias = "on_geometry_change")]
-#[doc(alias = "coordinate_space")]
-#[crate::dot_helpers]
-pub trait GeometryExt: IntoView + Sized {
-    /// Names the coordinate space of this view so descendants can query or observe frames relative
-    /// to its top-left corner via [`CoordinateSpace::named`] or `.on_geometry_change("name", ...)`.
-    fn coordinate_space(self, name: impl Into<Cow<'static, str>>) -> View {
-        View::new(CoordinateSpaceNode {
-            content: self.into_view(),
-            name: name.into(),
-        })
-    }
-
-    /// Calls `action` with the logical [`Rect`] of this view in `space` (in points) once placed,
-    /// and again whenever its logical size or position in `space` changes across resizes, layout
-    /// moves, or scroll offsets.
-    fn on_geometry_change(
-        self,
-        space: impl Into<CoordinateSpace>,
-        action: impl FnMut(Rect) + 'static,
-    ) -> View {
-        View::new(RectGeometryObserved {
-            content: self.into_view(),
-            space: space.into(),
-            action: callback::action_of(action),
-        })
-    }
-
-    /// Evaluates `select` against this view's logical [`GeometryProxy`] after layout and paint,
-    /// calling `action` only when the returned value changes.
-    fn on_geometry_change_of<T: Clone + PartialEq + 'static>(
-        self,
-        select: impl Fn(GeometryProxy) -> T + 'static,
-        action: impl FnMut(T) + 'static,
-    ) -> View {
-        View::new(DerivedGeometryObserved {
-            content: self.into_view(),
-            select: Rc::new(select),
-            action: callback::action_of(action),
-        })
-    }
-}
-
-impl<V: IntoView> GeometryExt for V {}
-
 /// A container that reads its own offered logical geometry and exposes it reactively to its
 /// content via a [`GeometryProxy`].
 ///
@@ -558,6 +512,8 @@ impl IntoView for GeometryReader {
         View::new(self)
     }
 }
+
+impl BasicView for GeometryReader {}
 
 struct GeometryReaderElement {
     state: State<GeometrySnapshot>,

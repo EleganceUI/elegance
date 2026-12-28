@@ -10,9 +10,9 @@ use elg_platform::{Key, Modifiers};
 use elg_reactive::State;
 use elg_render::display::{Command, Layer, RectCommand};
 use elg_ui::{
-    DragGesture, EffectsExt, EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind,
-    KnobSliderStyle, Shape, Slider, SliderConfiguration, SliderStyle, ThemeColor, TintKey, View,
-    ViewExt,
+    DragGesture, EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind, KnobSliderStyle,
+    LayoutExt, Shape, Slider, SliderConfiguration, SliderStyle, StyleExt, ThemeColor, TintKey,
+    View,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

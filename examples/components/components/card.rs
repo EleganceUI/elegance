@@ -7,7 +7,8 @@
 // - `#[elg_builder(constructor)]` lets elg! make it with `Card(...)` (it calls `new`), and makes
 //   `.compact` work for `density` even though it takes exactly a `Density`, not `impl Into`.
 // - The builder methods are its named arguments.
-// - `#[derive(ChildrenExt)]` puts the views of its block in the field `children`.
+// - `#[derive(ChildrenExt)]` puts the views of its block in the field `children`, and `#[derive(StyleExt)]`
+//   gives it the modifiers of that family: `.clipped()`, `.opacity(..)`.
 // - `Component` builds it.
 //
 // `.highlighted(...)` is a modifier only cards have: a method on `Card`, not on every view (see
@@ -52,7 +53,7 @@ impl Highlight {
     }
 }
 
-#[derive(ChildrenExt)]
+#[derive(ChildrenExt, StyleExt)]
 pub struct Card {
     title: String,
     density: Density,

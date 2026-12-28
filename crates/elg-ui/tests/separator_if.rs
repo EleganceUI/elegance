@@ -7,7 +7,7 @@ use elg_geometry::{ProposedSize, Rect, Size};
 use elg_paint::ShapeStyle;
 use elg_reactive::State;
 use elg_render::display::{Command, RectCommand};
-use elg_ui::{EventExt, HStack, If, IntoView, Separator, Spacer, Text, VStack, ViewExt};
+use elg_ui::{EventExt, HStack, If, IntoView, LayoutExt, Separator, Spacer, Text, VStack};
 use std::cell::Cell;
 use std::rc::Rc;
 

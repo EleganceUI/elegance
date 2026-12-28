@@ -2,12 +2,10 @@
 //! in the layer of the window above the views. Up and Down move through the items, Enter chooses,
 //! Escape closes, Left leaves a submenu and Right enters one.
 
-use crate::accessibility::AccessibilityExt;
 use crate::controls::button::{
     AnyButtonStyle, ButtonConfiguration, ButtonStyle, ButtonStyleKey, IntoLabel,
 };
 use crate::controls::control::{ControlOptions, lower_control_with};
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentScope, EnvironmentValues};
 use crate::events::callback;
@@ -16,6 +14,8 @@ use crate::events::focus::FocusKey;
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
 };
+use crate::ext::BasicView;
+use crate::ext::{AccessibilityExt, EnvironmentExt, LayoutExt, StyleExt, TextExt};
 use crate::floating::floating_layer::MenuLevelKey;
 use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
 use crate::floating::opened_at::{Follow, OpenedAt, point};
@@ -24,16 +24,14 @@ use crate::floating::{
     FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions, FloatingPlacement,
     PopupMotion,
 };
-use crate::graphics::decoration::DecorationExt;
-use crate::graphics::effects::EffectsExt;
 use crate::graphics::icon::{Icon, icon};
 use crate::graphics::shapes::Shape;
-use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::layout::modifiers::FlexibleFrameOptions;
 use crate::stacks::{HStack, Spacer, VStack};
 use crate::styles::redacted::RedactedKey;
 use crate::styles::theme::ThemeColor;
 use crate::text::Text;
-use crate::text::font::{Font, FontExt, Weight};
+use crate::text::font::{Font, Weight};
 use crate::tree::{ElementId, TreeRef, WeakTreeRef};
 use crate::view::branch::If;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -358,6 +356,8 @@ impl IntoView for Menu {
         }
     }
 }
+
+impl BasicView for Menu {}
 
 struct MenuRowShared {
     title: crate::view::update::ViewSlot,
@@ -719,6 +719,8 @@ impl IntoView for MenuItem {
     }
 }
 
+impl BasicView for MenuItem {}
+
 /// Opens its submenu once the pointer has rested on the row.
 struct DelayedHover {
     open: State<bool>,
@@ -886,6 +888,8 @@ impl IntoView for Submenu {
         })
     }
 }
+
+impl BasicView for Submenu {}
 
 /// How the menu style of the environment says menus come and go.
 pub(crate) fn menu_motion(environment: &EnvironmentValues) -> Option<PopupMotion> {
@@ -1200,6 +1204,8 @@ impl IntoView for MenuButton {
     }
 }
 
+impl BasicView for MenuButton {}
+
 /// Opens a menu at the pointer when the right button is released over the view, or from the keyboard
 /// with the Menu key or Shift+F10.
 struct ContextMenuHandler {
@@ -1338,7 +1344,7 @@ impl ContextMenuOptions {
     /// ```
     /// use elg_geometry::Point;
     /// use elg_reactive::State;
-    /// use elg_ui::{ContextMenuExt, IntoView, MenuItem, Rectangle};
+    /// use elg_ui::{IntoView, MenuItem, OverlayExt, Rectangle};
     ///
     /// # let _scope = elg_reactive::Scope::new();
     /// let scrolled = State::new(0.0);
@@ -1382,10 +1388,10 @@ struct ContextMenuShared {
     inner: RefCell<View>,
 }
 
-struct ContextMenuNode {
-    content: View,
-    menu: Rc<dyn Fn() -> View>,
-    options: ContextMenuOptions,
+pub(crate) struct ContextMenuNode {
+    pub(crate) content: View,
+    pub(crate) menu: Rc<dyn Fn() -> View>,
+    pub(crate) options: ContextMenuOptions,
 }
 
 impl ContextMenuNode {
@@ -1497,29 +1503,3 @@ impl ViewNode for ContextMenuNode {
         }
     }
 }
-
-/// A menu that opens from a view.
-#[crate::dot_helpers]
-pub trait ContextMenuExt: IntoView + Sized {
-    /// Shows `menu` at the pointer when the right button is released over this view, or below it
-    /// when the Menu key or Shift+F10 is pressed while it has focus. It moves with what it was opened on, and closes
-    /// when that is scrolled out of sight.
-    fn context_menu(self, menu: impl Fn() -> View + 'static) -> View {
-        self.context_menu_with(menu, |options| options)
-    }
-
-    /// The same, with the options that `options` sets on the defaults.
-    fn context_menu_with(
-        self,
-        menu: impl Fn() -> View + 'static,
-        options: impl FnOnce(ContextMenuOptions) -> ContextMenuOptions,
-    ) -> View {
-        View::new(ContextMenuNode {
-            content: self.into_view(),
-            menu: Rc::new(menu),
-            options: options(ContextMenuOptions::default()),
-        })
-    }
-}
-
-impl<V: IntoView> ContextMenuExt for V {}
