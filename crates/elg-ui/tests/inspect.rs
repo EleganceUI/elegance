@@ -6,8 +6,7 @@ use common::Window;
 use elg_geometry::Point;
 use elg_paint::Color;
 use elg_ui::{
-    Button, DecorationExt, EffectsExt, InspectedTree, IntoView, Rectangle, ShapeExt, Spacer, Text,
-    VStack, ViewExt,
+    Button, InspectedTree, IntoView, LayoutExt, Rectangle, ShapeExt, Spacer, StyleExt, Text, VStack,
 };
 
 fn tree_of(window: &Window) -> InspectedTree {

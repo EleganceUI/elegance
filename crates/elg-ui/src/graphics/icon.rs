@@ -2,8 +2,9 @@
 //! controls, glyphs of the
 //! built-in icon set.
 
+use crate::ext::TextExt;
 use crate::graphics::image::Image;
-use crate::text::font::{Font, FontExt, Weight};
+use crate::text::font::{Font, Weight};
 use crate::view::{IntoView, View};
 
 /// A symbol of the built-in views.

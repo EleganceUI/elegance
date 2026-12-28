@@ -5,7 +5,8 @@ mod common;
 
 use common::{Window, square};
 use elg_core::{AppCode, ErrorAction, begin_app_errors, end_app_errors, handle_app_errors};
-use elg_ui::{EventExt, PointerKind, ViewExt};
+use elg_ui::PointerKind;
+use elg_ui::{EventExt, LayoutExt};
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;

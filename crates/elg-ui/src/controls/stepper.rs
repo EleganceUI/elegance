@@ -10,15 +10,13 @@ use crate::environment::EnvironmentValues;
 use crate::environment::prop::{Number, Prop};
 use crate::events::KeyKind;
 use crate::events::event_element::DisabledKey;
-use crate::events::handlers::EventExt;
-use crate::graphics::decoration::DecorationExt;
-use crate::graphics::effects::EffectsExt;
+use crate::ext::BasicView;
+use crate::ext::{EventExt, LayoutExt, StyleExt, TextExt};
 use crate::graphics::shapes::{Rectangle, Shape, ShapeExt};
-use crate::layout::modifiers::ViewExt;
 use crate::stacks::{HStack, Spacer};
 use crate::styles::theme::ThemeColor;
 use crate::text::Text;
-use crate::text::font::{Font, FontExt, Weight};
+use crate::text::font::{Font, Weight};
 use crate::tree::ElementId;
 use crate::view::update::ViewSlot;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -191,6 +189,8 @@ impl IntoView for Stepper {
         })
     }
 }
+
+impl BasicView for Stepper {}
 
 struct StepperShared {
     value: Cell<NumericValue>,

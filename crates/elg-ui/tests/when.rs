@@ -5,7 +5,7 @@ mod common;
 use common::{Window, square};
 use elg_reactive::State;
 use elg_render::display::Command;
-use elg_ui::{EventExt, HStack, IntoView, ViewExt, when};
+use elg_ui::{EventExt, HStack, IntoView, LayoutExt, when};
 use std::cell::Cell;
 use std::rc::Rc;
 

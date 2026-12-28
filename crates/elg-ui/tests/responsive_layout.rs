@@ -13,10 +13,9 @@ use elg_paint::Color;
 use elg_reactive::{State, flush_effects};
 use elg_render::display::Command;
 use elg_ui::{
-    Component, CoordinateSpace, EffectsExt, EnvironmentValues, GeometryExt, GeometryReader, HStack,
-    If, ImplicitAnimationExt, IntoView, LayoutAxes, Mount, Rectangle, ScrollAxes, ScrollPosition,
-    ScrollView, ShapeExt, Text, TreeRef, VStack, ViewExt, ViewThatFits, build_accessibility_tree,
-    build_frame,
+    AnimationExt, Component, CoordinateSpace, EnvironmentValues, GeometryReader, HStack, If,
+    IntoView, LayoutAxes, LayoutExt, Mount, Rectangle, ScrollAxes, ScrollPosition, ScrollView,
+    ShapeExt, StyleExt, Text, TreeRef, VStack, ViewThatFits, build_accessibility_tree, build_frame,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

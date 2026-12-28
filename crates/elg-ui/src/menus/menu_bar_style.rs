@@ -3,12 +3,11 @@
 use crate::controls::button::ButtonConfiguration;
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::Prop;
-use crate::graphics::decoration::DecorationExt;
-use crate::graphics::effects::EffectsExt;
-use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::ext::{LayoutExt, StyleExt, TextExt};
+use crate::layout::modifiers::FlexibleFrameOptions;
 use crate::stacks::{HStack, Spacer};
 use crate::styles::theme::ThemeColor;
-use crate::text::font::{Font, FontExt};
+use crate::text::font::Font;
 use crate::view::{IntoView, View};
 use elg_geometry::EdgeInsets;
 use elg_reactive::State;

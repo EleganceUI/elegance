@@ -9,8 +9,8 @@ use elg_render::display::Command;
 use elg_ui::{
     DecorationModifier, DecorationPlacement, EffectModifier, Effects, EnvironmentExt,
     EnvironmentModifier, EnvironmentValues, EventHandler, EventModifier, EventResult,
-    ForegroundKey, Handler, IntoProp, ModifierProtocolsExt, Mount, Rectangle, ShapeExt, TreeRef,
-    View, ViewExt, ViewModifier, ViewModifierExt,
+    ForegroundKey, Handler, IntoProp, LayoutExt, ModifierExt, Mount, Rectangle, ShapeExt, TreeRef,
+    View, ViewModifier,
 };
 use std::cell::Cell;
 use std::rc::Rc;

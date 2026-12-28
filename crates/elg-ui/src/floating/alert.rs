@@ -2,29 +2,28 @@
 //! and semantic actions (default, cancel, destructive).
 
 use crate::controls::button::{BorderedButtonStyle, Button, ProminentButtonStyle};
-use crate::controls::control::IntoBinding;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{Environment, EnvironmentValues};
 use crate::events::callback;
-use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
+use crate::ext::ModifierFn;
+use crate::ext::{LayoutExt, StyleExt, TextExt};
+use crate::floating::floating_view::{FloatingKind, StyleMotion, floating};
 use crate::floating::popover::panel_shadow;
 use crate::floating::sheet::modal_scrim_layout;
 use crate::floating::{
     FloatingBoundary, FloatingDismiss, FloatingOptions, FloatingPlacement, PopupMotion,
 };
-use crate::graphics::decoration::DecorationExt;
-use crate::graphics::effects::EffectsExt;
 use crate::graphics::shapes::Shape;
-use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::layout::modifiers::FlexibleFrameOptions;
 use crate::stacks::{HStack, Spacer, VStack};
-use crate::styles::theme::{ThemeColor, TintExt};
+use crate::styles::theme::ThemeColor;
 use crate::text::Text;
-use crate::text::font::{Font, FontExt, Weight};
+use crate::text::font::{Font, Weight};
 use crate::view::{IntoView, View};
 use elg_animation::{Animation, Transition};
 use elg_geometry::{EdgeInsets, HorizontalAlignment, VerticalAlignment};
 use elg_paint::Color;
-use elg_reactive::untrack;
+use elg_reactive::{Binding, untrack};
 use std::rc::Rc;
 
 /// The semantic role of an [`AlertAction`] button.
@@ -97,7 +96,7 @@ impl AlertAction {
     }
 }
 
-/// Options for configuring an alert presented via [`AlertExt::alert_with`].
+/// Options for configuring an alert presented via [`OverlayExt::alert_with`](crate::OverlayExt::alert_with).
 #[derive(Clone)]
 pub struct AlertOptions {
     /// Optional explanatory body text shown below the title.
@@ -324,86 +323,61 @@ impl AlertStyle for DefaultAlertStyle {
     }
 }
 
-/// Modal alert dialogs presented over a view, and the style of alerts inside it.
-#[crate::dot_helpers]
-pub trait AlertExt: IntoView + Sized {
-    /// Presents a modal alert with `title`, `message`, and `actions` while `is_presented` is true.
-    fn alert(
-        self,
-        is_presented: impl IntoBinding<bool>,
-        title: impl IntoProp<String>,
-        message: impl IntoProp<String>,
-        actions: impl IntoIterator<Item = AlertAction>,
-    ) -> View {
-        let actions: Vec<AlertAction> = actions.into_iter().collect();
-        self.alert_with(is_presented, title, |options| {
-            options.message(message).actions(actions)
+/// The modifier that shows an alert over the window of a view.
+pub(crate) fn alert_over(
+    binding: Binding<bool>,
+    title: Prop<String>,
+    options: AlertOptions,
+) -> impl ModifierFn {
+    let message = options.message;
+    let scrim = options.scrim;
+    let actions = if options.actions.is_empty() {
+        vec![AlertAction::cancel("OK")]
+    } else {
+        options.actions
+    };
+
+    let style_override = options.style;
+    let style_motion = match &style_override {
+        Some(style) => StyleMotion::Fixed(style.0.motion()),
+        None => StyleMotion::FromEnvironment(|environment| {
+            environment.get::<AlertStyleKey>().0.motion()
+        }),
+    };
+
+    let panel = move |_environment: &EnvironmentValues| {
+        let style = style_override
+            .clone()
+            .unwrap_or_else(|| untrack(|| Environment::<AlertStyleKey>::new().get()));
+        let dismiss: Rc<dyn Fn()> = Rc::new(move || binding.set(false));
+
+        style.0.make_body(AlertConfiguration {
+            title: title.clone(),
+            message: message.clone(),
+            actions: actions.clone(),
+            scrim,
+            dismiss,
         })
-    }
+    };
 
-    /// Presents a modal alert with customized [`AlertOptions`].
-    fn alert_with(
-        self,
-        is_presented: impl IntoBinding<bool>,
-        title: impl IntoProp<String>,
-        options: impl FnOnce(AlertOptions) -> AlertOptions,
-    ) -> View {
-        let options = options(AlertOptions::default());
-        let binding = is_presented.into_binding();
-        let title = title.into_prop();
-        let message = options.message;
-        let scrim = options.scrim;
-        let actions = if options.actions.is_empty() {
-            vec![AlertAction::cancel("OK")]
-        } else {
-            options.actions
-        };
-
-        let style_override = options.style;
-        let style_motion = match &style_override {
-            Some(style) => StyleMotion::Fixed(style.0.motion()),
-            None => StyleMotion::FromEnvironment(|environment| {
-                environment.get::<AlertStyleKey>().0.motion()
-            }),
-        };
-
-        let panel = move |_environment: &EnvironmentValues| {
-            let style = style_override
-                .clone()
-                .unwrap_or_else(|| untrack(|| Environment::<AlertStyleKey>::new().get()));
-            let dismiss: Rc<dyn Fn()> = Rc::new(move || binding.set(false));
-
-            style.0.make_body(AlertConfiguration {
-                title: title.clone(),
-                message: message.clone(),
-                actions: actions.clone(),
-                scrim,
-                dismiss,
-            })
-        };
-
-        floating_view(
-            self.into_view(),
-            binding,
-            Rc::new(panel),
-            FloatingOptions {
-                placement: FloatingPlacement::default(),
-                boundary: FloatingBoundary::Window,
-                dismiss: FloatingDismiss {
-                    outside_click: false,
-                    escape: options.dismiss_on_escape,
-                    // It is for the window, wherever the view that shows it went.
-                    out_of_sight: false,
-                },
-                motion: options.motion,
+    floating(
+        binding,
+        Rc::new(panel),
+        FloatingOptions {
+            placement: FloatingPlacement::default(),
+            boundary: FloatingBoundary::Window,
+            dismiss: FloatingDismiss {
+                outside_click: false,
+                escape: options.dismiss_on_escape,
+                // It is for the window, wherever the view that shows it went.
+                out_of_sight: false,
             },
-            FloatingKind {
-                style_motion: Some(style_motion),
-                full_window: true,
-                ..FloatingKind::default()
-            },
-        )
-    }
+            motion: options.motion,
+        },
+        FloatingKind {
+            style_motion: Some(style_motion),
+            full_window: true,
+            ..FloatingKind::default()
+        },
+    )
 }
-
-impl<V: IntoView> AlertExt for V {}

@@ -3,7 +3,7 @@
 use crate::graphics::paint::{CompositeEffect, DisplayList, paint_composited};
 use crate::layout::Layout;
 use crate::tree::{ElementId, ElementKind, TreeRef};
-use crate::view::{IntoView, LowerContext, View, ViewNode};
+use crate::view::{LowerContext, View, ViewNode};
 use elg_animation::{Animated, Animation, ImplicitAnimation, Transition};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::UnitPoint;
@@ -301,9 +301,9 @@ impl TreeRef {
     }
 }
 
-struct TransitionNode {
-    content: View,
-    transition: Transition,
+pub(crate) struct TransitionNode {
+    pub(crate) content: View,
+    pub(crate) transition: Transition,
 }
 
 impl ViewNode for TransitionNode {
@@ -351,30 +351,13 @@ impl ViewNode for TransitionNode {
     }
 }
 
-/// What a view does as it comes in and goes out.
-#[doc(alias = "transition")]
-#[crate::dot_helpers]
-pub trait TransitionExt: IntoView + Sized {
-    /// How this view comes in and goes out of a view that changes, inside `with_animation`.
-    fn transition(self, transition: impl Into<Transition>) -> View {
-        let transition = transition.into();
-
-        View::new(TransitionNode {
-            content: self.into_view(),
-            transition,
-        })
-    }
-}
-
-impl<V: IntoView> TransitionExt for V {}
-
 struct LayoutAnimSlot {
     innermost: bool,
 }
 
-struct LayoutAnimationNode {
-    content: View,
-    animates: bool,
+pub(crate) struct LayoutAnimationNode {
+    pub(crate) content: View,
+    pub(crate) animates: bool,
 }
 
 impl ViewNode for LayoutAnimationNode {
@@ -459,21 +442,6 @@ impl ViewNode for LayoutAnimationNode {
     }
 }
 
-/// Whether the layout of a view glides when it is animated.
-#[crate::dot_helpers]
-pub trait LayoutAnimationExt: IntoView + Sized {
-    /// With `false`, this view and what is inside it are placed at once when the layout around
-    /// them is animated; what they do by themselves, as transitions and offsets, still animates.
-    fn animates_layout(self, animates: bool) -> View {
-        View::new(LayoutAnimationNode {
-            content: self.into_view(),
-            animates,
-        })
-    }
-}
-
-impl<V: IntoView> LayoutAnimationExt for V {}
-
 /// What an `animation` modifier watches: a state, a binding or a function of values. It is read
 /// where the modifier is made, and a change of what it gives, from one read to the next, is what
 /// makes the animation fire.
@@ -524,10 +492,10 @@ struct ImplicitSlot {
     swapped: State<u64>,
 }
 
-struct ImplicitAnimationNode {
-    content: View,
-    animation: Animation,
-    make: Rc<dyn Fn() -> Box<dyn FnMut() -> bool>>,
+pub(crate) struct ImplicitAnimationNode {
+    pub(crate) content: View,
+    pub(crate) animation: Animation,
+    pub(crate) make: MakeWatcher,
 }
 
 impl ViewNode for ImplicitAnimationNode {
@@ -628,28 +596,5 @@ impl ViewNode for ImplicitAnimationNode {
     }
 }
 
-/// Animation of what a change of a value moves.
-#[doc(alias = "animation")]
-#[crate::dot_helpers]
-pub trait ImplicitAnimationExt: IntoView + Sized {
-    /// When `watching` (a `State`, a `Binding`, or `Watch(|| value)`) changes, what is placed
-    /// somewhere else by that update inside this view moves there with `animation`, and the opacity,
-    /// offset, blur, filters, rotation, scale, fills, strokes and text colours bound inside it glide
-    /// to their new values, with no `with_animation` around the change. A layout that is animated by
-    /// `with_animation` keeps its own animation. What is outside this view is not reached.
-    fn animation(
-        self,
-        animation: impl Into<Animation>,
-        watching: impl AnimationValue + Clone,
-    ) -> View {
-        let animation = animation.into();
-
-        View::new(ImplicitAnimationNode {
-            content: self.into_view(),
-            animation,
-            make: Rc::new(move || watching.clone().into_watcher()),
-        })
-    }
-}
-
-impl<V: IntoView> ImplicitAnimationExt for V {}
+/// Makes what says whether a value changed since it was last asked, for each mount.
+pub(crate) type MakeWatcher = Rc<dyn Fn() -> Box<dyn FnMut() -> bool>>;

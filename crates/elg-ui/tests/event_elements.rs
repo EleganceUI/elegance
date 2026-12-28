@@ -8,9 +8,9 @@ use elg_geometry::{Point, Rect};
 use elg_platform::{GesturePhase, Key, Modifiers, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
-    EffectsExt, EnvironmentExt, EventExt, EventPhase, EventResult, EventTarget, FocusRole,
-    HoverDelay, HoverDelayKey, IntoView, KeyEvent, KeyKind, PointerEvent, PointerKind,
-    PointerStyle, ScrollEvent, Spacer, TextInputEvent, ViewExt,
+    EnvironmentExt, EventExt, EventPhase, EventResult, EventTarget, FocusRole, HoverDelay,
+    HoverDelayKey, IntoView, KeyEvent, KeyKind, LayoutExt, PointerEvent, PointerKind, PointerStyle,
+    ScrollEvent, Spacer, StyleExt, TextInputEvent,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

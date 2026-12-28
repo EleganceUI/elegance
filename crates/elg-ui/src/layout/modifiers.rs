@@ -3,15 +3,15 @@
 
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
-use crate::environment::system::{LayoutDirectionKey, SafeAreaInsetsKey};
+use crate::ext::ModifierFn;
 use crate::graphics::paint::DisplayList;
 use crate::layout::{Layout, aligned_position, aligned_position_in};
 use crate::scroll::{ScrollInfo, ScrollInfoKey};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::update::update_only_child;
-use crate::view::{IntoView, LowerContext, View, ViewNode};
+use crate::view::{LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code, throw_usage};
-use elg_geometry::{Alignment, Axis, EdgeInsets, Edges, Point, ProposedSize, Rect, Size};
+use elg_geometry::{Alignment, Axis, EdgeInsets, Point, ProposedSize, Rect, Size};
 use elg_reactive::{Binding, untrack};
 use std::rc::Rc;
 
@@ -418,10 +418,10 @@ impl ViewNode for Modified {
 
 /// A frame of one fixed size that follows state: the size is read where the view is laid out, and
 /// the view is laid out again when it changes.
-struct SizedFrame {
-    content: View,
-    size: Prop<Size>,
-    alignment: Alignment,
+pub(crate) struct SizedFrame {
+    pub(crate) content: View,
+    pub(crate) size: Prop<Size>,
+    pub(crate) alignment: Alignment,
 }
 
 impl ViewNode for SizedFrame {
@@ -619,9 +619,9 @@ impl ElementKind for PaddingElement {
     }
 }
 
-struct Padded {
-    content: View,
-    insets: Prop<EdgeInsets>,
+pub(crate) struct Padded {
+    pub(crate) content: View,
+    pub(crate) insets: Prop<EdgeInsets>,
 }
 
 impl ViewNode for Padded {
@@ -763,7 +763,7 @@ impl FrameOptions {
     }
 
     /// Whether any length is a range.
-    fn is_flexible(&self) -> bool {
+    pub(crate) fn is_flexible(&self) -> bool {
         [
             &self.min_width,
             &self.ideal_width,
@@ -777,7 +777,7 @@ impl FrameOptions {
     }
 
     /// The same as a flexible frame, in which a set width or height is the only length of its axis.
-    fn flexible(self) -> FlexibleFrameOptions {
+    pub(crate) fn flexible(self) -> FlexibleFrameOptions {
         let (width, height) = (self.width, self.height);
 
         FlexibleFrameOptions {
@@ -1030,11 +1030,11 @@ impl ElementKind for FixedFrameElement {
     }
 }
 
-struct Framed {
-    content: View,
-    width: Option<Prop<f32>>,
-    height: Option<Prop<f32>>,
-    alignment: Alignment,
+pub(crate) struct Framed {
+    pub(crate) content: View,
+    pub(crate) width: Option<Prop<f32>>,
+    pub(crate) height: Option<Prop<f32>>,
+    pub(crate) alignment: Alignment,
 }
 
 impl ViewNode for Framed {
@@ -1512,9 +1512,9 @@ impl ElementKind for FlexibleFrameElement {
     }
 }
 
-struct FlexibleFramed {
-    content: View,
-    options: FlexibleFrameOptions,
+pub(crate) struct FlexibleFramed {
+    pub(crate) content: View,
+    pub(crate) options: FlexibleFrameOptions,
 }
 
 impl ViewNode for FlexibleFramed {
@@ -2033,9 +2033,9 @@ impl ElementKind for RelativeFrameElement {
     }
 }
 
-struct RelativeFramed {
-    content: View,
-    options: RelativeFrameOptions,
+pub(crate) struct RelativeFramed {
+    pub(crate) content: View,
+    pub(crate) options: RelativeFrameOptions,
 }
 
 impl ViewNode for RelativeFramed {
@@ -2187,10 +2187,10 @@ impl ViewNode for RelativeFramed {
     }
 }
 
-struct ContainerRelativeFramed {
-    content: View,
-    axes: LayoutAxes,
-    options: ContainerRelativeFrameOptions,
+pub(crate) struct ContainerRelativeFramed {
+    pub(crate) content: View,
+    pub(crate) axes: LayoutAxes,
+    pub(crate) options: ContainerRelativeFrameOptions,
 }
 
 impl ViewNode for ContainerRelativeFramed {
@@ -2277,9 +2277,9 @@ impl ViewNode for ContainerRelativeFramed {
 
 /// Offers nothing on the axes it fixes, so the content takes its ideal size there.
 #[derive(PartialEq)]
-struct FixedSizeModifier {
-    horizontal: bool,
-    vertical: bool,
+pub(crate) struct FixedSizeModifier {
+    pub(crate) horizontal: bool,
+    pub(crate) vertical: bool,
 }
 
 impl FixedSizeModifier {
@@ -2547,8 +2547,8 @@ impl LayoutModifier for AspectRatioModifier {
 
 /// Gives the view a layout priority, and lays it out as it is.
 #[derive(PartialEq)]
-struct LayoutPriorityModifier {
-    priority: f32,
+pub(crate) struct LayoutPriorityModifier {
+    pub(crate) priority: f32,
 }
 
 impl LayoutModifier for LayoutPriorityModifier {
@@ -2580,234 +2580,26 @@ impl LayoutModifier for LayoutPriorityModifier {
     }
 }
 
-/// The layout and sizing modifiers every view has.
-///
-/// For lifecycle, visual effects, events, overlays, and other modifiers on [`crate::IntoView`],
-/// see the full modifier index on [`crate::View`].
-#[doc(alias = "padding")]
-#[doc(alias = "frame")]
-#[doc(alias = "aspect_ratio")]
-#[doc(alias = "fixed_size")]
-#[doc(alias = "safe_area_padding")]
-#[crate::dot_helpers]
-pub trait ViewExt: IntoView + Sized {
-    /// A modifier of your own that takes part in layout.
-    fn layout_modifier(self, modifier: impl LayoutModifier) -> View {
-        let modifier = Rc::new(modifier);
-
-        View::new(Modified {
-            content: self.into_view(),
-            modifier: modifier.clone(),
-            any: modifier,
-        })
-    }
-
-    /// Space of `length` on every side.
-    fn padding(self, length: impl IntoProp<f32>) -> View {
-        self.padding_edges(Edges::ALL, length)
-    }
-
-    /// Space of `length` on the given edges.
-    fn padding_edges(self, edges: impl Into<Edges>, length: impl IntoProp<f32>) -> View {
-        let edges = edges.into();
-
-        let length = length.into_prop();
-
-        let insets = move |length: f32| {
-            let on = |edge: Edges| if edges.contains(edge) { length } else { 0.0 };
-
-            EdgeInsets {
-                top: on(Edges::TOP),
-                leading: on(Edges::LEADING),
-                bottom: on(Edges::BOTTOM),
-                trailing: on(Edges::TRAILING),
-            }
-        };
-
-        let insets = match length.static_value() {
-            Some(length) => Prop::Value(insets(*length)),
-            None => Prop::from_environment(move |environment| insets(length.get(environment))),
-        };
-
-        self.padding_insets(insets)
-    }
-
-    /// Space on the sides that `options` sets.
-    fn padding_with(self, options: impl FnOnce(PaddingOptions) -> PaddingOptions) -> View {
-        self.padding_insets(options(PaddingOptions::default()).insets)
-    }
-
-    /// Space of the given size on each edge.
-    fn padding_insets(self, insets: impl IntoProp<EdgeInsets>) -> View {
-        View::new(Padded {
-            content: self.into_view(),
-            insets: insets.into_prop(),
-        })
-    }
-
-    /// Adds padding matching the window's [`SafeAreaInsetsKey`] on `edges` and consumes those
-    /// safe-area edges for descendants so nested safe-area padding does not double-pad.
-    fn safe_area_padding(self, edges: impl Into<Edges>) -> View {
-        let edges = edges.into();
-        let insets = Prop::from_environment(move |environment| {
-            let safe = environment.get::<SafeAreaInsetsKey>();
-            let direction = environment.get::<LayoutDirectionKey>();
-
-            safe.masked(edges, direction).to_edge_insets(direction)
-        });
-
-        self.ignores_safe_area(edges).padding_insets(insets)
-    }
-
-    /// Zeroes out `edges` from [`SafeAreaInsetsKey`] for this view and its descendants so content
-    /// can extend into those safe-area regions.
-    fn ignores_safe_area(self, edges: impl Into<Edges>) -> View {
-        use crate::environment::environment_ext::EnvironmentExt;
-
-        let edges = edges.into();
-
-        self.environment::<SafeAreaInsetsKey>(Prop::from_environment(move |environment| {
-            let safe = environment.get::<SafeAreaInsetsKey>();
-            let direction = environment.get::<LayoutDirectionKey>();
-
-            safe.ignoring(edges, direction)
-        }))
-    }
-
-    /// A frame of fixed (or reactive) dimensions, with the content aligned in it.
-    fn frame(self, width: impl IntoProp<f32>, height: impl IntoProp<f32>) -> View {
-        self.frame_with(|options| options.width(width).height(height))
-    }
-
-    /// A frame of one fixed size that follows state, like [`frame`](ViewExt::frame) but laid out
-    /// again whenever the size changes: a panel or a window that is resized by dragging. The content
-    /// is offered that size and sits in the frame at `alignment`. A size that is not finite or is
-    /// negative is taken as 0.
-    fn frame_size(self, size: impl IntoProp<Size>, alignment: impl Into<Alignment>) -> View {
-        let alignment = alignment.into();
-
-        View::new(SizedFrame {
-            content: self.into_view(),
-            size: size.into_prop(),
-            alignment,
-        })
-    }
-
-    /// A frame with `options`.
-    fn frame_with(self, options: impl FnOnce(FrameOptions) -> FrameOptions) -> View {
-        let options = options(FrameOptions::default());
-
-        if options.is_flexible() {
-            return self.frame_flexible(options.flexible());
-        }
-
-        View::new(Framed {
-            content: self.into_view(),
-            width: options.width,
-            height: options.height,
-            alignment: options.alignment,
-        })
-    }
-
-    /// Stacks give views of higher priority room first.
-    fn layout_priority(self, priority: impl Number) -> View {
-        let priority = priority.to_f32();
-        self.layout_modifier(LayoutPriorityModifier { priority })
-    }
-
-    /// Hands the view so far to `modifier`, and goes on from what it returns: a modifier of your
-    /// own, written as a function, that can be put anywhere in a chain.
-    fn apply(self, modifier: impl FnOnce(View) -> View) -> View {
-        modifier(self.into_view())
-    }
-
-    /// A frame whose size is a range.
-    fn frame_flexible(self, options: FlexibleFrameOptions) -> View {
-        View::new(FlexibleFramed {
-            content: self.into_view(),
-            options,
-        })
-    }
-
-    /// Sizes the view as fractions of its container's offered width and height, aligned at centre.
-    fn relative_frame(self, width: impl IntoProp<f32>, height: impl IntoProp<f32>) -> View {
-        self.relative_frame_with(|options| options.width(width).height(height))
-    }
-
-    /// Sizes the view relative to its container as `options` say:
-    /// `.relative_frame(width: 0.5, alignment: .leading)`.
-    fn relative_frame_with(
-        self,
-        options: impl FnOnce(RelativeFrameOptions) -> RelativeFrameOptions,
-    ) -> View {
-        View::new(RelativeFramed {
-            content: self.into_view(),
-            options: options(RelativeFrameOptions::default()),
-        })
-    }
-
-    /// Sizes the view along `axes` to match its enclosing container (or scroll viewport).
-    fn container_relative_frame(self, axes: impl Into<LayoutAxes>) -> View {
-        self.container_relative_frame_with(axes, |options| options)
-    }
-
-    /// Sizes the view along `axes` relative to its container (or scroll viewport), divided into
-    /// columns or rows by `options`:
-    /// `.container_relative_frame(.horizontal, count: 3, spacing: 12)`.
-    fn container_relative_frame_with(
-        self,
-        axes: impl Into<LayoutAxes>,
-        options: impl FnOnce(ContainerRelativeFrameOptions) -> ContainerRelativeFrameOptions,
-    ) -> View {
-        View::new(ContainerRelativeFramed {
-            content: self.into_view(),
-            axes: axes.into(),
-            options: options(ContainerRelativeFrameOptions::default()),
-        })
-    }
-
-    /// Proposes nothing on either axis, so the view takes its ideal size.
-    fn fixed_size(self) -> View {
-        self.fixed_size_axes(true, true)
-    }
-
-    /// Offers nothing on the chosen axes, so the view takes its ideal size there.
-    fn fixed_size_axes(self, horizontal: bool, vertical: bool) -> View {
-        self.layout_modifier(FixedSizeModifier {
-            horizontal,
-            vertical,
-        })
-    }
-
-    /// Sizes the view at an aspect ratio: width divided by height, or with `None` that of the
-    /// view's ideal size.
-    ///
-    /// Panics with a usage error when the ratio is not positive and finite.
-    fn aspect_ratio(self, ratio: impl Number, mode: impl Into<ContentMode>) -> View {
-        sized_by_ratio(self.into_view(), Some(ratio.to_f32()), mode.into())
-    }
-
-    /// An aspect ratio as `options` say, where the ratio is the view's own (an image's) unless it is
-    /// given: `.aspect_ratio(mode: .fill)` or `.aspect_ratio(ratio: 1.5, mode: .fill)`.
-    fn aspect_ratio_with(
-        self,
-        options: impl FnOnce(AspectRatioOptions) -> AspectRatioOptions,
-    ) -> View {
-        let options = options(AspectRatioOptions::default());
-
-        sized_by_ratio(self.into_view(), options.ratio, options.mode)
-    }
-}
-
 /// `view` at `ratio`, or at the ratio of its ideal size without one.
-fn sized_by_ratio(view: View, ratio: Option<f32>, mode: ContentMode) -> View {
+pub(crate) fn sized_by_ratio(ratio: Option<f32>, mode: ContentMode) -> impl ModifierFn {
     if let Some(ratio) = ratio
         && !(ratio > 0.0 && ratio.is_finite())
     {
         throw_usage(format!("aspect_ratio({ratio}): the ratio must be positive"));
     }
 
-    view.layout_modifier(AspectRatioModifier { ratio, mode })
+    layout_modified(AspectRatioModifier { ratio, mode })
 }
 
-impl<V: IntoView> ViewExt for V {}
+/// The modifier that lays a view out with `modifier`.
+pub(crate) fn layout_modified(modifier: impl LayoutModifier) -> impl ModifierFn {
+    let modifier = Rc::new(modifier);
+
+    move |content: View| {
+        View::new(Modified {
+            content,
+            modifier: modifier.clone(),
+            any: modifier,
+        })
+    }
+}

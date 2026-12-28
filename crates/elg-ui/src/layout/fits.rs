@@ -1,5 +1,6 @@
 //! Adaptive candidate selection: choosing the first child view that fits within the offered space.
 
+use crate::ext::BasicView;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::layout::modifiers::LayoutAxes;
@@ -70,6 +71,8 @@ impl IntoView for ViewThatFits {
         View::new(self)
     }
 }
+
+impl BasicView for ViewThatFits {}
 
 struct ViewThatFitsElement {
     axes: LayoutAxes,

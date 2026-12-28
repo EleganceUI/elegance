@@ -7,7 +7,7 @@ use common::*;
 use elg_app::{Built, FrameRequest, ViewContent, WindowContent, WindowDesc};
 use elg_core::Os;
 use elg_platform::{Event, MenuEntry};
-use elg_ui::{IntoView, MenuBarItem, Rectangle, ShapeExt, ViewExt};
+use elg_ui::{IntoView, LayoutExt, MenuBarItem, Rectangle, ShapeExt};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

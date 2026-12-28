@@ -9,8 +9,8 @@ use elg_core::ui_tasks::run_ui_tasks;
 use elg_paint::Color;
 use elg_reactive::{State, computed, every, flush_effects, run_due_timers, run_lifecycle_actions};
 use elg_ui::{
-    Component, If, ImplicitAnimationExt, IntoView, LifecycleExt, Rectangle, ShapeExt, TaskHandle,
-    TaskToken, Text, TransitionExt, Watch,
+    AnimationExt, Component, If, IntoView, LifecycleExt, Placement, Rectangle, ShapeExt,
+    TaskHandle, TaskToken, Text, Watch,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

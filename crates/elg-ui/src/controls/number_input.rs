@@ -9,17 +9,15 @@ use crate::controls::numeric::{
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::events::event_element::DisabledKey;
-use crate::events::handlers::EventExt;
 use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
     EventHandler, EventResult, KeyEvent, KeyKind, PointerEvent, PointerKind, PointerStyle,
 };
-use crate::graphics::decoration::DecorationExt;
-use crate::graphics::effects::EffectsExt;
+use crate::ext::BasicView;
+use crate::ext::{EventExt, LayoutExt, StyleExt};
 use crate::graphics::paint::DisplayList;
 use crate::graphics::shapes::Shape;
 use crate::layout::Layout;
-use crate::layout::modifiers::ViewExt;
 use crate::stacks::{HStack, VStack};
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::text::text_field::{PlainTextFieldStyle, TextField};
@@ -303,6 +301,8 @@ impl IntoView for NumberInput {
     }
 }
 
+impl BasicView for NumberInput {}
+
 impl ViewNode for NumberInput {
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
@@ -332,7 +332,7 @@ impl ViewNode for NumberInput {
         let field = {
             let scrub = ScrubArea::view(logic.clone(), focused);
 
-            crate::graphics::decoration::DecorationExt::overlay(field, scrub)
+            crate::ext::StyleExt::overlay(field, scrub)
         };
 
         let enabled: Rc<dyn Fn() -> bool> = {

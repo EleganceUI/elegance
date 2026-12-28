@@ -5,7 +5,10 @@
 //! sight: every child is made.
 
 use crate::environment::prop::{Number, Prop};
+use crate::ext::BasicView;
+use crate::ext::ModifierFn;
 use crate::layout::container::{ContainerLayout, container};
+use crate::layout::modifiers::layout_modified;
 use crate::layout::modifiers::{LayoutChild, LayoutModifier};
 use crate::layout::{DEFAULT_STACK_SPACING, Layout, aligned_position_in};
 use crate::stacks::grid::{GridItem, GridTrack, grid_tracks_length, resolve_grid_tracks};
@@ -26,12 +29,12 @@ pub struct GridCell {
     /// Where the views of a column sit in it, read from the first view of the column that says.
     pub column_alignment: Option<HorizontalAlignment>,
     /// The row it is a cell of, for a view that is made by a [`GridRow`].
-    row: Option<RowKey>,
+    pub(crate) row: Option<RowKey>,
 }
 
 /// Which row a cell is of, and where in it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct RowKey {
+pub(crate) struct RowKey {
     /// The row, told from the others by number.
     id: u64,
     /// The place in the row, from 0.
@@ -78,44 +81,6 @@ impl LayoutModifier for GridCellModifier {
         Some(self.0)
     }
 }
-
-/// The modifiers that say what a grid is to do with a view.
-#[crate::dot_helpers]
-pub trait GridExt: IntoView + Sized {
-    /// Makes the view a cell of that many columns of a [`Grid`], at least one.
-    fn grid_cell_columns(self, count: usize) -> View {
-        self.with_cell(GridCell {
-            columns: Some(count.max(1)),
-            ..GridCell::default()
-        })
-    }
-
-    /// Where the view sits in its cell, instead of what the column, the row and the grid say.
-    fn grid_cell_alignment(self, alignment: impl Into<Alignment>) -> View {
-        self.with_cell(GridCell {
-            alignment: Some(alignment.into()),
-            ..GridCell::default()
-        })
-    }
-
-    /// Where the views of the column of this one sit in it, unless a view says otherwise. The first
-    /// view of a column that says it is the one that counts.
-    fn grid_column_alignment(self, alignment: impl Into<HorizontalAlignment>) -> View {
-        self.with_cell(GridCell {
-            column_alignment: Some(alignment.into()),
-            ..GridCell::default()
-        })
-    }
-
-    #[doc(hidden)]
-    fn with_cell(self, cell: GridCell) -> View {
-        use crate::layout::modifiers::ViewExt;
-
-        self.layout_modifier(GridCellModifier(cell))
-    }
-}
-
-impl<V: IntoView> GridExt for V {}
 
 /// Where an along-length goes in a proposal, for the axis the lines of a grid flow along.
 fn proposal_of(flow: Axis, across: Option<f32>, along: Option<f32>) -> ProposedSize {
@@ -378,6 +343,8 @@ macro_rules! line_grid {
                 container(self.layout, self.children)
             }
         }
+
+        impl BasicView for $name {}
     };
 }
 
@@ -895,6 +862,8 @@ impl IntoView for Grid {
     }
 }
 
+impl BasicView for Grid {}
+
 /// The number of the next row: rows are told from each other by it.
 static NEXT_ROW: AtomicU64 = AtomicU64::new(1);
 
@@ -950,10 +919,10 @@ impl IntoView for GridRow {
                     alignment,
                 };
 
-                cell.with_cell(GridCell {
+                grid_cell(GridCell {
                     row: Some(row),
                     ..GridCell::default()
-                })
+                })(cell)
             })
             .collect();
         let places: Vec<usize> = (0..cells.len()).collect();
@@ -965,4 +934,11 @@ impl IntoView for GridRow {
         )
         .into_view()
     }
+}
+
+impl BasicView for GridRow {}
+
+/// The modifier that says what the cell of a view in a grid is.
+pub(crate) fn grid_cell(cell: GridCell) -> impl ModifierFn {
+    layout_modified(GridCellModifier(cell))
 }

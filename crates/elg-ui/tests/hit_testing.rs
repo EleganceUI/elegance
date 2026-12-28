@@ -4,8 +4,8 @@
 use elg_geometry::{Alignment, CornerRadii, FillRule, Path, Point, ProposedSize, StrokeStyle};
 use elg_paint::Color;
 use elg_ui::{
-    Circle, DecorationExt, EffectsExt, ElementId, EnvironmentValues, IntoShape, IntoView, Mount,
-    Rectangle, Shape, ShapeExt, TreeRef, View, ViewExt, ZStack,
+    Circle, ElementId, EnvironmentValues, IntoShape, IntoView, LayoutExt, Mount, Placement,
+    Rectangle, Shape, ShapeExt, StyleExt, TreeRef, View, ZStack,
 };
 
 fn white() -> Color {

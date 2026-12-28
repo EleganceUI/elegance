@@ -3,8 +3,9 @@
 //! OS deep-link handoff.
 
 use crate::environment::EnvironmentValues;
-use crate::events::handlers::EventExt;
 use crate::events::{KeyEvent, KeyKind, PointerEvent, PointerKind};
+use crate::ext::BasicView;
+use crate::ext::EventExt;
 use crate::router::navigator::{
     DeepLinkKey, MAX_REDIRECT_HOPS, NavigateAnswer, NavigateRequest, NavigationDirection,
     NavigationGuard, Navigator, OpenInNewWindowHandler, OpenInNewWindowKey, RouterCore, RouterKey,
@@ -248,6 +249,8 @@ impl<R: Routable> IntoView for Router<R> {
         })
     }
 }
+
+impl<R: Routable> BasicView for Router<R> {}
 
 struct RouterNode<R: Routable> {
     mode: HistoryMode,

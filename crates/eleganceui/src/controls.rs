@@ -1,7 +1,7 @@
 //! The controls, shapes and menus as elements of `elg!`: `Toggle("Wi-Fi", wifi)`, `Slider(volume)`,
 //! `TextField("Name", name)`, `Image("star")` and the rest, made from their positional arguments.
 
-use crate::dsl::{ElgChildren, ElgNew, single};
+use crate::dsl::{Children, ChildrenExt, ElgNew};
 use crate::images::IntoImage;
 use elg_animation::{
     Animation, Interpolate, KeyframeProperty, KeyframeTimeline, ReducedMotionPolicy,
@@ -15,10 +15,10 @@ use elg_reactive::{Binding, Signal, State};
 use elg_ui::GpuImageView;
 use elg_ui::GraphicsContext;
 use elg_ui::{
-    AnimationValue, CameraView, Capsule, Checkbox, Circle, ColorPicker, ComboBox, CubicKeyframe,
-    DisclosureGroup, GridItem, HGrid, HSplitView, Image, IntoBinding, IntoItemKey, IntoLabel,
-    IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack, LinearKeyframe, Link,
-    LinkStyle, Menu, MenuBarView, MenuButton, MenuItem, MoveKeyframe, NavigationSplitView,
+    AnimationValue, BasicView, CameraView, Capsule, Checkbox, Circle, ColorPicker, ComboBox,
+    CubicKeyframe, DisclosureGroup, GridItem, HGrid, HSplitView, Image, IntoBinding, IntoItemKey,
+    IntoLabel, IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack, LinearKeyframe,
+    Link, LinkStyle, Menu, MenuBarView, MenuButton, MenuItem, MoveKeyframe, NavigationSplitView,
     NavigationStack, Number, NumberInput, PhaseAnimator, Picker, Progress, Prop, RangeSlider,
     Routable, Router, ScrollView, Separator, Slider, Slot, SpringKeyframe, StackSeparators,
     Stepper, Submenu, Tab, TabView, Table, TableColumn, TextArea, TextField, TimelineContext,
@@ -162,11 +162,9 @@ impl<V: IntoView> ElgNew<(V,)> for ScrollView {
 }
 
 /// What the block of a `ScrollView` makes is its content: the view itself, or a column of several.
-impl ElgChildren for ScrollView {
-    type Out = ScrollView;
-
-    fn elg_children(self, children: Vec<View>) -> ScrollView {
-        self.content(single(children))
+impl ChildrenExt for ScrollView {
+    fn children(self, children: Children) -> ScrollView {
+        self.content(children.into_view())
     }
 }
 
@@ -239,11 +237,9 @@ impl<L: IntoLabel, F: FnMut() + 'static> ElgNew<(L, F)> for MenuItem {
     }
 }
 
-impl ElgChildren for MenuItem {
-    type Out = MenuItem;
-
-    fn elg_children(self, children: Vec<View>) -> MenuItem {
-        self.label(single(children))
+impl ChildrenExt for MenuItem {
+    fn children(self, children: Children) -> MenuItem {
+        self.label(children.into_view())
     }
 }
 
@@ -263,10 +259,8 @@ impl ElgNew<()> for Menu {
     }
 }
 
-impl ElgChildren for Menu {
-    type Out = Menu;
-
-    fn elg_children(self, children: Vec<View>) -> Menu {
+impl ChildrenExt for Menu {
+    fn children(self, children: Children) -> Menu {
         self.children(children)
     }
 }
@@ -290,10 +284,8 @@ macro_rules! split_views {
         }
 
         /// The views of the block are the panes, from the first.
-        impl ElgChildren for $split {
-            type Out = $split;
-
-            fn elg_children(self, children: Vec<View>) -> $split {
+        impl ChildrenExt for $split {
+            fn children(self, children: Children) -> $split {
                 children.into_iter().fold(self, |split, pane| split.pane(pane))
             }
         }
@@ -333,11 +325,9 @@ where
     }
 }
 
-impl<R: Clone + PartialEq + 'static> ElgChildren for NavigationStack<R> {
-    type Out = NavigationStack<R>;
-
-    fn elg_children(self, children: Vec<View>) -> NavigationStack<R> {
-        self.root(single(children))
+impl<R: Clone + PartialEq + 'static> ChildrenExt for NavigationStack<R> {
+    fn children(self, children: Children) -> NavigationStack<R> {
+        self.root(children.into_view())
     }
 }
 
@@ -351,11 +341,9 @@ impl ElgNew<()> for NavigationSplitView {
     }
 }
 
-impl ElgChildren for NavigationSplitView {
-    type Out = NavigationSplitView;
-
-    fn elg_children(self, children: Vec<View>) -> NavigationSplitView {
-        self.columns(children)
+impl ChildrenExt for NavigationSplitView {
+    fn children(self, children: Children) -> NavigationSplitView {
+        self.columns(children.into_vec())
     }
 }
 
@@ -471,11 +459,10 @@ macro_rules! lazy_stacks {
             }
         }
 
-        impl ElgChildren for $builder {
-            type Out = $stack;
-
+        impl ChildrenExt<$stack> for $builder {
             /// The one view of the block must be a `ForEach`; anything else is a usage error.
-            fn elg_children(self, mut children: Vec<View>) -> $stack {
+            fn children(self, children: Children) -> $stack {
+                let mut children = children.into_vec();
                 let list = (children.len() == 1)
                     .then(|| children.remove(0).as_for_each())
                     .flatten();
@@ -519,10 +506,8 @@ macro_rules! line_grids {
             }
         }
 
-        impl ElgChildren for $grid {
-            type Out = $grid;
-
-            fn elg_children(self, children: Vec<View>) -> $grid {
+        impl ChildrenExt for $grid {
+            fn children(self, children: Children) -> $grid {
                 self.children(children)
             }
         }
@@ -661,11 +646,11 @@ impl IntoView for LinkBuilder {
     }
 }
 
-impl ElgChildren for LinkBuilder {
-    type Out = LinkBuilder;
+impl BasicView for LinkBuilder {}
 
-    fn elg_children(self, children: Vec<View>) -> LinkBuilder {
-        self.label(single(children))
+impl ChildrenExt for LinkBuilder {
+    fn children(self, children: Children) -> LinkBuilder {
+        self.label(children.into_view())
     }
 }
 
@@ -695,11 +680,9 @@ impl<L: IntoLabel, F: FnMut() + 'static> ElgNew<(L, F)> for Link {
     }
 }
 
-impl ElgChildren for Link {
-    type Out = Link;
-
-    fn elg_children(self, children: Vec<View>) -> Link {
-        self.label(single(children))
+impl ChildrenExt for Link {
+    fn children(self, children: Children) -> Link {
+        self.label(children.into_view())
     }
 }
 
@@ -744,11 +727,9 @@ impl<L: IntoLabel, B: IntoBinding<bool>> ElgNew<(L, B)> for DisclosureGroup {
     }
 }
 
-impl ElgChildren for DisclosureGroup {
-    type Out = DisclosureGroup;
-
-    fn elg_children(self, children: Vec<View>) -> DisclosureGroup {
-        self.content(single(children))
+impl ChildrenExt for DisclosureGroup {
+    fn children(self, children: Children) -> DisclosureGroup {
+        self.content(children.into_view())
     }
 }
 
@@ -765,10 +746,8 @@ where
     }
 }
 
-impl<T: PartialEq + Clone + 'static> ElgChildren for TabView<T> {
-    type Out = TabView<T>;
-
-    fn elg_children(self, children: Vec<View>) -> TabView<T> {
+impl<T: PartialEq + Clone + 'static> ChildrenExt for TabView<T> {
+    fn children(self, children: Children) -> TabView<T> {
         self.tabs(children)
     }
 }
@@ -782,11 +761,9 @@ impl<T: 'static, L: IntoLabel> ElgNew<(T, L)> for Tab<T> {
     }
 }
 
-impl<T: 'static> ElgChildren for Tab<T> {
-    type Out = Tab<T>;
-
-    fn elg_children(self, children: Vec<View>) -> Tab<T> {
-        self.content(single(children))
+impl<T: 'static> ChildrenExt for Tab<T> {
+    fn children(self, children: Children) -> Tab<T> {
+        self.content(children.into_view())
     }
 }
 
@@ -874,10 +851,8 @@ where
     }
 }
 
-impl<T: Clone + PartialEq + 'static> ElgChildren for Table<T> {
-    type Out = Table<T>;
-
-    fn elg_children(self, children: Vec<View>) -> Table<T> {
+impl<T: Clone + PartialEq + 'static> ChildrenExt for Table<T> {
+    fn children(self, children: Children) -> Table<T> {
         self.columns(children)
     }
 }
@@ -902,10 +877,8 @@ impl ElgNew<()> for KeyframeTimeline {
     }
 }
 
-impl ElgChildren for KeyframeTimeline {
-    type Out = KeyframeTimeline;
-
-    fn elg_children(self, children: Vec<View>) -> KeyframeTimeline {
+impl ChildrenExt for KeyframeTimeline {
+    fn children(self, children: Children) -> KeyframeTimeline {
         self.tracks(keyframe_tracks_from_views(children))
     }
 }
@@ -920,10 +893,8 @@ impl<P: Into<KeyframeProperty>> ElgNew<(P,)> for KeyframeTrack {
     }
 }
 
-impl ElgChildren for KeyframeTrack {
-    type Out = KeyframeTrack;
-
-    fn elg_children(self, children: Vec<View>) -> KeyframeTrack {
+impl ChildrenExt for KeyframeTrack {
+    fn children(self, children: Children) -> KeyframeTrack {
         self.keyframes(children)
     }
 }

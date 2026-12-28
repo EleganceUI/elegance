@@ -6,13 +6,14 @@ use crate::controls::control::{IndexedSelection, IntoBinding, LiveIndexedSelecti
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::Prop;
 use crate::events::event_element::DisabledKey;
-use crate::graphics::decoration::DecorationExt;
+use crate::ext::BasicView;
+use crate::ext::{LayoutExt, StyleExt, TextExt};
 use crate::graphics::shapes::Shape;
-use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::layout::modifiers::FlexibleFrameOptions;
 use crate::stacks::HStack;
 use crate::styles::theme::ThemeColor;
 use crate::text::Text;
-use crate::text::font::{Font, FontExt};
+use crate::text::font::Font;
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{EdgeInsets, VerticalAlignment};
@@ -120,6 +121,8 @@ impl<T: PartialEq + Clone + 'static> IntoView for Picker<T> {
         })
     }
 }
+
+impl<T: PartialEq + Clone + 'static> BasicView for Picker<T> {}
 
 struct PickerShared {
     selection: LiveIndexedSelection,
@@ -449,7 +452,7 @@ impl RadioPickerStyle {
 impl PickerStyle for RadioPickerStyle {
     fn make_body(&self, picker: PickerConfiguration) -> View {
         use crate::events::KeyKind;
-        use crate::events::handlers::EventExt;
+        use crate::ext::EventExt;
         use elg_platform::Key;
 
         let count = picker.labels().len();

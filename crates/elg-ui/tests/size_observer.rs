@@ -2,9 +2,7 @@
 //! changes. Ported from the C++ tests of size observation.
 
 use elg_geometry::{PixelSize, Point, ProposedSize};
-use elg_ui::{
-    EnvironmentValues, Mount, Rectangle, ShapeExt, SizeObserverExt, TreeRef, View, ViewExt,
-};
+use elg_ui::{EnvironmentValues, LayoutExt, Mount, Rectangle, ShapeExt, TreeRef, View};
 use std::cell::RefCell;
 use std::rc::Rc;
 

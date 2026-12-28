@@ -8,9 +8,9 @@ use elg_paint::{BlendMode, Color, Shadow, ShapeStyle};
 use elg_reactive::{State, flush_effects};
 use elg_render::display::{Clip, Command};
 use elg_ui::{
-    ColorScheme, ColorSchemeKey, DecorationExt, EffectsExt, EnvironmentValues, HStack, IntoShape,
-    IntoView, Mount, Rectangle, Shape, ShapeExt, ThemeColor, TreeRef, VStack, View, ViewExt,
-    ZStack, build_frame,
+    ColorScheme, ColorSchemeKey, EnvironmentValues, HStack, IntoShape, IntoView, LayoutExt, Mount,
+    Placement, Rectangle, Shape, ShapeExt, StyleExt, ThemeColor, TreeRef, VStack, View, ZStack,
+    build_frame,
 };
 
 fn red() -> Color {

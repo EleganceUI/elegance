@@ -1,10 +1,119 @@
 # View Modifiers Reference
 
-In Elegance, view modifiers live on extension traits implemented for every `IntoView` and re-exported by `eleganceui::prelude::*`. This page groups every modifier by task so you can find any modifier (such as `.on_appear`, `.padding`, or `.tooltip`) without remembering its trait name.
+View modifiers are in families, each a trait that `eleganceui::prelude::*` re-exports. The views of the framework (`Text`, `VStack`, `Button`, a `View`, ...) have all of them. Your own components have the ones you give them, as the next section says. The rest of the page groups every modifier by task, with the family it is in.
 
 For styling an individual concrete control (such as `Button`, `TextField`, `Slider`, `Picker`, `TabView`, `Toggle`, `Checkbox`, `Progress`, `Table`, `NavigationStack`, or `Menu`), call its inherent `.style(...)` method directly. For styling all matching controls in a subtree, use `.control_style(...)`.
 
-## Layout & Sizing (`ViewExt`)
+## Modifiers of Your Components
+
+A component has the modifiers that it derives. On a function, write the derive under `#[component]`:
+
+```rust
+use eleganceui::prelude::*;
+
+// Every modifier.
+#[component]
+#[derive(ViewExt)]
+fn Badge(text: String) -> impl IntoView {
+    elg! { Text(text) }
+}
+
+// Two families, and nothing else.
+#[component]
+#[derive(LayoutExt, EventExt)]
+fn Avatar(size: f32) -> impl IntoView {
+    elg! { Circle().frame(size, size) }
+}
+```
+
+| To give a component | Write |
+|---|---|
+| Every modifier | `#[derive(ViewExt)]` |
+| Some families | `#[derive(LayoutExt, EventExt)]` |
+| All but some families | `#[derive(ViewExt)]` `#[ext(except(EventExt))]` |
+| Single modifiers | `#[derive(ViewExt)]` `#[ext(only(padding, on_click))]` |
+
+The families are `LayoutExt`, `StyleExt`, `TextExt`, `EventExt`, `OverlayExt`, `AnimationExt`, `EnvironmentExt`, `LifecycleExt`, `AccessibilityExt` and `ModifierExt`. A modifier that a component does not have is a compile error that names the family to derive, wherever in the chain it is.
+
+What a component says to the view it is in (`Placement`: its cell in a grid, its pane, its `.id(...)`, ...) is not derived. Every component has it. It can come before or after the modifiers of a family, but after the single modifiers of `#[ext(only(...))]`, which are methods of the component itself: `Avatar().padding(8).grid_cell_columns(2)`.
+
+### Where They Go
+
+Modifiers go around the component. To put them somewhere else, take them as a `ViewModifiers` and give them to a view with `.modifiers(...)`. `#[ext(...)]` on one names the families it takes, and one without takes the others:
+
+```rust
+use eleganceui::prelude::*;
+
+#[component]
+#[derive(ViewExt)]
+fn Field(
+    label: String,
+    modifiers: ViewModifiers,
+    #[ext(EventExt)] input: ViewModifiers,
+) -> impl IntoView {
+    elg! {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+            // `.on_click(...)` on a `Field` is for the box alone.
+            RoundedRectangle(6).frame(height: 28).modifiers(input)
+        }
+        .modifiers(modifiers)
+    }
+}
+```
+
+A family that no `ViewModifiers` takes is an error, and so is an `#[ext(...)]` that names a family the component does not have. A `ViewModifiers` that the body forgets drops its modifiers. In a function the compiler warns of the unused variable; in a struct nothing does.
+
+### Structs
+
+A struct that implements `Component` takes the same derives, on the struct, with the `ViewModifiers` in its fields. A family can be written by hand too: it is one method, and all of the modifiers of the family come with it.
+
+```rust
+use eleganceui::prelude::*;
+
+#[derive(Default)]
+struct Field {
+    input: ViewModifiers,
+}
+
+impl EventExt for Field {
+    fn add_event(mut self, modifier: impl ModifierFn) -> Self {
+        self.input.push(modifier);
+
+        self
+    }
+}
+
+impl Component for Field {
+    fn body(&self) -> impl IntoView {
+        elg! { RoundedRectangle(6).frame(height: 28).modifiers(self.input.clone()) }
+    }
+}
+```
+
+### Functions and Shared Looks
+
+A function whose callers use modifiers on what it returns has `View` as its return type (`-> View`, with `.into_view()` at the end). On an `impl IntoView` nothing but `.into_view()` can be called.
+
+A look that several views share is a value:
+
+```rust
+use eleganceui::prelude::*;
+
+fn members() -> View {
+    let panel = ViewModifiers::new().padding(16.0).background(Color::hex(0xF4F4F5));
+
+    elg! {
+        VStack(spacing: 12) {
+            Text("Ada").modifiers(panel.clone())
+            Text("Grace").modifiers(panel)
+        }
+    }
+    .into_view()
+}
+```
+
+## Layout & Sizing (`LayoutExt`)
 
 - `.padding(length)` / `.padding_edges(edges, length)` / `.padding_insets(insets)` / `.padding_with(|p| ...)`
   In `elg!`: `.padding(16)`, `.padding(horizontal: 12, vertical: 8)`, `.padding(top: 4, leading: 8)`.
@@ -13,22 +122,21 @@ For styling an individual concrete control (such as `Button`, `TextField`, `Slid
 - `.relative_frame(...)` / `.container_relative_frame(...)`: sizes relative to parent or enclosing scroll/container bounds.
 - `.fixed_size()` / `.fixed_size_axes(axes)`: opts out of parent size compression along one or both axes.
 - `.aspect_ratio(ratio, mode)` / `.aspect_ratio_with(...)`: constrains width/height ratio (`ContentMode::Fit` or `Fill`).
-- `.layout_priority(priority)`: higher priority children are offered space first in stacks.
 - `.safe_area_padding(...)` / `.ignores_safe_area(...)`: respects or extends past display safe area insets.
-- `.layout_modifier(modifier)`: attaches a custom `LayoutModifier`.
-- `.apply(|view| ...)`: inline transformation helper in a modifier chain.
+- `.on_size_change(action)`: observes laid-out size in device pixels.
+- `.coordinate_space(name)` / `.on_geometry_change(space, action)` / `.on_geometry_change_of(space, transform, action)`: observes logical `Rect` across layout moves, resizes, and scroll.
 
-## Backgrounds, Overlays, Borders & Backdrop Blur (`DecorationExt`, `BackdropExt`)
+## Backgrounds, Overlays, Borders & Backdrop Blur (`StyleExt`)
 
 - `.background(style)` / `.background_in(style, shape)`: fills behind the view with a `Color`, `ThemeColor`, gradient, or `ShapeStyle`.
 - `.background_view(view)` / `.background_aligned(view, alignment)` / `.background_view_with(...)`: places any view behind this view.
 - `.overlay(view)` / `.overlay_aligned(view, alignment)` / `.overlay_with(...)`: places any view in front of this view.
-- `.border(style, width)` / `.hairline_border(style)` / `.border_in(style, width, shape)` / `.border_edges(...)` / `.border_styled(...)` / `.border_with(...)`: strokes borders around the view.
+- `.border(style, width)` / `.hairline_border(style)` / `.hairline_border_edges(...)` / `.border_in(style, width, shape)` / `.border_edges(...)` / `.border_styled(...)` / `.border_styled_in(...)` / `.border_with(...)`: strokes borders around the view.
 - `.outline(style, width)` / `.outline_with(...)` / `.outline_styled(...)`: draws an outer stroke outside the view bounds.
 - `.mask(mask)` / `.mask_aligned(mask, alignment)` / `.mask_with(...)`: clips opacity to a shape or view mask.
-- `.backdrop_blur(radius)` / `.backdrop_blur_in(radius, shape, options)` / `.backdrop_blur_with(radius, |b| ...)` (`BackdropExt`): frosted-glass blur of content behind the view.
+- `.backdrop_blur(radius)` / `.backdrop_blur_in(radius, shape, options)` / `.backdrop_blur_with(radius, |b| ...)`: frosted-glass blur of content behind the view.
 
-## Visual Effects, Clipping & Transforms (`EffectsExt`)
+## Visual Effects, Clipping & Transforms (`StyleExt`)
 
 - `.opacity(alpha)`: fades the view (`0.0..=1.0`).
 - `.corner_radius(r)` / `.corner_radii(radii)` / `.continuous_corner_radius(r)` / `.clip_shape(shape)` / `.clipped()`: clips drawing and hit testing.
@@ -36,17 +144,18 @@ For styling an individual concrete control (such as `Button`, `TextField`, `Slid
 - `.blur(radius)` / `.blur_with(...)`: Gaussian blur.
 - `.offset(x, y)`: translates drawn position without moving layout position.
 - `.rotation_effect(degrees)` / `.scale_effect(scale)` / `.scale_effect_xy(x, y)` / `.skew_effect(x, y)` / `.skew_x(deg)` / `.skew_y(deg)` / `.flip_horizontal()` / `.flip_vertical()` / `.transform_effect(transform)` / `.hit_test_transformed(bool)`: 2D transforms and optional transformed hit testing.
-- `.color_filter(filter)` / `.brightness(v)` / `.contrast(v)` / `.saturation(v)` / `.grayscale(v)` / `.hue_rotation(deg)` / `.sepia(v)` / `.color_invert()` / `.color_multiply(color)` / `.luminance_to_alpha()`: GPU color filters.
+- `.color_filter(filter)` / `.brightness(v)` / `.contrast(v)` / `.saturation(v)` / `.grayscale(v)` / `.hue_rotation(deg)` / `.sepia(v)` / `.color_invert()` / `.color_invert_amount(v)` / `.color_multiply(color)` / `.luminance_to_alpha()`: GPU color filters.
 - `.blend_mode(mode)` / `.compositing_group()`: offscreen layer blending.
-- `.content_shape(shape)` / `.allows_hit_testing(bool)` / `.z_index(z)`: hit region, hit opt-out, and sibling draw order.
+- `.content_shape(shape)` / `.allows_hit_testing(bool)`: hit region and hit opt-out.
+- `.tint(color)`: accent color for controls inside the subtree.
+- `.redacted(bool)` / `.unredacted()` / `.redaction_style(fill)`: skeleton loading placeholders.
 
-## Lifecycle, Tasks & Identity (`LifecycleExt`)
+## Lifecycle & Tasks (`LifecycleExt`)
 
 - `.on_appear(action)`: runs once after the view mounts.
 - `.on_disappear(action)`: runs once when the view unmounts.
 - `.on_change(value, action)` / `.on_change_with(value, action, options)`: fires when a reactive value changes.
 - `.task(future_fn)` / `.task_id(id, future_fn)`: runs a scoped async background task cancelled automatically on unmount or ID change.
-- `.id(key)`: resets mounted identity and local state whenever `key` changes.
 
 ## Events, Gestures & Input (`EventExt`)
 
@@ -56,61 +165,63 @@ For styling an individual concrete control (such as `Button`, `TextField`, `Slid
 - **Gestures:** `.on_drag(...)`, `.on_long_press(...)`, `.on_magnify(...)`, `.on_rotate(...)`, `.on_two_finger_double_tap(...)`, `.recognize(gesture)`, `.recognize_with(...)`.
 - **State & cursor:** `.disabled(bool)`, `.focusable(bool)`, `.focused(binding)`, `.pointer_style(style)`, `.window_drag_area()`, `.with_handler(handler)`.
 
-## Focus & Focus Rings (`FocusExt`)
+## Focus & Focus Rings (`EventExt`)
 
 - `.focus_scope()` / `.focus_scope_with(|o| ...)`: creates a focus scope (`FocusScopeKey`) that restores prior focus on unmount.
 - `.focus_trap()` / `.focus_trap_with(|o| ...)`: keeps Tab traversal inside a modal or panel.
 - `.focus_visible(binding)`: observes keyboard focus visibility.
 - `.focus_ring(style)` / `.focus_ring_with(|r| ...)`: customizes the focus ring for the subtree.
 
-## Animation, Transitions & Matched Geometry
+## Animation & Matched Geometry (`AnimationExt`)
 
-- `.transition(transition)` (`TransitionExt`): enter/exit transition inside `with_animation`, `If`, `ForEach`, or `Slot`.
-- `.animation(animation, watching)` (`ImplicitAnimationExt`): implicitly animates layout moves and animatable properties when `watching` changes.
-- `.animates_layout(bool)` (`LayoutAnimationExt`): opts a subtree out of enclosing layout animations.
-- `.keyframe_animator(timeline)` / `.keyframe_animator_with(...)` / `.keyframe_animator_on(...)` / `.keyframe_animator_when(...)` (`KeyframeAnimatorExt`): multi-track keyframe timelines.
-- `.matched_geometry(id, namespace)` / `.matched_geometry_with(...)` (`MatchedGeometryExt`): shared-element geometry morphing across views.
+- `.animation(animation, watching)`: implicitly animates layout moves and animatable properties when `watching` changes.
+- `.animates_layout(bool)`: opts a subtree out of enclosing layout animations.
+- `.keyframe_animator(timeline)` / `.keyframe_animator_with(...)` / `.keyframe_animator_on(...)` / `.keyframe_animator_when(...)`: multi-track keyframe timelines.
+- `.matched_geometry(id, namespace)` / `.matched_geometry_with(...)`: shared-element geometry morphing across views.
 
-## Typography & Fonts (`FontExt`, `TextExt`)
+## Typography & Fonts (`TextExt`)
 
-- **`FontExt`:** `.font(font)`, `.font_weight(weight)`, `.foreground_style(style)`, `.italic(bool)`, `.monospaced_digits(bool)`, `.font_feature(feature)`, `.font_features(features)`.
-- **`TextExt`:** `.line_spacing(pts)`, `.line_height(pts)`, `.line_height_multiple(mult)`, `.tracking(pts)`, `.truncation_mode(mode)`, `.line_limit(n)`, `.multiline_text_alignment(align)`, `.underline(...)`, `.strikethrough(...)`, `.dynamic_type_scale(scale)`, `.text_scale(scale)`, `.text_shadow(...)`, `.text_stroke(...)`, `.text_outline(...)`.
+- **Font and color:** `.font(font)`, `.font_weight(weight)`, `.foreground_style(style)`, `.italic(bool)`, `.monospaced_digits(bool)`, `.font_feature(feature)`, `.font_features(features)`.
+- **Lines and decoration:** `.line_spacing(pts)`, `.line_height(pts)`, `.line_height_multiple(mult)`, `.tracking(pts)`, `.truncation_mode(mode)`, `.line_limit(n)`, `.multiline_text_alignment(align)`, `.underline(...)`, `.strikethrough(...)`, `.dynamic_type_scale(scale)`, `.text_scale(scale)`, `.text_shadow(...)`, `.text_stroke(...)`, `.text_outline(...)`.
 
-## Styling, Theming & Environment
+## Styling, Theming & Environment (`EnvironmentExt`)
 
-- `.control_style(style)` (`ControlStyleExt`): sets a built-in style or `Any*Style` for all matching controls in the subtree.
-- `.theme(theme)` / `.color_scheme(scheme)` / `.environment::<K>(val)` / `.environment_modifier(m)` / `.reduced_motion(bool)` / `.layout_direction(dir)` / `.safe_area_insets(insets)` (`EnvironmentExt`).
-- `.tint(color)` (`TintExt`): accent color for controls inside the subtree.
-- `.tokens(token_set)` (`TokensExt`): layers design token overrides.
-- `.redacted(bool)` / `.unredacted()` / `.redaction_style(fill)` (`RedactedExt`): skeleton loading placeholders.
+- `.control_style(style)`: sets a built-in style or `Any*Style` for all matching controls in the subtree.
+- `.theme(theme)` / `.color_scheme(scheme)` / `.environment::<K>(val)` / `.environment_modifier(m)` / `.reduced_motion(bool)` / `.layout_direction(dir)` / `.safe_area_insets(insets)`.
+- `.tokens(token_set)`: layers design token overrides.
+- `.open_url_handler(handler)` / `.open_in_new_window_handler(handler)`: what links in the subtree do.
 
-## Overlays, Popups & Menus
+## Overlays, Popups & Menus (`OverlayExt`)
 
-- `.popover(is_presented, content)` / `.popover_with(..., |o| ...)` (`PopoverExt`)
-- `.sheet(is_presented, content)` / `.sheet_with(..., |o| ...)` (`SheetExt`)
-- `.alert(is_presented, title, message, actions)` / `.alert_with(..., |o| ...)` (`AlertExt`)
-- `.tooltip(text)` / `.tooltip_with(text, |o| ...)` / `.tooltip_view(content, |o| ...)` (`TooltipExt`)
-- `.context_menu(menu)` / `.context_menu_with(menu, |o| ...)` (`ContextMenuExt`)
-- `.floating(is_presented, content, options)` / `.floating_with(...)` (`FloatingExt`)
-- `.floating_container()` (`FloatingContainerExt`): bounds floating content within this view rather than the whole window.
+- `.popover(is_presented, content)` / `.popover_with(..., |o| ...)`
+- `.sheet(is_presented, content)` / `.sheet_with(..., |o| ...)`
+- `.alert(is_presented, title, message, actions)` / `.alert_with(..., |o| ...)`
+- `.tooltip(text)` / `.tooltip_with(text, |o| ...)` / `.tooltip_view(content, |o| ...)`
+- `.context_menu(menu)` / `.context_menu_with(menu, |o| ...)`
+- `.floating(is_presented, content, options)` / `.floating_with(...)`
+- `.floating_container()`: bounds floating content within this view rather than the whole window.
 
-## Drag & Drop
+## Drag & Drop (`EventExt`)
 
-- **In-app (`DraggableExt`, `DropDestinationExt`):** `.draggable(payload)` / `.draggable_with(...)` / `.draggable_from(...)`, `.drop_destination(on_drop)` / `.drop_destination_with(...)`.
-- **OS files & text (`DropExt`):** `.on_drop(options)` / `.on_drop_with(|o| ...)`.
+- **In-app:** `.draggable(payload)` / `.draggable_with(...)` / `.draggable_from(...)`, `.drop_destination(on_drop)` / `.drop_destination_with(...)`.
+- **OS files & text:** `.on_drop(options)` / `.on_drop_with(|o| ...)`.
 
-## Lists, Grids, Split Views & Scroll Children
+## Selection in Lists (`EventExt`)
 
-- `.selection(binding)` / `.selection_with(binding, |o| ...)` (`SelectionExt`): row selection, `on_activate`, `row_style`, and `SelectionController`.
-- `.grid_cell_columns(n)` / `.grid_cell_alignment(align)` / `.grid_column_alignment(align)` (`GridExt`).
-- `.pane_size(binding)` / `.pane_visible(binding)` (`PaneExt`): split-view pane sizing and drag-to-close visibility.
-- `.scroll_target()` (`ScrollExt`): snap boundary for `ScrollSnapBehavior::ViewAligned`.
-- `.layout_value::<K>(value)` (`LayoutValueExt`): passes custom data to a `ContainerLayout`.
+- `.selection(binding)` / `.selection_with(binding, |o| ...)`: row selection, `on_activate`, `row_style`, and `SelectionController`.
 
-## Geometry & Size Observation
+## Placement in the Parent (`Placement`)
 
-- `.on_size_change(action)` (`SizeObserverExt`): observes laid-out size in device pixels.
-- `.coordinate_space(name)` / `.on_geometry_change(space, action)` / `.on_geometry_change_of(space, transform, action)` (`GeometryExt`): observes logical `Rect` across layout moves, resizes, and scroll.
+Every component has these, one that derives nothing included. On a component they stay around the modifiers that follow, so a `.padding(...)` after a `.layout_value(...)` does not hide it from the parent. Single modifiers, chosen with `#[ext(only(...))]`, are written before them.
+
+- `.grid_cell_columns(n)` / `.grid_cell_alignment(align)` / `.grid_column_alignment(align)`: the cell of a `Grid`.
+- `.pane_size(binding)` / `.pane_visible(binding)`: split-view pane sizing and drag-to-close visibility.
+- `.scroll_target()`: snap boundary for `ScrollSnapBehavior::ViewAligned`.
+- `.layout_priority(priority)`: higher priority children are offered space first in stacks.
+- `.layout_value::<K>(value)`: passes custom data to a `ContainerLayout`.
+- `.z_index(z)`: sibling draw order.
+- `.id(key)`: resets mounted identity and local state whenever `key` changes.
+- `.transition(transition)`: enter/exit transition inside `with_animation`, `If`, `ForEach`, or `Slot`.
 
 ## Accessibility (`AccessibilityExt`)
 
@@ -123,11 +234,15 @@ For styling an individual concrete control (such as `Button`, `TextField`, `Slid
 - `.accessibility_element(...)`
 - `.accessibility_action(kind, action)`
 
-## Custom Modifiers & Link Handling
+## Custom Modifiers (`ModifierExt`)
 
-- `.modifier(view_modifier)` (`ViewModifierExt`)
-- `.decoration_modifier(m)` / `.effect_modifier(m)` / `.event_modifier(m)` (`ModifierProtocolsExt`)
-- `.open_url_handler(handler)` / `.open_in_new_window_handler(handler)` (`LinkExt`)
+- `.modifier(view_modifier)`: a `ViewModifier` of your own.
+- `.modifiers(view_modifiers)`: a `ViewModifiers`, which is modifiers as a value.
+- `.apply(|view| ...)`: inline transformation helper in a modifier chain.
+- `.layout_modifier(modifier)`: a `LayoutModifier`, which takes part in layout.
+- `.decoration_modifier(m)` / `.effect_modifier(m)` / `.event_modifier(m)`: one that adds a second view, changes how the view is drawn and hit, or handles its events.
+
+A modifier with a name of its own, for every view, is a trait of your app that is implemented for all `V: IntoView`: its methods begin with `self.into_view()` and return a `View`.
 
 ## Shape Modifiers (`ShapeExt` on `IntoShape`)
 

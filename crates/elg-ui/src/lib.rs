@@ -4,12 +4,13 @@
 // The attribute names `::elg_ui`, the crate it is used in.
 extern crate self as elg_ui;
 
-use eleganceui_macros::dot_helpers;
+use eleganceui_macros::{dot_helpers, modifier_family};
 
 mod accessibility;
 mod controls;
 mod environment;
 mod events;
+pub mod ext;
 mod floating;
 mod graphics;
 mod keymap;
@@ -31,7 +32,7 @@ pub use accessibility::inspect::{
 };
 pub use accessibility::{
     AccessNode, AccessRole, AccessTarget, AccessTree, AccessibilityAction, AccessibilityActionKind,
-    AccessibilityExt, AccessibilityInfo, AccessibilitySpec, LiveRegion, ToggleState, access_id,
+    AccessibilityInfo, AccessibilitySpec, LiveRegion, ToggleState, access_id,
     build_accessibility_tree, element_of_access_id, perform_access_request,
 };
 pub use controls::button::{
@@ -56,7 +57,7 @@ pub use controls::disclosure::{
     DisclosureGroupConfiguration, DisclosureGroupStyle, DisclosureGroupStyleKey,
 };
 pub use controls::link::{
-    AnyLinkStyle, DefaultLinkStyle, Link, LinkConfiguration, LinkExt, LinkStyle, LinkStyleKey,
+    AnyLinkStyle, DefaultLinkStyle, Link, LinkConfiguration, LinkStyle, LinkStyleKey,
     OpenUrlHandler, OpenUrlKey, PlainLinkStyle,
 };
 pub use controls::number_input::{
@@ -77,7 +78,7 @@ pub use controls::range_slider::{
 };
 pub use controls::row_selection::{
     AnyRowStyle, HighlightRowStyle, PlainRowStyle, RowConfiguration, RowSelectedKey, RowStyle,
-    RowStyleKey, Selection, SelectionController, SelectionExt, SelectionKey, SelectionOptions,
+    RowStyleKey, Selection, SelectionController, SelectionKey, SelectionOptions,
 };
 pub use controls::separator::Separator;
 pub use controls::slider::{
@@ -103,7 +104,7 @@ pub use elg_media::{FeedSender, VideoFeed};
 pub use elg_platform::PointerSource;
 pub use elg_text::TextDirection;
 pub use environment::clipboard::{ClipboardBackend, ClipboardHandle, ClipboardImage, ClipboardKey};
-pub use environment::environment_ext::{EnvironmentExt, EnvironmentModifier};
+pub use environment::environment_ext::EnvironmentModifier;
 pub use environment::prop::{IntoProp, IntoRadii, Number, Prop};
 pub use environment::system::{
     DynamicTypeScaleKey, LayoutDirectionKey, ReducedMotionKey, SafeAreaInsetsKey, TextScaleKey,
@@ -111,49 +112,50 @@ pub use environment::system::{
 pub use environment::{Environment, EnvironmentKey, EnvironmentScope, EnvironmentValues};
 pub use events::dispatcher::{EventDispatcher, KeyTaken};
 pub use events::drag_drop::{
-    DragActivation, DragOutcome, DraggableExt, DraggableOptions, DropDestinationExt,
-    DropDestinationOptions,
+    DragActivation, DragOutcome, DraggableOptions, DropDestinationOptions,
 };
-pub use events::drop::{DropExt, DropOptions};
+pub use events::drop::DropOptions;
 pub use events::event_element::{DisabledKey, HoverDelayKey};
 pub use events::focus::{
     FocusHandle, FocusKey, FocusManager, FocusScopeKey, FocusVisibleKey, SavedFocus, TextInputState,
 };
 pub use events::focus_ring::{FocusRingKey, FocusRingStyle, FocusRingTokens};
-pub use events::focus_scope::{FocusExt, FocusScopeOptions, FocusTrapOptions};
+pub use events::focus_scope::{FocusScopeOptions, FocusTrapOptions};
 pub use events::gestures::{
     DragAxis, DragEvent, DragGesture, DragOptions, Gesture, LongPressGesture, LongPressOptions,
     MagnifyGesture, PhasedGesture, RotateGesture, TwoFingerDoubleTapGesture,
 };
-pub use events::handlers::EventExt;
 pub use events::target::{EventBinding, EventTarget};
 pub use events::{
     ClickEvent, ClickOptions, EventHandler, EventPhase, EventResult, FocusRole, GestureOptions,
     GesturePriority, GestureRecognizer, HoverDelay, KeyEvent, KeyKind, MagnifyEvent, PointerEvent,
     PointerKind, PointerStyle, RotateEvent, ScrollEvent, TextInputEvent,
 };
+pub use ext::{
+    AccessibilityExt, AnimationExt, BasicView, EnvironmentExt, EventExt, LayoutExt, LifecycleExt,
+    ModifierExt, ModifierFn, OverlayExt, Placement, StyleExt, TextExt, ViewExt, ViewModifiers,
+};
 pub use floating::alert::{
-    AlertAction, AlertConfiguration, AlertExt, AlertOptions, AlertRole, AlertStyle, AlertStyleKey,
+    AlertAction, AlertConfiguration, AlertOptions, AlertRole, AlertStyle, AlertStyleKey,
     AnyAlertStyle, DefaultAlertStyle,
 };
 pub use floating::floating_layer::{
-    ContainerLayerKey, FloatingContainerExt, FloatingLayer, FloatingLayerKey, Inlay, MenuLevelKey,
-    SheetInFront, window_layer,
+    ContainerLayerKey, FloatingLayer, FloatingLayerKey, Inlay, MenuLevelKey, SheetInFront,
+    window_layer,
 };
-pub use floating::floating_view::FloatingExt;
 pub use floating::opened_from::{OpenedFrom, OpenedFromKey};
 pub use floating::popover::{
-    AnyPopoverStyle, DefaultPopoverStyle, PlainPopoverStyle, PopoverConfiguration, PopoverExt,
-    PopoverOptions, PopoverStyle, PopoverStyleKey,
+    AnyPopoverStyle, DefaultPopoverStyle, PlainPopoverStyle, PopoverConfiguration, PopoverOptions,
+    PopoverStyle, PopoverStyleKey,
 };
 pub use floating::popup_host::{PopupHost, PopupHostKey, PopupRequest};
 pub use floating::sheet::{
-    AnySheetStyle, DefaultSheetStyle, PlainSheetStyle, SheetConfiguration, SheetExt, SheetOptions,
+    AnySheetStyle, DefaultSheetStyle, PlainSheetStyle, SheetConfiguration, SheetOptions,
     SheetStyle, SheetStyleKey,
 };
 pub use floating::tooltip::{
-    AnyTooltipStyle, DefaultTooltipStyle, PlainTooltipStyle, TooltipConfiguration, TooltipExt,
-    TooltipOptions, TooltipStyle, TooltipStyleKey,
+    AnyTooltipStyle, DefaultTooltipStyle, PlainTooltipStyle, TooltipConfiguration, TooltipOptions,
+    TooltipStyle, TooltipStyleKey,
 };
 pub use floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
@@ -165,12 +167,11 @@ pub use graphics::async_image::{
 };
 pub use graphics::canvas::{GraphicsContext, canvas};
 pub use graphics::decoration::{
-    BackdropExt, BackdropOptions, BorderOptions, DecorationExt, DecorationOptions, FillMask,
-    IntoMask, OutlineOptions, ViewMask,
+    BackdropOptions, BorderOptions, DecorationOptions, FillMask, IntoMask, OutlineOptions, ViewMask,
 };
 pub use graphics::effects::{
-    AnchorOptions, BlurOptions, ColorFilter, CornerRadiiOptions, Effects, EffectsExt,
-    FewerEffectsKey, HitTestTransformedKey, ShadowOptions,
+    AnchorOptions, BlurOptions, ColorFilter, CornerRadiiOptions, Effects, FewerEffectsKey,
+    HitTestTransformedKey, ShadowOptions,
 };
 pub use graphics::icon::{Icon, icon};
 pub use graphics::icons::{
@@ -179,8 +180,8 @@ pub use graphics::icons::{
 };
 pub use graphics::image::{Image, ImageInterpolation, ImageRenderingMode, Label};
 pub use graphics::keyframes::{
-    CubicKeyframe, KeyframeAnimatorExt, KeyframeAnimatorOptions, KeyframeTrack, LinearKeyframe,
-    MoveKeyframe, SpringKeyframe, keyframe_tracks_from_views,
+    CubicKeyframe, KeyframeAnimatorOptions, KeyframeTrack, LinearKeyframe, MoveKeyframe,
+    SpringKeyframe, keyframe_tracks_from_views,
 };
 pub use graphics::paint::DisplayList;
 pub use graphics::raster::{
@@ -197,21 +198,19 @@ pub use graphics::video::{CameraView, GpuImageView, VideoControls, VideoFeedView
 pub use keymap::{KeyBinding, KeyContext, KeySequence, Keymap, KeymapError};
 pub use layout::container::{CachedLayout, ContainerLayout, cached_container, container};
 pub use layout::fits::ViewThatFits;
-pub use layout::geometry::{CoordinateSpace, GeometryExt, GeometryProxy, GeometryReader};
-pub use layout::layout_value::{LayoutKey, LayoutValueExt};
+pub use layout::geometry::{CoordinateSpace, GeometryProxy, GeometryReader};
+pub use layout::layout_value::LayoutKey;
 pub use layout::matched_geometry::{
-    MatchedGeometryExt, MatchedGeometryOptions, MatchedGeometryProperties, Namespace, NamespaceId,
+    MatchedGeometryOptions, MatchedGeometryProperties, Namespace, NamespaceId,
 };
 pub use layout::modifiers::{
     AspectRatioOptions, ContainerRelativeFrameOptions, ContentMode, FlexibleFrameOptions,
     FrameOptions, LayoutAxes, LayoutChild, LayoutModifier, PaddingOptions, RelativeFrameOptions,
-    ViewExt,
 };
-pub use layout::size_observer::SizeObserverExt;
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position, aligned_position_in};
 pub use menus::menu::{
-    AnyMenuStyle, ContextMenuExt, ContextMenuOptions, DefaultMenuStyle, Menu, MenuButton,
-    MenuButtonOptions, MenuConfiguration, MenuItem, MenuItemConfiguration, MenuItemDestructiveKey,
+    AnyMenuStyle, ContextMenuOptions, DefaultMenuStyle, Menu, MenuButton, MenuButtonOptions,
+    MenuConfiguration, MenuItem, MenuItemConfiguration, MenuItemDestructiveKey,
     MenuItemHighlightedKey, MenuStyle, MenuStyleKey, PlainMenuStyle, Submenu,
 };
 pub use menus::menu_bar::{
@@ -229,8 +228,8 @@ pub use navigation::navigation_style::{
     PlainNavigationStackStyle,
 };
 pub use navigation::split::{
-    ColumnWidth, HSplitView, NavigationSplitView, NavigationSplitViewOptions, PaneExt,
-    SplitViewOptions, VSplitView,
+    ColumnWidth, HSplitView, NavigationSplitView, NavigationSplitViewOptions, SplitViewOptions,
+    VSplitView,
 };
 pub use navigation::{NavigationStack, NavigationStackOptions, PageTransition, RouteTitle};
 pub use router::{
@@ -241,25 +240,25 @@ pub use router::{
     route_helpers,
 };
 pub use scroll::{
-    ScrollAxes, ScrollExt, ScrollMetrics, ScrollPhase, ScrollPosition, ScrollSnapBehavior,
-    ScrollSnapRequest, ScrollView,
+    ScrollAxes, ScrollMetrics, ScrollPhase, ScrollPosition, ScrollSnapBehavior, ScrollSnapRequest,
+    ScrollView,
 };
 pub use stacks::flow::{HFlow, HFlowLayout, VFlow, VFlowLayout};
 pub use stacks::grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolve_grid_tracks};
-pub use stacks::grid_view::{Grid, GridCell, GridExt, GridRow, HGrid, VGrid};
+pub use stacks::grid_view::{Grid, GridCell, GridRow, HGrid, VGrid};
 pub use stacks::lazy::{LazyHStack, LazyVStack, StackSeparators};
 pub use stacks::section::Section;
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
-pub use styles::control_style::{ControlStyle, ControlStyleExt};
-pub use styles::redacted::{RedactedExt, RedactedKey, RedactionStyleKey};
+pub use styles::control_style::ControlStyle;
+pub use styles::redacted::{RedactedKey, RedactionStyleKey};
 pub use styles::theme::{
     BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, ForegroundStyleKey, Theme, ThemeBlur,
-    ThemeColor, ThemeColors, ThemeKey, TintExt, TintKey,
+    ThemeColor, ThemeColors, ThemeKey, TintKey,
 };
 pub use styles::tokens::{
-    FillLayer, ShadowToken, Token, TokenKind, TokenSet, TokenValue, Tokens, TokensExt, TokensKey,
+    FillLayer, ShadowToken, Token, TokenKind, TokenSet, TokenValue, Tokens, TokensKey,
 };
-pub use text::font::{Font, FontExt, FontKey, Fonts, FontsKey, Weight};
+pub use text::font::{Font, FontKey, Fonts, FontsKey, Weight};
 pub use text::format::TextFormat;
 pub use text::selection::SelectionSlot;
 pub use text::sources::{
@@ -272,7 +271,7 @@ pub use text::text_field::{
 };
 pub use text::typography::{
     FontFeaturesKey, ItalicKey, LineHeight, LineHeightKey, LineLimitKey, LineSpacingKey,
-    StrikethroughKey, TextAlignmentKey, TextExt, TextShadowKey, TextShadowOptions, TextStrokeKey,
+    StrikethroughKey, TextAlignmentKey, TextShadowKey, TextShadowOptions, TextStrokeKey,
     TrackingKey, TruncationModeKey, UnderlineKey,
 };
 pub use text::{
@@ -281,15 +280,13 @@ pub use text::{
 pub use tree::frame::{Frame, build_frame};
 pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, WeakTreeRef};
 pub use view::branch::If;
+pub use view::children::Children;
 pub use view::foreach::{ForEach, IntoItemKey, ItemKey};
-pub use view::lifecycle::{LifecycleExt, ObservedValue, OnChangeOptions};
+pub use view::lifecycle::{ObservedValue, OnChangeOptions};
 pub use view::task::{BackgroundFuture, TaskContext, TaskHandle, TaskToken};
-pub use view::transition::{
-    AnimationValue, ImplicitAnimationExt, LayoutAnimationExt, TransitionExt, Watch,
-};
+pub use view::transition::{AnimationValue, Watch};
 pub use view::view_modifier::{
-    DecorationModifier, DecorationPlacement, EffectModifier, EventModifier, Handler,
-    ModifierProtocolsExt, ViewModifier, ViewModifierExt,
+    DecorationModifier, DecorationPlacement, EffectModifier, EventModifier, Handler, ViewModifier,
 };
 pub use view::when::when;
 pub use view::{Component, Group, IntoView, LowerContext, Mount, View, ViewNode};

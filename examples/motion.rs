@@ -107,6 +107,7 @@ enum Launch {
 
 /// A rocket that goes through the steps of a launch once for each press.
 #[component]
+#[derive(LayoutExt)]
 fn Rocket(launches: State<i32>) -> impl IntoView {
     elg! {
         PhaseAnimator(

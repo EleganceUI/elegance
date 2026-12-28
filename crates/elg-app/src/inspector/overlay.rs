@@ -310,7 +310,7 @@ fn push_rect(out: &mut Vec<Command>, rect: Rect, fill: Color, border: Color, bor
 mod tests {
     use super::*;
     use elg_geometry::{Point, ProposedSize};
-    use elg_ui::{EnvironmentValues, IntoView, Mount, Text, TreeRef, VStack, ViewExt};
+    use elg_ui::{EnvironmentValues, IntoView, LayoutExt, Mount, Text, TreeRef, VStack};
 
     #[test]
     fn a_mark_is_where_the_element_is_drawn_and_what_is_gone_has_none() {

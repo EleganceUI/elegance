@@ -8,13 +8,11 @@ use crate::controls::control::{
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
-use crate::graphics::decoration::DecorationExt;
-use crate::graphics::effects::EffectsExt;
+use crate::ext::BasicView;
+use crate::ext::{LayoutExt, StyleExt, TextExt};
 use crate::graphics::shapes::Shape;
-use crate::layout::modifiers::ViewExt;
 use crate::stacks::HStack;
 use crate::styles::theme::{ThemeColor, TintKey};
-use crate::text::font::FontExt;
 use crate::tree::ElementId;
 use crate::view::update::ViewSlot;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -210,6 +208,8 @@ impl IntoView for Checkbox {
         })
     }
 }
+
+impl BasicView for Checkbox {}
 
 struct CheckboxNode {
     label: Option<View>,

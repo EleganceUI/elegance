@@ -9,13 +9,12 @@ use elg_paint::{Color, ShapeStyle};
 use elg_reactive::State;
 use elg_render::display::Command;
 use elg_ui::{
-    AccessRole, AccessibilityExt, Component, ContainerLayout, DecorationExt, EffectsExt,
-    EnvironmentExt, EnvironmentKey, EnvironmentValues, EventExt, ForEach, HSplitView, HStack, If,
-    ImplicitAnimationExt, IntoView, Layout, LayoutAnimationExt, LayoutChild, LayoutKey,
-    LayoutValueExt, LazyVStack, LifecycleExt, Menu, MenuButton, MenuItem, NavigationStack,
-    PopoverExt, RedactedExt, ScrollPosition, ScrollView, SizeObserverExt, Text, TokenSet,
-    TokensExt, TooltipExt, VStack, View, ViewExt, ViewModifier, ViewModifierExt,
-    build_accessibility_tree, canvas, when, window_layer,
+    AccessRole, AccessibilityExt, AnimationExt, Component, ContainerLayout, EnvironmentExt,
+    EnvironmentKey, EnvironmentValues, EventExt, ForEach, HSplitView, HStack, If, IntoView, Layout,
+    LayoutChild, LayoutExt, LayoutKey, LazyVStack, LifecycleExt, Menu, MenuButton, MenuItem,
+    ModifierExt, NavigationStack, OverlayExt, Placement, ScrollPosition, ScrollView, StyleExt,
+    Text, TokenSet, VStack, View, ViewModifier, build_accessibility_tree, canvas, when,
+    window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -428,6 +427,7 @@ fn view_modifier_keeps_state_and_updates_in_place() {
         KeptChild {
             label: if v == 1 { "hi" } else { "yo" },
         }
+        .into_view()
         .modifier(StatefulCard { suffix: v })
     });
 
@@ -516,6 +516,7 @@ fn environment_tokens_and_animation_modifiers_update_in_place() {
         let tokens = TokenSet::new().length("app.gap", if v == 0 { 4.0 } else { 12.0 });
 
         ReadCustomNumber
+            .into_view()
             .environment::<CustomNumberKey>(v * 5)
             .tokens(tokens)
             .animates_layout(v == 0)
@@ -947,6 +948,7 @@ fn id_modifier_updates_in_place_for_same_key_and_remounts_for_new_key() {
             probe: probe_in.clone(),
         }
         .id(key.get())
+        .into_view()
     });
 
     let holder_id = first_row(&window);

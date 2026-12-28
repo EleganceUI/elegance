@@ -3,8 +3,10 @@
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
+use crate::ext::BasicView;
+use crate::ext::LayoutExt;
 use crate::graphics::shapes::Shape;
-use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::layout::modifiers::FlexibleFrameOptions;
 use crate::styles::theme::ThemeColor;
 use crate::tree::ElementId;
 use crate::view::update::{update_only_child, watch_owned_children};
@@ -74,6 +76,8 @@ impl IntoView for Separator {
         View::new(self)
     }
 }
+
+impl BasicView for Separator {}
 
 impl Separator {
     fn body(&self) -> View {

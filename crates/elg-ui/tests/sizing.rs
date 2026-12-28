@@ -5,7 +5,7 @@ use elg_core::{Error, ErrorKind};
 use elg_geometry::{Alignment, Point, ProposedSize, Rect, Size};
 use elg_ui::{
     ContentMode, ElementId, ElementKind, EnvironmentValues, FlexibleFrameOptions, IntoView, Layout,
-    LowerContext, Mount, Rectangle, TreeRef, View, ViewExt, ViewNode,
+    LayoutExt, LowerContext, Mount, Rectangle, TreeRef, View, ViewNode,
 };
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};

@@ -9,7 +9,7 @@ use elg_app::{Built, FrameRequest, ViewContent, WindowContent, WindowDesc, syste
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::Event;
 use elg_render::display::{Command, Scene};
-use elg_ui::{IntoView, Prop, Rectangle, ShapeExt, ViewExt};
+use elg_ui::{IntoView, LayoutExt, Prop, Rectangle, ShapeExt};
 use std::cell::RefCell;
 use std::rc::Rc;
 

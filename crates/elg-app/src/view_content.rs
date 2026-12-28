@@ -916,7 +916,8 @@ impl WindowContent for ViewContent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elg_ui::{Rectangle, ViewExt};
+    use elg_ui::LayoutExt;
+    use elg_ui::Rectangle;
     use std::cell::Cell;
 
     thread_local! {

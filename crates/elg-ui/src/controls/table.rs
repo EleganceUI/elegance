@@ -4,24 +4,23 @@
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle};
 use crate::controls::control::IntoBinding;
-use crate::controls::row_selection::{Selection, SelectionExt};
+use crate::controls::row_selection::Selection;
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::events::gestures::{AxisDragTracker, AxisDragUpdate, DragAxis};
-use crate::events::handlers::EventExt;
 use crate::events::{PointerKind, PointerStyle};
-use crate::graphics::decoration::DecorationExt;
-use crate::graphics::effects::EffectsExt;
+use crate::ext::BasicView;
+use crate::ext::{EventExt, LayoutExt, StyleExt, TextExt};
 use crate::graphics::shapes::{Rectangle, Shape, ShapeExt};
 use crate::layout::container::{ContainerLayout, container};
-use crate::layout::modifiers::{FlexibleFrameOptions, LayoutChild, ViewExt};
+use crate::layout::modifiers::{FlexibleFrameOptions, LayoutChild};
 use crate::layout::{Layout, aligned_position_in};
 use crate::scroll::ScrollView;
 use crate::stacks::lazy::{LazyVStack, StackSeparators};
 use crate::stacks::{HStack, Spacer, VStack};
 use crate::styles::theme::ThemeColor;
 use crate::text::Text;
-use crate::text::font::{Font, FontExt, Weight};
+use crate::text::font::{Font, Weight};
 use crate::tree::ElementId;
 use crate::view::foreach::{ForEach, IntoItemKey, ItemKey};
 use crate::view::update::{UpdateOutcome, ViewSlot};
@@ -167,6 +166,8 @@ impl<T: 'static> IntoView for TableColumn<T> {
         View::new(TableColumnNode { column: self })
     }
 }
+
+impl<T: 'static> BasicView for TableColumn<T> {}
 
 /// What a [`TableStyle`] draws a table from: the sticky header bar and the virtualized scrollable
 /// body.
@@ -597,6 +598,8 @@ impl<T: Clone + PartialEq + 'static> IntoView for Table<T> {
         )
     }
 }
+
+impl<T: Clone + PartialEq + 'static> BasicView for Table<T> {}
 
 struct TableNode<T: Clone + PartialEq + 'static> {
     items: Prop<Vec<T>>,

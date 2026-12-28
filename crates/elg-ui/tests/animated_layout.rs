@@ -8,7 +8,7 @@ use elg_animation::{
 };
 use elg_geometry::Rect;
 use elg_reactive::State;
-use elg_ui::{ElementId, ForEach, ImplicitAnimationExt, LayoutAnimationExt, VStack, ViewExt};
+use elg_ui::{AnimationExt, ElementId, ForEach, LayoutExt, VStack};
 
 fn list(items: &State<Vec<i32>>) -> Window {
     Window::fill(VStack::new().spacing(0.0).child(ForEach::new(

@@ -6,9 +6,9 @@ use common::Window;
 use elg_platform::{Key, Modifiers, primary_modifier};
 use elg_ui::{
     EnvironmentExt, EventExt, HStack, If, IntoView, KeyBinding, KeySequence, KeyboardShortcut,
-    Keymap, MenuBar, MenuBarConfiguration, MenuBarItem, MenuBarKey, MenuBarPlacement, MenuBarStyle,
-    MenuBarTitleConfiguration, MenuBarView, MenuRequest, MenuRole, MenuSource, Prop, Rectangle,
-    VStack, View, ViewExt, find_menu_item, match_shortcut, resolve_menus, shortcut_text,
+    Keymap, LayoutExt, MenuBar, MenuBarConfiguration, MenuBarItem, MenuBarKey, MenuBarPlacement,
+    MenuBarStyle, MenuBarTitleConfiguration, MenuBarView, MenuRequest, MenuRole, MenuSource, Prop,
+    Rectangle, VStack, View, find_menu_item, match_shortcut, resolve_menus, shortcut_text,
     window_layer,
 };
 use std::cell::{Cell, RefCell};

@@ -4,6 +4,7 @@
 use crate::environment::EnvironmentScope;
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::environment::system::ReducedMotionKey;
+use crate::ext::BasicView;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::tree::{Change, ElementId, ElementKind};
@@ -306,6 +307,8 @@ impl IntoView for TimelineView {
         View::new(self)
     }
 }
+
+impl BasicView for TimelineView {}
 
 struct TimelineShared {
     clock: RefCell<TimelineClock>,
@@ -655,6 +658,8 @@ impl<P: Clone + PartialEq + 'static> IntoView for PhaseAnimator<P> {
         View::new(self)
     }
 }
+
+impl<P: Clone + PartialEq + 'static> BasicView for PhaseAnimator<P> {}
 
 struct PhaseShared<P: Clone + PartialEq + 'static> {
     phases: Vec<P>,
@@ -1013,6 +1018,8 @@ impl<T: Interpolate + PartialEq + 'static> IntoView for ValueKeyframeAnimator<T>
         View::new(self)
     }
 }
+
+impl<T: Interpolate + PartialEq + 'static> BasicView for ValueKeyframeAnimator<T> {}
 
 struct ValueKeyframeShared<T: Interpolate + PartialEq + 'static> {
     timeline: ValueTimeline<T>,

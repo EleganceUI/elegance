@@ -6,19 +6,17 @@
 //! frames itself; [`VideoFeedView`] shows it. A camera, a player and a GPU image make their own sources and are
 //! shown by the same element.
 
-use crate::accessibility::AccessibilityExt;
 use crate::controls::button::{Button, PlainButtonStyle};
 use crate::controls::slider::Slider;
 use crate::environment::prop::{IntoProp, Prop};
-use crate::graphics::decoration::DecorationExt;
-use crate::graphics::effects::EffectsExt;
+use crate::ext::BasicView;
+use crate::ext::{AccessibilityExt, LayoutExt, StyleExt, TextExt};
 use crate::graphics::image::Image;
 use crate::graphics::shapes::Capsule;
 use crate::layout::Layout;
-use crate::layout::modifiers::ViewExt;
 use crate::stacks::{HStack, ZStack};
 use crate::text::Text;
-use crate::text::font::{Font, FontExt, Weight};
+use crate::text::font::{Font, Weight};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{CornerRadii, EdgeInsets, Point, ProposedSize, Rect, Size};
@@ -262,6 +260,8 @@ impl IntoView for VideoFeedView {
     }
 }
 
+impl BasicView for VideoFeedView {}
+
 /// The frames that a producer published to a [`GpuImage`], on black, fitted to the view or filling
 /// it. A frame whose first row is at the bottom is shown the right way up.
 pub struct GpuImageView {
@@ -299,6 +299,8 @@ impl IntoView for GpuImageView {
         })
     }
 }
+
+impl BasicView for GpuImageView {}
 
 /// A camera's picture, filling the view (cut off at it) or fitted into it, on black. It is a
 /// mirror image where the camera was made mirrored. Without a proposed size it takes the size of
@@ -341,6 +343,8 @@ impl IntoView for CameraView {
     }
 }
 
+impl BasicView for CameraView {}
+
 /// A video's picture, fitted into the view or filling it, on black. Its ideal size is the video's
 /// own, and 320 by 180 until it is known. The view keeps the player alive.
 pub struct VideoView {
@@ -380,6 +384,8 @@ impl IntoView for VideoView {
         })
     }
 }
+
+impl BasicView for VideoView {}
 
 /// The time as `m:ss`, or `h:mm:ss` from an hour, for a count of seconds that a media file gave and
 /// that may be anything.
@@ -507,6 +513,8 @@ impl IntoView for VideoControls {
             .background_in(Color::BLACK.with_alpha(0.55), Capsule)
     }
 }
+
+impl BasicView for VideoControls {}
 
 #[cfg(test)]
 mod tests {

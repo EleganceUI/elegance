@@ -69,9 +69,9 @@ cycle or an upward dependency is a design error to fix, not to work around.
 | `eleganceui-wgpu` | a companion of the facade, above `eleganceui`: shows what an app draws with wgpu in a `GpuImageView`, through memory that the app's device and the renderer's share. A core that knows no graphics API, and a backend for each (Vulkan, Metal, DX12) that makes the shareable image and the payload that the importers of `elg-platform`'s `gpu_image` take |
 
 `eleganceui-macros` depends on no crate of this workspace, so any crate may use its attributes: `elg-ui` marks its
-extension traits and builders with `#[crate::dot_helpers]`, which makes the typed helpers (`__elg_dot_<method>_<index>`)
-that `elg!` asks for the type of a leading-dot argument; a new extension trait of `elg-ui` needs the attribute and a
-place in `__private::traits` of the facade (`crates/eleganceui-macros/tests/helper_coverage.rs` checks both).
+builders with `#[crate::dot_helpers]`, which makes the typed helpers (`__elg_dot_<method>_<index>`) that `elg!` asks for
+the type of a leading-dot argument, and the families of modifiers with `#[crate::modifier_family(add_layout)]`, which
+makes them too (see "Modifiers" below). `crates/eleganceui-macros/tests/helper_coverage.rs` checks what they need.
 
 Beside them, `eleganceui` is the facade that apps use, `eleganceui-macros` holds its macros, and `examples/` is a
 package of apps (`counter`, `hotpatch`, and the ports of the examples repository, such as `wgpu-direct`) for the tests and the tools; nothing depends on it, which `dx` needs.
@@ -215,6 +215,14 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   ends when the next run's view is shown. A view that does not implement `update` is made again, which is always
   right; one that does must keep in step with what its `lower` binds. The kinds that do not yet are marked
   `TODO(update)`, with what their update would do.
+- **Modifiers.** They are in ten families in `ext/` (`LayoutExt`, `StyleExt`, ...), each a trait whose modifiers are all
+  made of one method (`add_layout`), and in `Placement`, what a view says to the one it is in. A component has the
+  families it derives, and `Placement` always; the views of the framework have all of them, through `BasicView`. A new
+  modifier is a method of a family, made of its `add_` method, with the types of its signature in `ext::types` and its
+  name in `crates/eleganceui/tests/single_modifiers.rs`; a new view needs `impl BasicView` beside its `impl IntoView`;
+  and a new family needs its derive and a place in `__private::traits` of the facade. `helper_coverage` fails where one
+  is missing. A component is not a `BasicView`, and keeps its own type after a modifier (`Modified`, `Placed`), so do
+  not turn it into a `View` in a modifier's return type.
 - **Props and tracking.** A `Prop` read inside an effect or a computed value is tracked. Read what
   must not subscribe with `untrack` or `peek`. The body of a style is made once.
 - **Reactive state.** `State`, `Computed`, `Binding` and `Signal` are `Copy` handles into an arena and live

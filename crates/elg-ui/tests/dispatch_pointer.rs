@@ -10,8 +10,8 @@ use elg_paint::Color;
 use elg_platform::{Modifiers, PointerButton};
 use elg_reactive::{State, effect, flush_effects};
 use elg_ui::{
-    DecorationExt, EffectsExt, EventExt, HStack, HoverDelay, PointerKind, PointerStyle, Rectangle,
-    ShapeExt, Spacer, VStack, View, ViewExt,
+    EventExt, HStack, HoverDelay, LayoutExt, PointerKind, PointerStyle, Rectangle, ShapeExt,
+    Spacer, StyleExt, VStack, View,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

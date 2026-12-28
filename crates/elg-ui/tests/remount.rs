@@ -6,7 +6,7 @@ mod common;
 use common::{Window, square};
 use elg_reactive::State;
 use elg_ui::{
-    ForEach, If, IntoView, NavigationStack, NumberInput, SelectionExt, Text, VStack, ViewExt,
+    EventExt, ForEach, If, IntoView, LayoutExt, NavigationStack, NumberInput, Text, VStack,
 };
 
 fn refresh(window: &mut Window) {

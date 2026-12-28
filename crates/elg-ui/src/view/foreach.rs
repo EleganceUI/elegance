@@ -3,6 +3,7 @@
 
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::IntoProp;
+use crate::ext::BasicView;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::tree::{ElementId, ElementKind, TreeRef};
@@ -256,6 +257,8 @@ impl IntoView for ForEach {
         View::new(Fragment { list: self })
     }
 }
+
+impl BasicView for ForEach {}
 
 /// The states that follow the items of one mount of a `ForEach::signals`, by `(key, occurrence)`.
 /// They are created without a scope so removed items can be disposed immediately, and all remaining

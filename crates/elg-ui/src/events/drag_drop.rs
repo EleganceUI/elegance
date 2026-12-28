@@ -5,10 +5,11 @@ use crate::controls::control::IntoBinding;
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::Number;
 use crate::events::callback;
-use crate::events::event_element::{DisabledKey, handled, handler_ref};
+use crate::events::event_element::{DisabledKey, handler_ref, handling};
 use crate::events::{
     EventHandler, EventResult, GestureOptions, GestureRecognizer, PointerEvent, PointerKind,
 };
+use crate::ext::ModifierFn;
 use crate::view::{IntoView, View};
 use elg_core::seconds_now;
 use elg_geometry::{Point, Rect};
@@ -619,132 +620,88 @@ impl EventHandler for DropDestinationHandler {
     }
 }
 
-/// Modifiers that make a view an in-app drag source.
-#[crate::dot_helpers]
-pub trait DraggableExt: IntoView + Sized {
-    /// Makes the view draggable with a cloneable `payload` value.
-    fn draggable<T: Clone + 'static>(self, payload: T) -> View {
-        self.draggable_with(payload, |options| options)
-    }
+/// The modifier that lets a view be dragged with what `payload` makes.
+pub(crate) fn dragging<T: 'static>(
+    payload: impl Fn() -> T + 'static,
+    options: DraggableOptions,
+) -> impl ModifierFn {
+    let make_payload: PayloadMaker = Rc::new(move || Box::new(payload()));
+    let payload_type = TypeId::of::<T>();
 
-    /// Makes the view draggable with `payload` and the options that `options` sets on the defaults:
-    /// `.draggable(item_id, preview: || ..., dragging: is_dragging)` in `elg!`.
-    fn draggable_with<T: Clone + 'static>(
-        self,
-        payload: T,
-        options: impl FnOnce(DraggableOptions) -> DraggableOptions,
-    ) -> View {
-        self.draggable_from_with(move || payload.clone(), options)
-    }
+    handling(move |context| {
+        let runtime = Rc::new(RefCell::new(DraggableRuntime {
+            preview_offset: options.preview_offset,
+            dragging: options.dragging,
+            on_end: options.on_end.clone(),
+            active: false,
+        }));
 
-    /// Makes the view draggable with a payload produced lazily when the drag starts.
-    fn draggable_from<T: 'static>(self, payload: impl Fn() -> T + 'static) -> View {
-        self.draggable_from_with(payload, |options| options)
-    }
-
-    /// Makes the view draggable with a lazy payload and the options that `options` sets on the
-    /// defaults.
-    fn draggable_from_with<T: 'static>(
-        self,
-        payload: impl Fn() -> T + 'static,
-        options: impl FnOnce(DraggableOptions) -> DraggableOptions,
-    ) -> View {
-        let options = options(DraggableOptions::default());
-        let make_payload: PayloadMaker = Rc::new(move || Box::new(payload()));
-        let payload_type = TypeId::of::<T>();
-
-        handled(self, move |context| {
-            let runtime = Rc::new(RefCell::new(DraggableRuntime {
-                preview_offset: options.preview_offset,
-                dragging: options.dragging,
-                on_end: options.on_end.clone(),
-                active: false,
-            }));
-
-            handler_ref(DraggableHandler {
-                payload_type,
-                make_payload: make_payload.clone(),
-                options: options.clone(),
-                environment: context.environment().clone(),
-                runtime,
-                tracking: false,
-                active: false,
-                source: PointerSource::Mouse,
-                start_window: Point::default(),
-                last_location: Point::default(),
-                held_due: 0.0,
-                pending_start: None,
-            })
+        handler_ref(DraggableHandler {
+            payload_type,
+            make_payload: make_payload.clone(),
+            options: options.clone(),
+            environment: context.environment().clone(),
+            runtime,
+            tracking: false,
+            active: false,
+            source: PointerSource::Mouse,
+            start_window: Point::default(),
+            last_location: Point::default(),
+            held_due: 0.0,
+            pending_start: None,
         })
-    }
+    })
 }
 
-impl<V: IntoView> DraggableExt for V {}
+/// The modifier that takes a payload of type `T` that is dropped on a view.
+pub(crate) fn dropping<T: 'static>(
+    on_drop: impl FnMut(T, Point) -> bool + 'static,
+    options: DropDestinationOptions<T>,
+) -> impl ModifierFn {
+    let payload_type = TypeId::of::<T>();
+    let on_drop = RefCell::new(on_drop);
+    let erased_drop: ErasedDrop = Rc::new(move |payload, at| {
+        let Ok(value) = payload.downcast::<T>() else {
+            return false;
+        };
 
-/// Modifiers that make a view an in-app drop destination.
-#[crate::dot_helpers]
-pub trait DropDestinationExt: IntoView + Sized {
-    /// Accepts in-app drags carrying a payload of type `T`. `on_drop` receives the payload and
-    /// the local drop location in this view's drawn frame, returning whether the drop was accepted.
-    fn drop_destination<T: 'static>(self, on_drop: impl FnMut(T, Point) -> bool + 'static) -> View {
-        self.drop_destination_with(on_drop, |options| options)
-    }
-
-    /// Accepts in-app drags carrying a payload of type `T`, with the options that `options` sets
-    /// on the defaults: `.drop_destination(|id: usize, at| ..., is_targeted: hovered)` in `elg!`.
-    fn drop_destination_with<T: 'static>(
-        self,
-        on_drop: impl FnMut(T, Point) -> bool + 'static,
-        options: impl FnOnce(DropDestinationOptions<T>) -> DropDestinationOptions<T>,
-    ) -> View {
-        let options = options(DropDestinationOptions::default());
-        let payload_type = TypeId::of::<T>();
-        let on_drop = RefCell::new(on_drop);
-        let erased_drop: ErasedDrop = Rc::new(move |payload, at| {
-            let Ok(value) = payload.downcast::<T>() else {
-                return false;
-            };
-
-            on_drop
-                .try_borrow_mut()
-                .is_ok_and(|mut action| action(*value, at))
+        on_drop
+            .try_borrow_mut()
+            .is_ok_and(|mut action| action(*value, at))
+    });
+    let erased_validate: Option<ErasedValidate> = options.validate.map(|validate| {
+        let erased: ErasedValidate = Rc::new(move |payload, at| {
+            payload
+                .downcast_ref::<T>()
+                .is_some_and(|value| validate(value, at))
         });
-        let erased_validate: Option<ErasedValidate> = options.validate.map(|validate| {
-            let erased: ErasedValidate = Rc::new(move |payload, at| {
-                payload
-                    .downcast_ref::<T>()
-                    .is_some_and(|value| validate(value, at))
-            });
 
-            erased
+        erased
+    });
+    let erased_move: Option<ErasedMove> = options.on_move.map(|on_move| {
+        let erased: ErasedMove = Rc::new(move |payload, at| {
+            if let Some(value) = payload.downcast_ref::<T>() {
+                on_move(value, at);
+            }
         });
-        let erased_move: Option<ErasedMove> = options.on_move.map(|on_move| {
-            let erased: ErasedMove = Rc::new(move |payload, at| {
-                if let Some(value) = payload.downcast_ref::<T>() {
-                    on_move(value, at);
-                }
-            });
 
-            erased
-        });
-        let is_targeted = options.is_targeted;
-        let on_targeted = options.on_targeted;
+        erased
+    });
+    let is_targeted = options.is_targeted;
+    let on_targeted = options.on_targeted;
 
-        handled(self, move |context| {
-            handler_ref(DropDestinationHandler {
-                payload_type,
-                validate: erased_validate.clone(),
-                on_move: erased_move.clone(),
-                on_drop: erased_drop.clone(),
-                notify: Rc::new(RefCell::new(TargetNotify {
-                    is_targeted,
-                    on_targeted: on_targeted.clone(),
-                    targeted: false,
-                })),
-                environment: context.environment().clone(),
-            })
+    handling(move |context| {
+        handler_ref(DropDestinationHandler {
+            payload_type,
+            validate: erased_validate.clone(),
+            on_move: erased_move.clone(),
+            on_drop: erased_drop.clone(),
+            notify: Rc::new(RefCell::new(TargetNotify {
+                is_targeted,
+                on_targeted: on_targeted.clone(),
+                targeted: false,
+            })),
+            environment: context.environment().clone(),
         })
-    }
+    })
 }
-
-impl<V: IntoView> DropDestinationExt for V {}

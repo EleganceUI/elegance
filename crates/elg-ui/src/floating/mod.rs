@@ -196,8 +196,7 @@ pub(crate) fn floating_card(
     radius: f32,
     shadow_radius: f32,
 ) -> crate::view::View {
-    use crate::graphics::decoration::DecorationExt;
-    use crate::graphics::effects::EffectsExt;
+    use crate::ext::StyleExt;
     use crate::graphics::shapes::Shape;
     use crate::styles::theme::ThemeColor;
 

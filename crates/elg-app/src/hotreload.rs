@@ -9,7 +9,7 @@
 use dioxus_devtools::DevserverMsg;
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::State;
-use elg_ui::{DecorationExt, If, IntoView, Prop, Text, View, ViewExt};
+use elg_ui::{If, IntoView, LayoutExt, Prop, StyleExt, Text, View};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, Once};
 

@@ -12,10 +12,9 @@ use elg_paint::Color;
 use elg_platform::{Event, WindowId};
 use elg_reactive::State;
 use elg_ui::{
-    EventExt, FloatingBoundary, FloatingContainerExt, FloatingExt, FloatingOptions, IntoView,
-    KeyBinding, KeyKind, KeySequence, KeyTaken, Keymap, Menu, MenuBarItem, MenuBarPlacement,
-    MenuBarView, MenuButton, MenuItem, MenuRole, PointerKind, Rectangle, ShapeExt, TextField,
-    VStack, View, ViewExt,
+    EventExt, FloatingBoundary, FloatingOptions, IntoView, KeyBinding, KeyKind, KeySequence,
+    KeyTaken, Keymap, LayoutExt, Menu, MenuBarItem, MenuBarPlacement, MenuBarView, MenuButton,
+    MenuItem, MenuRole, OverlayExt, PointerKind, Rectangle, ShapeExt, TextField, VStack, View,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -1017,7 +1016,7 @@ fn app_on_drop_acts_as_a_fallback_across_windows_while_inner_views_win() {
     let app_log = log.clone();
 
     // Inner drop zone is 100x100 centered in the 400x300 window -> x in [150, 250], y in [100, 200].
-    let view = elg_ui::DropExt::on_drop_with(
+    let view = elg_ui::EventExt::on_drop_with(
         Rectangle.fill(Color::hex(0xDDDDDD)).frame(100.0, 100.0),
         move |o| {
             o.files(move |files, at| {
@@ -1151,7 +1150,7 @@ fn window_dragging_files_state_tracks_file_drags_and_resets_on_cancel_and_drop()
         });
 
         let overlay =
-            elg_ui::DropExt::on_drop_with(Rectangle.fill(Color::hex(0x3366FF)), move |o| {
+            elg_ui::EventExt::on_drop_with(Rectangle.fill(Color::hex(0x3366FF)), move |o| {
                 o.files(move |files, _| {
                     overlay_log
                         .borrow_mut()

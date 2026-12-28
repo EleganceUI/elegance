@@ -1,11 +1,12 @@
 //! SwiftUI-style keyframe animations for views: [`KeyframeTrack`], [`LinearKeyframe`],
-//! [`CubicKeyframe`], [`SpringKeyframe`], [`MoveKeyframe`], and [`KeyframeAnimatorExt`].
+//! [`CubicKeyframe`], [`SpringKeyframe`], [`MoveKeyframe`], and [`AnimationExt`](crate::AnimationExt).
 
-use crate::environment::prop::{IntoProp, Number, Prop};
+use crate::environment::prop::{Number, Prop};
+use crate::ext::BasicView;
+use crate::ext::ModifierFn;
 use crate::graphics::paint::{CompositeEffect, DisplayList, paint_composited};
 use crate::layout::Layout;
 use crate::tree::{Change, ElementId, ElementKind};
-use crate::view::transition::AnimationValue;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{
     KeyframePlayback, KeyframeProperty, KeyframeSegment, KeyframeTimeline, KeyframeValues,
@@ -101,6 +102,8 @@ impl IntoView for LinearKeyframe {
     }
 }
 
+impl BasicView for LinearKeyframe {}
+
 /// A smooth cubic-spline keyframe moving to `target` over `duration` seconds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CubicKeyframe {
@@ -140,6 +143,8 @@ impl IntoView for CubicKeyframe {
         View::new(KeyframeSegmentNode(self.into()))
     }
 }
+
+impl BasicView for CubicKeyframe {}
 
 /// A spring-driven keyframe moving toward `target` over `duration` seconds with velocity
 /// continuity.
@@ -193,6 +198,8 @@ impl IntoView for SpringKeyframe {
     }
 }
 
+impl BasicView for SpringKeyframe {}
+
 /// An instant zero-duration jump to `target`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MoveKeyframe {
@@ -221,6 +228,8 @@ impl IntoView for MoveKeyframe {
         View::new(KeyframeSegmentNode(self.into()))
     }
 }
+
+impl BasicView for MoveKeyframe {}
 
 /// Builder for a single property track inside a [`KeyframeTimeline`], usable in both plain Rust
 /// and `elg!`:
@@ -293,7 +302,9 @@ impl IntoView for KeyframeTrack {
     }
 }
 
-/// Playback and anchor options for [`KeyframeAnimatorExt`].
+impl BasicView for KeyframeTrack {}
+
+/// Playback and anchor options for [`AnimationExt`](crate::AnimationExt).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct KeyframeAnimatorOptions {
     pub playback: KeyframePlayback,
@@ -340,7 +351,8 @@ impl KeyframeAnimatorOptions {
     }
 }
 
-enum TriggerMode {
+#[derive(Clone)]
+pub(crate) enum TriggerMode {
     AutoPlay,
     OnChange(Rc<dyn Fn() -> Box<dyn FnMut() -> bool>>),
     WhileActive(Prop<bool>),
@@ -545,76 +557,18 @@ impl ViewNode for KeyframeAnimatorNode {
     }
 }
 
-/// View modifiers that drive parallel keyframe tracks on the frame clock.
-#[crate::dot_helpers]
-pub trait KeyframeAnimatorExt: IntoView + Sized {
-    /// Plays `timeline` once on mount. Pass `repeating: true`, `autoreverses: true`, `delay: ...`,
-    /// or `anchor: ...` in `elg!`, or use [`keyframe_animator_with`](Self::keyframe_animator_with).
-    fn keyframe_animator(self, timeline: KeyframeTimeline) -> View {
-        self.keyframe_animator_with(timeline, |options| options)
-    }
-
-    /// Plays `timeline` on mount with custom [`KeyframeAnimatorOptions`].
-    fn keyframe_animator_with(
-        self,
-        timeline: KeyframeTimeline,
-        options: impl FnOnce(KeyframeAnimatorOptions) -> KeyframeAnimatorOptions,
-    ) -> View {
+/// The modifier that moves a view along `timeline`, when `mode` says.
+pub(crate) fn keyframed(
+    timeline: KeyframeTimeline,
+    options: KeyframeAnimatorOptions,
+    mode: TriggerMode,
+) -> impl ModifierFn {
+    move |content: View| {
         View::new(KeyframeAnimatorNode {
-            content: self.into_view(),
+            content,
             timeline,
-            options: options(KeyframeAnimatorOptions::default()),
-            mode: TriggerMode::AutoPlay,
-        })
-    }
-
-    /// Replays `timeline` from the start whenever `trigger` changes.
-    fn keyframe_animator_on(
-        self,
-        timeline: KeyframeTimeline,
-        trigger: impl AnimationValue + Clone,
-    ) -> View {
-        self.keyframe_animator_on_with(timeline, trigger, |options| options)
-    }
-
-    /// Replays `timeline` from the start whenever `trigger` changes, with custom options.
-    fn keyframe_animator_on_with(
-        self,
-        timeline: KeyframeTimeline,
-        trigger: impl AnimationValue + Clone,
-        options: impl FnOnce(KeyframeAnimatorOptions) -> KeyframeAnimatorOptions,
-    ) -> View {
-        View::new(KeyframeAnimatorNode {
-            content: self.into_view(),
-            timeline,
-            options: options(KeyframeAnimatorOptions::default()),
-            mode: TriggerMode::OnChange(Rc::new(move || trigger.clone().into_watcher())),
-        })
-    }
-
-    /// Plays `timeline` while `active` is `true` and resets to neutral when `false`.
-    fn keyframe_animator_when(
-        self,
-        timeline: KeyframeTimeline,
-        active: impl IntoProp<bool>,
-    ) -> View {
-        self.keyframe_animator_when_with(timeline, active, |options| options)
-    }
-
-    /// Plays `timeline` while `active` is `true` with custom options.
-    fn keyframe_animator_when_with(
-        self,
-        timeline: KeyframeTimeline,
-        active: impl IntoProp<bool>,
-        options: impl FnOnce(KeyframeAnimatorOptions) -> KeyframeAnimatorOptions,
-    ) -> View {
-        View::new(KeyframeAnimatorNode {
-            content: self.into_view(),
-            timeline,
-            options: options(KeyframeAnimatorOptions::default()),
-            mode: TriggerMode::WhileActive(active.into_prop()),
+            options,
+            mode,
         })
     }
 }
-
-impl<V: IntoView> KeyframeAnimatorExt for V {}

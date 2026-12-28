@@ -3,20 +3,20 @@
 //     Card(title: "Members", density: .compact) { ... }
 //         .highlighted(color: .accent, width: 2)
 //
-// A component written as a struct instead of with #[component], for when it takes children:
-// - `#[elg_builder(constructor)]` lets elg! make it with `Card(...)` (it calls `new`), and makes
+// A component written as a struct instead of a function, for when it has methods of its own:
+// - `#[component(constructor)]` lets elg! make it with `Card(...)` (it calls `new`), and makes
 //   `.compact` work for `density` even though it takes exactly a `Density`, not `impl Into`.
 // - The builder methods are its named arguments.
-// - `ElgChildren` receives the views in its block.
+// - `#[derive(ChildrenExt)]` puts the views of its block in the field `children`, and `#[derive(StyleExt)]`
+//   gives it the modifiers of that family: `.clipped()`, `.opacity(..)`.
 // - `Component` builds it.
 //
 // `.highlighted(...)` is a modifier only cards have: a method on `Card`, not on every view (see
 // outline.rs for one every view has). It recolors the title, which only the card can reach.
 // In elg!, `.name(key: v)` calls `.name_with(|o| o.key(v))`, so the named arguments are the
 // builder methods of `Highlight`, the options `highlighted_with` takes. It works where the
-// expression is still a `Card`: put it before modifiers that make the card a plain `View`.
+// expression is still a `Card`: put it before the modifiers that go around the card.
 
-use eleganceui::dsl::ElgChildren;
 use eleganceui::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, DotValues)]
@@ -41,7 +41,8 @@ impl Default for Highlight {
     }
 }
 
-#[elg_builder]
+// Without `constructor`, since elg! only calls its methods: `.accent` is looked up in what `color` takes.
+#[component]
 impl Highlight {
     pub fn color(mut self, color: ThemeColor) -> Self {
         self.color = color;
@@ -53,21 +54,22 @@ impl Highlight {
     }
 }
 
+#[derive(ChildrenExt, StyleExt)]
 pub struct Card {
     title: String,
     density: Density,
     highlight: Option<Highlight>,
-    children: Vec<View>,
+    children: Children,
 }
 
-#[elg_builder(constructor)]
+#[component(constructor)]
 impl Card {
     pub fn new() -> Self {
         Self {
             title: String::new(),
             density: Density::Comfortable,
             highlight: None,
-            children: Vec::new(),
+            children: Children::new(),
         }
     }
     pub fn title(mut self, title: impl Into<String>) -> Self {
@@ -86,14 +88,6 @@ impl Card {
     /// `.highlighted()`: the default highlight.
     pub fn highlighted(self) -> Self {
         self.highlighted_with(|options| options)
-    }
-}
-
-impl ElgChildren for Card {
-    type Out = Card;
-    fn elg_children(mut self, children: Vec<View>) -> Card {
-        self.children = children;
-        self
     }
 }
 

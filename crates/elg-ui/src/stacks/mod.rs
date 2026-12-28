@@ -7,6 +7,7 @@ pub(crate) mod lazy;
 pub(crate) mod section;
 
 use crate::environment::prop::Number;
+use crate::ext::BasicView;
 use crate::layout::container::{ContainerLayout, container};
 use crate::layout::modifiers::LayoutChild;
 use crate::layout::{DEFAULT_STACK_SPACING, Layout, aligned_position, aligned_position_in};
@@ -849,6 +850,8 @@ macro_rules! stack_view {
                 container(self.layout, self.children)
             }
         }
+
+        impl BasicView for $name {}
     };
 }
 
@@ -1038,3 +1041,5 @@ impl IntoView for Spacer {
         View::new(self)
     }
 }
+
+impl BasicView for Spacer {}

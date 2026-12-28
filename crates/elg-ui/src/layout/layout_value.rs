@@ -4,7 +4,7 @@
 use crate::layout::Layout;
 use crate::layout::modifiers::LayoutChild;
 use crate::tree::ElementId;
-use crate::view::{IntoView, LowerContext, View, ViewNode};
+use crate::view::{LowerContext, View, ViewNode};
 use std::any::{Any, TypeId};
 use std::rc::Rc;
 
@@ -31,11 +31,11 @@ impl LayoutChild {
 
 struct LayoutValueSlot;
 
-struct LayoutValueNode {
-    content: View,
-    name: &'static str,
-    kind: TypeId,
-    value: Rc<dyn Any>,
+pub(crate) struct LayoutValueNode {
+    pub(crate) content: View,
+    pub(crate) name: &'static str,
+    pub(crate) kind: TypeId,
+    pub(crate) value: Rc<dyn Any>,
 }
 
 impl ViewNode for LayoutValueNode {
@@ -106,21 +106,3 @@ impl ViewNode for LayoutValueNode {
         }
     }
 }
-
-/// Saying a value to the layout a view is in.
-#[crate::dot_helpers]
-pub trait LayoutValueExt: IntoView + Sized {
-    /// Says `value` for `K` to the layout this view is a child of, which reads it with
-    /// [`LayoutChild::value`]. It is said by the view that is the child: a modifier put around it
-    /// afterwards hides it.
-    fn layout_value<K: LayoutKey>(self, value: K::Value) -> View {
-        View::new(LayoutValueNode {
-            content: self.into_view(),
-            name: K::NAME,
-            kind: TypeId::of::<K::Value>(),
-            value: Rc::new(value),
-        })
-    }
-}
-
-impl<V: IntoView> LayoutValueExt for V {}

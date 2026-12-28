@@ -11,11 +11,9 @@ use elg_app::{
 use elg_paint::Color;
 use elg_platform::Event;
 use elg_reactive::State;
-use elg_ui::{ContextMenuExt, FloatingOverflow, PopoverExt};
-use elg_ui::{
-    EffectsExt, EventExt, FloatingExt, FloatingOptions, IntoView, Rectangle, ShapeExt, ViewExt,
-    ZStack,
-};
+use elg_ui::FloatingOverflow;
+use elg_ui::{EventExt, LayoutExt, OverlayExt, StyleExt};
+use elg_ui::{FloatingOptions, IntoView, Rectangle, ShapeExt, ZStack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;

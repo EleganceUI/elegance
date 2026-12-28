@@ -9,7 +9,7 @@ use elg_geometry::{CornerRadii, FillRule, Path, Point, Rect, Size, StrokeStyle};
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::State;
 use elg_render::display::Command;
-use elg_ui::{GraphicsContext, ViewExt, canvas};
+use elg_ui::{GraphicsContext, LayoutExt, canvas};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

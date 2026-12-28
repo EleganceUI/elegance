@@ -112,6 +112,7 @@ fn matching(query: &str) -> Vec<Command> {
 }
 
 #[component]
+#[derive(LayoutExt)]
 fn Palette(open: State<bool>, notes: State<Vec<Note>>) -> impl IntoView {
     let query = State::new(String::new());
     let commands = query.map(|query| matching(query));

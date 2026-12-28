@@ -10,7 +10,7 @@ use elg_platform::Key;
 use elg_reactive::{State, batch, computed};
 use elg_render::display::{Command, RectCommand};
 use elg_ui::{
-    ForEach, LazyHStack, LazyVStack, ScrollPosition, ScrollView, StackSeparators, ViewExt,
+    ForEach, LayoutExt, LazyHStack, LazyVStack, ScrollPosition, ScrollView, StackSeparators,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

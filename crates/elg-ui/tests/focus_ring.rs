@@ -8,9 +8,9 @@ use elg_paint::Color;
 use elg_platform::Key;
 use elg_render::display::{Command, RectCommand};
 use elg_ui::{
-    Button, DecorationExt, EffectsExt, EnvironmentExt, EventExt, FloatingContainerExt, FontsKey,
-    IntoView, Rectangle, ScrollEvent, ScrollView, Shape, ShapeExt, TextField, Theme, ThemeKey,
-    TokenSet, TokensExt, VStack, View, ViewExt, ZStack, window_layer,
+    Button, EnvironmentExt, EventExt, FontsKey, IntoView, LayoutExt, OverlayExt, Rectangle,
+    ScrollEvent, ScrollView, Shape, ShapeExt, StyleExt, TextField, Theme, ThemeKey, TokenSet,
+    VStack, View, ZStack, window_layer,
 };
 
 const WIDTH: f32 = 2.0;

@@ -10,8 +10,8 @@ use elg_platform::Key;
 use elg_reactive::State;
 use elg_render::display::{Command, GlyphRun};
 use elg_ui::{
-    AnyPopoverStyle, EffectsExt, EnvironmentExt, ForEach, IntoView, PlainPopoverStyle,
-    PopoverStyleKey, Prop, ShapeExt, TextArea, TextField, VStack, View, ViewExt, ZStack,
+    AnyPopoverStyle, EnvironmentExt, ForEach, IntoView, LayoutExt, PlainPopoverStyle,
+    PopoverStyleKey, Prop, ShapeExt, StyleExt, TextArea, TextField, VStack, View, ZStack,
     window_layer,
 };
 

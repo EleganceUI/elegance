@@ -5,7 +5,7 @@ use elg_core::profile::{Profiler, set_profiler};
 use elg_geometry::Size;
 use elg_paint::Color;
 use elg_ui::{
-    EnvironmentValues, IntoView, Mount, Rectangle, ShapeExt, TreeRef, ViewExt, build_frame,
+    EnvironmentValues, IntoView, LayoutExt, Mount, Rectangle, ShapeExt, TreeRef, build_frame,
 };
 use std::sync::Mutex;
 

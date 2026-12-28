@@ -6,7 +6,7 @@ use common::Window;
 use elg_paint::{BackdropFill, Color, ShapeStyle};
 use elg_reactive::State;
 use elg_render::display::Command;
-use elg_ui::{BackdropExt, Capsule, DecorationExt, IntoView, ShapeExt, ThemeBlur};
+use elg_ui::{Capsule, IntoView, ShapeExt, StyleExt, ThemeBlur};
 
 fn backdrops(window: &Window) -> Vec<BackdropFill> {
     window

@@ -32,7 +32,7 @@ use elg_render::{
     Call, FrameMailbox, RenderCommand, RenderThread, RenderWake, WindowFrame, WindowId as RenderId,
     call_presented,
 };
-use elg_ui::{FloatingSide, KeyTaken, PopupRequest, ViewExt};
+use elg_ui::{FloatingSide, KeyTaken, PopupRequest};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;

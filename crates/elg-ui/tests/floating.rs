@@ -5,10 +5,10 @@ mod common;
 use common::{Window, square};
 use elg_platform::Key;
 use elg_reactive::{Binding, State};
-use elg_ui::PopoverExt;
+use elg_ui::{EventExt, LayoutExt, OverlayExt, StyleExt};
 use elg_ui::{
-    EffectsExt, EventExt, FloatingBoundary, FloatingDismiss, FloatingExt, FloatingOptions,
-    FloatingOverflow, IntoView, Prop, ShapeExt, View, ViewExt, ZStack, window_layer,
+    FloatingBoundary, FloatingDismiss, FloatingOptions, FloatingOverflow, IntoView, Prop, ShapeExt,
+    View, ZStack, window_layer,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -685,7 +685,8 @@ fn what_is_behind_a_menu_scrolls_and_the_menu_stays_open() {
 #[test]
 fn what_is_behind_a_context_menu_scrolls_and_the_menu_stays_open() {
     use elg_platform::PointerButton::Right;
-    use elg_ui::{ContextMenuExt, PointerKind};
+    use elg_ui::OverlayExt;
+    use elg_ui::PointerKind;
 
     let (mut window, offset) = over_a_list(|anchor| {
         anchor.context_menu(|| elg_ui::MenuItem::new("Copy", || {}).into_view())
@@ -700,7 +701,7 @@ fn what_is_behind_a_context_menu_scrolls_and_the_menu_stays_open() {
 
 #[test]
 fn what_is_behind_a_sheet_does_not_scroll_with_a_popover_above_it() {
-    use elg_ui::SheetExt;
+    use elg_ui::OverlayExt;
 
     let (sheet, shown) = (State::new(true), State::new(true));
     let (mut window, offset) = over_a_list(|anchor| {
@@ -749,7 +750,7 @@ fn an_inlay_is_drawn_under_the_sheet_that_opened_after_it_and_in_front_once_that
     use elg_animation::{Animation, Transition, set_frame_time};
     use elg_paint::Color;
     use elg_render::display::{Command, RectCommand};
-    use elg_ui::{FloatingLayer, Inlay, PopupMotion, SheetExt, SheetInFront};
+    use elg_ui::{FloatingLayer, Inlay, OverlayExt, PopupMotion, SheetInFront};
 
     const PANEL: Color = Color::new(1.0, 0.0, 0.0, 1.0);
     const EARLIER: Color = Color::new(0.0, 0.0, 1.0, 1.0);

@@ -14,7 +14,7 @@ use elg_platform::{Cursor, Event, WindowId};
 use elg_reactive::State;
 use elg_render::display::{Command, Scene};
 use elg_ui::{
-    EventExt, GeometryExt, GeometryReader, If, IntoView, PointerStyle, Rectangle, ShapeExt, ViewExt,
+    EventExt, GeometryReader, If, IntoView, LayoutExt, PointerStyle, Rectangle, ShapeExt,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

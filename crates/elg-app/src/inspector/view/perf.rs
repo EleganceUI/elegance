@@ -7,8 +7,8 @@ use elg_geometry::{Alignment, CornerRadii, HorizontalAlignment, Rect, VerticalAl
 use elg_paint::Color;
 use elg_reactive::Binding;
 use elg_ui::{
-    Button, Checkbox, DecorationExt, Font, HStack, IntoView, ScrollView, Shape, Spacer, Text,
-    ThemeColor, VStack, View, ViewExt, Weight, canvas,
+    Button, Checkbox, Font, HStack, IntoView, LayoutExt, ScrollView, Shape, Spacer, StyleExt, Text,
+    ThemeColor, VStack, View, Weight, canvas,
 };
 use std::rc::Rc;
 

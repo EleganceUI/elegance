@@ -2,27 +2,25 @@
 //! layer, with Escape and optional scrim-click dismissal.
 
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
-use crate::controls::control::IntoBinding;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{Environment, EnvironmentValues};
 use crate::events::PointerKind;
-use crate::events::handlers::EventExt;
-use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
+use crate::ext::ModifierFn;
+use crate::ext::{EventExt, LayoutExt, StyleExt};
+use crate::floating::floating_view::{FloatingKind, StyleMotion, floating};
 use crate::floating::popover::panel_shadow;
 use crate::floating::{
     FloatingBoundary, FloatingDismiss, FloatingOptions, FloatingPlacement, PopupMotion,
 };
-use crate::graphics::decoration::DecorationExt;
-use crate::graphics::effects::EffectsExt;
 use crate::graphics::shapes::{Rectangle, Shape, ShapeExt};
-use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::layout::modifiers::FlexibleFrameOptions;
 use crate::stacks::ZStack;
 use crate::styles::theme::ThemeColor;
 use crate::view::{IntoView, View};
 use elg_animation::{Animation, Transition};
 use elg_geometry::Alignment;
 use elg_paint::Color;
-use elg_reactive::untrack;
+use elg_reactive::{Binding, untrack};
 use std::rc::Rc;
 
 /// Options controlling how a modal sheet behaves and looks.
@@ -251,77 +249,58 @@ impl SheetStyle for PlainSheetStyle {
     }
 }
 
-/// Window-modal sheets presented over a view.
-#[crate::dot_helpers]
-pub trait SheetExt: IntoView + Sized {
-    /// Presents `content` as a window-modal sheet while `is_presented` is true.
-    fn sheet<V: IntoView>(
-        self,
-        is_presented: impl IntoBinding<bool>,
-        content: impl Fn() -> V + 'static,
-    ) -> View {
-        self.sheet_with(is_presented, content, |options| options)
-    }
+/// The modifier that shows a sheet over the window of a view.
+pub(crate) fn sheet_over(
+    binding: Binding<bool>,
+    content: Rc<dyn Fn() -> View>,
+    options: SheetOptions,
+) -> impl ModifierFn {
+    let padded = options.padded;
+    let dismiss_on_scrim = options.dismiss_on_scrim;
+    let scrim = options.scrim;
 
-    /// Presents `content` as a window-modal sheet with customized [`SheetOptions`].
-    fn sheet_with<V: IntoView>(
-        self,
-        is_presented: impl IntoBinding<bool>,
-        content: impl Fn() -> V + 'static,
-        options: impl FnOnce(SheetOptions) -> SheetOptions,
-    ) -> View {
-        let options = options(SheetOptions::default());
-        let binding = is_presented.into_binding();
-        let padded = options.padded;
-        let dismiss_on_scrim = options.dismiss_on_scrim;
-        let scrim = options.scrim;
+    let style_override = options.style;
+    let style_motion = match &style_override {
+        Some(style) => StyleMotion::Fixed(style.0.motion()),
+        None => StyleMotion::FromEnvironment(|environment| {
+            environment.get::<SheetStyleKey>().0.motion()
+        }),
+    };
 
-        let style_override = options.style;
-        let style_motion = match &style_override {
-            Some(style) => StyleMotion::Fixed(style.0.motion()),
-            None => StyleMotion::FromEnvironment(|environment| {
-                environment.get::<SheetStyleKey>().0.motion()
-            }),
-        };
+    let panel = move |environment: &EnvironmentValues| {
+        let style = style_override
+            .clone()
+            .unwrap_or_else(|| untrack(|| Environment::<SheetStyleKey>::new().get()));
+        let dismiss: Rc<dyn Fn()> = Rc::new(move || binding.set(false));
 
-        let panel = move |environment: &EnvironmentValues| {
-            let style = style_override
-                .clone()
-                .unwrap_or_else(|| untrack(|| Environment::<SheetStyleKey>::new().get()));
-            let dismiss: Rc<dyn Fn()> = Rc::new(move || binding.set(false));
+        style.0.make_body(SheetConfiguration {
+            content: content(),
+            padded: padded.clone(),
+            dismiss_on_scrim,
+            scrim,
+            dismiss,
+            environment: environment.clone(),
+        })
+    };
 
-            style.0.make_body(SheetConfiguration {
-                content: content().into_view(),
-                padded: padded.clone(),
-                dismiss_on_scrim,
-                scrim,
-                dismiss,
-                environment: environment.clone(),
-            })
-        };
-
-        floating_view(
-            self.into_view(),
-            binding,
-            Rc::new(panel),
-            FloatingOptions {
-                placement: FloatingPlacement::default(),
-                boundary: FloatingBoundary::Window,
-                dismiss: FloatingDismiss {
-                    outside_click: false,
-                    escape: options.dismiss_on_escape,
-                    // It is for the window, wherever the view that shows it went.
-                    out_of_sight: false,
-                },
-                motion: options.motion,
+    floating(
+        binding,
+        Rc::new(panel),
+        FloatingOptions {
+            placement: FloatingPlacement::default(),
+            boundary: FloatingBoundary::Window,
+            dismiss: FloatingDismiss {
+                outside_click: false,
+                escape: options.dismiss_on_escape,
+                // It is for the window, wherever the view that shows it went.
+                out_of_sight: false,
             },
-            FloatingKind {
-                style_motion: Some(style_motion),
-                full_window: true,
-                ..FloatingKind::default()
-            },
-        )
-    }
+            motion: options.motion,
+        },
+        FloatingKind {
+            style_motion: Some(style_motion),
+            full_window: true,
+            ..FloatingKind::default()
+        },
+    )
 }
-
-impl<V: IntoView> SheetExt for V {}

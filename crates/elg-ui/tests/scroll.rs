@@ -11,7 +11,7 @@ use elg_platform::Key;
 use elg_reactive::{Scope, State, effect};
 use elg_render::display::{Command, RectCommand, Scroll};
 use elg_ui::{
-    EventExt, If, KeyKind, ScrollAxes, ScrollEvent, ScrollPosition, ScrollView, VStack, ViewExt,
+    EventExt, If, KeyKind, LayoutExt, ScrollAxes, ScrollEvent, ScrollPosition, ScrollView, VStack,
 };
 use std::cell::Cell;
 use std::rc::Rc;

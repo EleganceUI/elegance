@@ -11,7 +11,7 @@ use elg_app::{App, ViewContent, WindowDesc};
 use elg_core::ErrorKind;
 use elg_paint::Color;
 use elg_platform::windowing::synthetic::{ScreenView, SyntheticInput};
-use elg_ui::{IntoView, Rectangle, ShapeExt, TooltipExt, ViewExt};
+use elg_ui::{IntoView, LayoutExt, OverlayExt, Rectangle, ShapeExt};
 use std::time::{Duration, Instant};
 
 const TITLE: &str = "Elegance tooltip smoke";

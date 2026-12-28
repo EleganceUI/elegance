@@ -10,8 +10,8 @@ use elg_geometry::Point;
 use elg_platform::GesturePhase;
 use elg_reactive::State;
 use elg_ui::{
-    DragEvent, DragGesture, DragOptions, EventExt, GestureOptions, GesturePriority,
-    LongPressGesture, LongPressOptions, MagnifyEvent, MagnifyGesture, PointerKind, ViewExt,
+    DragEvent, DragGesture, DragOptions, EventExt, GestureOptions, GesturePriority, LayoutExt,
+    LongPressGesture, LongPressOptions, MagnifyEvent, MagnifyGesture, PointerKind,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

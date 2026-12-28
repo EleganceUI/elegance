@@ -9,8 +9,8 @@ use elg_platform::{Key, Modifiers};
 use elg_reactive::State;
 use elg_render::display::{Clip, Command, PathCommand, RectCommand};
 use elg_ui::{
-    BoxNumberInputStyle, EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind, NumberInput,
-    PlainNumberInputStyle, PointerStyle, Text, TextInputEvent, ThemeColor, TintKey, ViewExt,
+    BoxNumberInputStyle, EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind, LayoutExt,
+    NumberInput, PlainNumberInputStyle, PointerStyle, Text, TextInputEvent, ThemeColor, TintKey,
     default_format, default_parse,
 };
 

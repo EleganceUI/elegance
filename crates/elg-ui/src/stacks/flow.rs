@@ -2,6 +2,7 @@
 //! run out of room.
 
 use crate::environment::prop::Number;
+use crate::ext::BasicView;
 use crate::layout::container::{ContainerLayout, container};
 use crate::layout::modifiers::LayoutChild;
 use crate::layout::{DEFAULT_STACK_SPACING, Layout};
@@ -426,6 +427,8 @@ impl IntoView for HFlow {
     }
 }
 
+impl BasicView for HFlow {}
+
 /// Children top to bottom, wrapping onto new columns when they exceed the available height.
 #[derive(Default)]
 pub struct VFlow {
@@ -488,3 +491,5 @@ impl IntoView for VFlow {
         container(self.layout, self.children)
     }
 }
+
+impl BasicView for VFlow {}

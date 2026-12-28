@@ -12,7 +12,7 @@ use elg_platform::{Event, PointerButton, WindowId};
 use elg_reactive::Scope;
 use elg_render::{FrameMailbox, RenderCommand, RenderThread};
 use elg_ui::{
-    EventExt, HStack, IntoView, Rectangle, ShapeExt, Spacer, VStack, ViewExt, WindowControls,
+    EventExt, HStack, IntoView, LayoutExt, Rectangle, ShapeExt, Spacer, VStack, WindowControls,
     WindowControlsStyle,
 };
 use std::cell::{Cell, RefCell};

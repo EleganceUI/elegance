@@ -9,9 +9,10 @@ use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{Environment, EnvironmentScope, EnvironmentValues};
 use crate::events::event_element::handler_ref;
 use crate::events::focus::FocusKey;
-use crate::events::handlers::EventExt;
 use crate::events::target::EventBinding;
 use crate::events::{EventHandler, EventResult, FocusRole, KeyEvent, KeyKind, ScrollEvent};
+use crate::ext::BasicView;
+use crate::ext::EventExt;
 use crate::graphics::paint::{DisplayList, append_faded, translate};
 use crate::layout::Layout;
 use crate::navigation::navigation_style::{
@@ -1523,3 +1524,5 @@ impl<Route: Clone + PartialEq + 'static> IntoView for NavigationStack<Route> {
         })
     }
 }
+
+impl<Route: Clone + PartialEq + 'static> BasicView for NavigationStack<Route> {}

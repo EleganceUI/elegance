@@ -9,7 +9,7 @@ use elg_reactive::State;
 use elg_render::display::Command;
 use elg_ui::{
     AccessRole, Component, ContainerLayout, ForEach, HStack, IntoView, Layout, LayoutChild,
-    LazyVStack, Spacer, Text, VStack, ViewExt, build_accessibility_tree,
+    LayoutExt, LazyVStack, Spacer, Text, VStack, build_accessibility_tree,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -660,6 +660,7 @@ fn a_component_that_is_made_again_inside_a_row_that_stays_goes_on_following_what
                 done: task.2,
                 place,
             }
+            .into_view()
             .padding(4.0)
         },
     )));

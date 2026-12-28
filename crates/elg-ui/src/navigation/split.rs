@@ -10,13 +10,13 @@ use crate::events::target::EventBinding;
 use crate::events::{
     EventHandler, EventResult, HoverDelay, PointerEvent, PointerKind, PointerStyle, contains,
 };
-use crate::graphics::decoration::DecorationExt;
+use crate::ext::BasicView;
+use crate::ext::{LayoutExt, Placement, StyleExt};
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
-use crate::layout::modifiers::{FlexibleFrameOptions, LayoutChild, LayoutModifier, ViewExt};
+use crate::layout::modifiers::{FlexibleFrameOptions, LayoutChild, LayoutModifier};
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::tree::{Change, ElementId, ElementKind, TreeRef, WeakTreeRef};
-use crate::view::transition::TransitionExt;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::Transition;
 use elg_core::{AppCode, run_app_code, throw_usage};
@@ -167,9 +167,9 @@ struct SplitState {
     /// Saved sizes of closable panes keyed by their persistent slot, so reopening restores the size
     /// from before closing even when an `If` (such as `NavigationSplitView`'s sidebar) remounts it.
     remembered: HashMap<ElementId, f32>,
-    /// The sizes of the panes that were given one with [`PaneExt::pane_size`].
+    /// The sizes of the panes that were given one with [`Placement::pane_size`](crate::Placement::pane_size).
     given: HashMap<ElementId, Binding<Option<f32>>>,
-    /// The visibility bindings of panes made closable with [`PaneExt::pane_visible`].
+    /// The visibility bindings of panes made closable with [`Placement::pane_visible`](crate::Placement::pane_visible).
     closable: HashMap<ElementId, Binding<bool>>,
     /// Tells when what was read of the given sizes or visibility bindings changes.
     reads: Tracker,
@@ -1545,7 +1545,7 @@ fn fit_dividers(tree: &TreeRef, id: ElementId, shared: &Shared, environment: &En
 }
 
 /// Says what size a view keeps as a pane.
-struct PaneSizeModifier(Binding<Option<f32>>);
+pub(crate) struct PaneSizeModifier(pub(crate) Binding<Option<f32>>);
 
 impl LayoutModifier for PaneSizeModifier {
     fn size_that_fits(
@@ -1573,7 +1573,7 @@ impl LayoutModifier for PaneSizeModifier {
 }
 
 /// Says whether a view shows as a closable pane.
-struct PaneVisibleModifier(Binding<bool>);
+pub(crate) struct PaneVisibleModifier(pub(crate) Binding<bool>);
 
 impl LayoutModifier for PaneVisibleModifier {
     fn size_that_fits(
@@ -1599,33 +1599,6 @@ impl LayoutModifier for PaneVisibleModifier {
         Some(self.0)
     }
 }
-
-/// The modifiers that say what a split view is to do with a pane.
-#[crate::dot_helpers]
-pub trait PaneExt: IntoView + Sized {
-    /// The size of the view as a pane of an [`HSplitView`] (its width) or a [`VSplitView`] (its height), in points.
-    /// None is its ideal size. Dragging a divider writes the sizes of the panes on both sides of it, so an app can
-    /// save them and give them back, and setting it moves the dividers.
-    ///
-    /// It is the size that the pane has when there is room for it: it is held to what the pane can be, and what the
-    /// window gains or loses goes to a pane as [`HSplitView`] says, without being written. A pane that is hidden by
-    /// an `If` and shown again has the size that it had.
-    fn pane_size(self, size: impl IntoBinding<Option<f32>>) -> View {
-        self.layout_modifier(PaneSizeModifier(size.into_binding()))
-    }
-
-    /// Whether the view shows as a pane of an [`HSplitView`] or a [`VSplitView`], making it closable
-    /// by dragging a divider beside it well below its least size. Dragging back in the same drag
-    /// opens it again, and opening a closed pane restores the size it had before it closed.
-    ///
-    /// While `visible` is false, the pane is hidden and the other panes take its room. The divider
-    /// writes `visible` and follows it.
-    fn pane_visible(self, visible: impl IntoBinding<bool>) -> View {
-        self.layout_modifier(PaneVisibleModifier(visible.into_binding()))
-    }
-}
-
-impl<V: IntoView> PaneExt for V {}
 
 macro_rules! split_view {
     ($name:ident, $axis:expr, $doc:literal) => {
@@ -1675,6 +1648,8 @@ macro_rules! split_view {
                 })
             }
         }
+
+        impl BasicView for $name {}
     };
 }
 
@@ -1684,7 +1659,7 @@ split_view!(
     "Panes from left to right, with a divider between each two that can be dragged. A pane is at \
      its ideal size at first, and then where it was dragged; what the window gains or loses goes \
      to the pane with the highest layout priority, and to the last of equals, up to what it can \
-     be. [`PaneExt::pane_size`] reads and sets the size of a pane."
+     be. [`Placement::pane_size`](crate::Placement::pane_size) reads and sets the size of a pane."
 );
 split_view!(
     VSplitView,
@@ -1926,3 +1901,5 @@ impl IntoView for NavigationSplitView {
         }
     }
 }
+
+impl BasicView for NavigationSplitView {}

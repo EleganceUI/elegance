@@ -11,9 +11,9 @@ use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, GlyphRun, RectCommand};
 use elg_text::FontLibrary;
 use elg_ui::{
-    AccessibilityExt, Button, DecorationExt, EffectsExt, EnvironmentValues, Font, FontExt,
-    FontFeature, Fonts, FontsKey, HStack, IntoView, Mount, PaneExt, Rectangle, Text, TextExt,
-    TreeRef, TruncationMode, VStack, View, ViewExt, Weight,
+    AccessibilityExt, Button, EnvironmentValues, Font, FontFeature, Fonts, FontsKey, HStack,
+    IntoView, LayoutExt, Mount, Placement, Rectangle, StyleExt, Text, TextExt, TreeRef,
+    TruncationMode, VStack, View, Weight,
 };
 
 fn near(a: f32, b: f32) -> bool {
@@ -209,7 +209,7 @@ fn monospaced_digits_equalizes_digit_widths_on_bundled_inter_and_inherits_from_f
         "tabular digits should match: {ones_tab:?} vs {eights_tab:?}"
     );
 
-    // Environment-inherited `.monospaced_digits()` via `FontExt` on a container.
+    // Environment-inherited `.monospaced_digits()` via `TextExt` on a container.
     let inherited_ones = Shown::new(
         &VStack::new()
             .child(Text::new("1111"))

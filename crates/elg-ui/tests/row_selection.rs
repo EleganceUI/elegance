@@ -7,10 +7,10 @@ use elg_platform::{Key, Modifiers, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
     AccessNode, AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind, Button,
-    ControlStyleExt, EffectsExt, EventExt, ForEach, HStack, If, IntoView, KeyKind, LazyVStack,
+    EnvironmentExt, EventExt, ForEach, HStack, If, IntoView, KeyKind, LayoutExt, LazyVStack,
     PlainRowStyle, PointerKind, RowConfiguration, RowSelectedKey, RowStyle, ScrollPosition,
-    ScrollView, SelectionController, SelectionExt, Text, TextArea, TextField, TextInputEvent,
-    TextSelection, VStack, View, ViewExt, build_accessibility_tree, perform_access_request,
+    ScrollView, SelectionController, StyleExt, Text, TextArea, TextField, TextInputEvent,
+    TextSelection, VStack, View, build_accessibility_tree, perform_access_request,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;

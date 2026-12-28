@@ -4,8 +4,8 @@
 use elg_core::AppCode;
 use elg_geometry::{Alignment, Point, ProposedSize, Rect, Size};
 use elg_ui::{
-    ElementId, EnvironmentValues, IntoView, Layout, LayoutChild, LayoutModifier, Mount, Rectangle,
-    TreeRef, View, ViewExt,
+    ElementId, EnvironmentValues, IntoView, Layout, LayoutChild, LayoutExt, LayoutModifier,
+    ModifierExt, Mount, Rectangle, TreeRef, View,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

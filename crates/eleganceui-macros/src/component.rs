@@ -2,16 +2,24 @@
 //
 // becomes a struct `Name` whose props are set by builder methods (named arguments in elg!),
 // and which is a Component once every required prop is set. Required props are type
-// parameters that start as `Missing`, so a missing one is a compile error.
+// parameters that start as `Missing`, so a missing one is a compile error. A prop `children: Children`
+// takes the block, and is empty without one. A `derive` or an `ext` under the attribute is the struct's.
+//
+// On an impl or a trait it is `methods.rs` that expands it.
 
+use crate::ext::{children_impl, is_type};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::{FnArg, ItemFn, Pat, Token, Type, parse::Parser, punctuated::Punctuated};
+use syn::{FnArg, Item, ItemFn, Pat, Token, Type, parse::Parser, punctuated::Punctuated};
 
 struct Prop {
     name: syn::Ident,
     ty: Type,
     default: Option<TokenStream>,
+    /// The `#[ext(..)]` of a `ViewModifiers`: the families that it takes.
+    ext: Vec<syn::Attribute>,
+    /// Whether the function takes it. What the macro keeps in the component for itself is not.
+    of_the_body: bool,
 }
 
 /// `Prop<T>` -> `T`: such a prop is reactive, set from anything `IntoProp<T>` takes.
@@ -112,6 +120,15 @@ fn prop_default(attrs: &mut Vec<syn::Attribute>, ty: &Type) -> syn::Result<Optio
     }
 }
 
+/// Takes the attributes called `name` out of `attrs`.
+fn take_attributes(attrs: &mut Vec<syn::Attribute>, name: &str) -> Vec<syn::Attribute> {
+    let (taken, rest) = attrs.drain(..).partition(|a| a.path().is_ident(name));
+
+    *attrs = rest;
+
+    taken
+}
+
 pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
     match expand_inner(attr, item) {
         Ok(tokens) => tokens,
@@ -119,15 +136,26 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
     }
 }
 
+/// A function is made a component. What has methods, an impl or a trait, gets what `elg!` needs to call them.
 fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
+    match syn::parse2(item)? {
+        Item::Fn(function) => of_function(attr, function),
+        item @ (Item::Impl(_) | Item::Trait(_)) => crate::methods::of_methods(attr, item),
+        item => Err(syn::Error::new_spanned(
+            item,
+            "#[component] goes on a function, on the impl with the methods of a struct, or on a trait",
+        )),
+    }
+}
+
+fn of_function(attr: TokenStream, mut function: ItemFn) -> syn::Result<TokenStream> {
     if !attr.is_empty() {
         let _ = Punctuated::<syn::Meta, Token![,]>::parse_terminated.parse2(attr.clone())?;
         return Err(syn::Error::new_spanned(
             attr,
-            "#[component] takes no arguments",
+            "#[component] takes no arguments on a function: `constructor` is for the impl with the methods of a struct",
         ));
     }
-    let mut function: ItemFn = syn::parse2(item)?;
     if !function.sig.generics.params.is_empty() {
         return Err(syn::Error::new_spanned(
             &function.sig.generics,
@@ -150,6 +178,8 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
             ));
         };
         let default = prop_default(&mut typed.attrs, &typed.ty)?;
+        // What a `ViewModifiers` takes is said to the derives, which are on the struct.
+        let ext = take_attributes(&mut typed.attrs, "ext");
         let Pat::Ident(pat) = typed.pat.as_ref() else {
             return Err(syn::Error::new_spanned(
                 &typed.pat,
@@ -159,10 +189,17 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
         let ty = (*typed.ty).clone();
         let default =
             default.or_else(|| option_inner(&ty).then(|| quote!(::std::option::Option::None)));
+        // A component made without a block has no children, and one that is given no modifiers has none.
+        let default = default.or_else(|| {
+            (is_type(&ty, "Children") || is_type(&ty, "ViewModifiers"))
+                .then(|| quote!(::std::default::Default::default()))
+        });
         props.push(Prop {
             name: pat.ident.clone(),
             ty,
             default,
+            ext,
+            of_the_body: true,
         });
     }
 
@@ -176,6 +213,30 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
         .collect();
     let docs: Vec<syn::Attribute> = docs.into_iter().cloned().collect();
     function.attrs.retain(|a| !a.path().is_ident("doc"));
+
+    // What is derived is of the component, which is a struct, and not of the function of its body.
+    let mut derives = take_attributes(&mut function.attrs, "derive");
+    let places_modifiers = crate::ext::derives_a_family(&derives);
+
+    derives.extend(take_attributes(&mut function.attrs, "ext"));
+
+    // Modifiers one by one are kept in the component. Where the function does not ask for them, they go around what
+    // it returns.
+    let kept = format_ident!("__elg_modifiers");
+    let keeps_modifiers = crate::ext::takes_single_modifiers(&derives)
+        && !props
+            .iter()
+            .any(|p| p.ext.is_empty() && is_type(&p.ty, "ViewModifiers"));
+
+    if keeps_modifiers {
+        props.push(Prop {
+            name: kept.clone(),
+            ty: syn::parse_quote!(::eleganceui::__private::ViewModifiers),
+            default: Some(quote!(::std::default::Default::default())),
+            ext: Vec::new(),
+            of_the_body: false,
+        });
+    }
     function.sig.ident = body_fn.clone();
     function.vis = syn::Visibility::Inherited;
 
@@ -188,6 +249,7 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
 
             #(#docs)*
             #[derive(Clone, Copy, Debug, Default)]
+            #(#derives)*
             #vis struct #name;
 
             impl #private::ElgNew<()> for #name {
@@ -224,12 +286,12 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
     };
 
     let fields = props.iter().enumerate().map(|(i, p)| {
-        let field = &p.name;
+        let (field, ext) = (&p.name, &p.ext);
         match param_of(i) {
             Some(param) => quote!(#field: #param),
             None => {
                 let ty = &p.ty;
-                quote!(#field: #ty)
+                quote!(#(#ext)* #field: #ty)
             }
         }
     });
@@ -244,7 +306,10 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
         }
     });
 
-    let setters = props.iter().enumerate().map(|(i, p)| {
+    // The modifiers of a component are given with its modifiers, not as a prop.
+    let is_set = |p: &Prop| !(places_modifiers && is_type(&p.ty, "ViewModifiers"));
+    let set = || props.iter().enumerate().filter(|(_, p)| is_set(p));
+    let setters = set().map(|(i, p)| {
         let field = &p.name;
         let ty = &p.ty;
         let (input, convert) = setter_input(ty);
@@ -272,20 +337,42 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
         }
     });
 
-    let dot_helpers = props.iter().filter_map(|p| {
+    let dot_helpers = set().filter_map(|(_, p)| {
         crate::methods::target(&p.ty, &[], crate::methods::Mode::Facade).map(|target| {
             crate::methods::helper(&p.name, 0, &target, &vis, &[], crate::methods::Mode::Facade)
         })
     });
 
+    let children = props
+        .iter()
+        .any(|p| p.name == "children" && is_type(&p.ty, "Children"))
+        .then(|| {
+            children_impl(
+                &quote!(<#(#params),*>),
+                &quote!(#name<#(#params),*>),
+                &TokenStream::new(),
+            )
+        });
+
     let complete = props
         .iter()
         .enumerate()
         .filter_map(|(i, p)| param_of(i).map(|_| &p.ty));
-    let args = props.iter().map(|p| {
+    let args = props.iter().filter(|p| p.of_the_body).map(|p| {
         let field = &p.name;
         quote!(::std::clone::Clone::clone(&self.#field))
     });
+    let body = quote!(#body_fn(#(#args),*));
+    let body = if keeps_modifiers {
+        quote! {
+            #private::ModifierExt::modifiers(
+                #private::IntoView::into_view(#body),
+                ::std::clone::Clone::clone(&self.#kept),
+            )
+        }
+    } else {
+        body
+    };
     // A prop is the same where its type compares (`==`), and never where it does not (a closure).
     let same = props.iter().map(|p| {
         let field = &p.name;
@@ -303,6 +390,7 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
         #function
 
         #(#docs)*
+        #(#derives)*
         #vis struct #name<#(#defaults),*> {
             #(#fields),*
         }
@@ -326,9 +414,11 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
             #(#dot_helpers)*
         }
 
+        #children
+
         impl #private::Component for #name<#(#complete),*> {
             fn body(&self) -> impl #private::IntoView {
-                #body_fn(#(#args),*)
+                #body
             }
 
             fn same_as(&self, other: &Self) -> bool {
@@ -379,5 +469,83 @@ mod tests {
         .expect_err("duplicate default must fail");
 
         assert!(err.to_string().contains("duplicate `default`"), "{err}");
+    }
+
+    #[test]
+    fn a_component_keeps_modifiers_of_its_own_only_for_single_ones() {
+        let keeps = |only: proc_macro2::TokenStream| {
+            let component = quote! {
+                #[derive(ViewExt)]
+                #[ext(only(#only))]
+                fn Field(#[ext(EventExt)] input: ViewModifiers) -> impl IntoView {
+                    Rectangle().modifiers(input)
+                }
+            };
+
+            expand_inner(quote!(), component)
+                .expect("expands")
+                .to_string()
+                .contains("__elg_modifiers")
+        };
+
+        assert!(keeps(quote!(padding, EventExt)));
+        assert!(!keeps(quote!(EventExt)));
+    }
+
+    #[test]
+    fn the_methods_of_a_struct_can_be_called_in_the_dsl() {
+        let card = quote! {
+            impl Card {
+                pub fn new() -> Self { todo!() }
+                pub fn density(mut self, density: Density) -> Self { todo!() }
+            }
+        };
+        let expand = |attr| {
+            expand_inner(attr, card.clone())
+                .expect("expands")
+                .to_string()
+        };
+
+        let made = expand(quote!(constructor));
+        let bare = expand(quote!());
+
+        for out in [&made, &bare] {
+            assert!(out.contains("__elg_dot_density_0"), "{out}");
+        }
+        assert!(made.contains("ElgNew < () > for Card"), "{made}");
+        assert!(!bare.contains("ElgNew"), "{bare}");
+    }
+
+    #[test]
+    fn what_is_neither_a_function_nor_has_methods_is_an_error() {
+        let error = |attr, item| {
+            expand_inner(attr, item)
+                .expect_err("it is no component")
+                .to_string()
+        };
+
+        let of_function = error(
+            quote!(constructor),
+            quote!(
+                fn Badge() -> impl IntoView {}
+            ),
+        );
+        let of_struct = error(
+            quote!(),
+            quote!(
+                struct Card;
+            ),
+        );
+        let of_trait_impl = error(quote!(), quote!(impl Component for Card {}));
+
+        assert!(
+            of_function.contains("takes no arguments on a function"),
+            "{of_function}"
+        );
+        assert!(of_struct.contains("goes on a function"), "{of_struct}");
+        assert!(
+            of_trait_impl.contains("the methods of a type itself"),
+            "{of_trait_impl}"
+        );
     }
 }
