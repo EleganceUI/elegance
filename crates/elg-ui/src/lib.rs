@@ -281,6 +281,7 @@ pub use text::{
 pub use tree::frame::{Frame, build_frame};
 pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, WeakTreeRef};
 pub use view::branch::If;
+pub use view::children::Children;
 pub use view::foreach::{ForEach, IntoItemKey, ItemKey};
 pub use view::lifecycle::{LifecycleExt, ObservedValue, OnChangeOptions};
 pub use view::task::{BackgroundFuture, TaskContext, TaskHandle, TaskToken};

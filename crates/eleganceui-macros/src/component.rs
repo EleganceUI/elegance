@@ -2,8 +2,10 @@
 //
 // becomes a struct `Name` whose props are set by builder methods (named arguments in elg!),
 // and which is a Component once every required prop is set. Required props are type
-// parameters that start as `Missing`, so a missing one is a compile error.
+// parameters that start as `Missing`, so a missing one is a compile error. A prop `children: Children`
+// takes the block, and is empty without one.
 
+use crate::ext::{children_impl, is_type};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{FnArg, ItemFn, Pat, Token, Type, parse::Parser, punctuated::Punctuated};
@@ -159,6 +161,10 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
         let ty = (*typed.ty).clone();
         let default =
             default.or_else(|| option_inner(&ty).then(|| quote!(::std::option::Option::None)));
+        // A component made without a block has no children.
+        let default = default.or_else(|| {
+            is_type(&ty, "Children").then(|| quote!(::std::default::Default::default()))
+        });
         props.push(Prop {
             name: pat.ident.clone(),
             ty,
@@ -278,6 +284,17 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
         })
     });
 
+    let children = props
+        .iter()
+        .any(|p| p.name == "children" && is_type(&p.ty, "Children"))
+        .then(|| {
+            children_impl(
+                &quote!(<#(#params),*>),
+                &quote!(#name<#(#params),*>),
+                &TokenStream::new(),
+            )
+        });
+
     let complete = props
         .iter()
         .enumerate()
@@ -325,6 +342,8 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
             #(#setters)*
             #(#dot_helpers)*
         }
+
+        #children
 
         impl #private::Component for #name<#(#complete),*> {
             fn body(&self) -> impl #private::IntoView {

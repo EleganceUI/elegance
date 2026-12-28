@@ -32,7 +32,7 @@
 //! |---|---|
 //! | `Name(a, b)` | `Name::elg_new((a, b))` via [`dsl::ElgNew`] |
 //! | `Name(a, key: v)` | Constructs `Name(a)` then calls `.key(v)` |
-//! | `Name { ... }` | Supplies child views or content closures via [`dsl::ElgChildren`] |
+//! | `Name { ... }` | Gives an element the views of its block ([`ChildrenExt`]), or a closure (`{ item in ... }`) |
 //! | `ForEach(xs, id: \|x\| x.id) { x in ... }` | Keyed dynamic list with in-place reconciliation |
 //! | `if cond { ... } else { ... }` | Reactive conditional branch ([`struct@If`]) |
 //! | `match value { pat => View(), ... }` | Reactive branch switching across enum arms |
@@ -41,6 +41,7 @@
 //! | `{ expr }` | Any Rust expression implementing [`IntoView`] |
 //! | `#[component]` | Turns a function into a [`Component`] with prop equality for in-place updates |
 //! | `#[derive(DotValues)]` | Exposes unit enum variants as `.snake_case` dot shorthands in `elg!` |
+//! | `#[derive(ChildrenExt)]` | Lets a struct with a field `children: Children` take a block |
 //! | `#[derive(Route)]` | Derives [`Routable`] for URL-path [`Router`] enums with stacked layouts and queries |
 //! | `#[elg_builder]` | Adds typed leading-dot helpers (and optional constructor) to custom view builders |
 //! | `asset!("path")` | Embeds bytes from `<crate>/assets/<path>` as an [`ImageSource`] |
@@ -116,6 +117,7 @@ macro_rules! asset {
 }
 
 pub mod app;
+mod children;
 mod constructors;
 mod controls;
 pub mod dot;
@@ -190,12 +192,12 @@ pub mod prop {
 /// What the expansions of the macros name. Not for use.
 #[doc(hidden)]
 pub mod __private {
+    pub use crate::children::ChildrenExt;
     pub use crate::dsl::{
-        ElgChildren, ElgNew, Interpolated, Missing, ReadPlain, ReadReactive, Reader, if_view,
-        match_view, single,
+        ElgNew, Interpolated, Missing, ReadPlain, ReadReactive, Reader, if_view, match_view,
     };
     pub use crate::layout::{ChildrenOfElement, ChildrenOfLayout, LayoutArg};
-    pub use elg_ui::{Component, ImageSource, IntoView, View};
+    pub use elg_ui::{Children, Component, ImageSource, IntoView, View};
 
     /// The modifier methods of every extension trait, so `elg!` can call them as methods.
     pub mod traits {

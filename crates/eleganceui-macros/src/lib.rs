@@ -5,6 +5,7 @@ mod component;
 mod derive;
 mod dot;
 mod dsl;
+mod ext;
 mod methods;
 mod rewrite;
 mod route;
@@ -47,6 +48,12 @@ pub fn dot_helpers(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_derive(DotValues)]
 pub fn derive_dot_values(input: TokenStream) -> TokenStream {
     derive::expand(input.into()).into()
+}
+
+/// Lets a struct take a block in `elg!`, in its field `children: Children`.
+#[proc_macro_derive(ChildrenExt)]
+pub fn derive_children_ext(input: TokenStream) -> TokenStream {
+    ext::derive_children(input.into()).into()
 }
 
 /// Derives `Routable` for a URL-path route enum.
@@ -108,7 +115,8 @@ pub fn elg(input: TokenStream) -> TokenStream {
 /// Makes a component from a function: its parameters become props, set by name in `elg!`
 /// (`TodoRow(id: 1, title: t)`). Props must be `Clone + 'static`; mark optional ones
 /// `#[prop(default)]` or `#[prop(default = expr)]` (an `Option<T>` prop defaults to `None`);
-/// `expr` may be a leading-dot name, `#[prop(default = .compact)]`. A `Prop<T>` prop is
+/// `expr` may be a leading-dot name, `#[prop(default = .compact)]`. A prop `children: Children` takes the
+/// block of the component, and is empty without one. A `Prop<T>` prop is
 /// reactive: its setter takes `impl IntoProp<T>` (a value, State, closure, `"{text}"`). Leading-dot names in
 /// `elg!` are looked up in each prop's type (`#[derive(DotValues)]` enums, Elegance's types).
 #[proc_macro_attribute]

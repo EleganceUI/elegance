@@ -3,11 +3,11 @@
 //     Card(title: "Members", density: .compact) { ... }
 //         .highlighted(color: .accent, width: 2)
 //
-// A component written as a struct instead of with #[component], for when it takes children:
+// A component written as a struct instead of with #[component], for when it has methods of its own:
 // - `#[elg_builder(constructor)]` lets elg! make it with `Card(...)` (it calls `new`), and makes
 //   `.compact` work for `density` even though it takes exactly a `Density`, not `impl Into`.
 // - The builder methods are its named arguments.
-// - `ElgChildren` receives the views in its block.
+// - `#[derive(ChildrenExt)]` puts the views of its block in the field `children`.
 // - `Component` builds it.
 //
 // `.highlighted(...)` is a modifier only cards have: a method on `Card`, not on every view (see
@@ -16,7 +16,6 @@
 // builder methods of `Highlight`, the options `highlighted_with` takes. It works where the
 // expression is still a `Card`: put it before modifiers that make the card a plain `View`.
 
-use eleganceui::dsl::ElgChildren;
 use eleganceui::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, DotValues)]
@@ -53,11 +52,12 @@ impl Highlight {
     }
 }
 
+#[derive(ChildrenExt)]
 pub struct Card {
     title: String,
     density: Density,
     highlight: Option<Highlight>,
-    children: Vec<View>,
+    children: Children,
 }
 
 #[elg_builder(constructor)]
@@ -67,7 +67,7 @@ impl Card {
             title: String::new(),
             density: Density::Comfortable,
             highlight: None,
-            children: Vec::new(),
+            children: Children::new(),
         }
     }
     pub fn title(mut self, title: impl Into<String>) -> Self {
@@ -86,14 +86,6 @@ impl Card {
     /// `.highlighted()`: the default highlight.
     pub fn highlighted(self) -> Self {
         self.highlighted_with(|options| options)
-    }
-}
-
-impl ElgChildren for Card {
-    type Out = Card;
-    fn elg_children(mut self, children: Vec<View>) -> Card {
-        self.children = children;
-        self
     }
 }
 

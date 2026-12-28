@@ -1,6 +1,7 @@
 //! Views, which describe what to mount, and how they are mounted.
 
 pub(crate) mod branch;
+pub(crate) mod children;
 pub(crate) mod foreach;
 pub(crate) mod identity;
 pub(crate) mod lifecycle;

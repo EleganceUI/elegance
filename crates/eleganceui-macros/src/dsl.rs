@@ -650,27 +650,31 @@ fn expand_layout_block(expr: TokenStream, block: &Block) -> TokenStream {
         return expand_block(expr, block);
     };
 
-    let children = children.iter().map(expand_node);
+    let children = expand_children(children);
 
     quote!({
         use ::eleganceui::__private::{ChildrenOfElement as _, ChildrenOfLayout as _};
 
-        ::eleganceui::__private::LayoutArg(#expr).elg_layout_children(::std::vec::Vec::from([
-            #(::eleganceui::__private::IntoView::into_view(#children)),*
-        ]))
+        ::eleganceui::__private::LayoutArg(#expr).elg_layout_children(#children)
     })
+}
+
+/// The views of a block, where the children that a component was given are views of the block too.
+fn expand_children(children: &[Node]) -> TokenStream {
+    // Unlike vec!'s expression matcher, an array lets rust-analyzer recover
+    // unfinished child expressions (e.g. a callback ending in `event.`).
+    let children = children.iter().map(expand_node);
+
+    quote!(::eleganceui::__private::Children::of_block([
+        #(::eleganceui::__private::IntoView::into_view(#children)),*
+    ]))
 }
 
 fn expand_block(expr: TokenStream, block: &Block) -> TokenStream {
     match block {
         Block::Views(children) => {
-            // Unlike vec!'s expression matcher, an array lets rust-analyzer recover
-            // unfinished child expressions (e.g. a callback ending in `event.`).
-            let children = children.iter().map(expand_node);
-            quote!(::eleganceui::__private::ElgChildren::elg_children(
-                #expr,
-                ::std::vec::Vec::from([#(::eleganceui::__private::IntoView::into_view(#children)),*])
-            ))
+            let children = expand_children(children);
+            quote!(::eleganceui::__private::ChildrenExt::children(#expr, #children))
         }
         Block::Content { pattern, body } => {
             let body = expand_node(body);
@@ -925,7 +929,7 @@ pub fn expand(input: TokenStream) -> TokenStream {
     quote!({
         #[allow(unused_imports)]
         use ::eleganceui::__private::traits::*;
-        use ::eleganceui::__private::{ElgChildren as _, ElgNew as _};
+        use ::eleganceui::__private::ElgNew as _;
         let #view = #body;
         #(#errors;)*
         #view

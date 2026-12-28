@@ -1,12 +1,12 @@
 //! What `elg!` expands to. An element `Name(a, b, key: v) { children }` becomes
 //!
 //! ```ignore
-//! Name::elg_new((a, b)).key(v).elg_children(vec![...])
+//! ChildrenExt::children(Name::elg_new((a, b)).key(v), Children::of_block([...]))
 //! ```
 //!
 //! so any type can be an element: implement [`ElgNew`] for its positional arguments (one impl per
-//! overload, by tuple), builder methods for its named arguments, and [`ElgChildren`] if it takes a
-//! trailing block. A block that starts with `item in` calls an inherent `elg_content(move |item|
+//! overload, by tuple), builder methods for its named arguments, and
+//! [`ChildrenExt`] if it takes a trailing block. A block that starts with `item in` calls an inherent `elg_content(move |item|
 //! ...)` method instead (`ForEach`).
 //!
 //! A block after a parenthesised expression takes the same trait if the expression is an element. If it is a
@@ -15,21 +15,17 @@
 //! [`CachedLayout`](elg_ui::CachedLayout) (see `layout.rs`).
 
 use elg_reactive::{Binding, Computed, Signal, State};
-use elg_ui::{ForEach, If, IntoLabel, IntoProp, IntoView, Prop, Text, VStack, View};
+use elg_ui::{ForEach, If, IntoLabel, IntoProp, IntoView, Prop, Text, View};
 use std::rc::Rc;
+
+pub use crate::children::ChildrenExt;
+pub use elg_ui::Children;
 
 /// Makes an element from its positional arguments, as a tuple.
 pub trait ElgNew<Args> {
     type Out;
 
     fn elg_new(args: Args) -> Self::Out;
-}
-
-/// Takes the views of an element's trailing block.
-pub trait ElgChildren {
-    type Out;
-
-    fn elg_children(self, children: Vec<View>) -> Self::Out;
 }
 
 /// `"Count: {count}"` in `elg!`: text that formats again when state it reads changes. It is a
@@ -176,13 +172,4 @@ where
         move |(_, item): &(u64, T)| arms(item).into_view(),
     )
     .into_view()
-}
-
-/// One view from a block's children: the view itself, or a column of several.
-pub fn single(mut children: Vec<View>) -> View {
-    match children.len() {
-        0 => View::empty(),
-        1 => children.remove(0),
-        _ => VStack::new().children(children).into_view(),
-    }
 }

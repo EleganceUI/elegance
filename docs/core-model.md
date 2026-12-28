@@ -6,7 +6,7 @@
 
 | Syntax | Expansion |
 | --- | --- |
-| `VStack(spacing: 12) { ... }` | `VStack::elg_new(()).spacing(12).elg_children(vec![...])` |
+| `VStack(spacing: 12) { ... }` | `ChildrenExt::children(VStack::elg_new(()).spacing(12), [...])` |
 | `Button("Save", save)` | `Button::elg_new(("Save", save))` |
 | `Text("{count} items")` | `Text::elg_new((move \|\| format!("{count} items"),))` |
 | `.leading`, `.accent`, `.bold` | Typed dot shorthand resolved from the parameter's `DotValues` |
