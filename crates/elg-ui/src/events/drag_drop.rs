@@ -19,7 +19,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 /// Default drag slop in points for mouse and pen drags.
-const DEFAULT_MINIMUM_DISTANCE: f32 = 4.0;
+pub(crate) const DEFAULT_MINIMUM_DISTANCE: f32 = 4.0;
 /// Default touch long-press hold duration in seconds so touch drags do not hijack scrolling.
 const DEFAULT_HOLD_DURATION: f64 = 0.35;
 /// Maximum pointer movement in points allowed while holding a press before cancelling the hold.

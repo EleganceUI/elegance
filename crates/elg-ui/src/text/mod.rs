@@ -16,10 +16,14 @@ pub(crate) mod wipe;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::events::drag_drop::DEFAULT_MINIMUM_DISTANCE;
 use crate::events::event_element::{DisabledKey, InControlKey, PointerStyleGivenKey};
 use crate::events::focus::FocusKey;
 use crate::events::target::EventBinding;
-use crate::events::{EventHandler, EventResult, PointerEvent, PointerKind, PointerStyle, contains};
+use crate::events::{
+    EventHandler, EventResult, GestureOptions, GestureRecognizer, PointerEvent, PointerKind,
+    PointerStyle, contains,
+};
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::styles::redacted::{RedactedKey, paint_text_placeholder, redaction_prop};
@@ -489,6 +493,18 @@ impl TextData {
         Some(layout.offset_at(local, frame.width, self.style.visual_alignment()))
     }
 
+    /// The text that was `before` is `now`: what is selected stays so while the text up to its end is the
+    /// same, as where more is written after it.
+    fn keep_selection(&mut self, before: &str, now: &str) {
+        let Some((anchor, end)) = self.selection else {
+            return;
+        };
+
+        if before.get(..anchor.max(end)) != now.get(..anchor.max(end)) {
+            self.clear_selection();
+        }
+    }
+
     /// The selection is given up, and the window is told it has no selected text if it was this.
     fn clear_selection(&mut self) {
         self.selection = None;
@@ -682,9 +698,10 @@ impl ElementKind for TextElement {
 
         flow.name(layout);
 
-        // What was selected is not there any more.
-        if data.shown() != flow.text && data.selection.is_some() {
-            data.clear_selection();
+        if data.selection.is_some() {
+            let before = data.shown().to_owned();
+
+            data.keep_selection(&before, &flow.text);
         }
 
         data.flow = Some(flow);
@@ -853,6 +870,8 @@ impl ElementKind for TextElement {
 /// The handler of the presses that select in a text.
 struct TextSelector {
     data: Rc<RefCell<TextData>>,
+    /// Where a press began that a view in the text has, such as a link.
+    begun: Option<PointerEvent>,
 }
 
 impl TextSelector {
@@ -944,7 +963,51 @@ impl TextData {
     }
 }
 
+/// A press on a view in the text that the pointer moves on from selects from there, and is not a press of
+/// that view any more.
+impl GestureRecognizer for TextSelector {
+    fn observe(&mut self, event: &PointerEvent, frame: Rect) -> bool {
+        match event.kind {
+            PointerKind::Down => {
+                let selects = event.button == PointerButton::Left
+                    && event.source != PointerSource::Touch
+                    && self.data.borrow().selectable;
+
+                self.begun = selects.then(|| *event);
+            }
+            PointerKind::Move => {
+                let far = |begun: &PointerEvent| {
+                    (event.location.x - begun.location.x).hypot(event.location.y - begun.location.y)
+                        >= DEFAULT_MINIMUM_DISTANCE
+                };
+
+                if let Some(begun) = self.begun.take_if(|begun| far(begun)) {
+                    self.press(&begun, frame);
+                    self.follow(event, frame);
+
+                    return true;
+                }
+            }
+            _ => self.begun = None,
+        }
+
+        false
+    }
+
+    fn reset(&mut self) {
+        self.begun = None;
+    }
+
+    fn options(&self) -> GestureOptions {
+        GestureOptions::default()
+    }
+}
+
 impl EventHandler for TextSelector {
+    fn recognizer(&mut self) -> Option<&mut dyn GestureRecognizer> {
+        Some(self)
+    }
+
     fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
         match event.kind {
             PointerKind::Down if event.button == PointerButton::Left => {
@@ -1037,8 +1100,10 @@ impl ViewNode for Text {
             layouts: LayoutCache::default(),
             redacted: None,
         }));
-        let handler: crate::events::target::HandlerRef =
-            Rc::new(RefCell::new(TextSelector { data: data.clone() }));
+        let handler: crate::events::target::HandlerRef = Rc::new(RefCell::new(TextSelector {
+            data: data.clone(),
+            begun: None,
+        }));
         let id = context.tree().insert(TextElement {
             data: data.clone(),
             binding: EventBinding {
@@ -1084,8 +1149,14 @@ impl ViewNode for Text {
                     return Change::None;
                 }
 
+                // Where parts of it are shown as something else, what is selected is known once it is laid out.
+                if !data.flows() {
+                    let before = std::mem::take(&mut data.content);
+
+                    data.keep_selection(&before, &content);
+                }
+
                 data.content = content;
-                data.clear_selection();
 
                 // Characters cannot morph, so where they go is not glided to.
                 Change::LayoutSnapping

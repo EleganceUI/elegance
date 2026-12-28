@@ -14,7 +14,7 @@ use elg_ui::{
     IntoView, LifecycleExt, Link, Mount, PlainLinkStyle, ShapeExt, Text, TextFormat, ThemeColor,
     TreeRef, View, ViewExt, Weight, build_accessibility_tree,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Bound;
 use std::rc::Rc;
 
@@ -1005,4 +1005,73 @@ fn the_links_of_a_format_are_reached_in_the_order_of_the_text_when_one_comes_bef
 
     assert_eq!(focused(&mut window).as_deref(), Some("first"));
     assert_eq!(focused(&mut window).as_deref(), Some("second"));
+}
+
+#[test]
+fn what_is_selected_stays_so_while_more_is_written_after_it() {
+    let content = State::new(String::from("one two"));
+    let mut window = Window::sized(
+        Text::new(content)
+            .format(|text| text.style(..3, |t| t.bold()))
+            .selectable(true),
+        400.0,
+        100.0,
+    );
+
+    window.double_click(5.0, 10.0);
+
+    let copied = |window: &mut Window| {
+        window.press_with(
+            elg_platform::Key::Letter('C'),
+            elg_platform::primary_modifier(),
+        );
+        window.clipboard().text()
+    };
+
+    assert_eq!(copied(&mut window).as_deref(), Some("one"));
+
+    content.set("one two three".into());
+    flush_effects();
+    window.step();
+    window.clipboard().set_text("");
+    assert_eq!(copied(&mut window).as_deref(), Some("one"));
+
+    content.set("two".into());
+    flush_effects();
+    window.step();
+    window.clipboard().set_text("");
+    assert_eq!(copied(&mut window).as_deref(), Some(""));
+}
+
+#[test]
+fn a_press_on_a_link_that_moves_on_selects_and_does_not_open_it() {
+    let opened = Rc::new(Cell::new(0));
+    let own = opened.clone();
+    let text = Text::new("Read ")
+        .child(Link::new("the whole guide", move || own.set(own.get() + 1)))
+        .selectable(true);
+    let mut window = Window::sized(text, 400.0, 100.0);
+
+    window.step();
+
+    // A hand that is not quite still presses it.
+    window.down(60.0, 10.0);
+    window.move_to(62.0, 11.0);
+    window.up(62.0, 11.0);
+    assert_eq!(opened.get(), 1);
+
+    window.down(60.0, 10.0);
+    window.move_to(100.0, 10.0);
+    window.up(100.0, 10.0);
+    window.press_with(
+        elg_platform::Key::Letter('C'),
+        elg_platform::primary_modifier(),
+    );
+    assert_eq!(opened.get(), 1);
+    assert!(
+        window
+            .clipboard()
+            .text()
+            .is_some_and(|text| !text.is_empty() && "the whole guide".contains(&text))
+    );
 }
