@@ -61,7 +61,7 @@ cycle or an upward dependency is a design error to fix, not to work around.
 | `elg-render` | `display`, the display list that a frame is drawn from; `gpu`, the wgpu renderer; and at its root the frame plans and the render thread |
 | `elg-net` | HTTP fetching and the HTTP cache |
 | `elg-media` | sound: decoding, mixing, players, streams, recording; the feeds that frames of video are pushed to |
-| `elg-platform` | the platform: the interface of windows and input, `desktop` (file dialogs, notifications, badge and progress, tray icon, behind a `DesktopBackend`), `storage` (what an app saves, secrets and cookies included, behind a `StorageBackend`), and with the `system` feature what talks to each system: `windowing` (winit), `desktop::native`, `storage::native` and `media` (cameras and video, behind `elg-media`'s `MediaBackend`) |
+| `elg-platform` | the platform: the interface of windows and input, `desktop` (file dialogs, notifications, badge and progress, tray icon, behind a `DesktopBackend`), `storage` (what an app saves, with secrets, cookies and databases, behind a `StorageBackend`), and with the `system` feature what talks to each system: `windowing` (winit), `desktop::native`, `storage::native` and `media` (cameras and video, behind `elg-media`'s `MediaBackend`) |
 | `elg-ui` | elements, layout, events, focus, views, styles, accessibility |
 | `elg-app` | the app, windows and the run loop |
 | `elg-test` | headless testing helpers for views and apps without a display (`TestWindow`, `TestClock`, `FakeClipboard`, `FakeDesktop`, `FakeStorage`, `FakePlatform`, `AppHarness`, optional offscreen pixels); re-exported behind `eleganceui`'s `test-utils` feature |
@@ -158,6 +158,11 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   default). To take another wgpu, extract its wgpu-hal into `third_party/wgpu-hal` and make the changes again, or drop
   those that it has itself. Do not change what is in `third_party` for anything else without the maintainer's
   agreement.
+- Databases (`elg-platform`'s `storage::database`) are SQLite on a desktop, through `rusqlite` with its `bundled`
+  SQLite and never that of the system, behind the feature `database`: an app without it builds no C. SQLite does not
+  sort values: `storage/database` makes keys and records into bytes whose order is that of the values, and a backend
+  keeps rows of bytes, so the results are the same everywhere. `storage/database/checks.rs` is the one set of checks that
+  every backend passes. A change to the bytes of a key or a record makes the databases that people have unreadable.
 - HTTP is `ureq`, blocking, on worker threads; redirects, limits and the cache are done by `elg-net`.
 - The build is `panic = "unwind"`. Panics from app code are caught at the boundary and reported, and
   that depends on unwinding.

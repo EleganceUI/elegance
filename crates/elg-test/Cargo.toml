@@ -22,8 +22,9 @@ elg-text.workspace = true
 elg-ui.workspace = true
 
 [dev-dependencies]
-eleganceui = { workspace = true, default-features = false }
-elg-platform = { workspace = true, features = ["database-checks"] }
+eleganceui = { workspace = true, default-features = false, features = ["database"] }
+# So that a test of the whole workspace builds the databases of `elg-platform` and runs their tests.
+elg-platform = { workspace = true, features = ["database", "database-checks"] }
 
 [features]
 default = ["app"]
