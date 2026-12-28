@@ -1,5 +1,6 @@
 //! A thread that does one thing after the other, for what the UI thread must not wait for.
 
+use elg_core::ui_tasks::run_foreign_callback;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
 
@@ -28,7 +29,8 @@ impl Worker {
                 .name(self.name.to_owned())
                 .spawn(move || {
                     while let Ok(job) = jobs.recv() {
-                        job();
+                        // Code of the app can be a part of a job. The jobs after it are still done.
+                        run_foreign_callback(job);
                     }
                 });
 

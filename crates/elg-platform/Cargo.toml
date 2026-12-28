@@ -87,6 +87,9 @@ web-sys = { workspace = true, features = [
 # Dialogs for files (desktop::native::dialogs): the system's own on each desktop.
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies]
 rfd = { workspace = true, optional = true }
+# Databases (storage::native::sqlite). The SQLite of the crate and not that of the system, so that it is the same on
+# every machine: building it needs a C compiler.
+rusqlite = { version = "0.44", default-features = false, optional = true, features = ["bundled"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The screen readers of the desktop, over AT-SPI (windowing/access_adapter), with its own executor (async-io).
@@ -189,6 +192,8 @@ system = [
     "elg-media/image-jpeg",
 ]
 
+# The databases (`storage::database`): SQLite, which is compiled in.
+database = ["dep:rusqlite"]
 # The checks that every backend of a database passes (`storage::database::checks`), for the tests of other crates.
 database-checks = []
 

@@ -5,6 +5,7 @@
 //! ([`value_to_text`]) and a tab between them. It is replaced as a whole by one that is complete on the disk, so that
 //! whatever ends the program or the machine leaves the values from before or those from after.
 
+use super::make_folder;
 use crate::storage::{AppId, KeyValues, Value, user_data_root, value_from_text, value_to_text};
 use elg_core::disk_cache::STALE_TMP_AGE;
 use elg_core::{Error, ErrorKind, Os, Result};
@@ -250,18 +251,6 @@ fn lock(path: &Path) -> Result<File> {
             }
         }
     }
-}
-
-/// Makes the folder of an app, which only the person may look into where the system has such rights.
-fn make_folder(folder: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-
-    builder.recursive(true);
-
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-
-    builder.create(folder)
 }
 
 /// The values in the file at `path`, and the stamp of that same file, whatever takes its name meanwhile. Where there is
