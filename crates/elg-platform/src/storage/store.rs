@@ -139,8 +139,10 @@ fn check_key(key: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::{AppId, AppStorage, MemoryValues, use_storage};
+    use crate::storage::{AppId, AppStorage, MemoryValues, SecretError, secure, use_storage};
+    use std::pin::pin;
     use std::sync::Arc;
+    use std::task::{Context, Poll, Waker};
 
     #[derive(Default)]
     struct Memory {
@@ -262,6 +264,19 @@ mod tests {
             assert_eq!(error.kind(), ErrorKind::Platform);
             assert!(error.message().contains("not supported"), "{error}");
         }
+    }
+
+    #[test]
+    fn where_there_is_no_place_for_secrets_the_answer_is_that_they_are_unavailable() {
+        run_as("com.example.notes", &Arc::default());
+
+        let answer = pin!(secure().get("token"));
+        let answer = answer.poll(&mut Context::from_waker(Waker::noop()));
+
+        assert!(
+            matches!(answer, Poll::Ready(Err(SecretError::Unavailable(_)))),
+            "{answer:?}"
+        );
     }
 
     #[test]

@@ -10,10 +10,12 @@ use elg_platform::desktop::{
 use elg_platform::primary_modifier;
 use elg_platform::storage;
 use elg_platform::storage::web::{Cookie, SameSite};
+use elg_platform::storage::{Secret, SecretError};
 use elg_test::{
     FakeClipboard, FakeDesktop, FakeStorage, Pixels, TestClock, TestWindow, TestWindowOptions,
 };
 use std::cell::{Cell, RefCell};
+use std::future::Future;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -425,6 +427,83 @@ fn a_view_is_told_that_the_storage_is_full_and_goes_on() {
 
     storage.set_error(None);
     assert_eq!(storage::kv().get::<i32>("count"), Ok(None));
+}
+
+/// Shows the secret of a person who is signed in, and what the storage answers to one who signs in.
+fn account(shown: State<String>) -> impl IntoView {
+    Text::new(move || shown.get()).task(move |task| {
+        task.spawn_future(async move {
+            let secure = storage::secure();
+
+            shown.set(match secure.get("token").await {
+                Ok(Some(token)) => format!("signed in with {}", token.expose()),
+                Ok(None) => match secure.set("token", "abc").await {
+                    Ok(()) => "signed in".to_owned(),
+                    Err(error) => error.to_string(),
+                },
+                Err(error) => error.to_string(),
+            });
+        });
+    })
+}
+
+#[test]
+fn a_view_finds_the_secret_that_an_earlier_window_saved_and_shows_why_it_cannot() {
+    let storage = FakeStorage::new();
+    let labels = || {
+        let shown = State::new(String::new());
+        let options = TestWindowOptions::new().storage(storage.clone());
+        let mut window = TestWindow::with_options(account(shown), options);
+
+        window.settle(10);
+        window.text_labels()
+    };
+
+    assert_eq!(labels(), ["signed in"]);
+    assert_eq!(labels(), ["signed in with abc"]);
+
+    storage.set_secret_error(Some(SecretError::Locked));
+
+    assert_eq!(labels(), ["the keychain is locked"]);
+}
+
+#[test]
+fn a_secret_is_apart_from_the_values_and_its_text_is_in_no_debug_output() {
+    let storage = FakeStorage::new();
+    let _installed = storage.install();
+    let secret = Secret::from("hunter2");
+
+    assert_eq!(format!("{:?}", Some(secret.clone())), "Some(Secret(..))");
+    assert_eq!(block_on(storage::secure().set("password", secret)), Ok(()));
+    assert_eq!(storage::kv().keys(), Ok(Vec::new()));
+
+    let too_large = storage::secure().set("password", "x".repeat(storage::MAX_SECRET_BYTES + 1));
+
+    assert_eq!(block_on(too_large), Err(SecretError::TooLarge));
+
+    // The one that was there is left alone.
+    let kept = block_on(storage::secure().get("password"))
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(kept.expose(), "hunter2");
+    assert_eq!(block_on(storage::secure().remove("password")), Ok(()));
+    assert_eq!(block_on(storage::secure().get("password")), Ok(None));
+    assert!(matches!(
+        block_on(storage::secure().get("")),
+        Err(SecretError::Failed(error)) if error.kind() == ErrorKind::Usage
+    ));
+}
+
+/// The answer, which the fake storage has at once.
+fn block_on<T>(answer: storage::Answer<T>) -> T {
+    let mut answer = std::pin::pin!(answer);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+
+    match answer.as_mut().poll(&mut context) {
+        std::task::Poll::Ready(answer) => answer,
+        std::task::Poll::Pending => panic!("the fake storage has not answered"),
+    }
 }
 
 #[test]

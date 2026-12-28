@@ -6,8 +6,11 @@
 
 use super::cookies::PageCookies;
 use super::dom;
+use super::secrets::CookieSecrets;
 use crate::storage::web::CookieJar;
-use crate::storage::{AppId, KeyValues, StorageBackend, Value, value_from_text, value_to_text};
+use crate::storage::{
+    AppId, KeyValues, SecretStore, StorageBackend, Value, value_from_text, value_to_text,
+};
 use elg_core::{Error, ErrorKind, Result};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{DomException, Storage};
@@ -18,6 +21,7 @@ pub struct WebStorage {
     saved: BrowserValues<false>,
     session: BrowserValues<true>,
     cookies: PageCookies,
+    secrets: CookieSecrets,
 }
 
 impl StorageBackend for WebStorage {
@@ -27,6 +31,10 @@ impl StorageBackend for WebStorage {
 
     fn session(&self) -> &dyn KeyValues {
         &self.session
+    }
+
+    fn secrets(&self) -> Option<&dyn SecretStore> {
+        Some(&self.secrets)
     }
 
     fn cookies(&self) -> Option<&dyn CookieJar> {

@@ -120,6 +120,8 @@ block2 = { version = "0.6", optional = true }
 # that wgpu-hal's Metal backend uses.
 objc2-core-foundation = { version = "0.3.2", optional = true }
 objc2-io-surface = { version = "0.3.2", optional = true }
+# The Keychain (storage::native::keychain).
+objc2-security = { version = "0.3.2", default-features = false, optional = true, features = ["std", "SecBase", "SecItem", "SecKeychain"] }
 # The layer that a Metal surface is made from, made on the thread of the window (windowing/metal_layer): the crate
 # that wgpu-hal makes its surfaces with, in the lock already, at its version.
 raw-window-metal = { version = "1.1", optional = true }
@@ -139,7 +141,7 @@ windows-sys = { version = "0.59", default-features = false, optional = true, fea
 # renderer. The version is the one that wgpu-hal's DX12 backend uses, whose types are passed to it. Also the window
 # system's own objects that winit has no call for (the composition of a window, its background, its menu bar) and
 # the services of the desktop (desktop::native::windows: the taskbar, the notification area, toasts).
-windows = { version = "0.62", default-features = false, optional = true, features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_Security", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D12", "Win32_Graphics_DirectComposition", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", default-features = false, optional = true, features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D12", "Win32_Graphics_DirectComposition", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 # Embedded WebView2 COM bindings, behind the opt-in `webview` feature.
 webview2-com = { workspace = true, optional = true }
 
@@ -177,6 +179,7 @@ system = [
     "dep:block2",
     "dep:objc2-core-foundation",
     "dep:objc2-io-surface",
+    "dep:objc2-security",
     "dep:objc2-core-graphics",
     "dep:raw-window-metal",
     "dep:objc2-metal",
@@ -255,6 +258,11 @@ required-features = ["system"]
 
 [[test]]
 name = "bus_accent"
+harness = false
+required-features = ["system"]
+
+[[test]]
+name = "bus_secrets"
 harness = false
 required-features = ["system"]
 

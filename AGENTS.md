@@ -61,7 +61,7 @@ cycle or an upward dependency is a design error to fix, not to work around.
 | `elg-render` | `display`, the display list that a frame is drawn from; `gpu`, the wgpu renderer; and at its root the frame plans and the render thread |
 | `elg-net` | HTTP fetching and the HTTP cache |
 | `elg-media` | sound: decoding, mixing, players, streams, recording; the feeds that frames of video are pushed to |
-| `elg-platform` | the platform: the interface of windows and input, `desktop` (file dialogs, notifications, badge and progress, tray icon, behind a `DesktopBackend`), `storage` (what an app saves, behind a `StorageBackend`), and with the `system` feature what talks to each system: `windowing` (winit), `desktop::native`, `storage::native` and `media` (cameras and video, behind `elg-media`'s `MediaBackend`) |
+| `elg-platform` | the platform: the interface of windows and input, `desktop` (file dialogs, notifications, badge and progress, tray icon, behind a `DesktopBackend`), `storage` (what an app saves, secrets and cookies included, behind a `StorageBackend`), and with the `system` feature what talks to each system: `windowing` (winit), `desktop::native`, `storage::native` and `media` (cameras and video, behind `elg-media`'s `MediaBackend`) |
 | `elg-ui` | elements, layout, events, focus, views, styles, accessibility |
 | `elg-app` | the app, windows and the run loop |
 | `elg-test` | headless testing helpers for views and apps without a display (`TestWindow`, `TestClock`, `FakeClipboard`, `FakeDesktop`, `FakeStorage`, `FakePlatform`, `AppHarness`, optional offscreen pixels); re-exported behind `eleganceui`'s `test-utils` feature |

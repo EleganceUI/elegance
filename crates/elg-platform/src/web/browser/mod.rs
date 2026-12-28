@@ -13,6 +13,7 @@ mod listen;
 mod picker;
 mod platform;
 mod schedule;
+mod secrets;
 mod shared;
 mod storage;
 mod text_field;
