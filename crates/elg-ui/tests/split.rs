@@ -10,8 +10,8 @@ use elg_reactive::{Binding, State};
 use elg_render::display::{Clip, Command};
 use elg_ui::FlexibleFrameOptions;
 use elg_ui::{
-    HSplitView, If, IntoView, LayoutExt, Placement, PointerKind, SplitViewOptions, StyleExt, Text,
-    VSplitView, View,
+    EventExt, HSplitView, If, IntoView, LayoutExt, Placement, PointerKind, SplitViewOptions,
+    StyleExt, Text, VSplitView, View,
 };
 
 fn near(a: f32, b: f32) -> bool {
@@ -215,6 +215,94 @@ fn a_divider_cannot_be_dragged_past_what_the_panes_can_be() {
         "{:?}",
         clips(&window)
     );
+}
+
+#[test]
+fn panes_stay_in_a_split_view_that_has_no_room_for_the_least_of_each() {
+    let unlimited = f32::INFINITY;
+    // The room, which of the panes has a priority, and what each gets.
+    for (room, first, second) in [
+        // The last of equals gives way first, and the other once nothing is left of it.
+        (301.0, (0.0, 200.0), (0.0, 100.0)),
+        (151.0, (0.0, 150.0), (0.0, 0.0)),
+        // The one that takes what is over gives way as well.
+        (301.0, (1.0, 100.0), (0.0, 200.0)),
+    ] {
+        let across = HSplitView::new()
+            .pane(h_pane("Left", 200.0, 250.0, unlimited).layout_priority(first.0))
+            .pane(h_pane("Right", 200.0, 250.0, unlimited).layout_priority(second.0))
+            .into_view()
+            .frame(room, 100.0);
+        let down = VSplitView::new()
+            .pane(v_pane("Top", 200.0, 250.0, unlimited).layout_priority(first.0))
+            .pane(v_pane("Bottom", 200.0, 250.0, unlimited).layout_priority(second.0))
+            .into_view()
+            .frame(100.0, room);
+        let (across, down) = (
+            Window::sized(across, room, 100.0),
+            Window::sized(down, 100.0, room),
+        );
+
+        assert_eq!(widths(&across), [first.1, second.1], "in {room}");
+        assert_eq!(heights(&down), [first.1, second.1], "in {room}");
+        assert!(near(clips(&across)[0].rect.x, 0.0), "in {room}");
+        assert!(near(clips(&down)[0].rect.y, 0.0), "in {room}");
+    }
+}
+
+#[test]
+fn a_pane_that_is_cut_off_takes_no_press_from_the_one_beside_it() {
+    let (left, right) = (State::new(0), State::new(0));
+    let pane = |count: State<i32>| {
+        square()
+            .frame_flexible(
+                FlexibleFrameOptions::default()
+                    .min_width(200.0)
+                    .max_width(f32::INFINITY)
+                    .max_height(f32::INFINITY),
+            )
+            .on_click(move |_| count.set(count.peek() + 1))
+    };
+    let mut window = Window::sized(
+        HSplitView::new()
+            .pane(pane(left).layout_priority(1.0))
+            .pane(pane(right))
+            .into_view()
+            .frame(301.0, 100.0),
+        301.0,
+        100.0,
+    );
+
+    // The left one is given 100 and laid out over 200.
+    for x in [50.0, 150.0] {
+        window.move_to(x, 50.0);
+        window.down(x, 50.0);
+        window.up(x, 50.0);
+    }
+
+    assert_eq!((left.peek(), right.peek()), (1, 1));
+}
+
+#[test]
+fn a_pane_keeps_its_given_size_for_when_there_is_room_again() {
+    let (size, room) = (State::new(Some(240.0)), State::new(301.0));
+    let mut window = Window::sized(
+        HSplitView::new()
+            .pane(h_pane("Left", 200.0, 200.0, f32::INFINITY).pane_size(size))
+            .pane(h_pane("Right", 200.0, 200.0, f32::INFINITY))
+            .into_view()
+            .frame(room, 100.0),
+        601.0,
+        100.0,
+    );
+
+    assert_eq!(widths(&window), [200.0, 100.0]);
+
+    room.set(601.0);
+    settle(&mut window);
+
+    assert_eq!(widths(&window), [240.0, 360.0]);
+    assert_eq!(size.peek(), Some(240.0));
 }
 
 #[test]
