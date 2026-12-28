@@ -452,6 +452,115 @@ fn undo_goes_back_by_typing_runs_and_erases_and_redo_goes_forward_and_new_edits_
 }
 
 #[test]
+fn what_the_app_changes_in_the_text_is_a_step_of_its_own_with_the_caret_as_it_was() {
+    let mut f = Fixture::new();
+
+    f.type_("hello @ad there");
+
+    for _ in 0..6 {
+        f.press(Key::Left);
+    }
+
+    assert!(f.editor.take_dirty());
+    f.editor.answered();
+
+    // Someone was picked from the suggestions, and writing goes on after the name.
+    assert!(f.editor.set_text("hello @Ada there"));
+    f.editor.set_selection(10, 10);
+    f.type_("!");
+    assert_eq!(f.text(), "hello @Ada! there");
+
+    f.primary('Z');
+    assert_eq!(f.text(), "hello @Ada there");
+    f.primary('Z');
+    assert_eq!(f.text(), "hello @ad there");
+    assert_eq!(f.editor.caret(), 9);
+
+    f.primary('Y');
+    assert_eq!(f.text(), "hello @Ada there");
+}
+
+#[test]
+fn what_the_app_makes_of_an_edit_is_undone_together_with_it() {
+    let mut f = Fixture::new();
+    // An app that writes everything in capitals.
+    let answer = |f: &mut Fixture| {
+        if f.editor.take_dirty() {
+            let capitals = f.text().to_uppercase();
+
+            f.editor.set_text(&capitals);
+        }
+
+        f.editor.answered();
+    };
+
+    f.type_("ab");
+    answer(&mut f);
+    f.press(Key::Backspace);
+    answer(&mut f);
+    assert_eq!(f.text(), "A");
+
+    f.primary('Z');
+    answer(&mut f);
+    assert_eq!(f.text(), "AB");
+    f.primary('Z');
+    answer(&mut f);
+    assert_eq!(f.text(), "");
+}
+
+#[test]
+fn a_text_that_the_app_begins_with_or_takes_away_is_no_step() {
+    let mut f = Fixture::new();
+
+    f.editor.set_text("a draft");
+    f.primary('Z');
+    assert_eq!(f.text(), "a draft");
+
+    f.type_("!");
+    f.editor.take_dirty();
+    f.editor.answered();
+    f.editor.set_text("");
+    f.primary('Z');
+    assert_eq!(
+        f.text(),
+        "a draft",
+        "what was typed is undone, and not that it is gone"
+    );
+}
+
+#[test]
+fn command_goes_to_the_ends_of_the_line_and_of_the_text_where_it_does_not_go_by_words() {
+    let mut f = Fixture::of(Editor::new(true));
+
+    if primary_modifier() == word_modifier() {
+        return;
+    }
+
+    f.type_("one two\nthree four\nfive");
+    f.press(Key::Up);
+    f.press_with(Key::Right, primary_modifier());
+    assert_eq!(f.editor.caret(), 18);
+    f.press_with(Key::Left, with_shift(primary_modifier()));
+    assert_eq!(f.editor.selection(), (8, 18));
+    f.press_with(Key::Left, primary_modifier());
+    assert_eq!(f.editor.selection(), (8, 8));
+
+    f.press_with(Key::Up, primary_modifier());
+    assert_eq!(f.editor.caret(), 0);
+    f.press_with(Key::Down, primary_modifier());
+    assert_eq!(f.editor.caret(), f.text().len());
+
+    // To the start of the line, and at the start over the break before it.
+    f.press_with(Key::Backspace, primary_modifier());
+    assert_eq!(f.text(), "one two\nthree four\n");
+    f.press_with(Key::Backspace, primary_modifier());
+    assert_eq!(f.text(), "one two\nthree four");
+    f.press_with(Key::Up, primary_modifier());
+    f.press_with(Key::Delete, primary_modifier());
+    assert_eq!(f.text(), "\nthree four");
+}
+
+#[test]
 fn moving_ends_a_typing_run_and_typing_over_a_selection_is_a_step_of_its_own() {
     let mut f = Fixture::new();
 

@@ -379,6 +379,8 @@ pub(crate) struct Editor {
     redo: Vec<Snapshot>,
     /// The last change was typing, which more typing joins.
     typing: bool,
+    /// The app was told of an edit and has not had a frame to answer it yet.
+    told: bool,
     dragging: bool,
     /// The text changed since the app was told.
     dirty: bool,
@@ -415,6 +417,7 @@ impl Editor {
             undo_bytes: 0,
             redo: Vec::new(),
             typing: false,
+            told: false,
             dragging: false,
             dirty: false,
         }
@@ -533,7 +536,16 @@ impl Editor {
 
     /// Whether text changed since this was last asked, and not the field's own doing from outside.
     pub fn take_dirty(&mut self) -> bool {
-        std::mem::take(&mut self.dirty)
+        let dirty = std::mem::take(&mut self.dirty);
+
+        self.told |= dirty;
+
+        dirty
+    }
+
+    /// The app had its chance to answer the last edit: what it changes from here on is an edit of its own.
+    pub fn answered(&mut self) {
+        self.told = false;
     }
 
     /// Tells where the caret can stop in the text as it is now.
@@ -621,7 +633,10 @@ impl Editor {
 
     /// The text was changed somewhere else, as by the app: it is the text now, with the caret at the
     /// end where typing goes on. Returns whether it was a change; the app's own writing coming back is
-    /// not. The history is kept.
+    /// not.
+    ///
+    /// An edit of the app is undone like one of the user. What the app makes of an edit that it was just
+    /// told of belongs to that edit, and a text that begins from nothing or is taken away is no edit.
     pub fn set_text(&mut self, value: &str) -> bool {
         let cleaned = self.cleaned(value);
 
@@ -629,6 +644,10 @@ impl Editor {
             self.let_go(cleaned);
 
             return false;
+        }
+
+        if !self.told && !self.text.is_empty() && !cleaned.is_empty() {
+            self.remember(false);
         }
 
         self.install(cleaned);
@@ -1051,6 +1070,9 @@ impl Editor {
             held(modifiers, primary_modifier()),
             held(modifiers, word_modifier()),
         );
+        // With Apple's keys, Command goes to the ends of the line and of the text. Elsewhere the same
+        // modifier goes by words.
+        let to_edge = primary && !word;
         let (begin, end) = self.selection();
         let selection = begin != end;
         let handled = KeyOutcome {
@@ -1061,7 +1083,9 @@ impl Editor {
 
         match event.key {
             Key::Left => {
-                if selection && !shift {
+                if to_edge {
+                    self.move_caret(self.line_edge(false), shift);
+                } else if selection && !shift {
                     self.move_caret(begin, false);
                 } else {
                     let to = if word {
@@ -1074,7 +1098,9 @@ impl Editor {
                 }
             }
             Key::Right => {
-                if selection && !shift {
+                if to_edge {
+                    self.move_caret(self.line_edge(true), shift);
+                } else if selection && !shift {
                     self.move_caret(end, false);
                 } else {
                     let to = if word {
@@ -1088,11 +1114,8 @@ impl Editor {
             }
             Key::Home | Key::End => {
                 let last = event.key == Key::End;
-                let to = if self.multiline() && !primary {
-                    let line = self.geometry.line_of(self.caret);
-                    let (first, final_stop) = self.geometry.line_ends(line, self.caret);
-
-                    if last { final_stop } else { first }
+                let to = if !primary {
+                    self.line_edge(last)
                 } else if last {
                     self.text.len()
                 } else {
@@ -1101,6 +1124,8 @@ impl Editor {
 
                 self.move_caret(to, shift);
             }
+            Key::Up if to_edge => self.move_caret(0, shift),
+            Key::Down if to_edge => self.move_caret(self.text.len(), shift),
             Key::Up | Key::Down => self.move_vertically(event.key == Key::Up, shift),
             Key::Backspace => {
                 if self.read_only {
@@ -1114,8 +1139,11 @@ impl Editor {
                 if selection {
                     self.erase(begin, end);
                 } else {
+                    let edge = self.line_edge(false);
                     let from = if word {
                         self.previous_word(self.caret)
+                    } else if to_edge && edge < self.caret {
+                        edge
                     } else {
                         self.geometry.previous(self.caret)
                     };
@@ -1135,8 +1163,11 @@ impl Editor {
                 if selection {
                     self.erase(begin, end);
                 } else {
+                    let edge = self.line_edge(true);
                     let to = if word {
                         self.next_word(self.caret)
+                    } else if to_edge && edge > self.caret {
+                        edge
                     } else {
                         self.geometry.next(self.caret, self.text.len())
                     };
@@ -1216,6 +1247,18 @@ impl Editor {
         }
 
         Some(handled)
+    }
+
+    /// Where the line of the caret ends, or where it begins.
+    fn line_edge(&self, last: bool) -> usize {
+        if !self.multiline() {
+            return if last { self.text.len() } else { 0 };
+        }
+
+        let line = self.geometry.line_of(self.caret);
+        let (first, final_stop) = self.geometry.line_ends(line, self.caret);
+
+        if last { final_stop } else { first }
     }
 
     /// A line up or down at the same distance from the start of the line; past the first or last

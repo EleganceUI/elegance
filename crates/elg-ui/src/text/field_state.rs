@@ -9,6 +9,7 @@ use crate::text::editor::{Editor, Geometry, Stop, TextSelection};
 use crate::text::flow::OBJECT;
 use crate::text::font::{Font, Fonts};
 use crate::text::format::{Format, Formatting, Piece, Wrap, corner_of, selection_of};
+use crate::text::typography::LineHeight;
 use crate::tree::{ElementId, WeakTreeRef};
 use crate::view::LowerContext;
 use elg_core::seconds_now;
@@ -101,6 +102,8 @@ pub(crate) struct FieldState {
     pub last_synced_selection: TextSelection,
     pub placeholder: String,
     pub font: Font,
+    /// The height that the app gives the lines, in place of that of the font.
+    line_height: Option<LineHeight>,
     pub layout_direction: LayoutDirection,
     pub fonts: Option<Fonts>,
     pub colors: FieldColors,
@@ -155,6 +158,7 @@ impl FieldState {
             last_synced_selection: TextSelection::default(),
             placeholder: String::new(),
             font: Font::default(),
+            line_height: None,
             layout_direction: LayoutDirection::LeftToRight,
             fonts: None,
             colors: FieldColors::default(),
@@ -517,6 +521,13 @@ impl FieldState {
 
         options.max_width = width;
         options.features = self.font.font_features().to_vec();
+
+        match self.line_height {
+            Some(LineHeight::Exact(height)) => options.line_height = Some(height),
+            Some(LineHeight::Multiple(multiple)) => options.line_height_multiple = Some(multiple),
+            None => {}
+        }
+
         options.direction = if self.layout_direction.is_rtl() {
             TextDirection::RightToLeft
         } else {
@@ -555,9 +566,24 @@ impl FieldState {
         self.placeholder_shaped = self.shape_text(self.placeholder.clone(), None, key, false);
     }
 
+    /// Gives the lines another height. Returns whether it is one.
+    pub fn set_line_height(&mut self, height: Option<LineHeight>) -> bool {
+        if self.line_height == height {
+            return false;
+        }
+
+        self.line_height = height;
+        self.shaped = None;
+        self.placeholder_shaped = None;
+        self.geometry_fresh = false;
+
+        true
+    }
+
     /// The height of a line of text in the font of the field.
     pub fn line_height(&self) -> f32 {
-        self.fonts
+        let natural = self
+            .fonts
             .as_ref()
             .and_then(|fonts| {
                 let font = fonts.resolve(&self.font)?;
@@ -565,7 +591,13 @@ impl FieldState {
                 Some(fonts.library().metrics(font)?.line_height(self.size()))
             })
             .filter(|height| *height > 0.0)
-            .unwrap_or(self.size() * 1.36)
+            .unwrap_or(self.size() * 1.36);
+
+        match self.line_height {
+            Some(LineHeight::Exact(height)) if height > 0.0 => height,
+            Some(LineHeight::Multiple(multiple)) if multiple > 0.0 => natural * multiple,
+            _ => natural,
+        }
     }
 
     /// Where line `line` is in the text, and how high it and its text are.

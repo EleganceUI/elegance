@@ -41,6 +41,7 @@ use crate::text::field_state::{FieldColors, FieldMetrics, FieldState, Room, Shar
 use crate::text::font::{FontKey, FontsKey};
 use crate::text::format::{self, Format, Formatting, TextFormat, Wrap, room_of};
 use crate::text::selection::selection_color;
+use crate::text::typography::{LineHeight, LineHeightKey};
 use crate::text::wipe::wipe;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::update::ViewSlot;
@@ -1066,6 +1067,19 @@ impl ViewNode for Editor {
 
         context.bind_as(
             id,
+            "line_height",
+            Prop::from_environment(|environment| environment.get::<LineHeightKey>()),
+            |element: &mut EditorElement, height| {
+                if element.state.borrow_mut().set_line_height(height) {
+                    Change::Layout
+                } else {
+                    Change::None
+                }
+            },
+        );
+
+        context.bind_as(
+            id,
             "layout_direction",
             Prop::from_environment(|environment| environment.get::<LayoutDirectionKey>()),
             |element: &mut EditorElement, direction| {
@@ -1293,6 +1307,11 @@ impl ViewNode for Editor {
                 font
             }),
         );
+        ok &= context.rebind::<EditorElement, Option<LineHeight>>(
+            id,
+            "line_height",
+            Prop::from_environment(|environment| environment.get::<LineHeightKey>()),
+        );
         ok &= context.rebind::<EditorElement, elg_geometry::LayoutDirection>(
             id,
             "layout_direction",
@@ -1489,6 +1508,7 @@ impl ElementKind for EditorElement {
             let mut state = self.state.borrow_mut();
 
             state.arranged(bounds);
+            state.editor.answered();
 
             (state.placed_views(), state.pending_reveal)
         };
@@ -1991,6 +2011,8 @@ impl EventHandler for FieldHandler {
         }
 
         let on_key = self.runtime.on_key.borrow().clone();
+
+        self.state.borrow_mut().editor.answered();
 
         if let Some(filter) = on_key
             && filter(event)
