@@ -23,6 +23,8 @@ type Shared = Arc<Mutex<Stored>>;
 #[derive(Default, Clone)]
 struct Stored {
     version: u32,
+    /// How often it was changed.
+    changes: u64,
     tables: HashMap<String, Rows>,
 }
 
@@ -51,7 +53,13 @@ impl DatabaseBackend for MemoryDatabases {
             .or_default()
             .clone();
 
-        opened.send(all_or_nothing(&stored, |stored| stored.upgrade(&upgrade)));
+        let is_there = lock(&stored).version == upgrade.version();
+
+        opened.send(if is_there {
+            Ok(())
+        } else {
+            all_or_nothing(&stored, |stored| stored.upgrade(&upgrade))
+        });
 
         Ok(Rc::new(MemoryConnection {
             stored,
@@ -93,6 +101,10 @@ impl DatabaseConnection for MemoryConnection {
 
         reply.send(written);
     }
+
+    fn check(&self, reply: Reply<Result<()>>) {
+        reply.send(self.stored().map(drop));
+    }
 }
 
 impl MemoryConnection {
@@ -113,13 +125,26 @@ fn lock(stored: &Shared) -> MutexGuard<'_, Stored> {
 }
 
 /// Changes a copy, which takes the place of what is stored where nothing failed. The app's own code runs meanwhile, so
-/// nothing is locked.
+/// nothing is locked. Where the database was changed meanwhile, as by a change that opens it itself, the copy lacks that
+/// and is not taken.
 fn all_or_nothing(stored: &Shared, change: impl FnOnce(&mut Stored) -> Result<()>) -> Result<()> {
     let mut changed = lock(stored).clone();
+    let before = changed.changes;
 
     change(&mut changed)?;
+    changed.changes += 1;
 
-    *lock(stored) = changed;
+    let mut stored = lock(stored);
+
+    if stored.version > changed.version {
+        return Err(DatabaseError::Outdated);
+    }
+
+    if stored.changes != before {
+        return Err(DatabaseError::Blocked);
+    }
+
+    *stored = changed;
 
     Ok(())
 }

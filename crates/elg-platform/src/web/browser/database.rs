@@ -118,6 +118,11 @@ impl DatabaseConnection for WebConnection {
             async move |transaction| write_all(&transaction, writes).await
         });
     }
+
+    fn check(&self, reply: Reply<Result<()>>) {
+        // No transaction, as the browser has none without a table.
+        reply.send(self.state.database().map(drop));
+    }
 }
 
 impl WebConnection {
@@ -175,16 +180,19 @@ impl State {
         }
     }
 
-    fn transaction(&self, tables: &[&str], mode: IdbTransactionMode) -> Result<IdbTransaction> {
+    /// The database, where this tab can still use it.
+    fn database(&self) -> Result<IdbDatabase> {
         if self.outdated.get() {
             return Err(DatabaseError::Outdated);
         }
 
-        let database = self.database.borrow();
-        let database = database.as_ref().ok_or_else(stopped)?;
+        self.database.borrow().clone().ok_or_else(stopped)
+    }
+
+    fn transaction(&self, tables: &[&str], mode: IdbTransactionMode) -> Result<IdbTransaction> {
         let names: Array = tables.iter().map(|name| JsValue::from_str(name)).collect();
 
-        database
+        self.database()?
             .transaction_with_str_sequence_and_mode(&names, mode)
             .map_err(failed)
     }

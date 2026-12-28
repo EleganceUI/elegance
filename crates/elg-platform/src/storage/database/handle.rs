@@ -15,6 +15,9 @@ pub type DatabaseAnswer<T> = Answer<Result<T>>;
 
 /// An open database, which [`database`] gives. A clone is the same one; it is closed when the last is dropped.
 ///
+/// On a desktop its thread closes the file, a moment after that. Windows removes no file that is open, so a test that
+/// removes the folder at once can fail there.
+///
 /// Every call answers later: on a desktop the database has a thread of its own, so that a large query holds up no
 /// frame. A call begins before it is awaited, and the calls are carried out in their order.
 #[derive(Clone)]
@@ -118,7 +121,7 @@ impl Database {
 
         match self.scan(table, query) {
             Ok(Some(scan)) => self.connection.count(scan, reply),
-            Ok(None) => reply.send(Ok(0)),
+            Ok(None) => self.answer_nothing(0, reply),
             Err(error) => reply.send(Err(error)),
         }
 
@@ -140,7 +143,7 @@ impl Database {
         let (reply, answer) = answer(Err(stopped()));
 
         match transaction.into_writes(&self.tables) {
-            Ok(writes) if writes.is_empty() => reply.send(Ok(())),
+            Ok(writes) if writes.is_empty() => self.connection.check(reply),
             Ok(writes) => self.connection.write(writes, reply),
             Err(error) => reply.send(Err(error)),
         }
@@ -151,9 +154,19 @@ impl Database {
     fn read(&self, table: &str, query: Query, reply: Reply<Result<Vec<Record>>>) {
         match self.scan(table, query) {
             Ok(Some(scan)) => self.connection.read(scan, reply),
-            Ok(None) => reply.send(Ok(Vec::new())),
+            Ok(None) => self.answer_nothing(Vec::new(), reply),
             Err(error) => reply.send(Err(error)),
         }
+    }
+
+    /// Answers a call that no record can be meant by with `nothing`, or with why the database can't be used any more, as
+    /// it answers every other call.
+    fn answer_nothing<T: Send + 'static>(&self, nothing: T, reply: Reply<Result<T>>) {
+        let (checked, _) = answer_by(Err(stopped()), |checked: Result<()>| {
+            reply.send(checked.map(|()| nothing));
+        });
+
+        self.connection.check(checked);
     }
 
     fn scan(&self, table: &str, query: Query) -> Result<Option<Scan>> {
