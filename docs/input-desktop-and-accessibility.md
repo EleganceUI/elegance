@@ -32,13 +32,13 @@ elg! {
 
 ### OS File & Text Drops (`EventExt`)
 
-Accept files or text dragged from outside the application with `.on_drop_with(|o| ...)` (or `.on_drop(is_targeted: ..., files: ..., text: ...)` in `elg!`). Always read dropped files using `eleganceui::desktop::read_file(&path)` so the same code works on desktop and web (see `examples/file-drop.rs`).
+Accept files or text dragged from outside the application with `.on_drop_with(|o| ...)` (or `.on_drop(is_targeted: ..., files: ..., text: ...)` in `elg!`). Always read dropped files using `eleganceui::files::read_file(&path)` so the same code works on desktop and web (see `examples/file-drop.rs`).
 
-## Clipboard & Desktop Services (`eleganceui::desktop`)
+## Clipboard, Files & Platform Services (`eleganceui::files`, `eleganceui::platform`)
 
 - **Rich clipboard (`ClipboardKey`):** Read and write plain text, HTML, RGBA `ClipboardImage`, and file lists via `Environment::<ClipboardKey>::new().get()`.
-- **File dialogs:** `desktop::choose_files`, `desktop::choose_folders`, `desktop::choose_save_file`. Read the chosen files with `desktop::read_file(&path)`, as with dropped files, and list a chosen folder with `desktop::read_folder(&path)`; both work on every platform. On the web `choose_files` and `choose_folders` open the browser's picker, which the browser allows only right after a click, a tap or a key, so call them from the handler of a button. A page gets one folder with a copy of the files in it, and cannot write to it. `choose_save_file` is not supported on the web, where a page gets no path to save to: it logs that and answers with nothing.
-- **System integration:** `desktop::notify` (OS notifications), `desktop::set_badge`, `desktop::set_progress`, `desktop::TrayIcon` (system tray with menus), `desktop::open_url`, `desktop::open_path`, `desktop::reveal_in_file_manager`.
+- **File dialogs:** `files::choose_files`, `files::choose_folders`, `files::choose_save_file`. Read the chosen files with `files::read_file(&path)`, as with dropped files, and list a chosen folder with `files::read_folder(&path)`; both work on every platform. On the web `choose_files` and `choose_folders` open the browser's picker, which the browser allows only right after a click, a tap or a key, so call them from the handler of a button. A page gets one folder with a copy of the files in it, and cannot write to it. `choose_save_file` is not supported on the web, where a page gets no path to save to: it logs that and answers with nothing.
+- **System integration:** `platform::notify` (OS notifications), `platform::set_badge`, `platform::set_progress`, `platform::TrayIcon` (system tray with menus), `platform::open_url`, `platform::open_path`, `platform::reveal_in_file_manager`.
 - **Deep links:** Handle OS URL launches (`myapp://...`) with `App::on_open_urls` (forwarded automatically to mounted `Router` views).
 
 ## Focus Management (`EventExt`)

@@ -3,12 +3,12 @@
 //!
 //! Demonstrates per-view drop zones with live `.on_drop(is_targeted: ..., files: ...)` targeting,
 //! window-level drag state (`WindowRef::is_dragging_files`), app-wide fallback handling
-//! (`App::on_drop_with`), the dialogs for files and folders (`eleganceui::desktop::choose_files`, `choose_folders`), and
-//! reading them on every platform (`eleganceui::desktop::read_file`, `read_folder`).
+//! (`App::on_drop_with`), the dialogs for files and folders (`eleganceui::files::choose_files`, `choose_folders`), and
+//! reading them on every platform (`eleganceui::files::read_file`, `read_folder`).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use eleganceui::desktop::{
+use eleganceui::files::{
     ChooseFolderOptions, FileFilter, OpenFilesOptions, choose_files, choose_folders, read_file,
     read_folder,
 };
