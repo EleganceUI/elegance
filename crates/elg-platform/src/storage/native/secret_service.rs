@@ -246,8 +246,10 @@ impl Bus<'_> {
         // Before the question is shown, so that no answer is missed. The two rules have the bus send the signals, and
         // `messages` has whichever comes first.
         let messages = MessageIterator::from(self.connection);
-        let _rules = [&completed, &gone]
-            .map(|rule| MessageIterator::for_match_rule(rule.clone(), self.connection, None));
+        let wait_for = |rule: &MatchRule<'static>| {
+            MessageIterator::for_match_rule(rule.clone(), self.connection, None).map_err(failed)
+        };
+        let _rules = [wait_for(&completed)?, wait_for(&gone)?];
 
         // No window is named: the service puts the question in the middle of the screen.
         let () = self.call(prompt, PROMPT, "Prompt", &("",))?;
@@ -289,7 +291,7 @@ fn completed_rule(prompt: &ObjectPath<'_>) -> zbus::Result<MatchRule<'static>> {
         .build())
 }
 
-/// The signal that the service has left the bus.
+/// The signal that the service has left the bus, or that another has taken its place, which knows nothing of the question.
 fn gone_rule() -> zbus::Result<MatchRule<'static>> {
     Ok(MatchRule::builder()
         .msg_type(Type::Signal)
@@ -297,7 +299,6 @@ fn gone_rule() -> zbus::Result<MatchRule<'static>> {
         .interface("org.freedesktop.DBus")?
         .member("NameOwnerChanged")?
         .arg(0, NAME)?
-        .arg(2, "")?
         .build())
 }
 

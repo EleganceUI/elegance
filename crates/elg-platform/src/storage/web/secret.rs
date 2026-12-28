@@ -1,4 +1,4 @@
-//! A secret as a cookie: `__Host-<id>~<key>`, with the text in base64.
+//! A secret as a cookie: `__Host-elg-<id>~<key>`, with the text in base64.
 
 use super::{Cookie, SameSite};
 use crate::storage::text::{from_base64, to_base64};
@@ -38,9 +38,10 @@ pub fn secret_of_cookies(
 }
 
 /// The name of the cookie. An id has no `~`, so the keys of one app are never those of another, and what a name cannot
-/// have is percent-encoded.
+/// have is percent-encoded. What is before the id keeps one that begins with `http-` from making the prefix
+/// `__Host-Http-`, which browsers take from servers alone.
 fn name_of(app: &AppId, key: &str) -> String {
-    let mut name = format!("__Host-{}~", app.folded());
+    let mut name = format!("__Host-elg-{}~", app.folded());
 
     for byte in key.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._".contains(&byte) {
@@ -71,12 +72,22 @@ mod tests {
         let cookie = cookie_of_secret(&app, "api token/ü", &secret);
 
         assert_eq!(cookie.check(), Ok(()));
-        assert_eq!(cookie.name, "__Host-com.example.notes~api%20token%2F%C3%BC");
+        assert_eq!(
+            cookie.name,
+            "__Host-elg-com.example.notes~api%20token%2F%C3%BC"
+        );
         assert_eq!(
             secret_of_cookies(seen(&cookie), &app, "api token/ü"),
             Ok(Some(secret))
         );
         assert_eq!(secret_of_cookies(seen(&cookie), &app, "api"), Ok(None));
+    }
+
+    #[test]
+    fn an_id_makes_no_prefix_that_browsers_keep_for_servers() {
+        let app = AppId::new("Http-client.example").unwrap();
+
+        assert_eq!(cookie_of_secret(&app, "a", &"b".into()).check(), Ok(()));
     }
 
     #[test]
@@ -92,7 +103,7 @@ mod tests {
     fn a_cookie_that_nobody_here_wrote_is_an_error_that_does_not_tell_it() {
         let app = AppId::new("com.example.notes").unwrap();
         let cookies = vec![(
-            "__Host-com.example.notes~a".to_owned(),
+            "__Host-elg-com.example.notes~a".to_owned(),
             "h&nter2".to_owned(),
         )];
         let error = secret_of_cookies(cookies, &app, "a").unwrap_err();

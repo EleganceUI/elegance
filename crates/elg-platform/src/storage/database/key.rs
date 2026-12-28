@@ -24,7 +24,7 @@ const AFTER_ALL: u8 = 0xff;
 pub struct Key(Vec<Value>);
 
 impl Key {
-    /// A key of any number of values.
+    /// A key of any number of values. One of none is refused where it is used, as it would mean every record.
     pub fn of(values: impl IntoIterator<Item = Value>) -> Self {
         Self(values.into_iter().collect())
     }
@@ -32,6 +32,10 @@ impl Key {
     /// The key as bytes, whose order is that of the keys. The bytes of a key with fewer values are those that the ones
     /// of a longer key begin with.
     pub(super) fn to_bytes(&self) -> Result<Vec<u8>> {
+        if self.0.is_empty() {
+            return Err(Error::usage("a key has a value or more"));
+        }
+
         let mut bytes = Vec::new();
 
         for value in &self.0 {
@@ -186,6 +190,12 @@ mod tests {
         assert_eq!(bytes(0.0), bytes(-0.0));
         assert_eq!(bytes(0), bytes(-0.0));
         assert!(Key::from(f64::NAN).to_bytes().is_err());
+    }
+
+    #[test]
+    fn a_key_of_no_values_is_an_error_and_not_the_beginning_of_every_key() {
+        assert!(Key::of([]).to_bytes().is_err());
+        assert!(Key::of([]).end_to_bytes().is_err());
     }
 
     #[test]
