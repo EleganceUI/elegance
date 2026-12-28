@@ -189,6 +189,7 @@ See [Getting Started](docs/getting-started.md) for Cargo feature flags (`inspect
 - **Rustdoc API Reference:** `cargo doc --workspace --no-deps --open`
 - **Online Docs & Live Demos:** [eleganceui.github.io/elegance-docs](https://eleganceui.github.io/elegance-docs/)
 - **Contributing:** Issues and pull requests are welcome. See [AGENTS.md](AGENTS.md) for build, test, and PR guidelines.
+- **Agent Skills**: Install self-contained agent skills using `npx skills add eleganceui/elegance-docs`
 
 ## License
 
