@@ -265,24 +265,31 @@ impl TableStyle for CustomTableStyle {
     }
 }
 
-struct CustomTabViewStyle(Rc<Cell<bool>>);
-impl TabViewStyle for CustomTabViewStyle {
-    fn make_body(&self, cfg: TabViewConfiguration) -> View {
+struct CustomTabStyle(Rc<Cell<bool>>);
+impl TabStyle for CustomTabStyle {
+    fn make_body(&self, tab: TabConfiguration) -> View {
         self.0.set(true);
-        let _ = (cfg.placement(), cfg.selected(), cfg.is_enabled());
-        let buttons: Vec<View> = cfg
-            .labels()
-            .iter()
-            .enumerate()
-            .map(|(idx, label)| {
-                let select = cfg.clone();
-                Button::new(label.clone(), move || select.select(idx)).into_view()
-            })
-            .collect();
-        VStack::new()
-            .child(HStack::new().children(buttons))
-            .child(cfg.content())
+        let _ = (
+            tab.id(),
+            tab.placement(),
+            tab.is_selected(),
+            tab.is_hovered(),
+            tab.is_pressed(),
+            tab.is_focused(),
+            tab.is_enabled(),
+            tab.is_closable(),
+        );
+        let (select, close) = (tab.clone(), tab.clone());
+        HStack::new()
+            .child(tab.label())
+            .child(Button::new("Select", move || select.select()))
+            .child(Button::new("Close", move || close.close()))
             .into_view()
+    }
+
+    fn make_bar(&self, bar: TabBarConfiguration) -> View {
+        let _ = (bar.placement(), bar.selected_id());
+        bar.tabs()
     }
 }
 
@@ -522,7 +529,7 @@ fn external_consumer_can_implement_and_mount_all_public_styles() {
         .child(
             TabView::new(tab)
                 .tab(0, "One", Text::new("First"))
-                .style(CustomTabViewStyle(tabs_called.clone())),
+                .style(CustomTabStyle(tabs_called.clone())),
         )
         .child(Toggle::new("Switch", on).style(CustomToggleStyle(toggle_called.clone())))
         .child(
@@ -558,7 +565,7 @@ fn external_consumer_can_implement_and_mount_all_public_styles() {
         ("SliderStyle", slider_called),
         ("StepperStyle", step_called),
         ("TableStyle", table_called),
-        ("TabViewStyle", tabs_called),
+        ("TabStyle", tabs_called),
         ("ToggleStyle", toggle_called),
         ("NavigationStackStyle", nav_called),
         ("TextFieldStyle", tf_called),

@@ -87,6 +87,11 @@ pub(crate) struct ControlOptions {
     /// Called instead of the primary action on Cmd/Ctrl+click or middle-click (for example,
     /// opening a link in a new window or tab).
     pub on_modified_click: Option<Rc<dyn Fn(elg_platform::Modifiers)>>,
+    /// What closes the control, where it can be closed: a middle click, Delete and Backspace do it.
+    pub on_close: Option<Rc<dyn Fn()>>,
+    /// The controls inside it take the presses on them, and a screen reader is told of them. Without it all of the
+    /// control is one thing.
+    pub holds_controls: bool,
     /// In a `Text`, what the control shows flows and wraps with what is written around it.
     pub flows_in_text: bool,
     /// The shape of the pointer over it while it is enabled. What its style gives the views in it does
@@ -106,6 +111,16 @@ impl ControlHandler {
 
         action();
     }
+
+    /// What a middle click does: it closes what can be closed, and else is a modified click.
+    fn middle_click(&self) -> Option<Rc<dyn Fn(elg_platform::Modifiers)>> {
+        let options = &self.runtime.borrow().options;
+
+        match options.on_close.clone() {
+            Some(close) => Some(Rc::new(move |_| close())),
+            None => options.on_modified_click.clone(),
+        }
+    }
 }
 
 impl EventHandler for ControlHandler {
@@ -118,11 +133,9 @@ impl EventHandler for ControlHandler {
         }
 
         if event.button == PointerButton::Middle {
-            let has_modified = self.runtime.borrow().options.on_modified_click.is_some();
-
-            if !has_modified {
+            let Some(on_middle) = self.middle_click() else {
                 return EventResult::NONE;
-            }
+            };
 
             return match event.kind {
                 PointerKind::Down => EventResult {
@@ -132,10 +145,7 @@ impl EventHandler for ControlHandler {
                 },
                 PointerKind::Up => {
                     if contains(frame, event.location) && self.enabled() {
-                        let handler = self.runtime.borrow().options.on_modified_click.clone();
-                        if let Some(handler) = handler {
-                            handler(event.modifiers);
-                        }
+                        on_middle(event.modifiers);
                     }
 
                     EventResult::consumed()
@@ -240,6 +250,20 @@ impl EventHandler for ControlHandler {
             return EventResult::consumed();
         }
 
+        if matches!(event.key, Key::Delete | Key::Backspace) {
+            let on_close = self.runtime.borrow().options.on_close.clone();
+
+            let Some(on_close) = on_close.filter(|_| self.enabled()) else {
+                return EventResult::NONE;
+            };
+
+            if event.kind == KeyKind::Down && !event.repeat {
+                on_close();
+            }
+
+            return EventResult::consumed();
+        }
+
         if !matches!(event.key, Key::Space | Key::Enter) || !self.enabled() {
             return EventResult::NONE;
         }
@@ -288,7 +312,7 @@ impl EventHandler for ControlHandler {
 }
 
 /// The element of a control: layout and painting are those of its body, and it is hit over all of
-/// its frame, so what is inside never sees the press.
+/// its frame, so what is inside never sees the press, unless the control holds controls.
 pub(crate) struct ControlElement {
     name: &'static str,
     runtime: Rc<RefCell<ControlRuntime>>,
@@ -334,7 +358,14 @@ impl ElementKind for ControlElement {
 
     fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
         info.role = crate::accessibility::AccessRole::Button;
-        info.combine = true;
+
+        // What is inside gives the name; of a control that holds others, those are there themselves too.
+        if self.runtime.borrow().options.holds_controls {
+            info.covers = true;
+        } else {
+            info.combine = true;
+        }
+
         info.disabled = !self.binding.enabled;
         info.can_click = !info.disabled;
         info.can_focus = !info.disabled;
@@ -415,9 +446,19 @@ impl ElementKind for ControlElement {
         layout: &mut Layout<'_>,
         id: ElementId,
         point: Point,
-        _: &mut Vec<ElementId>,
+        path: &mut Vec<ElementId>,
     ) -> bool {
-        contains(layout.frame_of(id), point)
+        if !contains(layout.frame_of(id), point) {
+            return false;
+        }
+
+        if self.runtime.borrow().options.holds_controls
+            && let Some(body) = Self::body(layout, id)
+        {
+            layout.hit_test(body, point, path);
+        }
+
+        true
     }
 }
 
@@ -735,10 +776,6 @@ impl IndexedSelection {
 
     pub(crate) fn len(&self) -> usize {
         (self.len)()
-    }
-
-    pub(crate) fn selected_fn(&self) -> Rc<dyn Fn() -> Option<usize>> {
-        self.selected.clone()
     }
 }
 

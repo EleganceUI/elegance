@@ -9,10 +9,10 @@ use elg_platform::{Key, Modifiers, PointerButton, PointerSource};
 use elg_reactive::State;
 use elg_render::display::Command;
 use elg_ui::{
-    AccessRole, AccessTree, Component, DisplayList, ElementId, ForEach, HStack, IntoView, KeyEvent,
+    AccessRole, AccessTree, Component, DisplayList, ElementId, ForEach, IntoView, KeyEvent,
     KeyKind, LayoutExt, LifecycleExt, PointerKind, Prop, Rectangle, ScrollEvent, ScrollPosition,
-    ScrollView, ShapeExt, Tab, TabPlacement, TabView, TabViewConfiguration, TabViewStyle, Text,
-    TextField, TextInputEvent, VStack, View, build_accessibility_tree,
+    ScrollView, ShapeExt, Tab, TabBarConfiguration, TabConfiguration, TabPlacement, TabStyle,
+    TabView, Text, TextField, TextInputEvent, VStack, View, build_accessibility_tree,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -343,28 +343,22 @@ fn adding_closing_and_reordering_tabs_preserves_open_tab_state_scroll_and_focus(
 
 struct SimpleCustomTabStyle;
 
-impl TabViewStyle for SimpleCustomTabStyle {
-    fn make_body(&self, tabs: TabViewConfiguration) -> View {
-        let buttons: Vec<View> = tabs
-            .labels()
-            .iter()
-            .enumerate()
-            .map(|(index, label)| {
-                let choose = tabs.clone();
-                elg_ui::Button::new(label.clone(), move || choose.select(index)).into_view()
-            })
-            .collect();
+impl TabStyle for SimpleCustomTabStyle {
+    fn make_body(&self, tab: TabConfiguration) -> View {
+        tab.label()
+    }
 
+    fn make_bar(&self, bar: TabBarConfiguration) -> View {
         VStack::new()
             .spacing(4.0)
-            .child(HStack::new().spacing(4.0).children(buttons))
-            .child(tabs.content())
+            .child(bar.tabs())
+            .child(Rectangle.fill(elg_paint::Color::BLACK).frame(20.0, 4.0))
             .into_view()
     }
 }
 
 #[test]
-fn custom_tab_view_style_preserves_open_tab_state_and_focus_across_dynamic_tab_changes() {
+fn a_custom_tab_style_preserves_open_tab_state_and_focus_across_dynamic_tab_changes() {
     let version = State::new(0_u32);
     let selected = State::new(2_i32);
     let text = State::new(String::new());

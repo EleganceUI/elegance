@@ -460,6 +460,20 @@ pub struct ScrollView {
     snap_behavior: ScrollSnapBehavior,
     on_phase_change: Option<PhaseCallback>,
     on_scroll_change: Option<MetricsCallback>,
+    fit: ScrollFit,
+}
+
+/// How a scroll view and its content share the room along the axes that scroll.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ScrollFit {
+    /// The view takes the room it is offered, and the content its ideal size.
+    #[default]
+    Ideal,
+    /// The view takes the room it is offered, and offers it to content that is no longer than that, so that a
+    /// spacer in it has something to fill.
+    Fill,
+    /// As `Fill`, and the view is no longer than its content.
+    Hug,
 }
 
 #[crate::dot_helpers]
@@ -475,7 +489,15 @@ impl ScrollView {
             snap_behavior: ScrollSnapBehavior::None,
             on_phase_change: None,
             on_scroll_change: None,
+            fit: ScrollFit::Ideal,
         }
+    }
+
+    /// How the view and its content share the room along the axes that scroll.
+    pub(crate) fn fit(mut self, fit: ScrollFit) -> Self {
+        self.fit = fit;
+
+        self
     }
 
     /// What it scrolls, instead of what it was made with.
@@ -551,6 +573,7 @@ impl BasicView for ScrollView {}
 /// What is known of a scroll view where its handler and its element both need it.
 struct ScrollState {
     axes: ScrollAxes,
+    fit: ScrollFit,
     shows_indicators: bool,
     sticks_to_end: bool,
     snap_behavior: ScrollSnapBehavior,
@@ -1431,6 +1454,7 @@ impl ViewNode for ScrollView {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let state: Shared = Rc::new(RefCell::new(ScrollState {
             axes: self.axes,
+            fit: self.fit,
             shows_indicators: true,
             sticks_to_end: false,
             snap_behavior: self.snap_behavior.clone(),
@@ -1775,18 +1799,29 @@ impl ElementKind for ScrollElement {
         let Some(content) = Self::content(layout, id) else {
             return Size::default();
         };
-        let ideal = layout.size_that_fits(content, self.content_proposal(proposal));
+        let offered = self.content_proposal(layout, content, proposal);
+        let ideal = layout.size_that_fits(content, offered);
+        let (hugs_x, hugs_y) = {
+            let state = self.state.borrow();
+            let hugs = state.fit == ScrollFit::Hug;
 
-        // It takes all it is offered; where nothing is, it is as big as its content.
+            (
+                hugs && state.scrolls(Axis::Horizontal),
+                hugs && state.scrolls(Axis::Vertical),
+            )
+        };
+
+        // It takes all it is offered, or what its content needs of it; where nothing is offered, it is as big as
+        // its content.
+        let along = |offered: Option<f32>, ideal: f32, hugs: bool| match offered {
+            Some(offered) if offered.is_finite() && hugs => offered.min(ideal),
+            Some(offered) if offered.is_finite() => offered,
+            _ => ideal,
+        };
+
         Size::new(
-            proposal
-                .width
-                .filter(|w| w.is_finite())
-                .unwrap_or(ideal.width),
-            proposal
-                .height
-                .filter(|h| h.is_finite())
-                .unwrap_or(ideal.height),
+            along(proposal.width, ideal.width, hugs_x),
+            along(proposal.height, ideal.height, hugs_y),
         )
     }
 
@@ -1826,10 +1861,14 @@ impl ElementKind for ScrollElement {
             layout.invalidate_layout(list);
         }
 
-        let inner = self.content_proposal(ProposedSize {
-            width: Some(bounds.width),
-            height: Some(bounds.height),
-        });
+        let inner = self.content_proposal(
+            layout,
+            content,
+            ProposedSize {
+                width: Some(bounds.width),
+                height: Some(bounds.height),
+            },
+        );
         let size = layout.size_that_fits(content, inner);
 
         if had_resize_lists {
@@ -2124,21 +2163,44 @@ impl ScrollElement {
     }
 
     /// The content has its ideal size along the axes that scroll, and the size offered across them.
-    fn content_proposal(&self, proposal: ProposedSize) -> ProposedSize {
-        let state = self.state.borrow();
+    fn content_proposal(
+        &self,
+        layout: &mut Layout<'_>,
+        content: ElementId,
+        proposal: ProposedSize,
+    ) -> ProposedSize {
+        let (fit, scrolls_x, scrolls_y) = {
+            let state = self.state.borrow();
 
-        ProposedSize {
-            width: if state.scrolls(Axis::Horizontal) {
-                None
-            } else {
-                proposal.width
-            },
-            height: if state.scrolls(Axis::Vertical) {
-                None
-            } else {
-                proposal.height
-            },
+            (
+                state.fit,
+                state.scrolls(Axis::Horizontal),
+                state.scrolls(Axis::Vertical),
+            )
+        };
+        let mut offered = ProposedSize {
+            width: proposal.width.filter(|_| !scrolls_x),
+            height: proposal.height.filter(|_| !scrolls_y),
+        };
+
+        if fit == ScrollFit::Ideal {
+            return offered;
         }
+
+        // Content that is shorter than the view is offered all of it.
+        let ideal = layout.size_that_fits(content, offered);
+        let room =
+            |view: Option<f32>, ideal: f32| view.filter(|view| view.is_finite() && *view >= ideal);
+
+        if scrolls_x {
+            offered.width = room(proposal.width, ideal.width);
+        }
+
+        if scrolls_y {
+            offered.height = room(proposal.height, ideal.height);
+        }
+
+        offered
     }
 }
 

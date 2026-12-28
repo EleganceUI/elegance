@@ -16,14 +16,15 @@ use elg_ui::GpuImageView;
 use elg_ui::GraphicsContext;
 use elg_ui::{
     AnimationValue, BasicView, CameraView, Capsule, Checkbox, Circle, ColorPicker, ComboBox,
-    CubicKeyframe, DisclosureGroup, GridItem, HGrid, HSplitView, Image, IntoBinding, IntoItemKey,
-    IntoLabel, IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack, LinearKeyframe,
-    Link, LinkStyle, Menu, MenuBarView, MenuButton, MenuItem, MoveKeyframe, NavigationSplitView,
-    NavigationStack, Number, NumberInput, PhaseAnimator, Picker, Progress, Prop, RangeSlider,
-    Routable, Router, ScrollView, Separator, Slider, Slot, SpringKeyframe, StackSeparators,
-    Stepper, Submenu, Tab, TabView, Table, TableColumn, TextArea, TextField, TimelineContext,
-    TimelineView, Toggle, UrlPath, VGrid, VSplitView, ValueKeyframeAnimator, VideoControls,
-    VideoFeedView, VideoView, View, WindowControls, canvas, keyframe_tracks_from_views,
+    CubicKeyframe, DisclosureGroup, GridItem, HGrid, HSplitView, HStack, Image, IntoBinding,
+    IntoItemKey, IntoLabel, IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack,
+    LinearKeyframe, Link, LinkStyle, Menu, MenuBarView, MenuButton, MenuItem, MoveKeyframe,
+    NavigationSplitView, NavigationStack, Number, NumberInput, PhaseAnimator, Picker, Progress,
+    Prop, RangeSlider, Routable, Router, ScrollView, Separator, Slider, Slot, SpringKeyframe,
+    StackSeparators, Stepper, Submenu, Tab, TabBar, TabItem, TabView, Table, TableColumn, TextArea,
+    TextField, TimelineContext, TimelineView, Toggle, UrlPath, VGrid, VSplitView,
+    ValueKeyframeAnimator, VideoControls, VideoFeedView, VideoView, View, WindowControls, canvas,
+    keyframe_tracks_from_views,
 };
 use std::ops::RangeInclusive;
 
@@ -752,8 +753,59 @@ impl<T: PartialEq + Clone + 'static> ChildrenExt for TabView<T> {
     }
 }
 
+/// `TabBar(selection) { TabItem(id) { ... } Button("+", add) }` of the DSL.
+impl<T, B> ElgNew<(B,)> for TabBar<T>
+where
+    T: PartialEq + Clone + 'static,
+    B: IntoBinding<T>,
+{
+    type Out = TabBar<T>;
+
+    fn elg_new((selection,): (B,)) -> TabBar<T> {
+        TabBar::new(selection)
+    }
+}
+
+impl<T: PartialEq + Clone + 'static> ChildrenExt for TabBar<T> {
+    fn children(self, children: Children) -> TabBar<T> {
+        self.items(children)
+    }
+}
+
+/// `TabItem(value) { ... }` inside a `TabBar`, with the views of the block side by side.
+impl<T: PartialEq + 'static> ElgNew<(T,)> for TabItem {
+    type Out = TabItem;
+
+    fn elg_new((value,): (T,)) -> TabItem {
+        TabItem::new(value)
+    }
+}
+
+impl ChildrenExt for TabItem {
+    fn children(self, children: Children) -> TabItem {
+        self.label(side_by_side(children))
+    }
+}
+
+/// The gap between the views of a tab.
+const TAB_LABEL_SPACING: f32 = 6.0;
+
+/// The views of the block of a tab, which are its label.
+fn side_by_side(children: Children) -> View {
+    let mut views = children.into_vec();
+
+    if views.len() == 1 {
+        return views.remove(0);
+    }
+
+    HStack::new()
+        .spacing(TAB_LABEL_SPACING)
+        .children(views)
+        .into_view()
+}
+
 /// `Tab(value, "Label") { ... }` inside a `TabView`.
-impl<T: 'static, L: IntoLabel> ElgNew<(T, L)> for Tab<T> {
+impl<T: PartialEq + 'static, L: IntoLabel> ElgNew<(T, L)> for Tab<T> {
     type Out = Tab<T>;
 
     fn elg_new((value, label): (T, L)) -> Tab<T> {
@@ -761,7 +813,7 @@ impl<T: 'static, L: IntoLabel> ElgNew<(T, L)> for Tab<T> {
     }
 }
 
-impl<T: 'static> ChildrenExt for Tab<T> {
+impl<T: PartialEq + 'static> ChildrenExt for Tab<T> {
     fn children(self, children: Children) -> Tab<T> {
         self.content(children.into_view())
     }

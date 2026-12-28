@@ -503,6 +503,19 @@ fn core_flow_controls_and_modal_overlays_work_in_the_dsl() {
                 Tab(Section::Advanced, "Advanced") {
                     Text("Advanced tab")
                 }
+                Button("+", move || {})
+            }
+            TabBar(tab, spacing: 4, placement: .top) {
+                TabItem(Section::General, on_close: move || {}) {
+                    Image("star")
+                    Text("General")
+                    Button("x", move || {})
+                }
+                ForEach(vec![Section::Advanced], id: |section| *section as usize) { section in
+                    TabItem(*section, label: "Advanced", style: PillTabStyle)
+                }
+                Spacer()
+                Button("+", move || {})
             }
         }
         .sheet(show_sheet, || Text("Sheet body"))

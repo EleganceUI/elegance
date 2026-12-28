@@ -409,9 +409,13 @@ impl Builder<'_> {
         if info.combine {
             // What is inside gives the name, and is not exposed itself.
             if info.label.is_empty() {
-                info.label = self.text_of(element);
+                info.label = self.text_of(element, false);
             }
         } else {
+            if info.covers && info.label.is_empty() {
+                info.label = self.text_of(element, true);
+            }
+
             let from = self.out.nodes.len();
 
             for child in access.children {
@@ -470,11 +474,16 @@ impl Builder<'_> {
         }
     }
 
-    /// The names of what is inside, in order, joined by spaces.
-    fn text_of(&self, element: ElementId) -> String {
+    /// The names of what is inside, in order, joined by spaces; `but_what_acts` without the controls among them,
+    /// which are there themselves.
+    fn text_of(&self, element: ElementId, but_what_acts: bool) -> String {
         let mut text = String::new();
 
-        fn gather(tree: &TreeRef, element: ElementId, text: &mut String) {
+        fn gather(tree: &TreeRef, element: ElementId, but_what_acts: bool, text: &mut String) {
+            if but_what_acts && acts(tree, element) {
+                return;
+            }
+
             let Some(access) = tree.access_of(element) else {
                 return;
             };
@@ -509,18 +518,42 @@ impl Builder<'_> {
             }
 
             for child in access.children {
-                gather(tree, child, text);
+                gather(tree, child, but_what_acts, text);
             }
         }
 
         if let Some(access) = self.tree.access_of(element) {
             for child in access.children {
-                gather(self.tree, child, &mut text);
+                gather(self.tree, child, but_what_acts, &mut text);
             }
         }
 
         text
     }
+}
+
+/// Whether `element` is a control, or a view around just one.
+fn acts(tree: &TreeRef, element: ElementId) -> bool {
+    let mut element = element;
+
+    while let Some(access) = tree.access_of(element) {
+        let has_action = access
+            .spec
+            .as_ref()
+            .is_some_and(|spec| spec.action.is_some());
+
+        if has_action || access.info.can_click || access.info.can_focus {
+            return true;
+        }
+
+        let [only] = access.children[..] else {
+            return false;
+        };
+
+        element = only;
+    }
+
+    false
 }
 
 fn valid_text(text: &mut String) {

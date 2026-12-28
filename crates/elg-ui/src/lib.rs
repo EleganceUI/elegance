@@ -93,8 +93,8 @@ pub use controls::table::{
     TableStyle, TableStyleKey, TableWidth,
 };
 pub use controls::tabs::{
-    AnyTabViewStyle, Tab, TabPlacement, TabView, TabViewConfiguration, TabViewStyle,
-    TabViewStyleKey, UnderlineTabViewStyle,
+    AnyTabStyle, CardTabStyle, PillTabStyle, Tab, TabBar, TabBarConfiguration, TabConfiguration,
+    TabItem, TabPlacement, TabStyle, TabStyleKey, TabView, UnderlineTabStyle,
 };
 pub use controls::toggle::{
     AnyToggleStyle, SwitchToggleStyle, Toggle, ToggleConfiguration, ToggleStyle, ToggleStyleKey,
