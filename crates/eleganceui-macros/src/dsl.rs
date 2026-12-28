@@ -855,13 +855,16 @@ fn expand_modifiers(mut expr: TokenStream, modifiers: &[Modifier]) -> TokenStrea
                 completion_argument(value, &quote!(_), Some(&anchor))
             })
             .collect();
+        // The receiver is evaluated outside the block that declares the fallback, as in `expand_call`:
+        // it may hold the same modifier, which declares the same names.
+        let mut evaluated = TokenStream::new();
         let mut bindings = TokenStream::new();
         if has_carrier {
             if !syn::parse2::<syn::Expr>(expr.clone())
                 .as_ref()
                 .is_ok_and(is_place)
             {
-                bindings.extend(quote!(#[allow(unused_mut)] let mut #receiver = #expr;));
+                evaluated.extend(quote!(#[allow(unused_mut)] let mut #receiver = #expr;));
                 expr = quote!(#receiver);
             }
             let helper = format_ident!(
@@ -894,7 +897,7 @@ fn expand_modifiers(mut expr: TokenStream, modifiers: &[Modifier]) -> TokenStrea
             expr = expand_call(expr, &with, generics, &call_args);
         }
         if has_carrier {
-            expr = quote!({ #bindings #expr });
+            expr = quote!({ #evaluated { #bindings #expr } });
         }
     }
     expr
