@@ -32,6 +32,8 @@ puffin = ["eleganceui/puffin"]
 webgl = ["eleganceui/webgl"]
 # For `database-checks`. The other examples build no SQLite.
 database-checks = ["eleganceui/database", "dep:elg-platform", "elg-platform/database-checks"]
+# Embedded webview example (`cargo run -p eleganceui-examples --example webview --features webview`).
+webview = ["eleganceui/webview"]
 
 # A counter, the smallest app.
 [[example]]
@@ -79,6 +81,12 @@ path = "desktop.rs"
 [[example]]
 name = "media"
 path = "media.rs"
+
+# Embedded WebView browser with navigation controls, inline HTML, and JS <-> Rust IPC.
+[[example]]
+name = "webview"
+path = "webview.rs"
+required-features = ["webview"]
 
 # Icons, whose fonts are fetched when the first is made where they are not in the program (the web).
 [[example]]

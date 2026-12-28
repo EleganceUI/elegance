@@ -151,4 +151,4 @@ dx serve --hot-patch --features hotreload --example hotpatch
 - **Windows:** Native per-window menu bar, Direct3D 12 rendering, AccessKit UI Automation.
 - **macOS:** Native screen menu bar (standard menus included unless `App::standard_menus(false)`), Metal rendering, AccessKit VoiceOver.
 - **Linux (X11 & Wayland):** In-window menu bar, Vulkan rendering, AccessKit AT-SPI. Popups use native popup windows where supported (`xdg_popup` on Wayland, composited X11) and fall back to the in-window floating layer otherwise (`ELG_POPUP_WINDOWS=0` forces the in-window path).
-- **Web (`wasm32`):** Browser History API sync for `Router`, DOM ARIA mirror with live regions, clipboard and file drop support via `eleganceui::desktop::read_file`. Panics abort on WebAssembly (there is no unwinding).
+- **Web (`wasm32`):** Browser History API sync for `Router`, DOM ARIA mirror with live regions, clipboard, file drops and the browser's picker of files and folders (`files::choose_files`, `files::choose_folders`), read with `eleganceui::files::read_file` and `read_folder`. Panics abort on WebAssembly (there is no unwinding).

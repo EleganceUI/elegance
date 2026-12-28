@@ -6,6 +6,8 @@ use crate::clock::TestClock;
 use crate::desktop::{DesktopSession, FakeDesktop};
 use crate::pixels::{Pixels, render_scene};
 use crate::storage::{FakeStorage, StorageSession};
+#[cfg(feature = "webview")]
+use crate::webview::{FakeWebView, FakeWebViewHost};
 use elg_animation::{LayoutAnimationScope, set_frame_time, take_flush_animation};
 use elg_core::{Error, app_frame_ended, seconds_now};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
@@ -56,6 +58,8 @@ pub struct TestWindowOptions {
     clipboard: Option<Rc<FakeClipboard>>,
     desktop: Option<Arc<FakeDesktop>>,
     storage: Option<Arc<FakeStorage>>,
+    #[cfg(feature = "webview")]
+    webview_host: Option<Rc<FakeWebViewHost>>,
     start_time: Option<f64>,
     floating_layer: bool,
     center_in_window: bool,
@@ -82,6 +86,8 @@ impl TestWindowOptions {
             clipboard: None,
             desktop: None,
             storage: None,
+            #[cfg(feature = "webview")]
+            webview_host: None,
             start_time: None,
             floating_layer: true,
             center_in_window: true,
@@ -182,6 +188,15 @@ impl TestWindowOptions {
         self
     }
 
+    /// Headless webview backend installed in [`elg_ui::WebViewHostKey`]; defaults to a fresh
+    /// [`FakeWebViewHost`].
+    #[cfg(feature = "webview")]
+    pub fn webview_host(mut self, host: Rc<FakeWebViewHost>) -> Self {
+        self.webview_host = Some(host);
+
+        self
+    }
+
     /// Starts the window with a paused [`TestClock`] fixed at `seconds` before mounting, so
     /// timers and animations started during initial mount or `on_appear` are anchored at that time.
     pub fn time(mut self, seconds: f64) -> Self {
@@ -226,6 +241,8 @@ pub struct TestWindow {
     clipboard: Rc<FakeClipboard>,
     desktop: Option<DesktopSession>,
     storage: StorageSession,
+    #[cfg(feature = "webview")]
+    webview_host: Rc<FakeWebViewHost>,
     clock: Option<TestClock>,
     fonts: Option<Fonts>,
     size: Size,
@@ -289,6 +306,18 @@ impl TestWindow {
         clipboard_handle.connect(clipboard.clone());
         environment.set::<ClipboardKey>(clipboard_handle);
 
+        #[cfg(feature = "webview")]
+        let webview_host = {
+            let host = options
+                .webview_host
+                .unwrap_or_else(|| Rc::new(FakeWebViewHost::new()));
+            if environment.get::<elg_ui::WebViewHostKey>().is_none() {
+                let backend: Rc<dyn elg_platform::webview::WebViewBackend> = host.clone();
+                environment.set::<elg_ui::WebViewHostKey>(Some(backend));
+            }
+            host
+        };
+
         let content = if options.floating_layer {
             window_layer(view.into_view())
         } else {
@@ -312,6 +341,8 @@ impl TestWindow {
             clipboard,
             desktop,
             storage,
+            #[cfg(feature = "webview")]
+            webview_host,
             clock,
             fonts,
             size: options.size,
@@ -369,6 +400,18 @@ impl TestWindow {
     /// What the views of this window save to.
     pub fn storage(&self) -> &Arc<FakeStorage> {
         self.storage.storage()
+    }
+
+    /// The fake webview host connected to this window's environment.
+    #[cfg(feature = "webview")]
+    pub fn webview_host(&self) -> &Rc<FakeWebViewHost> {
+        &self.webview_host
+    }
+
+    /// The most recently mounted [`FakeWebView`] in this window, if any.
+    #[cfg(feature = "webview")]
+    pub fn webview(&self) -> Option<FakeWebView> {
+        self.webview_host.latest()
     }
 
     /// The fake desktop backend installed for this window, if one was configured via
