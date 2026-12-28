@@ -228,19 +228,23 @@ fn version(sql: &Connection) -> Result<u32> {
         .map_err(failed)
 }
 
-// The names below are letters, digits and `_`, which the schema has checked, so they end no quotes. What is in front of
-// them keeps them from being names of SQLite's own.
+// What is in front of the names below keeps them from being names of SQLite's own.
 
 fn table(name: &str) -> String {
-    format!("\"t_{name}\"")
+    quoted(&format!("t_{name}"))
 }
 
 fn column(index: &str) -> String {
-    format!("\"i_{index}\"")
+    quoted(&format!("i_{index}"))
 }
 
 fn index_of(table: &str, index: &str) -> String {
-    format!("\"x_{table}.{index}\"")
+    quoted(&format!("x_{table}.{index}"))
+}
+
+/// `name` as SQL has it. The schema lets only letters, digits and `_` through; a quote would end no more than itself.
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
 fn alter(sql: &Transaction<'_>, alteration: &Alteration) -> Result<()> {
