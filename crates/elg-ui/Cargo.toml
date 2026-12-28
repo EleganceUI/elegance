@@ -29,6 +29,8 @@ elg-media = { workspace = true, features = ["image-jpeg", "image-gif", "image-we
 elg-test.workspace = true
 
 [features]
+# Embedded webviews (`WebView`, `WebViewHandle`, `WebViewHostKey`).
+webview = ["elg-platform/webview"]
 # Also embeds the thin, light and duotone faces of the Phosphor icons.
 phosphor-extra = []
 # On the web, embeds the fonts of the built-in icons in the program. Without it they are fetched from

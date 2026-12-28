@@ -409,6 +409,9 @@ pub(crate) struct WindowState {
     pub text_input: TextInputRequests,
     /// The system clipboard, where there is one.
     pub clipboard: RefCell<Option<Rc<dyn elg_platform::Clipboard>>>,
+    /// The embedded webview backend for this window, where supported.
+    #[cfg(feature = "webview")]
+    pub webview_backend: RefCell<Option<Rc<dyn elg_platform::webview::WebViewBackend>>>,
 }
 
 impl Drop for WindowState {
@@ -437,6 +440,8 @@ impl WindowState {
             popups: PopupRequests::default(),
             text_input: TextInputRequests::default(),
             clipboard: RefCell::new(clipboard),
+            #[cfg(feature = "webview")]
+            webview_backend: RefCell::new(None),
         }
     }
 
@@ -444,6 +449,10 @@ impl WindowState {
         self.open.set(false);
         self.fullscreen.gone();
         self.facts.gone();
+        #[cfg(feature = "webview")]
+        {
+            *self.webview_backend.borrow_mut() = None;
+        }
     }
 
     pub(crate) fn take_close_callbacks(&self) -> Vec<CloseCallback> {
@@ -507,6 +516,12 @@ impl WindowHandle {
             .popups
             .supported()
             .then(|| Rc::new(WindowPopups(Rc::downgrade(state))) as Rc<dyn elg_ui::PopupHost>)
+    }
+
+    /// The embedded webview backend bound to this window, if supported by the platform.
+    #[cfg(feature = "webview")]
+    pub(crate) fn webview_backend(&self) -> Option<Rc<dyn elg_platform::webview::WebViewBackend>> {
+        self.state.as_ref()?.webview_backend.borrow().clone()
     }
 
     pub(crate) fn of(state: Rc<WindowState>) -> Self {
