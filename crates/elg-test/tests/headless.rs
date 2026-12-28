@@ -621,6 +621,67 @@ fn cookies_are_over_by_the_test_clock_and_are_told_with_their_attributes() {
 }
 
 #[test]
+fn a_test_clock_makes_no_cookie_older_until_it_is_moved() {
+    let storage = FakeStorage::new();
+    let _installed = storage.install();
+    let cookies = storage::web::cookies();
+    let minute = Duration::from_secs(60);
+
+    cookies
+        .set(Cookie::new("age", "1").max_age(minute))
+        .unwrap();
+    cookies
+        .set(Cookie::new("date", "2").expires(SystemTime::now() + minute))
+        .unwrap();
+
+    // Each begins at another time than the clock before it.
+    for start in [1000.0, 0.0] {
+        let _clock = TestClock::at(start);
+
+        assert_eq!(storage.cookies().len(), 2, "{start}");
+    }
+
+    let clock = TestClock::start();
+
+    clock.advance(30.0);
+    assert_eq!(storage.cookies().len(), 2);
+
+    // As far as a clock goes, which is later than any date.
+    clock.set(f64::MAX);
+    assert!(storage.cookies().is_empty());
+    cookies
+        .set(Cookie::new("age", "1").max_age(Duration::MAX))
+        .unwrap();
+}
+
+#[test]
+fn a_cookie_is_found_by_all_that_a_browser_tells_them_apart_by() {
+    let storage = FakeStorage::new();
+    let _installed = storage.install();
+    let cookies = storage::web::cookies();
+    let of_site = |domain: &str| Cookie::new("a", "1").domain(domain);
+    let apart = Cookie::new("b", "").partitioned(true);
+
+    cookies.set(of_site("example.com")).unwrap();
+    cookies.set(of_site(".Example.com")).unwrap();
+    assert_eq!(storage.cookies().len(), 1);
+
+    cookies.remove("a").unwrap();
+    assert_eq!(storage.cookies().len(), 1);
+    cookies.remove(of_site("EXAMPLE.com")).unwrap();
+    assert!(storage.cookies().is_empty());
+
+    cookies.set(apart.clone().secure(true)).unwrap();
+    cookies.set(Cookie::new("b", "")).unwrap();
+    assert_eq!(storage.cookies().len(), 2);
+
+    // It needs no `secure` to be removed.
+    cookies.remove(apart).unwrap();
+    assert_eq!(storage.cookies().len(), 1);
+    assert!(!storage.cookies()[0].partitioned);
+}
+
+#[test]
 fn a_cookie_that_a_browser_would_drop_is_an_error_and_is_not_set() {
     let storage = FakeStorage::new();
     let _installed = storage.install();

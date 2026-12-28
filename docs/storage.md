@@ -28,7 +28,7 @@ fn main() -> Result<std::process::ExitCode, Error> {
 }
 ```
 
-The id is in reverse-DNS form: two parts or more with dots between them, of ASCII letters, digits, `-` and `_`. Keep it for good. Under another id the app does not find what it saved. The name of the executable does not matter, and two apps with different ids never see each other's values, also where one site serves both. Upper and lower case make no other id. For an app in a bundle on macOS, use the identifier of the bundle.
+The id is in reverse-DNS form: two parts or more with dots between them, of ASCII letters, digits, `-` and `_`. Keep it for good. Under another id the app does not find what it saved. The name of the executable does not matter, and two apps with different ids never see each other's values, also where one site serves both. Upper and lower case make no other id, but write it the same way in every version: on a Mac whose disk tells them apart, the preferences may not be found under another spelling. For an app in a bundle on macOS, use the identifier of the bundle.
 
 Using the storage without an id is an `ErrorKind::Usage` error.
 
@@ -175,7 +175,7 @@ let theme: Option<String> = cookies().get("theme")?;
 cookies().remove("theme")?;
 ```
 
-A name is used as it is, without the id of the app, so that a server finds it. A cookie is for the whole site (`Path=/`), has `SameSite=Lax`, and ends with the session of the browser, unless `path`, `domain`, `same_site`, `max_age` or `expires` say otherwise. What a value cannot hold is percent-encoded, and decoded as it is read.
+A name is used as it is, without the id of the app, so that a server finds it. A cookie is for the whole site (`Path=/`), has `SameSite=Lax`, and ends with the session of the browser, unless `path`, `domain`, `same_site`, `max_age` or `expires` say otherwise. Use `max_age` for a time from now: `SystemTime::now()` panics in a browser, so `expires` is for a date that you have, as `UNIX_EPOCH + Duration::from_secs(..)`. What a value cannot hold is percent-encoded, and decoded as it is read.
 
 A browser drops a cookie that it does not take without a word, so `set` reports it: a combination that browsers refuse, such as `SameSite::None` without `secure`, is a `Usage` error before anything is set, and a cookie that is not there after it was set is a `Platform` error. That cannot be told of a cookie whose path the page is not under.
 

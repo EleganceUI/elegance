@@ -102,8 +102,9 @@ impl FromValue for Vec<u8> {
     }
 }
 
-/// The largest integer that every smaller one can be told apart from in an `f64`.
+/// The largest integer that every smaller one can be told apart from in an `f64`, and in an `f32`.
 const EXACT: i64 = 1 << f64::MANTISSA_DIGITS;
+const EXACT_IN_F32: i64 = 1 << f32::MANTISSA_DIGITS;
 
 impl FromValue for f64 {
     fn from_value(value: Value) -> Option<Self> {
@@ -115,9 +116,20 @@ impl FromValue for f64 {
     }
 }
 
+/// A number that was saved as an `f64` is rounded, and one that is too large for an `f32` is not read as one.
 impl FromValue for f32 {
     fn from_value(value: Value) -> Option<Self> {
-        f64::from_value(value).map(|number| number as f32)
+        match value {
+            Value::Number(number) => {
+                let rounded = number as f32;
+
+                (rounded.is_finite() || !number.is_finite()).then_some(rounded)
+            }
+            Value::Integer(integer) if (-EXACT_IN_F32..=EXACT_IN_F32).contains(&integer) => {
+                Some(integer as f32)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -189,6 +201,10 @@ mod tests {
         assert_eq!(u8::from_value(256.into()), None);
         assert_eq!(u32::from_value((-1).into()), None);
         assert_eq!(f64::from_value(i64::MAX.into()), None);
+        assert_eq!(f32::from_value(EXACT_IN_F32.into()), Some(16_777_216.0));
+        assert_eq!(f32::from_value((EXACT_IN_F32 + 1).into()), None);
+        assert_eq!(f32::from_value(1e300.into()), None);
+        assert_eq!(f32::from_value(f64::INFINITY.into()), Some(f32::INFINITY));
         assert_eq!(i64::from_value(f64::NAN.into()), None);
         assert_eq!(i64::from_value(f64::INFINITY.into()), None);
     }

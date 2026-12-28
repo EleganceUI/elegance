@@ -6,17 +6,20 @@
 //! whatever ends the program or the machine leaves the values from before or those from after.
 
 use crate::storage::{AppId, KeyValues, Value, user_data_root, value_from_text, value_to_text};
-use elg_core::disk_cache::{ReadOutcome, read_bounded_regular};
+use elg_core::disk_cache::STALE_TMP_AGE;
 use elg_core::{Error, ErrorKind, Os, Result};
 use std::collections::BTreeMap;
 use std::fs::{self, File, TryLockError};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 const FILE: &str = "values";
 const HEADER: &str = "elegance-values 1";
+/// The extension of a file that is being written, before it takes the place of the other.
+const NEXT: &str = "next";
 /// The largest file (16 MiB). It is read and written as a whole, so what is larger belongs in files of its own.
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 /// How long a program waits for another of the same app that is writing, which takes a moment.
@@ -38,8 +41,13 @@ struct ReadFile {
     values: Values,
 }
 
-/// What another program that writes the file changes in it.
-type Stamp = Option<(SystemTime, u64)>;
+/// Which file it is, for no two that follow each other to have the same; none for no file. A file is never written
+/// again once it has its name, so one of the same stamp has the same values.
+type Stamp = Option<(SystemTime, u64, FileNumber)>;
+
+/// The device and the number of a file, which its size and time do not tell from one of the same moment. Windows has
+/// none that the standard library gives, and there the time is finer.
+type FileNumber = Option<(u64, u64)>;
 
 impl FileValues {
     /// The files of the person who runs this.
@@ -75,17 +83,21 @@ impl FileValues {
     /// Gives the values of `app` to `use_values`, from the file where it changed since it was read.
     fn with_values<R>(&self, app: &AppId, use_values: impl FnOnce(&Values) -> R) -> Result<R> {
         let path = self.file(app)?;
-        let stamp = stamp(&path);
         let mut read = self.lock_read();
 
         if let Some(read) = &*read
             && read.path == path
-            && read.stamp == stamp
+            && read.stamp == stamp(&path)
         {
             return Ok(use_values(&read.values));
         }
 
-        let values = load(&path)?;
+        // What another program does to the file meanwhile can keep it from being opened, on Windows above all. With the
+        // lock nobody does.
+        let (stamp, values) = load(&path).or_else(|error| match lock(&path) {
+            Ok(_lock) => load(&path),
+            Err(_) => Err(error),
+        })?;
         let answer = use_values(&values);
 
         *read = Some(ReadFile {
@@ -102,7 +114,7 @@ impl FileValues {
     fn change(&self, app: &AppId, edit: impl FnOnce(&mut Values) -> bool) -> Result<()> {
         let path = self.file(app)?;
         let _lock = lock(&path)?;
-        let mut values = load(&path)?;
+        let (_, mut values) = load(&path)?;
 
         if !edit(&mut values) {
             return Ok(());
@@ -117,11 +129,12 @@ impl FileValues {
             ));
         }
 
-        replace(&path, text.as_bytes()).map_err(|error| failed("write", &path, &error))?;
+        let stamp =
+            replace(&path, text.as_bytes()).map_err(|error| failed("write", &path, &error))?;
 
         *self.lock_read() = Some(ReadFile {
-            stamp: stamp(&path),
             path,
+            stamp,
             values,
         });
 
@@ -183,10 +196,25 @@ fn unreadable(path: &Path, why: &str) -> Error {
     )
 }
 
+/// The stamp of the file that has the name `path` now.
 fn stamp(path: &Path) -> Stamp {
-    let facts = fs::metadata(path).ok()?;
+    stamp_of(&fs::symlink_metadata(path).ok()?)
+}
 
-    Some((facts.modified().ok()?, facts.len()))
+fn stamp_of(facts: &fs::Metadata) -> Stamp {
+    Some((facts.modified().ok()?, facts.len(), file_number(facts)))
+}
+
+#[cfg(unix)]
+fn file_number(facts: &fs::Metadata) -> FileNumber {
+    use std::os::unix::fs::MetadataExt;
+
+    Some((facts.dev(), facts.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_number(_: &fs::Metadata) -> FileNumber {
+    None
 }
 
 /// Takes the turn of this program among those of the same app, until the file is dropped.
@@ -236,47 +264,117 @@ fn make_folder(folder: &Path) -> io::Result<()> {
     builder.create(folder)
 }
 
-fn load(path: &Path) -> Result<Values> {
-    match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Values::new()),
-        Err(error) => return Err(failed("read", path, &error)),
-        Ok(_) => {}
+/// The values in the file at `path`, and the stamp of that same file, whatever takes its name meanwhile. Where there is
+/// no file there are no values.
+fn load(path: &Path) -> Result<(Stamp, Values)> {
+    let Some(file) = open(path)? else {
+        return Ok((None, Values::new()));
+    };
+    let facts = file
+        .metadata()
+        .map_err(|error| failed("read", path, &error))?;
+    let mut bytes = Vec::new();
+
+    file.take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| failed("read", path, &error))?;
+
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(unreadable(path, "it is too large"));
     }
 
-    let bytes = match read_bounded_regular(path, MAX_BYTES) {
-        ReadOutcome::Ok(bytes) => bytes,
-        ReadOutcome::TooLarge => return Err(unreadable(path, "it is too large")),
-        ReadOutcome::Unusable => return Err(unreadable(path, "it is not a file that may be read")),
-    };
-
-    String::from_utf8(bytes)
+    let values = String::from_utf8(bytes)
         .ok()
         .and_then(|text| read_values(&text))
-        .ok_or_else(|| unreadable(path, "it is damaged, or a later version wrote it"))
+        .ok_or_else(|| unreadable(path, "it is damaged, or a later version wrote it"))?;
+
+    Ok((stamp_of(&facts), values))
 }
 
-/// Puts `bytes` in the place of the file at `path`.
-fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    // The lock is held, so no one else has a file of this name; one that is there is from a program that was ended.
-    let next = path.with_extension("next");
+/// Opens the file at `path`; none where there is none, which another program may see to at any time. What is not a file
+/// is not opened: a link leads elsewhere, and a pipe has no end.
+fn open(path: &Path) -> Result<Option<File>> {
+    let opened = fs::symlink_metadata(path).and_then(|facts| {
+        if facts.is_file() {
+            File::open(path).map(Some)
+        } else {
+            Ok(None)
+        }
+    });
+
+    match opened {
+        Ok(Some(file)) => Ok(Some(file)),
+        Ok(None) => Err(unreadable(path, "it is not a file that may be read")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(failed("read", path, &error)),
+    }
+}
+
+/// Puts `bytes` in the place of the file at `path`, and gives the stamp of the new one.
+fn replace(path: &Path, bytes: &[u8]) -> io::Result<Stamp> {
+    remove_leftovers(path);
+
+    let (next, mut file) = make_next(path)?;
+    let written = file.write_all(bytes).and_then(|()| {
+        // On the disk before it takes the name: a machine that stops has the one file or the other.
+        file.sync_all()?;
+        file.metadata()
+    });
+
+    // Windows gives no other name to a file that is open.
+    drop(file);
+
+    written
+        .and_then(|facts| {
+            fs::rename(&next, path)?;
+
+            Ok(stamp_of(&facts))
+        })
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&next);
+        })
+}
+
+/// Makes a file beside `path` that no other program has: where the file system has no locks, two may write at once.
+fn make_next(path: &Path) -> io::Result<(PathBuf, File)> {
+    static NUMBER: AtomicU64 = AtomicU64::new(0);
+
     let mut options = File::options();
 
-    options.write(true).create(true).truncate(true);
+    // Not one that is there, which may be a link to another file.
+    options.write(true).create_new(true);
 
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
 
-    let written = options.open(&next).and_then(|mut file| {
-        file.write_all(bytes)?;
-        // On the disk before it takes the name: a machine that stops has the one file or the other.
-        file.sync_all()
-    });
+    loop {
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let next = path.with_extension(format!("{}.{number}.{NEXT}", std::process::id()));
 
-    written
-        .and_then(|()| fs::rename(&next, path))
-        .inspect_err(|_| {
-            let _ = fs::remove_file(&next);
-        })
+        match options.open(&next) {
+            // From a program that had the number of this one.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            opened => return opened.map(|file| (next, file)),
+        }
+    }
+}
+
+/// Removes what programs that were ended as they wrote have left beside `path`. A file that is not old may be one that
+/// is being written.
+fn remove_leftovers(path: &Path) {
+    let files = path.parent().and_then(|folder| fs::read_dir(folder).ok());
+
+    for file in files.into_iter().flatten().flatten() {
+        let is_old = || {
+            let age = file.metadata().ok()?.modified().ok()?.elapsed().ok()?;
+
+            Some(age > STALE_TMP_AGE)
+        };
+
+        if file.path().extension().is_some_and(|it| it == NEXT) && is_old() == Some(true) {
+            let _ = fs::remove_file(file.path());
+        }
+    }
 }
 
 fn write_values(values: &Values) -> String {
@@ -294,8 +392,10 @@ fn write_values(values: &Values) -> String {
 
 /// Reads what [`write_values`] wrote; none where a part of it is anything else, so that nothing is lost unseen.
 fn read_values(text: &str) -> Option<Values> {
+    // Every line has its end, so a file whose last one has none lacks a part.
     text.strip_prefix(HEADER)?
-        .strip_prefix('\n')?
+        .strip_prefix('\n')
+        .filter(|lines| lines.is_empty() || lines.ends_with('\n'))?
         .split_terminator('\n')
         .map(|line| {
             let (key, value) = line.split_once('\t')?;
@@ -338,16 +438,16 @@ fn unescape(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Arc;
 
-    static NEXT: AtomicU32 = AtomicU32::new(0);
+    static FOLDERS: AtomicU64 = AtomicU64::new(0);
 
     /// A folder of a test, which goes with all that is in it when the test ends however it ends.
     struct Folder(PathBuf);
 
     impl Folder {
         fn new() -> Self {
-            let number = NEXT.fetch_add(1, Ordering::Relaxed);
+            let number = FOLDERS.fetch_add(1, Ordering::Relaxed);
             let name = format!("elg-storage-{}-{number}", std::process::id());
 
             Self(std::env::temp_dir().join(name))
@@ -450,16 +550,106 @@ mod tests {
     #[test]
     fn a_program_that_ended_as_it_wrote_leaves_the_values_from_before() {
         let folder = Folder::new();
+        let (left, writing) = (
+            folder.file().with_extension("1.0.next"),
+            folder.file().with_extension("2.0.next"),
+        );
 
         folder.open().set(&notes(), "a", &1.into()).unwrap();
-        fs::write(folder.file().with_extension("next"), "elegance-val").unwrap();
+        fs::write(&left, "elegance-val").unwrap();
+        fs::write(&writing, "elegance-val").unwrap();
+        File::options()
+            .write(true)
+            .open(&left)
+            .and_then(|file| file.set_modified(SystemTime::now() - 2 * STALE_TMP_AGE))
+            .unwrap();
 
         assert_eq!(folder.open().get(&notes(), "a").unwrap(), Some(1.into()));
 
         folder.open().set(&notes(), "a", &2.into()).unwrap();
 
         assert_eq!(folder.open().get(&notes(), "a").unwrap(), Some(2.into()));
-        assert!(!folder.file().with_extension("next").exists());
+        assert!(!left.exists());
+        // That one may be of a program that is still at it.
+        assert!(writing.exists());
+    }
+
+    #[test]
+    fn values_of_the_same_size_and_time_are_not_taken_for_those_before_them() {
+        let folder = Folder::new();
+        let (one, other) = (folder.open(), folder.open());
+        let time = SystemTime::now();
+        let set_time = || {
+            File::options()
+                .write(true)
+                .open(folder.file())
+                .and_then(|file| file.set_modified(time))
+                .unwrap();
+        };
+
+        one.set(&notes(), "a", &1.into()).unwrap();
+        set_time();
+        assert_eq!(other.get(&notes(), "a").unwrap(), Some(1.into()));
+
+        one.set(&notes(), "a", &2.into()).unwrap();
+
+        // A system that numbers no files has finer times instead.
+        if stamp(&folder.file()).is_some_and(|(.., number)| number.is_some()) {
+            set_time();
+        }
+
+        assert_eq!(other.get(&notes(), "a").unwrap(), Some(2.into()));
+    }
+
+    #[test]
+    fn values_that_come_and_go_while_they_are_read_are_never_an_error_or_there_afterwards() {
+        let folder = Folder::new();
+        let writer = folder.open();
+        let readers: Vec<FileValues> = (0..4).map(|_| folder.open()).collect();
+
+        // It goes as the writer ends, however that ends.
+        let writing = Arc::new(());
+        let is_writing = Arc::downgrade(&writing);
+
+        std::thread::scope(|scope| {
+            for reader in &readers {
+                let is_writing = is_writing.clone();
+
+                scope.spawn(move || {
+                    while is_writing.strong_count() > 0 {
+                        reader.get(&notes(), "a").unwrap();
+                    }
+                });
+            }
+
+            scope.spawn(move || {
+                for number in 0..100 {
+                    writer.set(&notes(), "a", &number.into()).unwrap();
+                    writer.clear(&notes()).unwrap();
+                }
+
+                drop(writing);
+            });
+        });
+
+        for reader in &readers {
+            assert_eq!(reader.get(&notes(), "a").unwrap(), None);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_place_of_a_file_is_not_followed() {
+        let folder = Folder::new();
+        let elsewhere = folder.0.join("elsewhere");
+
+        folder.open().set(&notes(), "a", &1.into()).unwrap();
+        fs::rename(folder.file(), &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, folder.file()).unwrap();
+
+        let error = folder.open().get(&notes(), "a").unwrap_err();
+
+        assert_eq!(error.kind(), ErrorKind::Resource);
     }
 
     #[test]
@@ -472,6 +662,8 @@ mod tests {
             &b"elegance-values 2\n"[..],
             b"elegance-values 1\na\tz:1\n",
             b"elegance-values 1\nno tab\n",
+            // The end of the text is missing.
+            b"elegance-values 1\na\tt:Hel",
             b"\xff\xfe",
             b"",
         ] {
