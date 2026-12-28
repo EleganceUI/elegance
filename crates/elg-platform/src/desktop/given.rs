@@ -50,8 +50,12 @@ impl GivenFiles {
     }
 
     /// Keeps the folder `name` with `files`, each by where it is in the folder, with `/` between the names. A file
-    /// without bytes is listed and cannot be read.
+    /// without bytes is listed and cannot be read. A folder without files is not kept: nothing could be read of it.
     fn add_folder(&mut self, name: &str, files: Vec<(String, Option<Vec<u8>>)>) -> Option<PathBuf> {
+        if files.is_empty() {
+            return None;
+        }
+
         let folder = self.next_folder();
         let path = folder.join(clean_name(name));
 
@@ -133,9 +137,11 @@ impl GivenFiles {
                 is_folder: names.next().is_some(),
             };
 
-            // The files are in the order of their paths, so those of one folder come one after the other.
-            if entries.last() != Some(&entry) {
-                entries.push(entry);
+            // The files are in the order of their paths, so those of one folder come one after the other. One with the
+            // name of the folder, which it can have where a character was taken out of it, comes before them.
+            match entries.last_mut().filter(|last| last.path == entry.path) {
+                Some(last) => last.is_folder |= entry.is_folder,
+                None => entries.push(entry),
             }
         }
 
@@ -180,7 +186,7 @@ pub fn keep_given_file(name: &str, bytes: Vec<u8>) -> Option<PathBuf> {
 
 /// Keeps a folder that was given without a path, returning a synthetic path readable by [`read_folder`]. A file is
 /// named by where it is in the folder (`2024/a.png`), and one without bytes is listed but cannot be read. None where
-/// the files come to more than [`KEPT_BYTES`].
+/// there are no files, or they come to more than [`KEPT_BYTES`].
 pub fn keep_given_folder(name: &str, files: Vec<(String, Option<Vec<u8>>)>) -> Option<PathBuf> {
     lock()
         .get_or_insert_with(GivenFiles::default)
@@ -312,6 +318,20 @@ mod tests {
         assert!(read_file(root.join("huge.mov")).is_err());
         assert!(read_folder(root.join("b.txt")).is_err());
         assert!(read_folder(root.join("2023")).is_err());
+    }
+
+    #[test]
+    fn a_name_is_listed_once_and_a_folder_without_files_is_not_kept() {
+        let files = ["a_/b.txt", "a\\", "a_/c.txt"];
+        let files = files.map(|place| (place.to_owned(), Some(b"x".to_vec())));
+        let root = keep_given_folder("Odd", files.to_vec()).unwrap();
+
+        assert_eq!(names(&read_folder(&root).unwrap()), ["a_/"]);
+        assert_eq!(
+            names(&read_folder(root.join("a_")).unwrap()),
+            ["b.txt", "c.txt"]
+        );
+        assert!(keep_given_folder("Empty", Vec::new()).is_none());
     }
 
     #[test]
