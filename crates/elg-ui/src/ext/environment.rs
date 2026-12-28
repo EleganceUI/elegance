@@ -5,6 +5,7 @@ use crate::environment::environment_ext::{EnvironmentModifier, EnvironmentSet, e
 use crate::environment::system::{LayoutDirectionKey, ReducedMotionKey, SafeAreaInsetsKey};
 use crate::ext::ModifierFn;
 use crate::styles::control_style::ControlStyle;
+use crate::styles::theme::{ColorScheme, ColorSchemeKey, Theme, ThemeKey};
 use crate::styles::tokens::{Replaced, TokenSet};
 use crate::{
     EnvironmentKey, EnvironmentValues, IntoProp, LayoutDirection, OpenInNewWindowHandler,
@@ -34,8 +35,8 @@ pub trait EnvironmentExt<Out = Self>: Sized {
 
     /// Draws this view and everything inside it in `scheme`, light or dark, whatever the views
     /// around it are in.
-    fn color_scheme(self, scheme: impl IntoProp<crate::styles::theme::ColorScheme>) -> Out {
-        self.environment::<crate::styles::theme::ColorSchemeKey>(scheme)
+    fn color_scheme(self, scheme: impl IntoProp<ColorScheme>) -> Out {
+        self.environment::<ColorSchemeKey>(scheme)
     }
 
     /// Sets whether reduced motion is active for this view and everything inside it.
@@ -54,8 +55,8 @@ pub trait EnvironmentExt<Out = Self>: Sized {
     }
 
     /// Sets the [`Theme`](crate::Theme) for this view and everything inside it.
-    fn theme(self, theme: impl IntoProp<crate::styles::theme::Theme>) -> Out {
-        self.environment::<crate::styles::theme::ThemeKey>(theme)
+    fn theme(self, theme: impl IntoProp<Theme>) -> Out {
+        self.environment::<ThemeKey>(theme)
     }
 
     // Styles, tokens and links.

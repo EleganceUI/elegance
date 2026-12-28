@@ -34,6 +34,38 @@ pub use placement::Placement;
 pub use style::StyleExt;
 pub use text::TextExt;
 
+/// What the signatures of the modifiers name, by one path from any crate: see [`__elg_only`](crate::__elg_only).
+#[doc(hidden)]
+pub mod types {
+    pub use crate::*;
+    pub use elg_animation::{Animation, KeyframeTimeline};
+    pub use elg_geometry::{
+        Alignment, BorderWidth, CornerRadii, EdgeInsets, Edges, PixelSize, Point, Rect, Size,
+        StrokeStyle, Transform2D,
+    };
+    pub use elg_paint::{BlendMode, Color, Shadow, ShapeStyle, TextShadow};
+    pub use elg_platform::Key;
+    pub use elg_reactive::Binding;
+    pub use std::borrow::Cow;
+}
+
+/// Writes the modifier `$name` as a method of a component that keeps its modifiers in the field `$slot`: what
+/// `#[ext(only(padding))]` is made of. Each family has a table of its own, made by `modifier_family`, which hands what
+/// it does not have to the next.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __elg_only {
+    ($slot:ident $name:ident) => {
+        $crate::__elg_only_layout! {
+            $slot $name [
+                __elg_only_style __elg_only_text __elg_only_event __elg_only_overlay
+                __elg_only_animation __elg_only_environment __elg_only_lifecycle
+                __elg_only_accessibility __elg_only_modifier
+            ]
+        }
+    };
+}
+
 /// Every family of modifiers.
 ///
 /// `#[derive(ViewExt)]` gives a component all of them. As a bound, `V: ViewExt` is a view that can be given any

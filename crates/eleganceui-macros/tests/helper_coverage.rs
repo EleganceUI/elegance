@@ -233,6 +233,42 @@ fn every_family_has_a_derive_that_writes_its_method() {
     assert!(missing.is_empty(), "no derive for {missing:?}");
 }
 
+#[test]
+fn every_modifier_of_a_family_is_tested_on_its_own() {
+    let found = the_view_layer();
+    let test = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../eleganceui/tests/single_modifiers.rs"),
+    )
+    .expect("the test is readable");
+    let named: BTreeSet<&str> = test
+        .lines()
+        .filter_map(|line| line.trim().strip_suffix(','))
+        .collect();
+    let mut missing = Vec::new();
+
+    for modifiers in found.traits.values() {
+        let Some(hook) = &modifiers.family else {
+            continue;
+        };
+
+        for method in &modifiers.methods {
+            // The one with options comes with the one without.
+            let comes_with = method
+                .strip_suffix("_with")
+                .is_some_and(|plain| modifiers.methods.iter().any(|m| m == plain));
+
+            if method != hook && !comes_with && !named.contains(method.as_str()) {
+                missing.push(method);
+            }
+        }
+    }
+
+    assert!(
+        missing.is_empty(),
+        "not in `only(..)` of eleganceui/tests/single_modifiers.rs: {missing:?}"
+    );
+}
+
 /// The types that `trait_name` is implemented for, by the lines that say so.
 fn implementors(text: &str, trait_name: &str) -> BTreeSet<String> {
     let says = format!("{trait_name} for ");

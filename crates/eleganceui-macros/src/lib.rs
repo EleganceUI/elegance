@@ -57,10 +57,11 @@ pub fn modifier_family(hook: TokenStream, input: TokenStream) -> TokenStream {
     ext::modifier_family(hook.into(), input.into()).into()
 }
 
-/// Gives a component every modifier that the views of the framework have. See the derive of a family, such as
-/// [`macro@LayoutExt`], for some of them.
+/// Gives a component every modifier that the views of the framework have. For some of them, derive a family, such as
+/// [`macro@LayoutExt`].
 ///
-/// The modifiers go around the component. On a function, write it under `#[component]`:
+/// The modifiers go around the component, which is still of its own type after them. On a function, write the derive
+/// under `#[component]`:
 ///
 /// ```ignore
 /// #[component]
@@ -71,67 +72,99 @@ pub fn modifier_family(hook: TokenStream, input: TokenStream) -> TokenStream {
 ///
 /// elg! { Badge(text: "New").padding(8).background(.accent) }
 /// ```
-#[proc_macro_derive(ViewExt)]
+///
+/// # Choosing modifiers
+///
+/// `#[ext(except(EventExt))]` under the derive leaves families out. `#[ext(only(padding, on_click))]` gives the
+/// modifiers that it names and no others; `shadow` brings `shadow_with`, which `elg!` calls for named options. A family
+/// can be named among them.
+///
+/// # Placing them
+///
+/// A component that says itself where its modifiers go has a prop or a field of type `ViewModifiers`, and puts it on a
+/// view with `.modifiers(..)`. `#[ext(..)]` on one names the families it takes, and one without takes the others:
+///
+/// ```ignore
+/// #[component]
+/// #[derive(ViewExt)]
+/// fn Field(
+///     label: String,
+///     modifiers: ViewModifiers,
+///     #[ext(EventExt)] input: ViewModifiers,
+/// ) -> impl IntoView {
+///     elg! {
+///         VStack {
+///             Text(label)
+///             Rectangle().modifiers(input)
+///         }
+///         .modifiers(modifiers)
+///     }
+/// }
+/// ```
+///
+/// A family that no field takes is an error. `only(..)` on a struct needs a `ViewModifiers` too; a function that has none
+/// is given one, whose modifiers go around it.
+#[proc_macro_derive(ViewExt, attributes(ext))]
 pub fn derive_view_ext(input: TokenStream) -> TokenStream {
     ext::derive_every_family(input.into()).into()
 }
 
-/// Gives a component one family of modifiers: padding, frames and ratios, and what observes the size.
-#[proc_macro_derive(LayoutExt)]
+/// Gives a component one family of modifiers: padding, frames and ratios, and what observes the size. See [`macro@ViewExt`].
+#[proc_macro_derive(LayoutExt, attributes(ext))]
 pub fn derive_layout_ext(input: TokenStream) -> TokenStream {
     ext::derive_family("LayoutExt", input.into()).into()
 }
 
-/// Gives a component one family of modifiers: backgrounds, borders, overlays, clipping, shadows, filters and transforms.
-#[proc_macro_derive(StyleExt)]
+/// Gives a component one family of modifiers: backgrounds, borders, overlays, clipping, shadows, filters and transforms. See [`macro@ViewExt`].
+#[proc_macro_derive(StyleExt, attributes(ext))]
 pub fn derive_style_ext(input: TokenStream) -> TokenStream {
     ext::derive_family("StyleExt", input.into()).into()
 }
 
-/// Gives a component one family of modifiers: the font, the color and the lines of text.
-#[proc_macro_derive(TextExt)]
+/// Gives a component one family of modifiers: the font, the color and the lines of text. See [`macro@ViewExt`].
+#[proc_macro_derive(TextExt, attributes(ext))]
 pub fn derive_text_ext(input: TokenStream) -> TokenStream {
     ext::derive_family("TextExt", input.into()).into()
 }
 
-/// Gives a component one family of modifiers: clicks, the pointer, keys, gestures, focus, drag and drop, and selection.
-#[proc_macro_derive(EventExt)]
+/// Gives a component one family of modifiers: clicks, the pointer, keys, gestures, focus, drag and drop, and selection. See [`macro@ViewExt`].
+#[proc_macro_derive(EventExt, attributes(ext))]
 pub fn derive_event_ext(input: TokenStream) -> TokenStream {
     ext::derive_family("EventExt", input.into()).into()
 }
 
-/// Gives a component one family of modifiers: popovers, sheets, alerts, tooltips and menus.
-#[proc_macro_derive(OverlayExt)]
+/// Gives a component one family of modifiers: popovers, sheets, alerts, tooltips and menus. See [`macro@ViewExt`].
+#[proc_macro_derive(OverlayExt, attributes(ext))]
 pub fn derive_overlay_ext(input: TokenStream) -> TokenStream {
     ext::derive_family("OverlayExt", input.into()).into()
 }
 
-/// Gives a component one family of modifiers: animations, keyframes and matched geometry.
-#[proc_macro_derive(AnimationExt)]
+/// Gives a component one family of modifiers: animations, keyframes and matched geometry. See [`macro@ViewExt`].
+#[proc_macro_derive(AnimationExt, attributes(ext))]
 pub fn derive_animation_ext(input: TokenStream) -> TokenStream {
     ext::derive_family("AnimationExt", input.into()).into()
 }
 
-/// Gives a component one family of modifiers: the environment, the theme, tokens and the styles of controls.
-#[proc_macro_derive(EnvironmentExt)]
+/// Gives a component one family of modifiers: the environment, the theme, tokens and the styles of controls. See [`macro@ViewExt`].
+#[proc_macro_derive(EnvironmentExt, attributes(ext))]
 pub fn derive_environment_ext(input: TokenStream) -> TokenStream {
     ext::derive_family("EnvironmentExt", input.into()).into()
 }
 
-/// Gives a component one family of modifiers: what runs as it appears, disappears or changes, and tasks.
-#[proc_macro_derive(LifecycleExt)]
+/// Gives a component one family of modifiers: what runs as it appears, disappears or changes, and tasks. See [`macro@ViewExt`].
+#[proc_macro_derive(LifecycleExt, attributes(ext))]
 pub fn derive_lifecycle_ext(input: TokenStream) -> TokenStream {
     ext::derive_family("LifecycleExt", input.into()).into()
 }
 
-/// Gives a component one family of modifiers: what it is to a screen reader.
-#[proc_macro_derive(AccessibilityExt)]
+/// Gives a component one family of modifiers: what it is to a screen reader. See [`macro@ViewExt`].
+#[proc_macro_derive(AccessibilityExt, attributes(ext))]
 pub fn derive_accessibility_ext(input: TokenStream) -> TokenStream {
     ext::derive_family("AccessibilityExt", input.into()).into()
 }
 
-/// Gives a component one family of modifiers: modifiers of the app's own.
-#[proc_macro_derive(ModifierExt)]
+/// Gives a component one family of modifiers: modifiers of the app's own. See [`macro@ViewExt`].
+#[proc_macro_derive(ModifierExt, attributes(ext))]
 pub fn derive_modifier_ext(input: TokenStream) -> TokenStream {
     ext::derive_family("ModifierExt", input.into()).into()
 }

@@ -196,9 +196,10 @@ pub mod __private {
         ElgNew, Interpolated, Missing, ReadPlain, ReadReactive, Reader, if_view, match_view,
     };
     pub use crate::layout::{ChildrenOfElement, ChildrenOfLayout, LayoutArg};
+    pub use elg_ui::__elg_only;
     pub use elg_ui::ext::{
         AccessibilityExt, AnimationExt, EnvironmentExt, EventExt, LayoutExt, LifecycleExt,
-        Modified, ModifierExt, ModifierFn, OverlayExt, StyleExt, TextExt,
+        Modified, ModifierExt, ModifierFn, OverlayExt, StyleExt, TextExt, ViewModifiers,
     };
     pub use elg_ui::{Children, Component, ImageSource, IntoView, View};
 

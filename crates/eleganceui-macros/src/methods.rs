@@ -144,7 +144,7 @@ fn witness_helper(
     }
 }
 
-fn helpers(
+pub(crate) fn helpers(
     sig: &Signature,
     vis: &Visibility,
     attrs: &[syn::Attribute],
