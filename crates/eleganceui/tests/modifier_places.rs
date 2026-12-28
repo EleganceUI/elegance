@@ -113,6 +113,105 @@ fn modifiers_as_a_value_are_added_to_those_there_are() {
     assert_eq!(size_of(field), (52.0, 62.0));
 }
 
+/// Derives its families one by one, each of which has a place.
+#[component]
+#[derive(LayoutExt, EventExt)]
+fn Search(modifiers: ViewModifiers, #[ext(EventExt)] input: ViewModifiers) -> impl IntoView {
+    elg! {
+        VStack(spacing: 0) {
+            Rectangle().frame(40, 30)
+            Rectangle().frame(40, 20).modifiers(input)
+        }
+        .modifiers(modifiers)
+    }
+}
+
+/// Takes events and nothing else, in the box alone.
+#[component]
+#[derive(ViewExt)]
+#[ext(only(EventExt))]
+fn Key(#[ext(EventExt)] input: ViewModifiers) -> impl IntoView {
+    elg! {
+        VStack(spacing: 0) {
+            Rectangle().frame(40, 30)
+            Rectangle().frame(40, 20).modifiers(input)
+        }
+    }
+}
+
+/// Writes one family by hand, and derives the others.
+#[derive(Default, ViewExt)]
+#[ext(except(EventExt))]
+struct Dial {
+    modifiers: ViewModifiers,
+    #[ext(EventExt)]
+    input: ViewModifiers,
+}
+
+impl EventExt for Dial {
+    fn add_event(mut self, modifier: impl ModifierFn) -> Self {
+        self.input.push(modifier);
+
+        self
+    }
+}
+
+impl Component for Dial {
+    fn body(&self) -> impl IntoView {
+        elg! {
+            VStack(spacing: 0) {
+                Rectangle().frame(40, 30)
+                Rectangle().frame(40, 20).modifiers(self.input.clone())
+            }
+            .modifiers(self.modifiers.clone())
+        }
+    }
+}
+
+/// How many of two clicks a view of 40 by 50 points counts, one at its top and one in the box at its bottom.
+fn clicks_in_the_box(view: impl Fn(State<i32>) -> View) -> i32 {
+    let count = State::new(0);
+
+    assert_eq!(size_of(view(count)), (40.0, 50.0));
+
+    click(view(count), Point::new(10.0, 10.0));
+    assert_eq!(count.get(), 0, "the click was above the box");
+
+    click(view(count), Point::new(10.0, 40.0));
+
+    count.get()
+}
+
+#[test]
+fn families_that_are_derived_one_by_one_have_their_places() {
+    let clicks = clicks_in_the_box(|count| {
+        elg! { Search().on_click(move |_| count.set(count.get() + 1)).padding(0) }.into_view()
+    });
+
+    assert_eq!(clicks, 1);
+}
+
+#[test]
+fn a_family_that_only_names_has_its_place() {
+    let clicks = clicks_in_the_box(|count| {
+        elg! { Key().on_click(move |_| count.set(count.get() + 1)) }.into_view()
+    });
+
+    assert_eq!(clicks, 1);
+}
+
+#[test]
+fn a_family_written_by_hand_can_have_a_place_beside_those_derived() {
+    let clicks = clicks_in_the_box(|count| {
+        Dial::default()
+            .on_click(move |_| count.set(count.get() + 1))
+            .padding(0.0)
+            .into_view()
+    });
+
+    assert_eq!(clicks, 1);
+}
+
 /// Where nothing is derived, a `ViewModifiers` is a prop as another.
 #[component]
 fn Rows(look: ViewModifiers) -> impl IntoView {

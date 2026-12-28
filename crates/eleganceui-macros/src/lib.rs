@@ -102,8 +102,9 @@ pub fn modifier_family(hook: TokenStream, input: TokenStream) -> TokenStream {
 /// }
 /// ```
 ///
-/// A family that no field takes is an error. `only(..)` on a struct needs a `ViewModifiers` too; a function that has none
-/// is given one, whose modifiers go around it.
+/// A family that no field takes is an error, and so is a field for a family that the component does not have. The single
+/// modifiers of `only(..)` go to the `ViewModifiers` without an `#[ext(..)]`, which a struct needs to have; a function
+/// that has none is given one, whose modifiers go around it.
 #[proc_macro_derive(ViewExt, attributes(ext))]
 pub fn derive_view_ext(input: TokenStream) -> TokenStream {
     ext::derive_every_family(input.into()).into()

@@ -62,7 +62,7 @@ fn Field(
 }
 ```
 
-A `ViewModifiers` that the body forgets drops its modifiers. In a function the compiler warns of the unused variable; in a struct nothing does.
+A family that no `ViewModifiers` takes is an error, and so is an `#[ext(...)]` that names a family the component does not have. A `ViewModifiers` that the body forgets drops its modifiers. In a function the compiler warns of the unused variable; in a struct nothing does.
 
 ### Structs
 

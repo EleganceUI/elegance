@@ -496,10 +496,55 @@ impl Places {
             ));
         }
 
-        Ok(families
+        let checks = self.checks(input, families);
+        let families = families
             .iter()
-            .filter_map(|family| Some(family_in(input, family, self.for_family(family)?)))
-            .collect())
+            .filter_map(|family| Some(family_in(input, family, self.for_family(family)?)));
+
+        Ok(quote!(#(#families)* #checks))
+    }
+
+    /// A check for each family that a field takes and that is not one of `derived`: that the component has it in another
+    /// way, or the field would stay empty. A derive sees neither the other derives nor what is written by hand, so it is
+    /// the compiler that is asked. All of a check is where the field names the family, so that is where its error is, and
+    /// the compiler says it once however many derives ask.
+    fn checks(&self, input: &DeriveInput, derived: &[&str]) -> TokenStream {
+        let (generics, arguments, where_clause) = input.generics.split_for_impl();
+
+        self.named
+            .iter()
+            .filter(|(family, _)| !derived.iter().any(|derived| family == derived))
+            .map(|(family, place)| {
+                let component = Ident::new(&input.ident.to_string(), family.span());
+                let message = format!(
+                    "`{place}` takes the modifiers of `{family}`, which `{component}` does not have"
+                );
+                let note = format!(
+                    "derive `{family}`, or take it out of this `#[ext(..)]`: the modifiers that `only(..)` names one \
+                     by one go to the `ViewModifiers` that has none"
+                );
+
+                quote_spanned! {family.span()=>
+                    const _: () = {
+                        #[diagnostic::on_unimplemented(
+                            message = #message,
+                            label = "nothing is ever put here",
+                            note = #note
+                        )]
+                        trait HasFamily {}
+
+                        impl<C: ::eleganceui::__private::#family> HasFamily for C {}
+
+                        #[allow(dead_code)]
+                        fn check #generics () #where_clause {
+                            fn has_family<C: HasFamily>() {}
+
+                            has_family::<#component #arguments>()
+                        }
+                    };
+                }
+            })
+            .collect()
     }
 
     /// The modifiers of `#[ext(only(..))]`, each a method of the component; a family that is named is all of its own.
@@ -745,6 +790,38 @@ mod tests {
 
         assert!(all.contains("take the same families"), "{all}");
         assert!(one.contains("takes `EventExt` already"), "{one}");
+    }
+
+    #[test]
+    fn a_field_for_a_family_that_is_not_derived_is_checked() {
+        let field = quote! {
+            struct Field<T: Clone> {
+                label: T,
+                modifiers: ViewModifiers,
+                #[ext(EventExt)]
+                input: ViewModifiers,
+            }
+        };
+        let check = "has_family :: < Field < T > > ()";
+
+        let left_out = derive_every_family(quote!(#[ext(except(EventExt))] #field)).to_string();
+        let not_named = derive_every_family(quote!(#[ext(only(padding))] #field)).to_string();
+        let of_another = derive_family("LayoutExt", field.clone()).to_string();
+
+        for out in [left_out, not_named, of_another] {
+            assert!(out.contains(check), "{out}");
+            assert!(
+                out.contains("`input` takes the modifiers of `EventExt`"),
+                "{out}"
+            );
+        }
+
+        let every = derive_every_family(field.clone()).to_string();
+        let of_its_own = derive_family("EventExt", field).to_string();
+
+        for out in [every, of_its_own] {
+            assert!(!out.contains(check), "{out}");
+        }
     }
 
     #[test]
