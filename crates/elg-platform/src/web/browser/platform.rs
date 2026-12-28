@@ -134,4 +134,12 @@ impl Platform for WebPlatform {
     fn can_wait(&self) -> bool {
         false
     }
+
+    #[cfg(feature = "webview")]
+    fn webview_backend(&self, window: WindowId) -> Option<Rc<dyn crate::webview::WebViewBackend>> {
+        self.window
+            .as_ref()
+            .filter(|w| w.id() == window)
+            .map(|_| Rc::new(super::webview::WebIframeBackend::new(self.mount.clone())) as _)
+    }
 }

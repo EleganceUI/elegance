@@ -85,6 +85,7 @@
 //! | `dxc` | No | Statically links DXC on Windows for app-side wgpu shaders (requires Visual Studio C++ ATL). |
 //! | `patched-wgpu-hal` | No | Opts into the repository's patched `wgpu-hal` swapchain and DX12 shader cache hooks. |
 //! | `test-utils` | No | Exposes `eleganceui::test` (`elg-test`) for displayless headless component and app testing. |
+//! | `webview` | No | Enables embedded cross-platform [`WebView`] and [`WebViewHandle`] support (WebView2 on Windows, `<iframe>` on WebAssembly). |
 //!
 //! # Platform Notes
 //!
