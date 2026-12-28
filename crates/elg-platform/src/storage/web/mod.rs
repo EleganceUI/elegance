@@ -6,7 +6,9 @@
 mod cookie;
 mod header;
 mod jar;
+mod secret;
 
 pub use cookie::{Cookie, Expiry, SameSite};
 pub use header::{cookie_to_header, cookies_from_header, is_sent_to};
 pub use jar::{CookieJar, Cookies, cookies};
+pub use secret::{cookie_of_secret, secret_of_cookies};

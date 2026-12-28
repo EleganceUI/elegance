@@ -3,9 +3,11 @@
 use elg_core::{Error, ErrorKind, Result};
 use elg_platform::storage::web::{Cookie, CookieJar, Expiry};
 use elg_platform::storage::{
-    AppId, AppStorage, KeyValues, MemoryValues, StorageBackend, Value, use_storage,
+    AppId, AppStorage, KeyValues, MemoryValues, Reply, Secret, SecretError, SecretStore,
+    StorageBackend, Value, use_storage,
 };
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
@@ -27,6 +29,7 @@ pub struct FakeStorage {
     saved: FakeValues,
     session: FakeValues,
     cookies: FakeCookies,
+    secrets: FakeSecrets,
 }
 
 impl FakeStorage {
@@ -47,6 +50,13 @@ impl FakeStorage {
         self.saved.set_error(message);
         self.session.set_error(message);
         self.cookies.lock().error = message.map(str::to_owned);
+        self.set_secret_error(message.map(|message| Error::platform(message).into()));
+    }
+
+    /// Makes every use of the secure storage alone fail with `error`, as a keychain that is locked does, or work again
+    /// with `None`.
+    pub fn set_secret_error(&self, error: Option<SecretError>) {
+        self.secrets.lock().error = error;
     }
 
     /// The cookies that are set and not over, with all that they were set with, which a page does not see. A cookie is
@@ -72,6 +82,10 @@ impl StorageBackend for FakeStorage {
 
     fn session(&self) -> &dyn KeyValues {
         &self.session
+    }
+
+    fn secrets(&self) -> Option<&dyn SecretStore> {
+        Some(&self.secrets)
     }
 
     fn cookies(&self) -> Option<&dyn CookieJar> {
@@ -122,6 +136,76 @@ impl KeyValues for FakeValues {
     fn clear(&self, app: &AppId) -> Result<()> {
         self.values()?.clear(app)
     }
+}
+
+/// Secrets in memory, that are answered at once.
+#[derive(Default)]
+struct FakeSecrets {
+    state: Mutex<SecretState>,
+}
+
+#[derive(Default)]
+struct SecretState {
+    /// By the id of the app, in lower case, and the key.
+    secrets: HashMap<(String, String), Secret>,
+    error: Option<SecretError>,
+}
+
+impl FakeSecrets {
+    fn lock(&self) -> MutexGuard<'_, SecretState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Answers what `ask` gives, or the error that was set.
+    fn answer<T>(
+        &self,
+        reply: Reply<std::result::Result<T, SecretError>>,
+        ask: impl FnOnce(&mut HashMap<(String, String), Secret>) -> T,
+    ) {
+        let answer = {
+            let mut state = self.lock();
+
+            match state.error.clone() {
+                Some(error) => Err(error),
+                None => Ok(ask(&mut state.secrets)),
+            }
+        };
+
+        reply.send(answer);
+    }
+}
+
+impl SecretStore for FakeSecrets {
+    fn get(
+        &self,
+        app: &AppId,
+        key: &str,
+        reply: Reply<std::result::Result<Option<Secret>, SecretError>>,
+    ) {
+        self.answer(reply, |secrets| secrets.get(&name(app, key)).cloned());
+    }
+
+    fn set(
+        &self,
+        app: &AppId,
+        key: &str,
+        secret: Secret,
+        reply: Reply<std::result::Result<(), SecretError>>,
+    ) {
+        self.answer(reply, |secrets| {
+            secrets.insert(name(app, key), secret);
+        });
+    }
+
+    fn remove(&self, app: &AppId, key: &str, reply: Reply<std::result::Result<(), SecretError>>) {
+        self.answer(reply, |secrets| {
+            secrets.remove(&name(app, key));
+        });
+    }
+}
+
+fn name(app: &AppId, key: &str) -> (String, String) {
+    (app.folded().to_owned(), key.to_owned())
 }
 
 /// The cookies of a page that is at the root of its site.

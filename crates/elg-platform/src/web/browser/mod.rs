@@ -11,6 +11,7 @@ mod init;
 mod listen;
 mod platform;
 mod schedule;
+mod secrets;
 mod shared;
 mod storage;
 mod text_field;

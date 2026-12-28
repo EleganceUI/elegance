@@ -8,7 +8,7 @@
 //! - `windowing`: the windows, input, clipboard and the tree for screen readers, with winit.
 //! - `desktop::native`: dialogs, notifications, badge and progress, and the tray icon.
 //! - `media`: cameras and video.
-//! - `storage::native`: the preferences of macOS, and files elsewhere.
+//! - `storage::native`: the preferences of macOS, and files elsewhere, and the keychain of each system.
 
 mod api;
 pub mod desktop;

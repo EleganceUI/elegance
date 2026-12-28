@@ -127,11 +127,14 @@ mod layout;
 pub mod prelude;
 mod shapes;
 
-/// What an app saves, under the id that `App::id` gives it: `storage::kv()` for settings and other small values, and
-/// `storage::session()` for those that last as long as the app runs. What a platform implements (`StorageBackend` and
+/// What an app saves, under the id that `App::id` gives it: `storage::kv()` for settings and other small values,
+/// `storage::session()` for those that last as long as the app runs, and `storage::secure()` for secrets. What a platform implements (`StorageBackend` and
 /// its parts) is not for apps, and is not here.
 pub mod storage {
-    pub use elg_platform::storage::{FromValue, KeyValueStore, MAX_KEY_BYTES, Value, kv, session};
+    pub use elg_platform::storage::{
+        Answer, FromValue, KeyValueStore, MAX_KEY_BYTES, MAX_SECRET_BYTES, MAX_SECRET_KEY_BYTES,
+        Secret, SecretAnswer, SecretError, SecureStorage, Value, kv, secure, session,
+    };
 
     /// What only a browser has: the cookies of the page. It is in every build, and an error that says so elsewhere.
     pub mod web {
