@@ -1561,3 +1561,38 @@ fn where_a_line_wraps_the_caret_is_at_the_start_of_the_next_one_and_not_at_its_e
     key(&mut window, Key::Home, none());
     assert_eq!(selection.peek(), TextSelection::caret(second));
 }
+
+// --- What the app writes meanwhile ---
+
+#[test]
+fn a_key_is_for_what_the_app_made_of_the_one_before_it() {
+    let content = text("");
+    let mut window = field_in(
+        TextField::new("Message", content)
+            .on_key(move |event| {
+                let sends = event.kind == KeyKind::Down && event.key == Key::Enter;
+
+                if sends {
+                    content.set(String::new());
+                }
+
+                sends
+            })
+            .into_view()
+            .frame(160.0, 32.0),
+    );
+
+    window.frame();
+    window
+        .focus
+        .focus(window.focus.first_focusable(window.root), false, false);
+    type_(&mut window, "Hello");
+
+    // Both come before the next frame, as where the app is busy for a moment.
+    window.events.key(KeyEvent::new(KeyKind::Down, Key::Enter));
+    window
+        .events
+        .text_input(&TextInputEvent::Commit("a".to_owned()));
+    window.frame();
+    assert_eq!(content.get(), "a");
+}
