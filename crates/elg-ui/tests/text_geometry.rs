@@ -8,8 +8,8 @@ use elg_platform::Key;
 use elg_reactive::{Binding, State, flush_effects};
 use elg_render::display::{Command, GlyphRun};
 use elg_ui::{
-    EffectsExt, ForEach, PlainTextFieldStyle, Prop, ScrollPosition, ScrollView, TextArea,
-    TextField, TextGeometry, TextSelection, VStack, ViewExt,
+    ForEach, LayoutExt, PlainTextFieldStyle, Prop, ScrollPosition, ScrollView, StyleExt, TextArea,
+    TextField, TextGeometry, TextSelection, VStack,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
