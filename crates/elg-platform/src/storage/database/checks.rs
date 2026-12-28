@@ -457,6 +457,19 @@ async fn a_later_version_is_not_opened_and_ends_an_earlier_one() {
         Err(DatabaseError::Outdated)
     );
     assert_eq!(earlier.get("notes", 1).await, Err(DatabaseError::Outdated));
+    // Also where there is nothing to ask of it.
+    assert_eq!(
+        earlier.commit(Transaction::new()).await,
+        Err(DatabaseError::Outdated)
+    );
+    assert_eq!(
+        earlier.query("notes", Query::all().limit(0)).await,
+        Err(DatabaseError::Outdated)
+    );
+    assert_eq!(
+        earlier.count("notes", Query::all().range(2..1)).await,
+        Err(DatabaseError::Outdated)
+    );
     assert_eq!(found(&later, Query::all()).await, [1]);
     drop(later);
 

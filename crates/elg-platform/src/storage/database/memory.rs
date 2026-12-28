@@ -101,6 +101,10 @@ impl DatabaseConnection for MemoryConnection {
 
         reply.send(written);
     }
+
+    fn check(&self, reply: Reply<Result<()>>) {
+        reply.send(self.stored().map(drop));
+    }
 }
 
 impl MemoryConnection {

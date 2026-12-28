@@ -561,9 +561,18 @@ fn an_open_database_fails_with_the_error_that_a_test_sets_and_works_again() {
 
     storage.set_database_error(Some(DatabaseError::Outdated));
     assert_eq!(block_on(notes.commit(add())), Err(DatabaseError::Outdated));
+    assert_eq!(
+        block_on(notes.commit(Transaction::new())),
+        Err(DatabaseError::Outdated)
+    );
+    assert_eq!(
+        block_on(notes.query("notes", Query::all().limit(0))),
+        Err(DatabaseError::Outdated)
+    );
 
     storage.set_database_error(None);
     assert_eq!(block_on(notes.commit(add())), Ok(()));
+    assert_eq!(block_on(notes.commit(Transaction::new())), Ok(()));
 }
 
 #[test]

@@ -36,6 +36,9 @@ pub trait DatabaseConnection {
 
     /// Does `writes` one after the other, all of them or none. It is answered when they are saved.
     fn write(&self, writes: Vec<Write>, reply: Reply<Result<()>>);
+
+    /// Says whether the database can still be used, for a call that has nothing to ask of it.
+    fn check(&self, reply: Reply<Result<()>>);
 }
 
 /// Records between two keys, in the order of the keys. Of those that an index has the same bytes for, it is that of

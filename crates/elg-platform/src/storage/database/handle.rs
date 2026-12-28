@@ -118,7 +118,7 @@ impl Database {
 
         match self.scan(table, query) {
             Ok(Some(scan)) => self.connection.count(scan, reply),
-            Ok(None) => reply.send(Ok(0)),
+            Ok(None) => self.answer_nothing(0, reply),
             Err(error) => reply.send(Err(error)),
         }
 
@@ -140,7 +140,7 @@ impl Database {
         let (reply, answer) = answer(Err(stopped()));
 
         match transaction.into_writes(&self.tables) {
-            Ok(writes) if writes.is_empty() => reply.send(Ok(())),
+            Ok(writes) if writes.is_empty() => self.connection.check(reply),
             Ok(writes) => self.connection.write(writes, reply),
             Err(error) => reply.send(Err(error)),
         }
@@ -151,9 +151,19 @@ impl Database {
     fn read(&self, table: &str, query: Query, reply: Reply<Result<Vec<Record>>>) {
         match self.scan(table, query) {
             Ok(Some(scan)) => self.connection.read(scan, reply),
-            Ok(None) => reply.send(Ok(Vec::new())),
+            Ok(None) => self.answer_nothing(Vec::new(), reply),
             Err(error) => reply.send(Err(error)),
         }
+    }
+
+    /// Answers a call that no record can be meant by with `nothing`, or with why the database can't be used any more, as
+    /// it answers every other call.
+    fn answer_nothing<T: Send + 'static>(&self, nothing: T, reply: Reply<Result<T>>) {
+        let (checked, _) = answer_by(Err(stopped()), |checked: Result<()>| {
+            reply.send(checked.map(|()| nothing));
+        });
+
+        self.connection.check(checked);
     }
 
     fn scan(&self, table: &str, query: Query) -> Result<Option<Scan>> {
