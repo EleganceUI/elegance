@@ -6,15 +6,19 @@ mod cookies;
 mod desktop;
 mod dom;
 mod drops;
+mod given;
 mod history;
 mod init;
 mod listen;
+mod picker;
 mod platform;
 mod schedule;
 mod shared;
 mod storage;
 mod text_field;
 mod values;
+#[cfg(feature = "webview")]
+mod webview;
 mod window;
 
 pub use desktop::WebDesktop;

@@ -29,6 +29,8 @@ default = ["app"]
 # Full app-loop harness (`AppHarness`, `Counting`, `Seen`) on top of `elg-app`. Turning this off lets
 # view-layer tests use `TestWindow`, `FakeClipboard`, `FakeDesktop`, and `TestClock` without building `elg-app`.
 app = ["dep:elg-app"]
+# Headless `FakeWebView` / `FakeWebViewHost` test doubles for `WebView` and `WebViewHandle`.
+webview = ["elg-platform/webview", "elg-ui/webview"]
 
 [lints]
 workspace = true

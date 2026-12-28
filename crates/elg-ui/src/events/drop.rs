@@ -8,7 +8,7 @@
 //! [`WindowKey`](crate::WindowKey). To catch drops that no inner view handles across any window,
 //! register a fallback with `App::on_drop` / `App::on_drop_with`.
 //!
-//! To read dropped files on both desktop and web, use `eleganceui::desktop::read_file`: on the web
+//! To read dropped files on both desktop and web, use `eleganceui::files::read_file`: on the web
 //! the browser gives dropped bytes rather than a filesystem path, and `read_file` resolves the
 //! synthetic paths delivered to drop handlers.
 
@@ -47,7 +47,7 @@ impl DropOptions {
     }
 
     /// Takes files that are dropped on the view, with the drop position in the view's own
-    /// coordinates. Use `eleganceui::desktop::read_file` to read dropped files on every platform:
+    /// coordinates. Use `eleganceui::files::read_file` to read dropped files on every platform:
     /// in a browser, which gives a dropped file's bytes rather than a filesystem path, each path
     /// refers to the in-memory copy kept by the page.
     pub fn files(mut self, action: impl FnMut(&[PathBuf], Point) + 'static) -> Self {
