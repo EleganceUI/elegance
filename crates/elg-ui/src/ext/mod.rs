@@ -151,8 +151,12 @@ impl ViewModifiers {
 /// Equal where they make the same of a view, so that a component whose modifiers did not change is kept.
 impl PartialEq for ViewModifiers {
     fn eq(&self, other: &Self) -> bool {
-        self.given.len() == other.given.len()
-            && self
+        if self.given.len() != other.given.len() {
+            return false;
+        }
+
+        self.given.is_empty()
+            || self
                 .around(View::empty())
                 .same_as(&other.around(View::empty()))
     }
