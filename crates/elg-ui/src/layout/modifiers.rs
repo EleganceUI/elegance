@@ -1225,8 +1225,8 @@ struct ResolvedFlexibleFrame {
     alignment: Alignment,
 }
 
-/// The offer a flexible frame passes on on one axis: clamped into the bounds, and the ideal length
-/// where nothing is offered.
+/// The offer a flexible frame passes on on one axis: clamped into the bounds, and where nothing is
+/// offered the ideal length, or the only one that bounds which meet leave.
 fn clamp_proposal(
     proposed: Option<f32>,
     min: Option<f32>,
@@ -1237,7 +1237,7 @@ fn clamp_proposal(
     let ideal = finite_non_negative(ideal);
     let max = non_nan_non_negative(max);
     let Some(mut length) = proposed.filter(|v| !v.is_nan()) else {
-        return ideal;
+        return ideal.or(min.filter(|_| min == max));
     };
 
     if let Some(min) = min {
