@@ -29,10 +29,11 @@ fn an_app_installs_the_media_of_the_system_and_a_camera_without_a_device_says_so
 
     camera.start();
 
-    // The thread that looks for a camera finds none, and says so.
+    // The thread that looks for a camera finds none, and says so and then that it is not running: two tasks.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
 
-    while camera.error().is_empty() && std::time::Instant::now() < deadline {
+    while (camera.error().is_empty() || camera.is_running()) && std::time::Instant::now() < deadline
+    {
         run_ui_tasks();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }

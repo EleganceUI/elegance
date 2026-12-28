@@ -60,6 +60,8 @@ pub(super) async fn keep_folders(source: &str, files: Vec<web_sys::File>) -> Vec
         } else {
             None
         };
+        // It can have grown since the browser said how large it is.
+        let bytes = bytes.filter(|bytes| bytes.len() as f64 <= room);
 
         match &bytes {
             Some(bytes) => room -= bytes.len() as f64,
