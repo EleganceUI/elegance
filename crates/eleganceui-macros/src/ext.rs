@@ -381,9 +381,15 @@ fn is_a_family(name: &Ident) -> syn::Result<()> {
     ))
 }
 
-/// Whether a component has `#[ext(only(..))]`, whose modifiers need a place in it.
-pub fn takes_only(attrs: &[Attribute]) -> bool {
-    matches!(Choice::of(attrs), Ok(Choice::Only(_)))
+/// Whether a component has single modifiers, as of `#[ext(only(padding))]`, which need a place in it. The families that
+/// `only(..)` names do not: they go where they would if they were derived.
+pub fn takes_single_modifiers(attrs: &[Attribute]) -> bool {
+    match Choice::of(attrs) {
+        Ok(Choice::Only(names)) => names
+            .iter()
+            .any(|name| hook_of(&name.to_string()).is_none()),
+        _ => false,
+    }
 }
 
 /// Where a component puts the modifiers it is given: its fields that are `ViewModifiers`. One that has none has them

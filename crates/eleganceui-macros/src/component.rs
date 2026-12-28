@@ -210,7 +210,7 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
     // Modifiers one by one are kept in the component. Where the function does not ask for them, they go around what
     // it returns.
     let kept = format_ident!("__elg_modifiers");
-    let keeps_modifiers = crate::ext::takes_only(&derives)
+    let keeps_modifiers = crate::ext::takes_single_modifiers(&derives)
         && !props
             .iter()
             .any(|p| p.ext.is_empty() && is_type(&p.ty, "ViewModifiers"));
@@ -456,5 +456,26 @@ mod tests {
         .expect_err("duplicate default must fail");
 
         assert!(err.to_string().contains("duplicate `default`"), "{err}");
+    }
+
+    #[test]
+    fn a_component_keeps_modifiers_of_its_own_only_for_single_ones() {
+        let keeps = |only: proc_macro2::TokenStream| {
+            let component = quote! {
+                #[derive(ViewExt)]
+                #[ext(only(#only))]
+                fn Field(#[ext(EventExt)] input: ViewModifiers) -> impl IntoView {
+                    Rectangle().modifiers(input)
+                }
+            };
+
+            expand_inner(quote!(), component)
+                .expect("expands")
+                .to_string()
+                .contains("__elg_modifiers")
+        };
+
+        assert!(keeps(quote!(padding, EventExt)));
+        assert!(!keeps(quote!(EventExt)));
     }
 }
