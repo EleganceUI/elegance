@@ -183,9 +183,25 @@ system = [
     "elg-media/image-jpeg",
 ]
 
-# The databases (`storage::database`): SQLite, which is compiled in.
-database = ["dep:rusqlite"]
-# The checks that every backend of a database passes (`storage::database::checks`), for the tests of other crates.
+# The databases (`storage::database`): SQLite, which is compiled in, and IndexedDB on the web.
+database = [
+    "dep:rusqlite",
+    "web-sys/IdbCursor",
+    "web-sys/IdbCursorDirection",
+    "web-sys/IdbCursorWithValue",
+    "web-sys/IdbDatabase",
+    "web-sys/IdbFactory",
+    "web-sys/IdbIndex",
+    "web-sys/IdbKeyRange",
+    "web-sys/IdbObjectStore",
+    "web-sys/IdbObjectStoreParameters",
+    "web-sys/IdbOpenDbRequest",
+    "web-sys/IdbRequest",
+    "web-sys/IdbTransaction",
+    "web-sys/IdbTransactionMode",
+    "web-sys/IdbVersionChangeEvent",
+]
+# The checks that every backend of a database passes (`storage::database::checks`), for `examples/database-checks.rs`.
 database-checks = []
 
 [dev-dependencies]

@@ -3,6 +3,8 @@
 mod accessibility;
 mod clipboard;
 mod cookies;
+#[cfg(feature = "database")]
+mod database;
 mod desktop;
 mod dom;
 mod drops;

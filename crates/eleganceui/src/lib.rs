@@ -137,7 +137,7 @@ pub mod storage {
         Secret, SecretAnswer, SecretError, SecureStorage, Value, kv, secure, session,
     };
 
-    /// Records in tables, with indexes and transactions: SQLite on a desktop, and not on the web yet (the feature
+    /// Records in tables, with indexes and transactions: SQLite on a desktop and IndexedDB on the web (the feature
     /// `database`).
     #[cfg(feature = "database")]
     pub mod database {

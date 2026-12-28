@@ -14,6 +14,8 @@ eleganceui.workspace = true
 eleganceui-wgpu.workspace = true
 elg-geometry.workspace = true
 elg-paint.workspace = true
+# For `database-checks`, which runs the checks of the databases.
+elg-platform = { workspace = true, optional = true }
 # For the examples that draw with wgpu themselves (`wgpu-image`, `wgpu-direct`).
 wgpu.workspace = true
 pollster = "0.4"
@@ -28,6 +30,8 @@ hotreload = ["eleganceui/hotreload"]
 puffin = ["eleganceui/puffin"]
 # For the pages of the web: WebGL where the browser has no WebGPU (`cargo xtask web` builds both).
 webgl = ["eleganceui/webgl"]
+# For `database-checks`. The other examples build no SQLite.
+database-checks = ["eleganceui/database", "dep:elg-platform", "elg-platform/database-checks"]
 
 # A counter, the smallest app.
 [[example]]
@@ -53,6 +57,12 @@ path = "text.rs"
 [[example]]
 name = "storage"
 path = "storage.rs"
+
+# The checks that every backend of a database passes, for a browser, which no test of the workspace runs in.
+[[example]]
+name = "database-checks"
+path = "database-checks.rs"
+required-features = ["database-checks"]
 
 # A text with links and views in it, and an input that shows the same.
 [[example]]
@@ -207,6 +217,11 @@ title = "Text"
 title = "Storage"
 features = ["inspector"]
 # Shows no italic or mono text: the page fetches Inter before the program starts (see the counter).
+early-fonts = ["Inter"]
+
+[package.metadata.web.database-checks]
+title = "Checks of the databases"
+features = ["database-checks"]
 early-fonts = ["Inter"]
 
 [package.metadata.web.router]

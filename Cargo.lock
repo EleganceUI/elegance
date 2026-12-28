@@ -1128,6 +1128,7 @@ dependencies = [
  "eleganceui-wgpu",
  "elg-geometry",
  "elg-paint",
+ "elg-platform",
  "pollster 0.4.0",
  "wgpu",
 ]

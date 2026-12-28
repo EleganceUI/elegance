@@ -175,7 +175,7 @@ cargo elegance web --serve
 
 Inside this repository, `cargo xtask web counter --serve` builds any example through the same tool.
 
-See [Getting Started](docs/getting-started.md) for Cargo feature flags (`inspector`, `image-formats`, `hotreload`, `webgl`, `test-utils`, `puffin`, `embedded-icons`, `dxc`, `patched-wgpu-hal`) and platform notes.
+See [Getting Started](docs/getting-started.md) for Cargo feature flags (`inspector`, `image-formats`, `database`, `hotreload`, `webgl`, `test-utils`, `puffin`, `embedded-icons`, `dxc`, `patched-wgpu-hal`) and platform notes.
 
 ## Platforms
 

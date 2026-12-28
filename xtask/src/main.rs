@@ -73,6 +73,20 @@ fn wasm_check() -> bool {
             ],
         ),
         (
+            "database-checks example (databases)",
+            &[
+                "check",
+                "--target",
+                target,
+                "-p",
+                "eleganceui-examples",
+                "--features",
+                "database-checks",
+                "--example",
+                "database-checks",
+            ],
+        ),
+        (
             "wasm clippy (elg-platform, elg-app)",
             &[
                 "clippy",
@@ -82,6 +96,8 @@ fn wasm_check() -> bool {
                 "elg-platform",
                 "-p",
                 "elg-app",
+                "--features",
+                "elg-platform/database",
                 "--",
                 "-D",
                 "warnings",

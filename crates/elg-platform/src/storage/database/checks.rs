@@ -1,6 +1,7 @@
 //! What every backend has to do, as an app sees it: one set of checks, that runs on SQLite, in memory and in a browser.
 //!
-//! It panics where something is not as it has to be.
+//! The tests of the crates run it, and `examples/database-checks.rs` in a page. It panics where something is not as it
+//! has to be.
 
 use super::{Database, DatabaseError, Key, Query, Record, Schema, Transaction, database};
 use elg_core::{Error, ErrorKind};

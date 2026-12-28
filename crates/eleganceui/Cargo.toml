@@ -55,7 +55,8 @@ dxc = ["elg-app/dxc"]
 # another size unstretched, and the renderer's shaders come compiled. The feature says that the patch is there; it does
 # not make it, and an app that turns it on without the patch fails to build on Windows.
 patched-wgpu-hal = ["elg-app/patched-wgpu-hal"]
-# Databases (`eleganceui::storage::database`): SQLite, which is compiled in and needs a C compiler. Not on the web yet.
+# Databases (`eleganceui::storage::database`): SQLite on a desktop, which is compiled in and needs a C compiler, and
+# IndexedDB on the web.
 database = ["elg-app/database"]
 # Headless testing helpers (`eleganceui::test`, re-exporting `elg-test`) for testing views and apps
 # without a display.
