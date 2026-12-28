@@ -61,7 +61,7 @@ Every styleable control follows one uniform extension contract:
    - **Per-overlay / per-selection**: Pass `.style(...)` on `AlertOptions`, `PopoverOptions`,
      `SheetOptions`, `TooltipOptions`, or `ContextMenuOptions`, and `.row_style(...)` on
      `SelectionOptions`.
-   - **Subtree-wide**: Apply `.control_style(...)` (from `ControlStyleExt`) on any view subtree.
+   - **Subtree-wide**: Apply `.control_style(...)` (from `EnvironmentExt`) on any view subtree.
      Pass any built-in style struct directly (for example `.control_style(BorderedButtonStyle)` or
      `.control_style(PlainRowStyle)`), or wrap a custom style in its `Any*Style` wrapper (for
      example `.control_style(AnyButtonStyle::new(MyButtonStyle))`), or set the `*StyleKey` directly

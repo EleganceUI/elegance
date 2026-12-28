@@ -8,9 +8,9 @@ use elg_paint::Color;
 use elg_platform::{Key, Modifiers, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
-    AccessRole, AccessTree, ColorPicker, ComboBox, IntoView, KeyEvent, KeyKind, PointerKind,
-    RangeSlider, Rectangle, ShapeExt, SortOrder, Table, TableColumn, TableSort, TableWidth, Text,
-    View, ViewExt, ZStack, build_accessibility_tree, window_layer,
+    AccessRole, AccessTree, ColorPicker, ComboBox, IntoView, KeyEvent, KeyKind, LayoutExt,
+    PointerKind, RangeSlider, Rectangle, ShapeExt, SortOrder, Table, TableColumn, TableSort,
+    TableWidth, Text, View, ZStack, build_accessibility_tree, window_layer,
 };
 
 fn layered(view: View) -> Window {

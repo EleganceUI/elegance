@@ -32,7 +32,7 @@
 //! |---|---|
 //! | `Name(a, b)` | `Name::elg_new((a, b))` via [`dsl::ElgNew`] |
 //! | `Name(a, key: v)` | Constructs `Name(a)` then calls `.key(v)` |
-//! | `Name { ... }` | Supplies child views or content closures via [`dsl::ElgChildren`] |
+//! | `Name { ... }` | Gives an element the views of its block ([`ChildrenExt`]), or a closure (`{ item in ... }`) |
 //! | `ForEach(xs, id: \|x\| x.id) { x in ... }` | Keyed dynamic list with in-place reconciliation |
 //! | `if cond { ... } else { ... }` | Reactive conditional branch ([`struct@If`]) |
 //! | `match value { pat => View(), ... }` | Reactive branch switching across enum arms |
@@ -40,36 +40,36 @@
 //! | `"{count} left"` | Reactive string closure (`move \|\| format!("{count} left")`) |
 //! | `{ expr }` | Any Rust expression implementing [`IntoView`] |
 //! | `#[component]` | Turns a function into a [`Component`] with prop equality for in-place updates |
+//! | `#[component(constructor)]` | On the impl of a struct: `elg!` makes it with `new`, with its methods as named arguments |
 //! | `#[derive(DotValues)]` | Exposes unit enum variants as `.snake_case` dot shorthands in `elg!` |
+//! | `#[derive(ViewExt)]` | Gives a component every modifier of views; the derive of a family (`LayoutExt`, ...) gives it that one |
+//! | `#[derive(ChildrenExt)]` | Lets a struct with a field `children: Children` take a block |
 //! | `#[derive(Route)]` | Derives [`Routable`] for URL-path [`Router`] enums with stacked layouts and queries |
-//! | `#[elg_builder]` | Adds typed leading-dot helpers (and optional constructor) to custom view builders |
 //! | `asset!("path")` | Embeds bytes from `<crate>/assets/<path>` as an [`ImageSource`] |
 //!
 //! # Finding View Modifiers
 //!
-//! All view modifiers are implemented for every [`IntoView`] via extension traits re-exported in
-//! [`prelude`]. Concrete controls also expose inherent `.style(...)` builders (for example
-//! [`Button::style`], [`TextField::style`]), while subtree-wide styling uses
-//! [`ControlStyleExt::control_style`].
+//! The modifiers of views are in families, each a trait that is re-exported in [`prelude`]. The views of the framework
+//! have all of them. A component has those that it derives: `#[derive(ViewExt)]` for every family, or
+//! `#[derive(LayoutExt, EventExt)]` for the ones named. [`Placement`] is not derived: every view has it.
+//!
+//! Concrete controls also expose inherent `.style(...)` builders (for example [`Button::style`],
+//! [`TextField::style`]), while subtree-wide styling uses [`EnvironmentExt::control_style`].
 //!
 //! | What you want to do | Modifiers | Trait |
 //! |---|---|---|
-//! | Layout, padding, frames, safe areas | `.padding`, `.frame`, `.frame_flexible`, `.relative_frame`, `.container_relative_frame`, `.fixed_size`, `.aspect_ratio`, `.layout_priority`, `.safe_area_padding`, `.ignores_safe_area` | [`ViewExt`] |
-//! | Backgrounds, overlays, borders, masks | `.background`, `.background_in`, `.background_view`, `.overlay`, `.border`, `.hairline_border`, `.outline`, `.mask`, `.backdrop_blur` | [`DecorationExt`], [`BackdropExt`] |
-//! | Opacity, clips, shadows, blur, transforms | `.opacity`, `.corner_radius`, `.continuous_corner_radius`, `.clip_shape`, `.clipped`, `.shadow`, `.inner_shadow`, `.blur`, `.offset`, `.rotation_effect`, `.scale_effect`, `.skew_effect`, `.blend_mode`, `.z_index`, `.allows_hit_testing` | [`EffectsExt`] |
-//! | Lifecycle, tasks, view identity | `.on_appear`, `.on_disappear`, `.on_change`, `.task`, `.task_id`, `.id` | [`LifecycleExt`] |
-//! | Pointer, keyboard, gestures, disabled | `.on_click`, `.on_double_click`, `.on_activate`, `.on_hover_change`, `.hovered`, `.on_pointer`, `.on_key`, `.on_command`, `.on_scroll`, `.on_drag`, `.on_long_press`, `.on_magnify`, `.on_rotate`, `.focused`, `.focusable`, `.disabled`, `.pointer_style`, `.window_drag_area` | [`EventExt`] |
-//! | Focus scopes, traps, focus rings | `.focus_scope`, `.focus_trap`, `.focus_visible`, `.focus_ring` | [`FocusExt`] |
-//! | Transitions, animations, keyframes | `.transition`, `.animation`, `.animates_layout`, `.keyframe_animator`, `.matched_geometry` | [`TransitionExt`], [`ImplicitAnimationExt`], [`LayoutAnimationExt`], [`KeyframeAnimatorExt`], [`MatchedGeometryExt`] |
-//! | Fonts & typography | `.font`, `.font_weight`, `.foreground_style`, `.italic`, `.monospaced_digits`, `.line_spacing`, `.line_height`, `.line_limit`, `.tracking`, `.underline`, `.strikethrough`, `.text_shadow`, `.text_stroke` | [`FontExt`], [`TextExt`] |
-//! | Themes, tokens, styles, environment | `.control_style`, `.theme`, `.color_scheme`, `.tint`, `.tokens`, `.redacted`, `.unredacted`, `.environment`, `.reduced_motion`, `.layout_direction` | [`ControlStyleExt`], [`EnvironmentExt`], [`TintExt`], [`TokensExt`], [`RedactedExt`] |
-//! | Overlays & menus | `.popover`, `.sheet`, `.alert`, `.tooltip`, `.context_menu`, `.floating`, `.floating_container` | [`PopoverExt`], [`SheetExt`], [`AlertExt`], [`TooltipExt`], [`ContextMenuExt`], [`FloatingExt`], [`FloatingContainerExt`] |
-//! | Drag & drop (in-app & OS files) | `.draggable`, `.drop_destination`, `.on_drop` | [`DraggableExt`], [`DropDestinationExt`], [`DropExt`] |
-//! | Selection, grids, split panes, scroll snap | `.selection`, `.grid_cell_columns`, `.grid_cell_alignment`, `.pane_size`, `.pane_visible`, `.scroll_target`, `.layout_value` | [`SelectionExt`], [`GridExt`], [`PaneExt`], [`ScrollExt`], [`LayoutValueExt`] |
-//! | Size & geometry observation | `.on_size_change`, `.on_geometry_change`, `.coordinate_space` | [`SizeObserverExt`], [`GeometryExt`] |
-//! | Accessibility & live regions | `.accessibility_label`, `.accessibility_value`, `.accessibility_hint`, `.accessibility_role`, `.accessibility_live_region`, `.accessibility_hidden`, `.accessibility_action` | [`AccessibilityExt`] |
-//! | Custom modifiers & link handlers | `.modifier`, `.decoration_modifier`, `.effect_modifier`, `.event_modifier`, `.open_url_handler`, `.open_in_new_window_handler` | [`ViewModifierExt`], [`ModifierProtocolsExt`], [`LinkExt`] |
-//! | Shape fill, stroke, trim | `.fill`, `.stroke`, `.stroke_border`, `.trim` | [`ShapeExt`] |
+//! | Padding, frames, safe areas, the size and geometry it has | `.padding`, `.frame`, `.frame_flexible`, `.relative_frame`, `.container_relative_frame`, `.fixed_size`, `.aspect_ratio`, `.safe_area_padding`, `.ignores_safe_area`, `.on_size_change`, `.on_geometry_change`, `.coordinate_space` | [`LayoutExt`] |
+//! | Backgrounds, borders, clips, shadows, filters, transforms | `.background`, `.background_in`, `.background_view`, `.overlay`, `.border`, `.hairline_border`, `.outline`, `.mask`, `.backdrop_blur`, `.opacity`, `.corner_radius`, `.clip_shape`, `.clipped`, `.shadow`, `.inner_shadow`, `.blur`, `.offset`, `.rotation_effect`, `.scale_effect`, `.blend_mode`, `.allows_hit_testing`, `.content_shape`, `.tint`, `.redacted` | [`StyleExt`] |
+//! | Fonts and typography | `.font`, `.font_weight`, `.foreground_style`, `.italic`, `.monospaced_digits`, `.line_spacing`, `.line_height`, `.line_limit`, `.tracking`, `.underline`, `.strikethrough`, `.text_shadow`, `.text_stroke` | [`TextExt`] |
+//! | Pointer, keys, gestures, focus, drag and drop, selection | `.on_click`, `.on_double_click`, `.on_activate`, `.on_hover_change`, `.hovered`, `.on_pointer`, `.on_key`, `.on_command`, `.on_scroll`, `.on_drag`, `.on_long_press`, `.on_magnify`, `.on_rotate`, `.disabled`, `.pointer_style`, `.window_drag_area`, `.focused`, `.focusable`, `.focus_scope`, `.focus_trap`, `.focus_visible`, `.focus_ring`, `.draggable`, `.drop_destination`, `.on_drop`, `.selection` | [`EventExt`] |
+//! | Overlays and menus | `.popover`, `.sheet`, `.alert`, `.tooltip`, `.context_menu`, `.floating`, `.floating_container` | [`OverlayExt`] |
+//! | Animations and keyframes | `.animation`, `.animates_layout`, `.keyframe_animator`, `.matched_geometry` | [`AnimationExt`] |
+//! | Theme, tokens, control styles, links, environment | `.control_style`, `.theme`, `.color_scheme`, `.tokens`, `.environment`, `.reduced_motion`, `.layout_direction`, `.open_url_handler`, `.open_in_new_window_handler` | [`EnvironmentExt`] |
+//! | What runs as it appears or changes, and tasks | `.on_appear`, `.on_disappear`, `.on_change`, `.task`, `.task_id` | [`LifecycleExt`] |
+//! | Accessibility and live regions | `.accessibility_label`, `.accessibility_value`, `.accessibility_hint`, `.accessibility_role`, `.accessibility_live_region`, `.accessibility_hidden`, `.accessibility_action` | [`AccessibilityExt`] |
+//! | Modifiers of your own | `.modifier`, `.modifiers`, `.apply`, `.layout_modifier`, `.decoration_modifier`, `.effect_modifier`, `.event_modifier` | [`ModifierExt`] |
+//! | What it says to the view it is in, and its identity | `.grid_cell_columns`, `.grid_cell_alignment`, `.grid_column_alignment`, `.pane_size`, `.pane_visible`, `.scroll_target`, `.layout_value`, `.layout_priority`, `.z_index`, `.id`, `.transition` | [`Placement`] |
+//! | Shape fill, stroke, trim | `.fill`, `.stroke`, `.stroke_border`, `.trim` | [`ShapeExt`], of shapes |
 //!
 //! # Cargo Feature Flags
 //!
@@ -117,6 +117,7 @@ macro_rules! asset {
 }
 
 pub mod app;
+mod children;
 mod constructors;
 mod controls;
 pub mod dot;
@@ -179,7 +180,7 @@ pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-pub use eleganceui_macros::{DotValues, Route, component, elg, elg_builder};
+pub use eleganceui_macros::{DotValues, Route, component, elg};
 pub use elg_core::Os;
 pub use elg_ui::{IntoProp, IntoView, Prop, View};
 
@@ -191,26 +192,24 @@ pub mod prop {
 /// What the expansions of the macros name. Not for use.
 #[doc(hidden)]
 pub mod __private {
+    pub use crate::children::ChildrenExt;
     pub use crate::dsl::{
-        ElgChildren, ElgNew, Interpolated, Missing, ReadPlain, ReadReactive, Reader, if_view,
-        match_view, single,
+        ElgNew, Interpolated, Missing, ReadPlain, ReadReactive, Reader, if_view, match_view,
     };
     pub use crate::layout::{ChildrenOfElement, ChildrenOfLayout, LayoutArg};
-    pub use elg_ui::{Component, ImageSource, IntoView, View};
+    pub use elg_ui::__elg_only;
+    pub use elg_ui::ext::{
+        AccessibilityExt, AnimationExt, EnvironmentExt, EventExt, LayoutExt, LifecycleExt,
+        Modified, ModifierExt, ModifierFn, OverlayExt, StyleExt, TextExt, ViewModifiers,
+    };
+    pub use elg_ui::{Children, Component, ImageSource, IntoView, View};
 
     /// The modifier methods of every extension trait, so `elg!` can call them as methods.
     pub mod traits {
         pub use elg_ui::{
-            AccessibilityExt as _, AlertExt as _, BackdropExt as _, ContextMenuExt as _,
-            ControlStyleExt as _, DecorationExt as _, DraggableExt as _, DropDestinationExt as _,
-            DropExt as _, EffectsExt as _, EnvironmentExt as _, EventExt as _,
-            FloatingContainerExt as _, FloatingExt as _, FocusExt as _, FontExt as _,
-            GeometryExt as _, GridExt as _, ImplicitAnimationExt as _, KeyframeAnimatorExt as _,
-            LayoutAnimationExt as _, LayoutValueExt as _, LifecycleExt as _, LinkExt as _,
-            MatchedGeometryExt as _, ModifierProtocolsExt as _, PaneExt as _, PopoverExt as _,
-            RedactedExt as _, ScrollExt as _, SelectionExt as _, ShapeExt as _, SheetExt as _,
-            SizeObserverExt as _, TextExt as _, TintExt as _, TokensExt as _, TooltipExt as _,
-            TransitionExt as _, ViewExt as _, ViewModifierExt as _,
+            AccessibilityExt as _, AnimationExt as _, EnvironmentExt as _, EventExt as _,
+            LayoutExt as _, LifecycleExt as _, ModifierExt as _, OverlayExt as _, Placement as _,
+            ShapeExt as _, StyleExt as _, TextExt as _,
         };
     }
 

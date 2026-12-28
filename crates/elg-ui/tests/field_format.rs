@@ -11,8 +11,8 @@ use elg_platform::Key;
 use elg_reactive::State;
 use elg_render::display::{Clip, Command, GlyphRun, RectCommand};
 use elg_ui::{
-    EventExt, IntoView, KeyEvent, KeyKind, Rectangle, ShapeExt, Text, TextArea, TextField,
-    TextFormat, TextInputEvent, ViewExt,
+    EventExt, IntoView, KeyEvent, KeyKind, LayoutExt, Rectangle, ShapeExt, Text, TextArea, TextExt,
+    TextField, TextFormat, TextInputEvent,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -587,4 +587,36 @@ fn a_format_that_reads_state_runs_again_when_it_changes() {
 
     assert_eq!((before.len(), after.len()), (1, 1));
     assert!(after[0].rect.x > before[0].rect.x);
+}
+
+#[test]
+fn the_lines_of_an_input_are_as_high_as_the_app_says() {
+    let text = State::new("one\ntwo\nthree".to_owned());
+    let height = State::new(30.0_f32);
+    let mut window = Window::sized(
+        TextArea::new("Notes", text).into_view().line_height(height),
+        200.0,
+        200.0,
+    );
+    let tops = |window: &mut Window| {
+        let runs = glyph_runs(&clip(&commands(window)));
+        let mut tops = runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.y))
+            .collect::<Vec<_>>();
+
+        tops.dedup();
+
+        tops
+    };
+    let high = tops(&mut window);
+
+    assert_eq!(high.len(), 3);
+    assert_eq!([high[1] - high[0], high[2] - high[1]], [30.0, 30.0]);
+
+    height.set(24.0);
+
+    let low = tops(&mut window);
+
+    assert_eq!([low[1] - low[0], low[2] - low[1]], [24.0, 24.0]);
 }

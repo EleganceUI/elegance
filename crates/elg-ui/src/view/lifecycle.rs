@@ -2,14 +2,11 @@
 
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::Prop;
-use crate::events::callback;
 use crate::tree::ElementId;
 use crate::view::foreach::ItemKey;
-use crate::view::identity::IdNode;
-use crate::view::task::{TaskContext, TaskIdNode, TaskNode};
 use crate::view::transition::Watch;
 use crate::view::update::UpdateOutcome;
-use crate::view::{IntoView, LowerContext, View, ViewNode};
+use crate::view::{LowerContext, View, ViewNode};
 use elg_reactive::{
     Binding, Computed, Signal, State, current_scope_ref, effect, on_scope_end,
     queue_lifecycle_action, untrack,
@@ -18,8 +15,8 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// A value or reactive source whose changes can be observed by [`LifecycleExt::on_change`],
-/// [`LifecycleExt::task_id`], and [`LifecycleExt::id`].
+/// A value or reactive source whose changes can be observed by [`LifecycleExt::on_change`](crate::LifecycleExt::on_change),
+/// [`LifecycleExt::task_id`](crate::LifecycleExt::task_id), and [`Placement::id`](crate::Placement::id).
 ///
 /// Using an associated `Value` type keeps literal keys (`1`, `"tab"`) and reactive handles
 /// (`State<T>`, `Computed<T>`, `Binding<T>`, `Signal<T>`, `Prop<T>`, `Watch(|| ...)`)
@@ -118,7 +115,7 @@ plain_observed!(
     bool, char, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, f32, f64, String, ItemKey,
 );
 
-/// Options for [`LifecycleExt::on_change_with`].
+/// Options for [`LifecycleExt::on_change_with`](crate::LifecycleExt::on_change_with).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct OnChangeOptions {
     /// When true, runs the action once on mount with `(initial, initial)`.
@@ -136,10 +133,10 @@ impl OnChangeOptions {
 }
 
 /// What a view that appears and goes does, kept by the node.
-struct Lifecycle {
-    content: View,
-    appear: Option<Rc<dyn Fn()>>,
-    disappear: Option<Rc<dyn Fn()>>,
+pub(crate) struct Lifecycle {
+    pub(crate) content: View,
+    pub(crate) appear: Option<Rc<dyn Fn()>>,
+    pub(crate) disappear: Option<Rc<dyn Fn()>>,
 }
 
 /// Where a view is in its life: it appears once the update that made it is over, and is gone with
@@ -252,11 +249,11 @@ impl ViewNode for Lifecycle {
     }
 }
 
-struct OnChangeNode<T: Clone + PartialEq + 'static> {
-    content: View,
-    value: Prop<T>,
-    action: Rc<dyn Fn(T, T)>,
-    options: OnChangeOptions,
+pub(crate) struct OnChangeNode<T: Clone + PartialEq + 'static> {
+    pub(crate) content: View,
+    pub(crate) value: Prop<T>,
+    pub(crate) action: Rc<dyn Fn(T, T)>,
+    pub(crate) options: OnChangeOptions,
 }
 
 struct OnChangeSlot<T: 'static> {
@@ -368,93 +365,3 @@ impl<T: Clone + PartialEq + 'static> ViewNode for OnChangeNode<T> {
         outcome
     }
 }
-
-/// Actions for when a view appears, goes, observes value changes, runs scoped tasks, or resets its
-/// identity.
-#[doc(alias = "on_appear")]
-#[doc(alias = "on_disappear")]
-#[doc(alias = "on_change")]
-#[doc(alias = "task")]
-#[doc(alias = "id")]
-#[crate::dot_helpers]
-pub trait LifecycleExt: IntoView + Sized {
-    /// Runs `action` after the update that added the view, before that update is drawn, as the
-    /// view's own: timers and effects it starts end with the view. For a view in an `If` or a
-    /// `ForEach` it is the time the branch or item is made, and for one in a lazy stack the time the
-    /// stack builds it as it scrolls near.
-    fn on_appear(self, action: impl FnMut() + 'static) -> View {
-        View::new(Lifecycle {
-            content: self.into_view(),
-            appear: Some(callback::action(action)),
-            disappear: None,
-        })
-    }
-
-    /// Runs `action` once the view is gone: when its branch or item ended, or its window closed.
-    /// Only for a view that appeared: one removed before its `on_appear` ran does neither.
-    fn on_disappear(self, action: impl FnMut() + 'static) -> View {
-        View::new(Lifecycle {
-            content: self.into_view(),
-            appear: None,
-            disappear: Some(callback::action(action)),
-        })
-    }
-
-    /// Runs `action(old, new)` on the UI thread whenever `value` changes while this view is
-    /// mounted. Cleaned up automatically when the view's scope ends.
-    fn on_change<V: ObservedValue>(
-        self,
-        value: V,
-        action: impl FnMut(V::Value, V::Value) + 'static,
-    ) -> View {
-        self.on_change_with(value, action, |options| options)
-    }
-
-    /// Like [`on_change`](Self::on_change), with [`OnChangeOptions`] (for example `initial: true`
-    /// to fire once on mount).
-    fn on_change_with<V: ObservedValue>(
-        self,
-        value: V,
-        action: impl FnMut(V::Value, V::Value) + 'static,
-        options: impl FnOnce(OnChangeOptions) -> OnChangeOptions,
-    ) -> View {
-        let options = options(OnChangeOptions::default());
-
-        View::new(OnChangeNode {
-            content: self.into_view(),
-            value: value.into_observed_prop(),
-            action: callback::action_pair(action),
-            options,
-        })
-    }
-
-    /// Starts a view-scoped task when the view appears and cancels it automatically when the view
-    /// disappears.
-    fn task(self, work: impl FnMut(TaskContext) + 'static) -> View {
-        View::new(TaskNode {
-            content: self.into_view(),
-            work: callback::action_of(work),
-        })
-    }
-
-    /// Like [`task`](Self::task), cancelling the active execution and starting a new one whenever
-    /// `key` changes while the view is mounted.
-    fn task_id<V: ObservedValue>(self, key: V, work: impl FnMut(TaskContext) + 'static) -> View {
-        View::new(TaskIdNode {
-            content: self.into_view(),
-            key: key.into_observed_prop(),
-            work: callback::action_of(work),
-        })
-    }
-
-    /// Explicitly keys this view by `key`: changing `key` tears down its scope and state, remounts
-    /// it fresh, and runs any active enter/exit transitions.
-    fn id<V: ObservedValue>(self, key: V) -> View {
-        View::new(IdNode {
-            content: self.into_view(),
-            key: key.into_observed_prop(),
-        })
-    }
-}
-
-impl<V: IntoView> LifecycleExt for V {}

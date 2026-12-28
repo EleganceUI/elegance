@@ -15,7 +15,7 @@ use elg_core::ErrorKind;
 use elg_paint::Color;
 use elg_platform::PointerButton;
 use elg_platform::windowing::synthetic::{ScreenView, SyntheticInput};
-use elg_ui::{ContextMenuExt, IntoView, Menu, MenuItem, Rectangle, ShapeExt};
+use elg_ui::{IntoView, Menu, MenuItem, OverlayExt, Rectangle, ShapeExt};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};

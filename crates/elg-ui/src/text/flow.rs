@@ -407,6 +407,7 @@ impl Gathering<'_> {
         self.flow.runs.push(StyledRun {
             size: (font.size() != self.outer.font.size()).then_some(font.size()),
             tracking: (tracking != self.outer.style.tracking).then_some(tracking),
+            hangs: style.hangs,
             features: font.font_features().to_vec(),
             ..StyledRun::new(start..self.flow.text.len(), face)
         });
@@ -481,6 +482,7 @@ impl Gathering<'_> {
         });
         self.flow.runs.push(StyledRun {
             placeholder: Some(room),
+            hangs: style.hangs,
             ..StyledRun::new(range, self.font)
         });
         self.flow.spans.push(Span {

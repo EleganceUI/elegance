@@ -1,6 +1,7 @@
 //! Popups as windows of their own.
 
 use super::*;
+use elg_ui::LayoutExt;
 
 impl Run<'_> {
     /// Does what views asked of the host of popups: opens the windows, takes them away, and tells
@@ -117,6 +118,7 @@ impl Run<'_> {
             placement: request.placement,
             side: FloatingSide::default(),
             dismiss: request.dismiss,
+            leaves_keys: request.leaves_keys,
             tooltip: request.tooltip,
             menu: request.menu,
             level: request.level,

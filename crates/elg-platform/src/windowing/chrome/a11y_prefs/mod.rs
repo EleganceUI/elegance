@@ -55,6 +55,8 @@ fn notify_reduced_motion(reduced: bool) {
     }
 }
 
+/// Only for the systems whose text scale can change while the app runs: macOS has none.
+#[cfg(any(windows, target_os = "linux"))]
 fn notify_text_scale(scale: f32) {
     if let Some(slot) = LISTENERS.get()
         && let Ok(guard) = slot.lock()

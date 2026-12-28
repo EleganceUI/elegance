@@ -25,6 +25,14 @@ pub use crate::app::{
     App, AppHandle, AppKey, CloseAnswer, CloseRequest, MonitorInfo, WindowDesc, WindowHandle,
 };
 pub use crate::asset;
+// What takes a block of views: the trait and its derive.
+pub use crate::children::ChildrenExt;
+pub use eleganceui_macros::ChildrenExt;
+// The derives of the families of modifiers, which have the names of the traits.
+pub use eleganceui_macros::{
+    AccessibilityExt, AnimationExt, EnvironmentExt, EventExt, LayoutExt, LifecycleExt, ModifierExt,
+    OverlayExt, StyleExt, TextExt, ViewExt,
+};
 // The elements as functions, for where one is an argument: they shadow the types of the same names
 // that the glob below brings in, in the namespace of values only.
 pub use crate::constructors::{
@@ -38,7 +46,7 @@ pub use crate::images::IntoImage;
 pub use crate::layout::Cached;
 pub use crate::shapes::{CustomShape, IntoRadii, PathShape, RoundedRectangle};
 // `NavigationSplitView { .. }` of the DSL is made by the facade's builder; the view's own type is not named.
-pub use crate::{DotValues, IntoProp, IntoView, Prop, Route, View, component, elg, elg_builder};
+pub use crate::{DotValues, IntoProp, IntoView, Prop, Route, View, component, elg};
 pub use elg_app::{ViewContent, request_attention, system_accent_color};
 // What a window description takes, which an app names to ask for a frame or a material.
 pub use elg_app::{TitleBar, WindowMaterial};

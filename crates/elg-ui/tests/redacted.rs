@@ -9,8 +9,8 @@ use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{State, flush_effects};
 use elg_render::display::Command;
 use elg_ui::{
-    AccessRole, Button, Checkbox, ColorScheme, EnvironmentExt, Progress, RangeSlider, RedactedExt,
-    Slider, Text, TextField, Toggle, VStack, ViewExt, build_accessibility_tree,
+    AccessRole, Button, Checkbox, ColorScheme, EnvironmentExt, LayoutExt, Progress, RangeSlider,
+    Slider, StyleExt, Text, TextField, Toggle, VStack, build_accessibility_tree,
 };
 use std::cell::Cell;
 use std::rc::Rc;

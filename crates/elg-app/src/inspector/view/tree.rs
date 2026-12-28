@@ -6,9 +6,9 @@ use elg_geometry::{Alignment, EdgeInsets, HorizontalAlignment, Point, ProposedSi
 use elg_paint::Color;
 use elg_reactive::Computed;
 use elg_ui::{
-    DecorationExt, EffectsExt, EventExt, Font, ForEach, HStack, InspectBadges, InspectRow,
-    IntoView, Layout, LayoutChild, LayoutModifier, LazyVStack, Rectangle, ScrollAxes, ScrollView,
-    Shape, Spacer, Text, TextField, ThemeColor, VStack, View, ViewExt, Weight,
+    EventExt, Font, ForEach, HStack, InspectBadges, InspectRow, IntoView, Layout, LayoutChild,
+    LayoutExt, LayoutModifier, LazyVStack, ModifierExt, Rectangle, ScrollAxes, ScrollView, Shape,
+    Spacer, StyleExt, Text, TextField, ThemeColor, VStack, View, Weight,
 };
 use std::cell::Cell;
 use std::rc::Rc;

@@ -7,7 +7,7 @@ use elg_animation::{Animation, Transition, set_frame_time, with_animation};
 use elg_geometry::Size;
 use elg_reactive::State;
 use elg_render::display::Command;
-use elg_ui::{ForEach, If, TransitionExt, VStack, ViewExt};
+use elg_ui::{ForEach, If, LayoutExt, Placement, VStack};
 
 fn layout(window: &mut Window) {
     window.frame();

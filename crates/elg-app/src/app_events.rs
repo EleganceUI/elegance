@@ -1,7 +1,7 @@
 //! The events of all windows of an app, as handlers of the app hear them.
 
 use crate::App;
-use elg_ui::{DropExt, DropOptions, EventExt, KeyEvent, Keymap, PointerEvent, ScrollEvent, View};
+use elg_ui::{DropOptions, EventExt, KeyEvent, Keymap, PointerEvent, ScrollEvent, View};
 use std::cell::RefCell;
 use std::rc::Rc;
 

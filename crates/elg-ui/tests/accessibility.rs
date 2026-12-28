@@ -7,8 +7,8 @@ use elg_geometry::Size;
 use elg_reactive::State;
 use elg_ui::{
     AccessNode, AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind,
-    AccessibilityExt, Button, Checkbox, EventExt, If, IntoView, LiveRegion, NumberInput, Progress,
-    ScrollView, Separator, Slider, Text, TextField, Toggle, ToggleState, VStack, ViewExt,
+    AccessibilityExt, Button, Checkbox, EventExt, If, IntoView, LayoutExt, LiveRegion, NumberInput,
+    Progress, ScrollView, Separator, Slider, Text, TextField, Toggle, ToggleState, VStack,
     build_accessibility_tree, perform_access_request,
 };
 use std::cell::Cell;
@@ -429,7 +429,8 @@ fn a_row_that_is_leaving_in_an_animation_is_not_in_the_tree_and_its_ended_bindin
         with_animation,
     };
     use elg_reactive::Binding;
-    use elg_ui::{ForEach, TransitionExt};
+    use elg_ui::ForEach;
+    use elg_ui::Placement;
 
     set_frame_time(100.0);
 

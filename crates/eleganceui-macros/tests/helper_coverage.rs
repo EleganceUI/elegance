@@ -1,13 +1,20 @@
-//! What keeps the typed dot helpers of `elg-ui` complete: every extension trait of the view layer
-//! makes them and is one of the traits that `elg!` calls modifiers through, and no two have a
-//! method of one name (a call would be ambiguous, and so would its helper).
+//! What keeps the modifiers of `elg-ui` complete: every trait of modifiers makes the typed dot helpers and is one of
+//! the traits that `elg!` calls modifiers through, no two have a method of one name (a call would be ambiguous, and so
+//! would its helper), every family has its derive, and every view of the framework has the families.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+/// The source files under `dir`. Hidden files are not ours: macOS keeps the attributes of `lib.rs` in a
+/// file `._lib.rs` beside it on a drive that has no place for them.
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).expect("the folder is there") {
-        let path = entry.expect("an entry").path();
+        let entry = entry.expect("an entry");
+        let path = entry.path();
+
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
 
         if path.is_dir() {
             sources(&path, out);
@@ -23,8 +30,16 @@ fn has_attribute(attrs: &[syn::Attribute], name: &str) -> bool {
         .any(|a| a.path().segments.last().is_some_and(|s| s.ident == name))
 }
 
+/// A trait of modifiers.
+struct Modifiers {
+    makes_helpers: bool,
+    /// The method that the others are made of, of a family that components derive.
+    family: Option<String>,
+    methods: Vec<String>,
+}
+
 struct Found {
-    traits: BTreeMap<String, (bool, Vec<String>)>,
+    traits: BTreeMap<String, Modifiers>,
     /// Inherent impls of public types, as `path: Type` with the number of builder methods, that
     /// are not marked.
     unmarked_impls: Vec<String>,
@@ -35,9 +50,9 @@ fn find_in(items: &[syn::Item], found: &mut Found) {
         match item {
             syn::Item::Trait(tr)
                 if matches!(tr.vis, syn::Visibility::Public(_))
-                    && tr.ident.to_string().ends_with("Ext") =>
+                    && (tr.ident == "Placement" || tr.ident.to_string().ends_with("Ext")) =>
             {
-                let methods = tr
+                let methods: Vec<String> = tr
                     .items
                     .iter()
                     .filter_map(|i| match i {
@@ -48,9 +63,29 @@ fn find_in(items: &[syn::Item], found: &mut Found) {
                     })
                     .collect();
 
+                // The name for all of the families together has no modifiers of its own.
+                if methods.is_empty() {
+                    continue;
+                }
+
+                let family = tr
+                    .attrs
+                    .iter()
+                    .find(|a| has_attribute(std::slice::from_ref(a), "modifier_family"))
+                    .map(|a| {
+                        a.parse_args::<syn::Ident>()
+                            .expect("the method that the family is made of")
+                            .to_string()
+                    });
+                let makes_helpers = family.is_some() || has_attribute(&tr.attrs, "dot_helpers");
+
                 found.traits.insert(
                     tr.ident.to_string(),
-                    (has_attribute(&tr.attrs, "dot_helpers"), methods),
+                    Modifiers {
+                        makes_helpers,
+                        family,
+                        methods,
+                    },
                 );
             }
             syn::Item::Impl(imp)
@@ -160,26 +195,135 @@ fn the_view_layer() -> Found {
 }
 
 #[test]
-fn every_extension_trait_of_the_view_layer_makes_the_typed_helpers() {
+fn every_trait_of_modifiers_makes_the_typed_helpers() {
     let found = the_view_layer();
 
-    assert!(found.traits.len() >= 38, "{:?}", found.traits.keys());
+    // Ten families, `Placement` and `ShapeExt`.
+    assert!(found.traits.len() >= 12, "{:?}", found.traits.keys());
 
     let without: Vec<_> = found
         .traits
         .iter()
-        .filter(|(_, (annotated, _))| !annotated)
+        .filter(|(_, modifiers)| !modifiers.makes_helpers)
         .map(|(name, _)| name.as_str())
         .collect();
 
     assert!(
         without.is_empty(),
-        "no #[crate::dot_helpers] on {without:?}"
+        "no #[crate::dot_helpers] or #[crate::modifier_family(..)] on {without:?}"
     );
 }
 
 #[test]
-fn every_extension_trait_is_one_that_elg_calls_modifiers_through() {
+fn every_family_has_a_derive_that_writes_its_method() {
+    let found = the_view_layer();
+    let macros = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let derives = std::fs::read_to_string(macros.join("lib.rs")).expect("the macros are readable");
+    let written = std::fs::read_to_string(macros.join("ext.rs")).expect("the macros are readable");
+    let missing: Vec<_> = found
+        .traits
+        .iter()
+        .filter_map(|(name, modifiers)| Some((name, modifiers.family.as_ref()?)))
+        .filter(|(name, hook)| {
+            !derives.contains(&format!("#[proc_macro_derive({name}"))
+                || !written.contains(&format!("(\"{name}\", \"{hook}\")"))
+        })
+        .collect();
+
+    assert!(missing.is_empty(), "no derive for {missing:?}");
+}
+
+#[test]
+fn every_modifier_of_a_family_is_tested_on_its_own() {
+    let found = the_view_layer();
+    let test = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../eleganceui/tests/single_modifiers.rs"),
+    )
+    .expect("the test is readable");
+    let named: BTreeSet<&str> = test
+        .lines()
+        .filter_map(|line| line.trim().strip_suffix(','))
+        .collect();
+    let mut missing = Vec::new();
+
+    for modifiers in found.traits.values() {
+        let Some(hook) = &modifiers.family else {
+            continue;
+        };
+
+        for method in &modifiers.methods {
+            // The one with options comes with the one without.
+            let comes_with = method
+                .strip_suffix("_with")
+                .is_some_and(|plain| modifiers.methods.iter().any(|m| m == plain));
+
+            if method != hook && !comes_with && !named.contains(method.as_str()) {
+                missing.push(method);
+            }
+        }
+    }
+
+    assert!(
+        missing.is_empty(),
+        "not in `only(..)` of eleganceui/tests/single_modifiers.rs: {missing:?}"
+    );
+}
+
+/// The types that `trait_name` is implemented for, by the lines that say so.
+fn implementors(text: &str, trait_name: &str) -> BTreeSet<String> {
+    let says = format!("{trait_name} for ");
+
+    text.lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("impl"))
+        .filter_map(|line| line.split_once(&says))
+        .map(|(_, ty)| {
+            let ty = ty.split(" {").next().unwrap_or(ty);
+
+            ty.split(" where").next().unwrap_or(ty).to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn every_view_of_the_framework_has_the_families() {
+    let mut files = Vec::new();
+
+    for source in ["../elg-ui/src", "../eleganceui/src"] {
+        sources(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join(source),
+            &mut files,
+        );
+    }
+
+    // What is around a component has the families of the component, and `C` is every component.
+    let of_components = ["Modified<C>", "Placed<C>", "C"];
+    let mut views = 0;
+    let mut without = Vec::new();
+
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("the source is readable");
+        let basic = implementors(&text, "BasicView");
+
+        for view in implementors(&text, "IntoView") {
+            views += 1;
+
+            if !basic.contains(&view) && !of_components.contains(&view.as_str()) {
+                without.push(format!("{}: {view}", file.display()));
+            }
+        }
+    }
+
+    assert!(views >= 60, "only {views} views were found");
+    assert!(
+        without.is_empty(),
+        "no `impl BasicView` for:\n{}",
+        without.join("\n")
+    );
+}
+
+#[test]
+fn every_trait_of_modifiers_is_one_that_elg_calls_modifiers_through() {
     let found = the_view_layer();
     let facade = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../eleganceui/src/lib.rs"),
@@ -196,13 +340,13 @@ fn every_extension_trait_is_one_that_elg_calls_modifiers_through() {
 }
 
 #[test]
-fn no_two_extension_traits_have_a_method_of_one_name() {
+fn no_two_traits_of_modifiers_have_a_method_of_one_name() {
     let found = the_view_layer();
     let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
     let mut clashes = BTreeSet::new();
 
-    for (name, (_, methods)) in &found.traits {
-        for method in methods {
+    for (name, modifiers) in &found.traits {
+        for method in &modifiers.methods {
             if let Some(other) = seen.insert(method, name) {
                 clashes.insert(format!("{method}: {other} and {name}"));
             }

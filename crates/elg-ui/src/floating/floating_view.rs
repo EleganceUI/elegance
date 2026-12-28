@@ -1,7 +1,7 @@
 //! A view that opens content near itself, in the layer of the window, while a binding says so.
 
-use crate::controls::control::IntoBinding;
 use crate::environment::{EnvironmentScope, EnvironmentValues};
+use crate::ext::ModifierFn;
 use crate::floating::FloatingBoundary;
 use crate::floating::floating_layer::{
     ContainerLayerKey, FloatingLayer, FloatingLayerKey, MenuLevelKey, NewPanel,
@@ -13,7 +13,7 @@ use crate::floating::{FloatingOptions, PopupMotion};
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::tree::{ElementId, ElementKind};
-use crate::view::{IntoView, LowerContext, View, ViewNode};
+use crate::view::{LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_reactive::{Binding, DeferEffects, Scope, State, effect, on_scope_end, untrack};
 use std::cell::{Cell, RefCell};
@@ -29,6 +29,8 @@ pub(crate) struct FloatingKind {
     /// Where in the view the content is near instead of all of it, as a menu opened at the pointer is, and a popover at
     /// a place in a text. Read as the content opens.
     pub at: Option<Rc<RefCell<Option<OpenedAt>>>>,
+    /// What is typed while it is open is for the view that it is near.
+    pub leaves_keys: bool,
     /// Bumped to reopen at a new `at` even while `is_presented` stays true across deferred effects.
     pub reopen: Option<State<u32>>,
     /// The motion that the style of the content has, for when the options give none.
@@ -295,6 +297,7 @@ impl Shared {
             }),
             environment,
             dismiss: options.dismiss,
+            leaves_keys: kind.leaves_keys,
             motion,
             since: layer.map_or(0, |layer| layer.next()),
             on_close: self.closed_by_user(),
@@ -739,36 +742,12 @@ pub(crate) fn floating_view(
     })
 }
 
-/// Content that floats near a view.
-#[crate::dot_helpers]
-pub trait FloatingExt: IntoView + Sized {
-    /// Shows what `content` makes near this view, above the views of the window, while
-    /// `is_presented` is true. A press outside it, or Escape, sets `is_presented` to false. The
-    /// content is made each time it opens, where this view is.
-    fn floating(
-        self,
-        is_presented: impl IntoBinding<bool>,
-        content: impl Fn() -> View + 'static,
-        options: FloatingOptions,
-    ) -> View {
-        floating_view(
-            self.into_view(),
-            is_presented.into_binding(),
-            Rc::new(move |_| content()),
-            options,
-            FloatingKind::default(),
-        )
-    }
-
-    /// The same, with the options that `options` sets on the defaults.
-    fn floating_with(
-        self,
-        is_presented: impl IntoBinding<bool>,
-        content: impl Fn() -> View + 'static,
-        options: impl FnOnce(FloatingOptions) -> FloatingOptions,
-    ) -> View {
-        self.floating(is_presented, content, options(FloatingOptions::default()))
-    }
+/// The modifier that shows `content` floating at a view.
+pub(crate) fn floating(
+    is_presented: Binding<bool>,
+    content: Rc<dyn Fn(&EnvironmentValues) -> View>,
+    options: FloatingOptions,
+    kind: FloatingKind,
+) -> impl ModifierFn {
+    move |anchor: View| floating_view(anchor, is_presented, content, options, kind)
 }
-
-impl<V: IntoView> FloatingExt for V {}

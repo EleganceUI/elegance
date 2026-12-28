@@ -2,6 +2,7 @@
 //! renders, with per-slot direction-aware transitions and in-place reconciliation.
 
 use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::ext::BasicView;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::router::navigator::NavigationDirection;
@@ -167,6 +168,8 @@ impl IntoView for Slot {
         View::new(self)
     }
 }
+
+impl BasicView for Slot {}
 
 #[derive(Default)]
 struct Shown {

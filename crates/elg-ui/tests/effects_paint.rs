@@ -7,8 +7,8 @@ use elg_paint::{BlendMode, Color, ColorMatrix, Shadow, ShapeStyle, UnitPoint};
 use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, Layer};
 use elg_ui::{
-    AnchorOptions, ColorFilter, EffectsExt, EnvironmentValues, IntoProp, Mount, Rectangle, Shape,
-    ShapeExt, TreeRef, View, ViewExt,
+    AnchorOptions, ColorFilter, EnvironmentValues, IntoProp, LayoutExt, Mount, Rectangle, Shape,
+    ShapeExt, StyleExt, TreeRef, View,
 };
 
 fn red() -> Color {

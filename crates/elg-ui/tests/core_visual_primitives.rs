@@ -7,9 +7,9 @@ use elg_reactive::State;
 use elg_render::display::{Command, GlyphRun, PathCommand, RectCommand};
 use elg_text::{FontDescription, FontLibrary, Weight};
 use elg_ui::{
-    ContentMode, DecorationExt, EffectsExt, EnvironmentValues, FontExt, Fonts, FontsKey,
-    ForegroundKey, Image, IntoView, Mount, Rectangle, Shape, ShapeExt, Svg, SvgDocument, Text,
-    TreeRef, VStack, View, ViewExt,
+    ContentMode, EnvironmentValues, Fonts, FontsKey, ForegroundKey, Image, IntoView, LayoutExt,
+    Mount, Rectangle, Shape, ShapeExt, StyleExt, Svg, SvgDocument, Text, TextExt, TreeRef, VStack,
+    View,
 };
 use std::sync::Arc;
 
@@ -255,7 +255,7 @@ fn hairline_borders_resolve_to_one_physical_pixel_at_any_scale() {
         );
     }
 
-    // Whole-box hairline_border on Shape / DecorationExt also resolves to 1/scale.
+    // Whole-box hairline_border on Shape / StyleExt also resolves to 1/scale.
     let box_view = Rectangle
         .fill(Color::CLEAR)
         .frame(50.0, 50.0)

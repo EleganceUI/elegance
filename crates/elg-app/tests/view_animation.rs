@@ -13,9 +13,7 @@ use elg_paint::{Color, ShapeStyle};
 use elg_platform::Event;
 use elg_reactive::State;
 use elg_render::display::{Command, Scene};
-use elg_ui::{
-    DecorationExt, ForEach, ImplicitAnimationExt, IntoView, Rectangle, ShapeExt, VStack, ViewExt,
-};
+use elg_ui::{AnimationExt, ForEach, IntoView, LayoutExt, Rectangle, ShapeExt, StyleExt, VStack};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc;

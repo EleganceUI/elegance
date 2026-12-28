@@ -19,7 +19,7 @@ elg! {
 }
 ```
 
-- **Subtree-wide:** Apply `.control_style(...)` (`ControlStyleExt`) on any enclosing view. Built-in styles pass directly; custom styles wrap in `Any*Style::new(...)` (or implement `ControlStyle`):
+- **Subtree-wide:** Apply `.control_style(...)` (`EnvironmentExt`) on any enclosing view. Built-in styles pass directly; custom styles wrap in `Any*Style::new(...)` (or implement `ControlStyle`):
 
 ```rust
 use eleganceui::prelude::*;
@@ -108,7 +108,7 @@ TextArea("Message", draft)
 - `Menu::style(...)` sets the menu panel style; `MenuButton` exposes both `.button_style(...)` and `.menu_style(...)`; `.context_menu_with(..., |o| o.style(...))` styles individual context menus.
 - **`MenuBar`:** Native screen/window menu bar on macOS and Windows, in-window bar elsewhere (`App::menu_bar`, `MenuBarStyle`).
 
-## Selectable Lists & Field-Driven Selection (`SelectionExt`)
+## Selectable Lists & Field-Driven Selection (`EventExt`)
 
 Attach `.selection(binding)` (or `.selection_with(binding, |o| ...)`) to a `VStack` or `LazyVStack` over a `ForEach`:
 

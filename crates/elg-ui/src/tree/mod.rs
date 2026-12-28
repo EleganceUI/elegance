@@ -884,6 +884,11 @@ impl TreeRef {
         self.0.try_borrow().unwrap_or_else(|_| throw_usage(BUSY))
     }
 
+    /// Whether something has the tree, so that a call from the app cannot be answered now.
+    pub(crate) fn is_in_use(&self) -> bool {
+        self.0.try_borrow().is_err()
+    }
+
     pub(crate) fn borrow_mut(&self) -> RefMut<'_, Tree> {
         self.0
             .try_borrow_mut()

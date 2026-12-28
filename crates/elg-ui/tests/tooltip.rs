@@ -5,7 +5,7 @@ mod common;
 use common::{Clock, Window, square};
 use elg_render::display::Command;
 use elg_ui::{
-    Button, EventExt, FloatingBoundary, IntoView, TooltipExt, TooltipOptions, View, ViewExt,
+    Button, EventExt, FloatingBoundary, IntoView, LayoutExt, OverlayExt, TooltipOptions, View,
     window_layer,
 };
 use std::cell::Cell;

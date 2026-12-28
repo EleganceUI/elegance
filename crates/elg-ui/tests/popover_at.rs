@@ -10,8 +10,8 @@ use elg_platform::Key;
 use elg_reactive::State;
 use elg_render::display::{Command, GlyphRun};
 use elg_ui::{
-    AnyPopoverStyle, EffectsExt, EnvironmentExt, ForEach, IntoView, PlainPopoverStyle,
-    PopoverStyleKey, Prop, ShapeExt, TextArea, TextField, VStack, View, ViewExt, ZStack,
+    AnyPopoverStyle, EnvironmentExt, ForEach, IntoView, LayoutExt, PlainPopoverStyle,
+    PopoverStyleKey, Prop, ShapeExt, StyleExt, TextArea, TextField, VStack, View, ZStack,
     window_layer,
 };
 
@@ -119,6 +119,23 @@ fn a_panel_is_below_the_line_that_has_the_place_and_begins_at_its_character() {
     at.set(None);
     layout(&mut window);
     assert!(!is_open(&window));
+}
+
+#[test]
+fn a_panel_at_a_character_that_a_line_wrapped_at_is_below_that_character() {
+    let before = "a line that is as long as the area is ";
+    let (text, at) = (State::new(format!("{before}@ada")), State::new(None));
+    let mut window = window(area(text, at).frame(270.0, 120.0), 120.0, 20.0);
+
+    at.set(Some(before.len()));
+
+    let commands = layout(&mut window);
+    let panel = window.floats_at();
+    let (first, second) = (glyph(&commands, ""), glyph(&commands, before));
+
+    assert!(second.1 > first.1, "{first:?} {second:?}");
+    assert!(near(panel.x, second.0), "{panel:?} {second:?}");
+    assert!(panel.y > second.1 + SPACING);
 }
 
 #[test]

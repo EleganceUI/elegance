@@ -2,6 +2,7 @@
 //! [`ScrollView`](crate::ScrollView) and lazy stacks.
 
 use crate::environment::prop::{IntoProp, Number, Prop};
+use crate::ext::BasicView;
 use crate::graphics::paint::{DisplayList, translate};
 use crate::layout::Layout;
 use crate::layout::modifiers::LayoutChild;
@@ -257,6 +258,8 @@ impl IntoView for Section {
         View::new(self)
     }
 }
+
+impl BasicView for Section {}
 
 struct SectionElement {
     axis: Axis,

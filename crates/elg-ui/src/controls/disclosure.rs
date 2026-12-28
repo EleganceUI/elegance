@@ -7,14 +7,11 @@ use crate::controls::control::{IntoBinding, enabled_cursor};
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::Prop;
 use crate::events::event_element::DisabledKey;
-use crate::events::handlers::EventExt;
-use crate::graphics::decoration::DecorationExt;
-use crate::graphics::effects::EffectsExt;
+use crate::ext::BasicView;
+use crate::ext::{EventExt, LayoutExt, StyleExt, TextExt};
 use crate::graphics::shapes::{PathShapeOptions, Shape};
-use crate::layout::modifiers::ViewExt;
 use crate::stacks::{HStack, Spacer, VStack};
 use crate::styles::theme::ThemeColor;
-use crate::text::font::FontExt;
 use crate::tree::ElementId;
 use crate::view::branch::If;
 use crate::view::update::ViewSlot;
@@ -190,6 +187,8 @@ impl IntoView for DisclosureGroup {
         )
     }
 }
+
+impl BasicView for DisclosureGroup {}
 
 struct DisclosureGroupNode {
     label: View,

@@ -10,8 +10,8 @@ use elg_reactive::{Binding, State};
 use elg_render::display::{Clip, Command};
 use elg_ui::FlexibleFrameOptions;
 use elg_ui::{
-    HSplitView, If, IntoView, NavigationSplitView, PaneExt, PointerKind, SplitViewOptions, Text,
-    VSplitView, View, ViewExt,
+    HSplitView, If, IntoView, LayoutExt, NavigationSplitView, Placement, PointerKind,
+    SplitViewOptions, Text, VSplitView, View,
 };
 
 fn near(a: f32, b: f32) -> bool {

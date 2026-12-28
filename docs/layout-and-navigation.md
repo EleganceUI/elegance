@@ -5,7 +5,7 @@
 - **Linear & layered stacks:** `VStack`, `HStack`, `ZStack`, and `Spacer` (which expands along its enclosing stack's axis).
 - **Wrapping flow layouts:** `HFlow(spacing, line_spacing, alignment, line_alignment)` and `VFlow` wrap children onto new lines or columns when they exceed the offered extent.
 - **2D grids:**
-  - `Grid` + `GridRow` aligns cells across columns; use `.grid_cell_columns(n)` and `.grid_cell_alignment(...)` (`GridExt`) on any child cell.
+  - `Grid` + `GridRow` aligns cells across columns; use `.grid_cell_columns(n)` and `.grid_cell_alignment(...)` (`Placement`) on any child cell.
   - `VGrid` and `HGrid` lay out dynamic `ForEach` items along `GridItem` tracks (`Fixed`, `Flexible`, `Adaptive`).
 - **Virtualized lazy stacks:** `LazyVStack` and `LazyHStack` mount only visible `ForEach` items (plus overscan) inside a `ScrollView`, with optional `StackSeparators`.
 - **Custom layouts:** Implement `ContainerLayout` (or `CachedLayout`) and wrap children with `container(...)` / `cached_container(...)`, reading per-child metadata passed via `.layout_value::<K>(...)`.
@@ -17,16 +17,16 @@
 ## Responsive & Geometry Primitives
 
 - **`GeometryReader`:** Provides a `GeometryProxy` with the container's logical size and frames in any `CoordinateSpace`.
-- **`.on_geometry_change(space, action)` & `.coordinate_space(name)` (`GeometryExt`):** Observe logical `Rect` changes across resizes, layout moves, and scrolling without inserting a sizing wrapper.
-- **`.on_size_change(action)` (`SizeObserverExt`):** Observes laid-out size in device pixels (useful for backing buffers and `GpuImageView`).
+- **`.on_geometry_change(space, action)` & `.coordinate_space(name)` (`LayoutExt`):** Observe logical `Rect` changes across resizes, layout moves, and scrolling without inserting a sizing wrapper.
+- **`.on_size_change(action)` (`LayoutExt`):** Observes laid-out size in device pixels (useful for backing buffers and `GpuImageView`).
 - **`ViewThatFits`:** Picks the first candidate view that fits within the offered space.
-- **Relative sizing:** `.relative_frame(...)` and `.container_relative_frame(...)` (`ViewExt`).
+- **Relative sizing:** `.relative_frame(...)` and `.container_relative_frame(...)` (`LayoutExt`).
 
 ## Split Views (`HSplitView`, `VSplitView`, `NavigationSplitView`)
 
 - **`HSplitView` & `VSplitView`:** Place draggable dividers between panes.
-  - `.pane_size(binding)` (`PaneExt`): persists and restores a pane's `Option<f32>` size (`None` uses its ideal size). Double-clicking a divider resets adjacent panes to their ideal sizes. Spare room goes to the pane with the highest `.layout_priority(...)`, and to the last of equals, so give your main pane a priority if it is not the last.
-  - `.pane_visible(binding)` (`PaneExt`): makes a pane closable by dragging its divider well past its minimum size, reopens it if dragged back during the same drag, and restores its pre-close size when reopened.
+  - `.pane_size(binding)` (`Placement`): persists and restores a pane's `Option<f32>` size (`None` uses its ideal size). Double-clicking a divider resets adjacent panes to their ideal sizes. Spare room goes to the pane with the highest `.layout_priority(...)`, and to the last of equals, so give your main pane a priority if it is not the last.
+  - `.pane_visible(binding)` (`Placement`): makes a pane closable by dragging its divider well past its minimum size, reopens it if dragged back during the same drag, and restores its pre-close size when reopened.
 - **`NavigationSplitView`:** Two- or three-column master/detail shell with `ColumnWidth` constraints, animated `sidebar_visible` (`Binding<bool>` with drag-to-close/reopen support), and sidebar transitions.
 
 ```rust

@@ -8,7 +8,9 @@ use common::{Window, square};
 use elg_geometry::{Alignment, HorizontalAlignment, Rect, Size, VerticalAlignment};
 use elg_reactive::State;
 use elg_render::display::Command;
-use elg_ui::{ForEach, Grid, GridExt, GridItem, GridRow, HGrid, IntoView, VGrid, View, ViewExt};
+use elg_ui::{
+    ForEach, Grid, GridItem, GridRow, HGrid, IntoView, LayoutExt, Placement, VGrid, View,
+};
 
 const INFINITY: f32 = f32::INFINITY;
 
@@ -420,7 +422,7 @@ fn a_cell_inside_a_branch_keeps_what_it_says_to_the_grid() {
 
 #[test]
 fn the_cells_of_a_grid_are_not_rows_and_a_selection_of_it_selects_nothing() {
-    use elg_ui::SelectionExt;
+    use elg_ui::EventExt;
 
     let chosen = State::new(None::<i32>);
     let items = State::new(vec![1, 2, 3, 4]);

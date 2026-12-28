@@ -11,9 +11,9 @@ use elg_paint::Color;
 use elg_platform::{Key, Modifiers, PointerButton, PointerSource};
 use elg_reactive::{State, flush_effects};
 use elg_ui::{
-    Button, DragActivation, DragOutcome, DraggableExt, DropDestinationExt, EventExt, ForEach,
-    HStack, If, IntoView, KeyEvent, KeyKind, PointerKind, PointerStyle, Prop, Rectangle,
-    ScrollPosition, ScrollView, ShapeExt, VStack, ViewExt, ZStack, window_layer,
+    Button, DragActivation, DragOutcome, EventExt, ForEach, HStack, If, IntoView, KeyEvent,
+    KeyKind, LayoutExt, PointerKind, PointerStyle, Prop, Rectangle, ScrollPosition, ScrollView,
+    ShapeExt, VStack, ZStack, window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

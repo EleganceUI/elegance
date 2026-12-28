@@ -2,6 +2,7 @@
 //! what they made, and makes the other.
 
 use crate::environment::prop::{IntoProp, Prop};
+use crate::ext::BasicView;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::tree::{ElementId, ElementKind, TreeRef};
@@ -46,6 +47,8 @@ impl IntoView for If {
         View::new(self)
     }
 }
+
+impl BasicView for If {}
 
 /// What is shown now, and the scope that owns what it made.
 #[derive(Default)]

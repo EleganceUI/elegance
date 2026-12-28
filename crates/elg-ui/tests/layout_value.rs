@@ -2,8 +2,8 @@
 
 use elg_geometry::{ProposedSize, Rect, Size};
 use elg_ui::{
-    ContainerLayout, EnvironmentValues, IntoView, Layout, LayoutChild, LayoutKey, LayoutValueExt,
-    Mount, Rectangle, TreeRef, ViewExt, container,
+    ContainerLayout, EnvironmentValues, IntoView, Layout, LayoutChild, LayoutExt, LayoutKey, Mount,
+    Placement, Rectangle, TreeRef, container,
 };
 use std::cell::RefCell;
 use std::rc::Rc;

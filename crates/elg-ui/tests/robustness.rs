@@ -6,8 +6,8 @@ use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_reactive::{State, effect, flush_effects};
 use elg_ui::{
     ElementId, ElementKind, EnvironmentValues, FlexibleFrameOptions, Group, HStack, IntoView,
-    Layout, LayoutChild, LayoutModifier, LowerContext, Mount, Rectangle, Spacer, TreeRef, VStack,
-    View, ViewExt, ViewNode,
+    Layout, LayoutChild, LayoutExt, LayoutModifier, LowerContext, ModifierExt, Mount, Placement,
+    Rectangle, Spacer, TreeRef, VStack, View, ViewNode,
 };
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -364,14 +364,15 @@ fn a_modifier_of_your_own_written_as_a_function_applies_in_order() {
     );
 
     // And a function that does not follow the order of writing shows that it is called at once.
-    let order = RefCell::new(Vec::new());
+    let order = Rc::new(RefCell::new(Vec::new()));
+    let (first, second) = (order.clone(), order.clone());
     let _ = Rectangle
-        .apply(|content| {
-            order.borrow_mut().push(1);
+        .apply(move |content| {
+            first.borrow_mut().push(1);
             content
         })
-        .apply(|content| {
-            order.borrow_mut().push(2);
+        .apply(move |content| {
+            second.borrow_mut().push(2);
             content
         });
 

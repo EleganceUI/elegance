@@ -7,19 +7,18 @@ use crate::controls::control::{IndexedSelection, IntoBinding, LiveIndexedSelecti
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::Prop;
 use crate::events::focus::{FocusKey, FocusManager};
-use crate::events::handlers::EventExt;
 use crate::events::{KeyKind, PointerStyle};
-use crate::graphics::decoration::DecorationExt;
-use crate::graphics::effects::EffectsExt;
+use crate::ext::BasicView;
+use crate::ext::{EventExt, LayoutExt, ModifierExt, StyleExt, TextExt};
 use crate::graphics::paint::DisplayList;
 use crate::graphics::shapes::{Rectangle, Shape, ShapeExt};
 use crate::layout::Layout;
 use crate::layout::container::ContainerLayout;
-use crate::layout::modifiers::{FlexibleFrameOptions, LayoutChild, LayoutModifier, ViewExt};
+use crate::layout::modifiers::{FlexibleFrameOptions, LayoutChild, LayoutModifier};
 use crate::scroll::{ScrollAxes, ScrollInfoKey, ScrollPosition, ScrollView};
 use crate::stacks::{HStack, HStackLayout, VStack};
 use crate::styles::theme::{ThemeColor, TintKey};
-use crate::text::font::{Font, FontExt, Weight};
+use crate::text::font::{Font, Weight};
 use crate::tree::{ElementId, ElementKind, TreeRef};
 use crate::view::update::{UpdateOutcome, ViewSlot};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -191,6 +190,8 @@ impl<T: 'static> IntoView for Tab<T> {
     }
 }
 
+impl<T: 'static> BasicView for Tab<T> {}
+
 /// A tabbed container bound to a selection value `T`, displaying one tab's content at a time.
 pub struct TabView<T: 'static> {
     selection: Binding<T>,
@@ -277,6 +278,8 @@ impl<T: PartialEq + Clone + 'static> IntoView for TabView<T> {
         })
     }
 }
+
+impl<T: PartialEq + Clone + 'static> BasicView for TabView<T> {}
 
 /// Bridge between [`TabViewNode`] and [`UnderlineTabViewStyle`]'s dynamic strip so tab additions,
 /// removals, and reorders update the strip in place without re-running `make_body`.

@@ -12,11 +12,11 @@ use elg_platform::{Key, Modifiers, PointerButton, primary_modifier, word_modifie
 use elg_reactive::State;
 use elg_render::display::{Clip, Command, GlyphRun, RectCommand, Scroll};
 use elg_ui::{
-    AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind, ContextMenuExt,
-    EffectsExt, ElementId, EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind, Menu,
-    MenuItem, PointerKind, PointerStyle, ScrollAxes, ScrollEvent, ScrollView, TextArea, TextField,
-    TextFieldConfiguration, TextFieldStyle, TextInputEvent, TextSelection, ThemeColor, TintKey,
-    VStack, View, ViewExt, ZStack, build_accessibility_tree, perform_access_request, window_layer,
+    AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind, ElementId,
+    EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind, LayoutExt, Menu, MenuItem,
+    OverlayExt, PointerKind, PointerStyle, ScrollAxes, ScrollEvent, ScrollView, StyleExt, TextArea,
+    TextField, TextFieldConfiguration, TextFieldStyle, TextInputEvent, TextSelection, ThemeColor,
+    TintKey, VStack, View, ZStack, build_accessibility_tree, perform_access_request, window_layer,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -1505,4 +1505,118 @@ fn scroll_to_caret_reveals_active_caret_inside_enclosing_scroll_views() {
     );
 
     set_frame_time(0.0);
+}
+
+#[test]
+fn a_field_of_several_lines_is_told_as_one() {
+    for (lines, role) in [(1, AccessRole::TextField), (4, AccessRole::TextArea)] {
+        let field = TextField::new("Note", text("")).line_limit(lines);
+        let window = Window::sized(field.into_view(), 200.0, 100.0);
+        let access = access_of(&window, 200.0, 100.0);
+
+        assert!(access.nodes.iter().any(|node| node.info.role == role));
+    }
+}
+
+#[test]
+fn where_a_line_wraps_the_caret_is_at_the_start_of_the_next_one_and_not_at_its_end() {
+    let selection = State::new(TextSelection::default());
+    let mut window = Window::sized(
+        TextArea::new("Notes", text("wide words wrap here"))
+            .selection(selection)
+            .into_view()
+            .frame(120.0, 80.0),
+        200.0,
+        100.0,
+    );
+    let second = "wide words ".len();
+    // From the left of the text in whole points, and the line.
+    let caret = |window: &mut Window| {
+        let inside = clip(&commands(window));
+        let caret = inner_rects(&inside)[0].rect;
+
+        (
+            (caret.x - inside.rect.x - caret.width).round(),
+            ((caret.y - inside.rect.y) / 20.0).round(),
+        )
+    };
+
+    // A press at the start of the second line.
+    commands(&mut window);
+    click_in(&mut window, 11.0, 38.0);
+    assert_eq!(selection.peek(), TextSelection::caret(second));
+    assert_eq!(caret(&mut window), (0.0, 1.0));
+
+    // The end of the first line is before the space that it wraps at.
+    key(&mut window, Key::Up, none());
+    key(&mut window, Key::End, none());
+    assert_eq!(selection.peek(), TextSelection::caret(second - 1));
+
+    let (x, line) = caret(&mut window);
+
+    assert!(x > 50.0 && line == 0.0, "{x} {line}");
+
+    key(&mut window, Key::Right, none());
+    assert_eq!(caret(&mut window), (0.0, 1.0));
+    key(&mut window, Key::Home, none());
+    assert_eq!(selection.peek(), TextSelection::caret(second));
+}
+
+// --- What the app writes meanwhile ---
+
+#[test]
+fn a_key_is_for_what_the_app_made_of_the_one_before_it() {
+    let content = text("");
+    let mut window = field_in(
+        TextField::new("Message", content)
+            .on_key(move |event| {
+                let sends = event.kind == KeyKind::Down && event.key == Key::Enter;
+
+                if sends {
+                    content.set(String::new());
+                }
+
+                sends
+            })
+            .into_view()
+            .frame(160.0, 32.0),
+    );
+
+    window.frame();
+    window
+        .focus
+        .focus(window.focus.first_focusable(window.root), false, false);
+    type_(&mut window, "Hello");
+
+    // Both come before the next frame, as where the app is busy for a moment.
+    window.events.key(KeyEvent::new(KeyKind::Down, Key::Enter));
+    window
+        .events
+        .text_input(&TextInputEvent::Commit("a".to_owned()));
+    window.frame();
+    assert_eq!(content.get(), "a");
+}
+
+#[test]
+fn a_caret_that_the_app_leaves_where_it_is_stays_there_while_it_changes_the_text() {
+    let content = text("first");
+    let selection = State::new(TextSelection::caret(5));
+    let mut window = field_in(
+        TextField::new("Line", content)
+            .selection(selection)
+            .into_view()
+            .frame(160.0, 32.0),
+    );
+
+    window.frame();
+    window
+        .focus
+        .focus(window.focus.first_focusable(window.root), false, false);
+    window.frame();
+    content.set("first and second".to_owned());
+    window.frame();
+    assert_eq!(selection.get(), TextSelection::caret(5));
+
+    type_(&mut window, ",");
+    assert_eq!(content.get(), "first, and second");
 }

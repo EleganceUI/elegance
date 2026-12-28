@@ -10,11 +10,12 @@ use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, GlyphRun, RectCommand};
 use elg_ui::{
-    AccessNode, AccessRole, AccessTree, EnvironmentValues, EventExt, Font, FontExt, HStack,
-    IntoView, LifecycleExt, Link, Mount, PlainLinkStyle, ShapeExt, Text, TextFormat, ThemeColor,
-    TreeRef, View, ViewExt, Weight, build_accessibility_tree,
+    AccessNode, AccessRole, AccessTree, EnvironmentValues, EventExt, Font, HStack, IntoView,
+    LayoutExt, LifecycleExt, Link, LinkConfiguration, LinkStyle, Mount, PlainLinkStyle,
+    PointerStyle, ShapeExt, Text, TextExt, TextFormat, ThemeColor, TreeRef, View, Weight,
+    build_accessibility_tree,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Bound;
 use std::rc::Rc;
 
@@ -790,6 +791,40 @@ fn a_screen_reader_is_told_a_view_in_its_place_and_not_a_second_time() {
     assert_eq!(labels_of(&window), ["Build by @ada."]);
 }
 
+// --- Lists ---
+
+#[test]
+fn the_lines_of_an_item_begin_below_its_words() {
+    let list = |text: &TextFormat| {
+        for (at, _) in text.match_indices("- ") {
+            text.hang(at..at + 2);
+        }
+    };
+    let lefts = |view: Text, width: f32| {
+        let mut window = Window::sized(view, width, 200.0);
+        let commands = formatted(&mut window);
+        let mut lines: Vec<(f32, f32)> = Vec::new();
+
+        for glyph in glyph_runs(&commands).iter().flat_map(|run| &run.glyphs) {
+            match lines.iter_mut().find(|(y, _)| *y == glyph.y) {
+                Some((_, x)) => *x = x.min(glyph.x),
+                None => lines.push((glyph.y, glyph.x)),
+            }
+        }
+
+        lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+        lines.into_iter().map(|(_, x)| x).collect::<Vec<_>>()
+    };
+    // Two lines each: one for the item, and one for the words below it.
+    let text = "- aaaa bbbb\ncccc dddd";
+    let hung = lefts(Text::new(text).format(list), 60.0);
+
+    assert_eq!(lefts(Text::new(text), 60.0), [0.0; 4]);
+    assert_eq!(hung.len(), 4, "{hung:?}");
+    assert!(hung[1] > 5.0, "{hung:?}");
+    assert_eq!([hung[0], hung[2], hung[3]], [0.0; 3], "{hung:?}");
+}
+
 // --- Formats ---
 
 /// Makes what is between stars bold, and puts a red square in the place of ":)".
@@ -1005,4 +1040,107 @@ fn the_links_of_a_format_are_reached_in_the_order_of_the_text_when_one_comes_bef
 
     assert_eq!(focused(&mut window).as_deref(), Some("first"));
     assert_eq!(focused(&mut window).as_deref(), Some("second"));
+}
+
+#[test]
+fn what_is_selected_stays_so_while_more_is_written_after_it() {
+    let content = State::new(String::from("one two"));
+    let mut window = Window::sized(
+        Text::new(content)
+            .format(|text| text.style(..3, |t| t.bold()))
+            .selectable(true),
+        400.0,
+        100.0,
+    );
+
+    window.double_click(5.0, 10.0);
+
+    let copied = |window: &mut Window| {
+        window.press_with(
+            elg_platform::Key::Letter('C'),
+            elg_platform::primary_modifier(),
+        );
+        window.clipboard().text()
+    };
+
+    assert_eq!(copied(&mut window).as_deref(), Some("one"));
+
+    content.set("one two three".into());
+    flush_effects();
+    window.step();
+    window.clipboard().set_text("");
+    assert_eq!(copied(&mut window).as_deref(), Some("one"));
+
+    content.set("two".into());
+    flush_effects();
+    window.step();
+    window.clipboard().set_text("");
+    assert_eq!(copied(&mut window).as_deref(), Some(""));
+}
+
+#[test]
+fn a_press_on_a_link_that_moves_on_selects_and_does_not_open_it() {
+    let opened = Rc::new(Cell::new(0));
+    let own = opened.clone();
+    let text = Text::new("Read ")
+        .child(Link::new("the whole guide", move || own.set(own.get() + 1)))
+        .selectable(true);
+    let mut window = Window::sized(text, 400.0, 100.0);
+
+    window.step();
+
+    // A hand that is not quite still presses it.
+    window.down(60.0, 10.0);
+    window.move_to(62.0, 11.0);
+    window.up(62.0, 11.0);
+    assert_eq!(opened.get(), 1);
+
+    window.down(60.0, 10.0);
+    window.move_to(100.0, 10.0);
+    window.up(100.0, 10.0);
+    window.press_with(
+        elg_platform::Key::Letter('C'),
+        elg_platform::primary_modifier(),
+    );
+    assert_eq!(opened.get(), 1);
+    assert!(
+        window
+            .clipboard()
+            .text()
+            .is_some_and(|text| !text.is_empty() && "the whole guide".contains(&text))
+    );
+}
+
+#[test]
+fn the_pointer_is_a_hand_over_a_link_also_in_a_text_that_can_be_selected() {
+    struct Boxed;
+
+    impl LinkStyle for Boxed {
+        fn make_body(&self, link: LinkConfiguration) -> View {
+            link.label().padding(3.0)
+        }
+    }
+
+    let over = |view: View| {
+        let mut window = Window::sized(view, 400.0, 30.0);
+
+        window.step();
+
+        [5.0, 60.0].map(|x| {
+            window.move_to(x, 10.0);
+            window.events().pointer_style()
+        })
+    };
+    let link = || Link::new("the whole guide", || {});
+    let within = |link: Link| Text::new("Read ").child(link).selectable(true).into_view();
+    let (hand, text) = (PointerStyle::Pointer, PointerStyle::Text);
+
+    assert_eq!(over(link().into_view()), [hand, hand]);
+    assert_eq!(over(within(link())), [text, hand]);
+    assert_eq!(over(within(link().style(PlainLinkStyle))), [text, hand]);
+    assert_eq!(over(within(link().style(Boxed))), [text, hand]);
+    assert_eq!(
+        over(within(link()).disabled(true)),
+        [PointerStyle::Arrow; 2]
+    );
 }

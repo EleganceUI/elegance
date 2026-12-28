@@ -4,12 +4,12 @@
 //! environment and the layout.
 
 use crate::events::EventHandler;
-use crate::events::event_element::{handled, handler_ref};
-use crate::graphics::decoration::DecorationExt;
+use crate::events::event_element::handler_ref;
+use crate::ext::StyleExt;
 use crate::graphics::effects::{Effects, effected};
 use crate::tree::ElementId;
 use crate::view::update::UpdateOutcome;
-use crate::view::{BodyMount, IntoView, LowerContext, View, ViewNode};
+use crate::view::{BodyMount, LowerContext, View, ViewNode};
 use elg_geometry::Alignment;
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
@@ -83,24 +83,13 @@ impl ViewNode for Modified {
     }
 }
 
-fn modifier_node<M: ViewModifier>(content: View, modifier: M) -> View {
+pub(crate) fn modifier_node<M: ViewModifier>(content: View, modifier: Rc<M>) -> View {
     View::new(Modified {
         content,
-        modifier: Rc::new(modifier),
+        modifier,
         modifier_type: TypeId::of::<M>(),
     })
 }
-
-/// Applying a modifier of the app's own.
-#[crate::dot_helpers]
-pub trait ViewModifierExt: IntoView + Sized {
-    /// Applies `modifier` to this view.
-    fn modifier(self, modifier: impl ViewModifier) -> View {
-        modifier_node(self.into_view(), modifier)
-    }
-}
-
-impl<V: IntoView> ViewModifierExt for V {}
 
 /// Where the view of a [`DecorationModifier`] goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,7 +125,7 @@ pub trait EffectModifier: 'static {
 }
 
 /// The handler that an [`EventModifier`] makes for one mounted view.
-pub struct Handler(crate::events::target::HandlerRef);
+pub struct Handler(pub(crate) crate::events::target::HandlerRef);
 
 impl Handler {
     pub fn new(handler: impl EventHandler + 'static) -> Self {
@@ -156,9 +145,9 @@ struct BuiltView {
     view: RefCell<View>,
 }
 
-struct Decorated<M> {
-    content: View,
-    modifier: Rc<M>,
+pub(crate) struct Decorated<M> {
+    pub(crate) content: View,
+    pub(crate) modifier: Rc<M>,
 }
 
 impl<M: DecorationModifier> Decorated<M> {
@@ -235,9 +224,9 @@ impl<M: DecorationModifier> ViewNode for Decorated<M> {
     }
 }
 
-struct EffectModified<M> {
-    content: View,
-    modifier: Rc<M>,
+pub(crate) struct EffectModified<M> {
+    pub(crate) content: View,
+    pub(crate) modifier: Rc<M>,
 }
 
 impl<M: EffectModifier> EffectModified<M> {
@@ -310,30 +299,3 @@ impl<M: EffectModifier> ViewNode for EffectModified<M> {
         }
     }
 }
-
-/// Applying the modifiers of an app's own that are not made of others.
-#[crate::dot_helpers]
-pub trait ModifierProtocolsExt: IntoView + Sized {
-    /// Applies a modifier that adds a second view.
-    fn decoration_modifier(self, modifier: impl DecorationModifier) -> View {
-        View::new(Decorated {
-            content: self.into_view(),
-            modifier: Rc::new(modifier),
-        })
-    }
-
-    /// Applies a modifier that changes how the view is drawn and hit.
-    fn effect_modifier(self, modifier: impl EffectModifier) -> View {
-        View::new(EffectModified {
-            content: self.into_view(),
-            modifier: Rc::new(modifier),
-        })
-    }
-
-    /// Applies a modifier that handles the events of the view.
-    fn event_modifier(self, modifier: impl EventModifier) -> View {
-        handled(self, move |_| modifier.make_handler().0)
-    }
-}
-
-impl<V: IntoView> ModifierProtocolsExt for V {}

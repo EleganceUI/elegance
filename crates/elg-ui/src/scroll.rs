@@ -9,6 +9,7 @@ use crate::events::{
     EventHandler, EventResult, GestureOptions, GesturePriority, GestureRecognizer, HoverDelay,
     KeyEvent, KeyKind, PointerEvent, PointerKind, ScrollEvent, contains,
 };
+use crate::ext::BasicView;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::styles::theme::ThemeColor;
@@ -544,6 +545,8 @@ impl IntoView for ScrollView {
         View::new(self)
     }
 }
+
+impl BasicView for ScrollView {}
 
 /// What is known of a scroll view where its handler and its element both need it.
 struct ScrollState {
@@ -3053,8 +3056,8 @@ impl ElementKind for ScrollTargetElement {
     }
 }
 
-struct ScrollTargetView {
-    content: View,
+pub(crate) struct ScrollTargetView {
+    pub(crate) content: View,
 }
 
 impl ViewNode for ScrollTargetView {
@@ -3091,17 +3094,3 @@ impl ViewNode for ScrollTargetView {
         crate::view::update::update_only_child(&self.content, &old.content, id, context)
     }
 }
-
-/// Scroll-related view modifiers.
-#[crate::dot_helpers]
-pub trait ScrollExt: IntoView + Sized {
-    /// Marks this view as an explicit snap alignment boundary for enclosing
-    /// [`ScrollView`]s configured with [`ScrollSnapBehavior::ViewAligned`].
-    fn scroll_target(self) -> View {
-        View::new(ScrollTargetView {
-            content: self.into_view(),
-        })
-    }
-}
-
-impl<V: IntoView> ScrollExt for V {}

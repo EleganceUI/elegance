@@ -6,29 +6,27 @@ use crate::controls::row_selection::SelectionController;
 use crate::controls::separator::Separator;
 use crate::environment::EnvironmentValues;
 use crate::environment::clipboard::ClipboardKey;
-use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::system::{DynamicTypeScaleKey, LayoutDirectionKey, sanitize_text_scale};
 use crate::events::callback;
 use crate::events::event_element::DisabledKey;
 use crate::events::focus::{FocusKey, FocusManager};
 use crate::events::gestures::{AxisDragTracker, AxisDragUpdate, DragAxis};
-use crate::events::handlers::EventExt;
 use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
     PointerStyle, ScrollEvent, TextInputEvent, contains,
 };
+use crate::ext::BasicView;
+use crate::ext::{EnvironmentExt, EventExt, LayoutExt, StyleExt};
 use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
 use crate::floating::opened_at::OpenedAt;
 use crate::floating::popover::{PopoverOptions, popover_near};
 use crate::floating::{FloatingBoundary, FloatingOptions};
-use crate::graphics::decoration::{DecorationExt, ringed};
-use crate::graphics::effects::EffectsExt;
+use crate::graphics::decoration::ringed;
 use crate::graphics::paint::DisplayList;
 use crate::graphics::shapes::Shape;
 use crate::layout::Layout;
-use crate::layout::modifiers::ViewExt;
 use crate::menus::menu::{Menu, MenuItem, menu_motion};
 use crate::menus::menu_bar::{MenuRole, shortcut_text, standard_shortcut};
 use crate::styles::redacted::{
@@ -40,7 +38,9 @@ use crate::text::editor::{InputFilter, wrap_input_filter};
 use crate::text::field_state::{FieldColors, FieldMetrics, FieldState, Room, Shared};
 use crate::text::font::{FontKey, FontsKey};
 use crate::text::format::{self, Format, Formatting, TextFormat, Wrap, room_of};
+use crate::text::geometry::TextGeometry;
 use crate::text::selection::selection_color;
+use crate::text::typography::{LineHeight, LineHeightKey};
 use crate::text::wipe::wipe;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::update::ViewSlot;
@@ -136,6 +136,7 @@ pub struct TextField {
     on_input_filter: Option<InputFilter>,
     format: Option<Format>,
     popover: Option<TextPopover>,
+    geometry: Option<TextGeometry>,
     area: bool,
     style: Option<AnyTextFieldStyle>,
 }
@@ -168,6 +169,7 @@ impl TextField {
             on_input_filter: None,
             format: None,
             popover: None,
+            geometry: None,
             area: false,
             style: None,
         }
@@ -278,6 +280,13 @@ impl TextField {
             options: options(starts_there),
             place: Rc::default(),
         });
+
+        self
+    }
+
+    /// A geometry to ask where the characters of the text are, and which one is at a point.
+    pub fn geometry(mut self, geometry: TextGeometry) -> Self {
+        self.geometry = Some(geometry);
 
         self
     }
@@ -404,6 +413,13 @@ impl TextArea {
         self
     }
 
+    /// As [`TextField::geometry`].
+    pub fn geometry(mut self, geometry: TextGeometry) -> Self {
+        self.field = self.field.geometry(geometry);
+
+        self
+    }
+
     /// Overrides the style of this text area.
     pub fn style(mut self, style: impl TextFieldStyle) -> Self {
         self.field = self.field.style(style);
@@ -417,6 +433,8 @@ impl IntoView for TextArea {
         self.field.into_view()
     }
 }
+
+impl BasicView for TextArea {}
 
 impl IntoView for TextField {
     fn into_view(self) -> View {
@@ -446,6 +464,8 @@ impl IntoView for TextField {
         }
     }
 }
+
+impl BasicView for TextField {}
 
 /// Mutable callbacks and environment shared by a mounted field and its event handler so
 /// [`TextField::update`] can refresh them without replacing the field or losing editing state.
@@ -629,6 +649,10 @@ impl ViewNode for TextField {
 
         self.say_where_the_popover_is(id, &state, &popover_runtime);
 
+        if let Some(geometry) = &self.geometry {
+            geometry.attach(id, &state);
+        }
+
         // The panel is put where the place is as the window is painted.
         let tree = context.tree().downgrade();
 
@@ -688,6 +712,14 @@ impl ViewNode for TextField {
             .popover_at
             .set(self.popover.as_ref().map(|popover| popover.at));
         self.say_where_the_popover_is(id, &state, &runtime);
+
+        if let Some(geometry) = &old.geometry {
+            geometry.detach(&state);
+        }
+
+        if let Some(geometry) = &self.geometry {
+            geometry.attach(id, &state);
+        }
 
         let controller_changed = {
             let current = runtime.selection_controller.borrow();
@@ -768,8 +800,13 @@ impl TextField {
         // A panel that is open stays for as long as the field does, and the binding only until the next update.
         let place = move || {
             let at = runtime.upgrade()?.popover_at.get()?.get()?;
+            let state = state.upgrade()?;
+            let state = state.borrow();
+            let corner = state.field_corner;
 
-            state.upgrade()?.borrow().place_at(at)
+            let (begins, _) = state.character_at(at)?;
+
+            Some(begins.translated(-corner.x, -corner.y))
         };
 
         *popover.place.borrow_mut() =
@@ -821,7 +858,7 @@ impl ElementKind for FieldElement {
 
         info.role = if state.editor.is_secure() {
             AccessRole::PasswordField
-        } else if state.editor.is_area() {
+        } else if state.editor.multiline() {
             AccessRole::TextArea
         } else {
             AccessRole::TextField
@@ -1066,6 +1103,19 @@ impl ViewNode for Editor {
 
         context.bind_as(
             id,
+            "line_height",
+            Prop::from_environment(|environment| environment.get::<LineHeightKey>()),
+            |element: &mut EditorElement, height| {
+                if element.state.borrow_mut().set_line_height(height) {
+                    Change::Layout
+                } else {
+                    Change::None
+                }
+            },
+        );
+
+        context.bind_as(
+            id,
             "layout_direction",
             Prop::from_environment(|environment| environment.get::<LayoutDirectionKey>()),
             |element: &mut EditorElement, direction| {
@@ -1188,11 +1238,13 @@ impl ViewNode for Editor {
                     if let (Some(binding), Some(requested)) =
                         (state.selection_binding, requested_selection)
                     {
-                        let explicitly_requested =
+                        let is_new =
                             !state.has_synced_selection || requested != state.last_synced_selection;
 
-                        if explicitly_requested {
-                            let was_initialized = state.has_synced_selection;
+                        // The caret is where its binding says also in another text: that it says the same as before
+                        // does not mean that the app did not ask for it.
+                        if text_changed || is_new {
+                            let is_moved = state.has_synced_selection && is_new;
 
                             sel_changed = state
                                 .editor
@@ -1207,16 +1259,8 @@ impl ViewNode for Editor {
                                 write_selection = Some((binding, actual));
                             }
 
-                            if was_initialized && sel_changed && state.focused {
+                            if is_moved && sel_changed && state.focused {
                                 state.pending_reveal = true;
-                            }
-                        } else if text_changed {
-                            let actual = state.editor.text_selection();
-
-                            state.last_synced_selection = actual;
-
-                            if actual != requested {
-                                write_selection = Some((binding, actual));
                             }
                         }
                     }
@@ -1292,6 +1336,11 @@ impl ViewNode for Editor {
 
                 font
             }),
+        );
+        ok &= context.rebind::<EditorElement, Option<LineHeight>>(
+            id,
+            "line_height",
+            Prop::from_environment(|environment| environment.get::<LineHeightKey>()),
         );
         ok &= context.rebind::<EditorElement, elg_geometry::LayoutDirection>(
             id,
@@ -1489,6 +1538,7 @@ impl ElementKind for EditorElement {
             let mut state = self.state.borrow_mut();
 
             state.arranged(bounds);
+            state.editor.answered();
 
             (state.placed_views(), state.pending_reveal)
         };
@@ -1991,6 +2041,8 @@ impl EventHandler for FieldHandler {
         }
 
         let on_key = self.runtime.on_key.borrow().clone();
+
+        self.state.borrow_mut().editor.answered();
 
         if let Some(filter) = on_key
             && filter(event)

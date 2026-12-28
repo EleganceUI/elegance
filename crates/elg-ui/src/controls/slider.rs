@@ -15,6 +15,7 @@ use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, contains,
 };
+use crate::ext::BasicView;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::styles::redacted::{RedactedKey, paint_placeholder, redaction_prop};
@@ -170,6 +171,8 @@ impl IntoView for Slider {
         })
     }
 }
+
+impl BasicView for Slider {}
 
 struct SliderNode {
     value: Binding<f32>,

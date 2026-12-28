@@ -2,6 +2,8 @@
 //! its layout.
 
 use crate::environment::prop::{IntoProp, Number, Prop};
+use crate::ext::BasicView;
+use crate::ext::ModifierFn;
 use crate::graphics::paint::{DisplayList, draw_bounds, is_clear};
 use crate::graphics::shapes::{IntoShape, Shape};
 use crate::layout::{Layout, aligned_position_in};
@@ -17,7 +19,7 @@ use elg_render::display::{Command, Layer, RectCommand};
 
 /// Where the second view goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Placement {
+pub(crate) enum DecorationLayer {
     /// Behind the content: hits go to the content first.
     Behind,
     /// In front of the content: hits go to the decoration first.
@@ -31,7 +33,7 @@ enum Placement {
 }
 
 struct DecorationElement {
-    placement: Placement,
+    placement: DecorationLayer,
     alignment: Alignment,
 }
 
@@ -56,10 +58,10 @@ impl ElementKind for DecorationElement {
 
     fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         out.detail = match self.placement {
-            Placement::Behind => "Background",
-            Placement::InFront | Placement::Ring => "Overlay",
-            Placement::Outline => "Outline",
-            Placement::Mask => "Mask",
+            DecorationLayer::Behind => "Background",
+            DecorationLayer::InFront | DecorationLayer::Ring => "Overlay",
+            DecorationLayer::Outline => "Outline",
+            DecorationLayer::Mask => "Mask",
         }
         .to_owned();
     }
@@ -108,7 +110,7 @@ impl ElementKind for DecorationElement {
         };
 
         match self.placement {
-            Placement::Behind => {
+            DecorationLayer::Behind => {
                 let begin = list.mark();
 
                 layout.paint(decoration, list);
@@ -118,7 +120,7 @@ impl ElementKind for DecorationElement {
                 layout.paint(content, list);
                 list.draw_rings_behind(begin, before);
             }
-            Placement::InFront | Placement::Outline => {
+            DecorationLayer::InFront | DecorationLayer::Outline => {
                 let begin = list.mark();
 
                 layout.paint(content, list);
@@ -128,7 +130,7 @@ impl ElementKind for DecorationElement {
                 layout.paint(decoration, list);
                 list.draw_rings_behind(begin, before);
             }
-            Placement::Ring => {
+            DecorationLayer::Ring => {
                 let mut ring = list.scratch();
 
                 layout.paint(content, list);
@@ -146,7 +148,7 @@ impl ElementKind for DecorationElement {
                     list.hold_ring(ring.commands, frame, reach);
                 }
             }
-            Placement::Mask => {
+            DecorationLayer::Mask => {
                 // The content on its own, and the mask's alpha says what of it is kept.
                 let mut shown = list.scratch();
                 let mut mask = list.scratch();
@@ -182,10 +184,10 @@ impl ElementKind for DecorationElement {
 
     fn hit_order(&self, mut children: Vec<ElementId>) -> Vec<ElementId> {
         match self.placement {
-            Placement::InFront | Placement::Ring => {}
-            Placement::Behind => children.reverse(),
+            DecorationLayer::InFront | DecorationLayer::Ring => {}
+            DecorationLayer::Behind => children.reverse(),
             // The mask and outline take no hits of their own.
-            Placement::Mask | Placement::Outline => children.truncate(1),
+            DecorationLayer::Mask | DecorationLayer::Outline => children.truncate(1),
         }
 
         children
@@ -203,18 +205,18 @@ impl ElementKind for DecorationElement {
         };
 
         match self.placement {
-            Placement::InFront | Placement::Ring => {
+            DecorationLayer::InFront | DecorationLayer::Ring => {
                 layout.hit_test(decoration, point, path) || layout.hit_test(content, point, path)
             }
-            Placement::Outline => layout.hit_test(content, point, path),
-            Placement::Mask => {
+            DecorationLayer::Outline => layout.hit_test(content, point, path),
+            DecorationLayer::Mask => {
                 // What the mask hits is not kept: it takes no hits, and limits the content's.
                 let mut mask_path = Vec::new();
 
                 layout.hit_test(decoration, point, &mut mask_path)
                     && layout.hit_test(content, point, path)
             }
-            Placement::Behind => {
+            DecorationLayer::Behind => {
                 layout.hit_test(content, point, path) || layout.hit_test(decoration, point, path)
             }
         }
@@ -224,7 +226,7 @@ impl ElementKind for DecorationElement {
 struct Decorated {
     content: View,
     decoration: View,
-    placement: Placement,
+    placement: DecorationLayer,
     alignment: Alignment,
 }
 
@@ -321,7 +323,7 @@ impl ViewNode for Decorated {
 fn decorated(
     content: impl IntoView,
     decoration: impl IntoView,
-    placement: Placement,
+    placement: DecorationLayer,
     alignment: Alignment,
 ) -> View {
     View::new(Decorated {
@@ -334,7 +336,7 @@ fn decorated(
 
 /// A view with a focus ring that its style draws, as that of a text field does, where others are given one.
 pub(crate) fn ringed(content: impl IntoView, ring: impl IntoView) -> View {
-    decorated(content, ring, Placement::Ring, Alignment::CENTER)
+    decorated(content, ring, DecorationLayer::Ring, Alignment::CENTER)
 }
 
 /// Where a view that is added to another is, in the space of it.
@@ -568,7 +570,7 @@ impl OutlineOptions {
     }
 }
 
-fn build_border_shape(
+pub(crate) fn build_border_shape(
     paint: Prop<ShapeStyle>,
     width: Option<Prop<BorderWidth>>,
     base_style: Option<StrokeStyle>,
@@ -605,7 +607,7 @@ fn build_border_shape(
     shape
 }
 
-fn build_outline_shape(
+pub(crate) fn build_outline_shape(
     paint: Prop<ShapeStyle>,
     width: Option<Prop<BorderWidth>>,
     base_style: Option<StrokeStyle>,
@@ -641,225 +643,6 @@ fn build_outline_shape(
 
     shape.outset(options.offset)
 }
-
-/// The modifiers that add a second view.
-#[doc(alias = "background")]
-#[doc(alias = "overlay")]
-#[doc(alias = "border")]
-#[doc(alias = "outline")]
-#[doc(alias = "mask")]
-#[crate::dot_helpers]
-pub trait DecorationExt: IntoView + Sized {
-    /// A view behind this one, sized to it and centred.
-    fn background_view(self, view: impl IntoView) -> View {
-        self.background_aligned(view, Alignment::CENTER)
-    }
-
-    /// A view behind this one, sized to it and aligned.
-    fn background_aligned(self, view: impl IntoView, alignment: impl Into<Alignment>) -> View {
-        let alignment = alignment.into();
-
-        decorated(self, view, Placement::Behind, alignment)
-    }
-
-    /// A view behind this one, placed as `options` say: `.background_view(view, alignment: .top)`.
-    fn background_view_with(
-        self,
-        view: impl IntoView,
-        options: impl FnOnce(DecorationOptions) -> DecorationOptions,
-    ) -> View {
-        let options = options(DecorationOptions::default());
-
-        self.background_aligned(view, options.alignment)
-    }
-
-    /// A view in front of this one, placed as `options` say.
-    fn overlay_with(
-        self,
-        view: impl IntoView,
-        options: impl FnOnce(DecorationOptions) -> DecorationOptions,
-    ) -> View {
-        let options = options(DecorationOptions::default());
-
-        self.overlay_aligned(view, options.alignment)
-    }
-
-    /// A mask placed as `options` say.
-    fn mask_with<Kind>(
-        self,
-        mask: impl IntoMask<Kind>,
-        options: impl FnOnce(DecorationOptions) -> DecorationOptions,
-    ) -> View {
-        let options = options(DecorationOptions::default());
-
-        self.mask_aligned(mask.into_mask(), options.alignment)
-    }
-
-    /// A fill behind this view.
-    fn background(self, style: impl IntoProp<ShapeStyle>) -> View {
-        self.background_view(Shape::rectangle().fill(style))
-    }
-
-    /// A fill in the shape behind this view.
-    fn background_in(self, style: impl IntoProp<ShapeStyle>, shape: impl IntoShape) -> View {
-        self.background_view(shape.into_shape().fill(style))
-    }
-
-    /// A view in front of this one, sized to it and centred.
-    fn overlay(self, view: impl IntoView) -> View {
-        self.overlay_aligned(view, Alignment::CENTER)
-    }
-
-    /// A view in front of this one, sized to it and aligned.
-    fn overlay_aligned(self, view: impl IntoView, alignment: impl Into<Alignment>) -> View {
-        let alignment = alignment.into();
-
-        decorated(self, view, Placement::InFront, alignment)
-    }
-
-    /// A line of `width` inside the edge of this view (logical points or [`BorderWidth::Hairline`]).
-    /// Accepts solid colours and gradients.
-    fn border(self, style: impl IntoProp<ShapeStyle>, width: impl IntoProp<BorderWidth>) -> View {
-        self.border_in(style, width, Shape::rectangle())
-    }
-
-    /// A crisp 1-physical-pixel border inside the edge of this view.
-    fn hairline_border(self, style: impl IntoProp<ShapeStyle>) -> View {
-        self.border(style, BorderWidth::Hairline)
-    }
-
-    /// A line of `width` inside the edge of `shape` over this view (logical points or
-    /// [`BorderWidth::Hairline`]).
-    fn border_in(
-        self,
-        style: impl IntoProp<ShapeStyle>,
-        width: impl IntoProp<BorderWidth>,
-        shape: impl IntoShape,
-    ) -> View {
-        self.overlay(shape.into_shape().stroke_border(style, width))
-    }
-
-    /// A border configured with `options`:
-    /// `.border(.accent, 2, shape: RoundedRectangle(8), dash: [6.0, 4.0])` in `elg!`.
-    fn border_with(
-        self,
-        style: impl IntoProp<ShapeStyle>,
-        width: impl IntoProp<BorderWidth>,
-        options: impl FnOnce(BorderOptions) -> BorderOptions,
-    ) -> View {
-        let options = options(BorderOptions::default());
-        let border = build_border_shape(style.into_prop(), Some(width.into_prop()), None, options);
-
-        self.overlay(border)
-    }
-
-    /// A styled border (dashed, dotted, double, etc.) inside the edge of this view.
-    fn border_styled(self, style: impl IntoProp<ShapeStyle>, stroke: StrokeStyle) -> View {
-        self.border_styled_in(style, stroke, Shape::rectangle())
-    }
-
-    /// A styled border inside the edge of `shape` over this view.
-    fn border_styled_in(
-        self,
-        style: impl IntoProp<ShapeStyle>,
-        stroke: StrokeStyle,
-        shape: impl IntoShape,
-    ) -> View {
-        self.overlay(shape.into_shape().stroke_border_styled(style, stroke))
-    }
-
-    /// A styled border configured with `options`:
-    /// `.border_styled(.accent, StrokeStyle::dashed(2.0, 6.0, 4.0), corner_radius: 8)` in `elg!`.
-    fn border_styled_with(
-        self,
-        style: impl IntoProp<ShapeStyle>,
-        stroke: StrokeStyle,
-        options: impl FnOnce(BorderOptions) -> BorderOptions,
-    ) -> View {
-        let options = options(BorderOptions::default());
-        let border = build_border_shape(style.into_prop(), None, Some(stroke), options);
-
-        self.overlay(border)
-    }
-
-    /// An outline of `width` drawn outside this view's bounds without shifting layout.
-    fn outline(self, style: impl IntoProp<ShapeStyle>, width: impl IntoProp<BorderWidth>) -> View {
-        self.outline_with(style, width, |options| options)
-    }
-
-    /// An outline configured with `options`:
-    /// `.outline(.accent, 2, offset: 4, corner_radius: 8)` in `elg!`.
-    fn outline_with(
-        self,
-        style: impl IntoProp<ShapeStyle>,
-        width: impl IntoProp<BorderWidth>,
-        options: impl FnOnce(OutlineOptions) -> OutlineOptions,
-    ) -> View {
-        let options = options(OutlineOptions::default());
-        let ring = build_outline_shape(style.into_prop(), Some(width.into_prop()), None, options);
-
-        decorated(self, ring, Placement::Outline, Alignment::CENTER)
-    }
-
-    /// A styled outline drawn outside this view's bounds without shifting layout.
-    fn outline_styled(self, style: impl IntoProp<ShapeStyle>, stroke: StrokeStyle) -> View {
-        self.outline_styled_with(style, stroke, |options| options)
-    }
-
-    /// A styled outline configured with `options`:
-    /// `.outline_styled(.accent, StrokeStyle::dashed(2.0, 6.0, 4.0), offset: 4)` in `elg!`.
-    fn outline_styled_with(
-        self,
-        style: impl IntoProp<ShapeStyle>,
-        stroke: StrokeStyle,
-        options: impl FnOnce(OutlineOptions) -> OutlineOptions,
-    ) -> View {
-        let options = options(OutlineOptions::default());
-        let ring = build_outline_shape(style.into_prop(), None, Some(stroke), options);
-
-        decorated(self, ring, Placement::Outline, Alignment::CENTER)
-    }
-
-    /// Draws borders along the selected `edges` inside this view's bounds without overlapping at
-    /// corners. Supports solid colours, gradients, and [`BorderWidth::Hairline`] (1 physical pixel).
-    fn border_edges(
-        self,
-        edges: impl Into<Edges>,
-        style: impl IntoProp<ShapeStyle>,
-        width: impl IntoProp<BorderWidth>,
-    ) -> View {
-        self.overlay(EdgeBorder {
-            edges: edges.into(),
-            style: style.into_prop(),
-            width: width.into_prop(),
-        })
-    }
-
-    /// Draws crisp 1-physical-pixel hairline borders along the selected `edges` inside this view's
-    /// bounds.
-    fn hairline_border_edges(
-        self,
-        edges: impl Into<Edges>,
-        style: impl IntoProp<ShapeStyle>,
-    ) -> View {
-        self.border_edges(edges, style, BorderWidth::Hairline)
-    }
-
-    /// Shows this view only where `mask` is opaque. A view is sized to this one and centred; a
-    /// colour or gradient fills its frame, so one from black to clear fades it out.
-    fn mask<Kind>(self, mask: impl IntoMask<Kind>) -> View {
-        self.mask_aligned(mask.into_mask(), Alignment::CENTER)
-    }
-
-    /// Shows this view only where `mask`, sized to it and aligned, is opaque.
-    fn mask_aligned(self, mask: impl IntoView, alignment: impl Into<Alignment>) -> View {
-        let alignment = alignment.into();
-
-        decorated(self, mask, Placement::Mask, alignment)
-    }
-}
-
-impl<V: IntoView> DecorationExt for V {}
 
 /// How a backdrop blur adjusts what it blurs.
 #[derive(Clone)]
@@ -906,58 +689,10 @@ impl BackdropOptions {
     }
 }
 
-/// The modifiers that blur what is behind a view.
-#[doc(alias = "backdrop_blur")]
-#[doc(alias = "frosted")]
-#[doc(alias = "glass")]
-#[crate::dot_helpers]
-pub trait BackdropExt: IntoView + Sized {
-    /// A blurred copy of what is behind this view, in its frame and behind it, `radius` points
-    /// soft: what a tint behind the view lets through. Where the window is drawn with fewer effects
-    /// it is the background colour of the theme instead.
-    fn backdrop_blur(self, radius: impl IntoProp<f32>) -> View {
-        self.backdrop_blur_with(radius, |options| options)
-    }
-
-    /// The same, with the adjustments that `options` makes to the defaults: `.backdrop_blur(30,
-    /// saturation: 1.8)` in `elg!`.
-    fn backdrop_blur_with(
-        self,
-        radius: impl IntoProp<f32>,
-        options: impl FnOnce(BackdropOptions) -> BackdropOptions,
-    ) -> View {
-        self.backdrop_blur_in(radius, Shape::rectangle(), options)
-    }
-
-    /// The same in the shape given.
-    fn backdrop_blur_in(
-        self,
-        radius: impl IntoProp<f32>,
-        shape: impl IntoShape,
-        options: impl FnOnce(BackdropOptions) -> BackdropOptions,
-    ) -> View {
-        let options = options(BackdropOptions::default());
-        let radius: Prop<f32> = radius.into_prop();
-        let style = Prop::from_environment(move |environment| {
-            ShapeStyle::Backdrop(elg_paint::BackdropFill {
-                blur: radius.get(environment),
-                saturation: options.saturation.get(environment),
-                brightness: options.brightness.get(environment),
-                noise: options.noise.get(environment),
-                tint: environment.color(crate::styles::theme::ThemeColor::Background),
-            })
-        });
-
-        self.background_in(style, shape)
-    }
-}
-
-impl<V: IntoView> BackdropExt for V {}
-
-struct EdgeBorder {
-    edges: Edges,
-    style: Prop<ShapeStyle>,
-    width: Prop<BorderWidth>,
+pub(crate) struct EdgeBorder {
+    pub(crate) edges: Edges,
+    pub(crate) style: Prop<ShapeStyle>,
+    pub(crate) width: Prop<BorderWidth>,
 }
 
 impl IntoView for EdgeBorder {
@@ -965,6 +700,8 @@ impl IntoView for EdgeBorder {
         View::new(self)
     }
 }
+
+impl BasicView for EdgeBorder {}
 
 struct EdgeBorderElement {
     edges: Edges,
@@ -1216,4 +953,15 @@ impl ViewNode for EdgeBorder {
 
         ok
     }
+}
+
+/// The modifier that draws `view` with another: behind it, in front of it, around it or as its mask.
+pub(crate) fn decoration(
+    view: impl IntoView,
+    layer: DecorationLayer,
+    alignment: Alignment,
+) -> impl ModifierFn {
+    let decoration = view.into_view();
+
+    move |content: View| decorated(content, decoration, layer, alignment)
 }

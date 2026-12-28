@@ -438,7 +438,8 @@ impl elg_ui::ToggleStyle for Own {
     fn make_body(&self, toggle: elg_ui::ToggleConfiguration) -> View {
         *self.0.borrow_mut() = Some(toggle.clone());
 
-        use elg_ui::{ShapeExt, ViewExt};
+        use elg_ui::LayoutExt;
+        use elg_ui::ShapeExt;
 
         elg_ui::Rectangle
             .fill(elg_ui::Prop::from_fn(move || {
@@ -484,7 +485,8 @@ struct Plain;
 
 impl elg_ui::ToggleStyle for Plain {
     fn make_body(&self, toggle: elg_ui::ToggleConfiguration) -> View {
-        use elg_ui::{ShapeExt, ViewExt};
+        use elg_ui::LayoutExt;
+        use elg_ui::ShapeExt;
 
         elg_ui::Rectangle
             .fill(elg_ui::Prop::from_fn(move || {

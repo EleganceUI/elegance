@@ -18,7 +18,7 @@ enum GalleryTab {
 }
 
 // Something colorful to put effects over.
-fn backdrop() -> impl IntoView {
+fn backdrop() -> View {
     let colors = [0xFF5F6D, 0xFFC371, 0x47CF73, 0x3EA6FF, 0xA36BFF, 0xFF5F6D].map(Color::hex);
     elg! {
         ZStack {
@@ -27,6 +27,7 @@ fn backdrop() -> impl IntoView {
             Text("Elegance").font(Font::platform(44.0, .bold)).foreground_style(.black).offset(30, 30)
         }
     }
+    .into_view()
 }
 
 fn caption(content: impl IntoView, label: &str) -> impl IntoView {
@@ -102,7 +103,7 @@ fn blur() -> impl IntoView {
     )
 }
 
-fn tile() -> impl IntoView {
+fn tile() -> View {
     elg! {
         ZStack {
             Circle().fill(LinearGradient::colors([Color::hex(0xFF8A5B), Color::hex(0x7B5BFF)]))

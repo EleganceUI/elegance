@@ -9,6 +9,7 @@ use crate::text::editor::{Editor, Geometry, Stop, TextSelection};
 use crate::text::flow::OBJECT;
 use crate::text::font::{Font, Fonts};
 use crate::text::format::{Format, Formatting, Piece, Wrap, corner_of, selection_of};
+use crate::text::typography::LineHeight;
 use crate::tree::{ElementId, WeakTreeRef};
 use crate::view::LowerContext;
 use elg_core::seconds_now;
@@ -101,6 +102,8 @@ pub(crate) struct FieldState {
     pub last_synced_selection: TextSelection,
     pub placeholder: String,
     pub font: Font,
+    /// The height that the app gives the lines, in place of that of the font.
+    line_height: Option<LineHeight>,
     pub layout_direction: LayoutDirection,
     pub fonts: Option<Fonts>,
     pub colors: FieldColors,
@@ -155,6 +158,7 @@ impl FieldState {
             last_synced_selection: TextSelection::default(),
             placeholder: String::new(),
             font: Font::default(),
+            line_height: None,
             layout_direction: LayoutDirection::LeftToRight,
             fonts: None,
             colors: FieldColors::default(),
@@ -431,6 +435,7 @@ impl FieldState {
                 StyledRun {
                     size: (font.size() != self.size()).then_some(font.size()),
                     tracking: piece.style.tracking,
+                    hangs: piece.style.hangs,
                     placeholder: piece.view.map(|_| {
                         self.room_of(piece)
                             .map_or(Placeholder::default(), |room| room.room)
@@ -517,6 +522,13 @@ impl FieldState {
 
         options.max_width = width;
         options.features = self.font.font_features().to_vec();
+
+        match self.line_height {
+            Some(LineHeight::Exact(height)) => options.line_height = Some(height),
+            Some(LineHeight::Multiple(multiple)) => options.line_height_multiple = Some(multiple),
+            None => {}
+        }
+
         options.direction = if self.layout_direction.is_rtl() {
             TextDirection::RightToLeft
         } else {
@@ -555,9 +567,24 @@ impl FieldState {
         self.placeholder_shaped = self.shape_text(self.placeholder.clone(), None, key, false);
     }
 
+    /// Gives the lines another height. Returns whether it is one.
+    pub fn set_line_height(&mut self, height: Option<LineHeight>) -> bool {
+        if self.line_height == height {
+            return false;
+        }
+
+        self.line_height = height;
+        self.shaped = None;
+        self.placeholder_shaped = None;
+        self.geometry_fresh = false;
+
+        true
+    }
+
     /// The height of a line of text in the font of the field.
     pub fn line_height(&self) -> f32 {
-        self.fonts
+        let natural = self
+            .fonts
             .as_ref()
             .and_then(|fonts| {
                 let font = fonts.resolve(&self.font)?;
@@ -565,7 +592,13 @@ impl FieldState {
                 Some(fonts.library().metrics(font)?.line_height(self.size()))
             })
             .filter(|height| *height > 0.0)
-            .unwrap_or(self.size() * 1.36)
+            .unwrap_or(self.size() * 1.36);
+
+        match self.line_height {
+            Some(LineHeight::Exact(height)) if height > 0.0 => height,
+            Some(LineHeight::Multiple(multiple)) if multiple > 0.0 => natural * multiple,
+            _ => natural,
+        }
     }
 
     /// Where line `line` is in the text, and how high it and its text are.
@@ -701,6 +734,18 @@ impl FieldState {
             });
         }
 
+        // Where a line wraps, its end is the same place in the text as the start of the next one. The caret
+        // is on the next one there, and does not stop at the end.
+        stops.dedup_by(|next, end| {
+            let same = next.byte == end.byte;
+
+            if same {
+                *end = *next;
+            }
+
+            same
+        });
+
         let lines = shaped.layout.lines().len().max(1);
 
         self.editor.set_geometry(Geometry { stops, lines });
@@ -761,7 +806,8 @@ impl FieldState {
         Size::new(width, last.top + last.height)
     }
 
-    /// The caret stop of what is shown at `byte`: where it is and on which line.
+    /// The caret stop of what is shown at `byte`: where it is and on which line, which is the next one where a
+    /// line wraps.
     fn stop_at(&self, byte: usize) -> (f32, usize) {
         let Some(shaped) = &self.shaped else {
             return (0.0, 0);
@@ -769,8 +815,7 @@ impl FieldState {
         let stops = shaped.layout.caret_stops();
         let stop = stops
             .iter()
-            .find(|stop| stop.byte == byte)
-            .or_else(|| stops.iter().rev().find(|stop| stop.byte < byte))
+            .rfind(|stop| stop.byte <= byte)
             .or(stops.first());
 
         stop.map_or((0.0, 0), |stop| (stop.x, stop.line))
@@ -789,18 +834,22 @@ impl FieldState {
         (byte, x, line)
     }
 
+    /// Shapes the text as it is now for the width that it has, and tells the editor where the caret can stop.
+    pub fn bring_up_to_date(&mut self) {
+        let (_, rebuilt) = self.shape_checked(self.wrap_width);
+
+        if rebuilt || !self.geometry_fresh {
+            self.refresh_geometry();
+        }
+    }
+
     /// Places the text in `frame`: shapes it for the width, scrolls to keep the caret in sight and
     /// tells where the input method is to look.
     pub fn arranged(&mut self, frame: Rect) {
         self.frame = frame;
         self.wrap_width = self.wrap_for(frame.width);
 
-        let wrap = self.wrap_width;
-
-        let (_, rebuilt) = self.shape_checked(wrap);
-        if rebuilt || !self.geometry_fresh {
-            self.refresh_geometry();
-        }
+        self.bring_up_to_date();
 
         let (caret_byte, caret_x, caret_line) = self.caret_stop();
         let line = self.line(caret_line);
@@ -873,12 +922,16 @@ impl FieldState {
         ))
     }
 
-    /// Where the place at `byte` of the text is: as high as the line that it is on, from the top left corner of the
-    /// field. None before the text has a place itself.
-    pub fn place_at(&self, byte: usize) -> Option<Rect> {
-        if self.shaped.is_none() || self.frame.is_empty() {
-            return None;
-        }
+    /// Whether the text has a place.
+    pub fn is_laid_out(&self) -> bool {
+        self.shaped.is_some() && !self.frame.is_empty()
+    }
+
+    /// Where the character at `byte` of the text begins, as high as its line, in the coordinates that the field was
+    /// laid out in, and how far from there it ends: less than 0 for one that is read to the left, and 0 at the end of
+    /// a line. None before the text has a place itself.
+    pub fn character_at(&self, byte: usize) -> Option<(Rect, f32)> {
+        let shaped = self.shaped.as_ref().filter(|_| self.is_laid_out())?;
 
         let text = self.editor.text();
         let mut byte = byte.min(text.len());
@@ -887,14 +940,23 @@ impl FieldState {
             byte -= 1;
         }
 
-        let (x, line) = self.stop_at(self.to_shown(byte));
-        let line = self.line(line);
+        let byte = self.to_shown(byte);
+        let stops = shaped.layout.caret_stops();
+        // Where a line wraps, its end is the same place in the text as the start of the next one, which has the
+        // character.
+        let begins = stops.iter().rposition(|stop| stop.byte <= byte)?;
+        let stop = stops[begins];
+        let width = shaped.layout.character_width(begins);
+        let line = self.line(stop.line);
 
-        Some(Rect::new(
-            self.frame.x - self.field_corner.x + x - self.scroll.x,
-            self.frame.y - self.field_corner.y + line.top - self.scroll.y,
-            0.0,
-            line.height,
+        Some((
+            Rect::new(
+                self.frame.x + stop.x - self.scroll.x,
+                self.frame.y + line.top - self.scroll.y,
+                0.0,
+                line.height,
+            ),
+            width,
         ))
     }
 

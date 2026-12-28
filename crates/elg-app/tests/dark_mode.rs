@@ -6,7 +6,7 @@ use common::*;
 use elg_app::{Built, FrameRequest, ViewContent, WindowContent, WindowDesc};
 use elg_paint::Color;
 use elg_render::display::Scene;
-use elg_ui::{EnvironmentValues, IntoView, Rectangle, ShapeExt, ThemeColor, ViewExt};
+use elg_ui::{EnvironmentValues, IntoView, LayoutExt, Rectangle, ShapeExt, ThemeColor};
 use std::cell::RefCell;
 use std::rc::Rc;
 

@@ -7,7 +7,7 @@
 
 use elg_app::{App, ViewContent, WindowDesc};
 use elg_core::{ErrorAction, ErrorKind, LogLevel, set_log_sink};
-use elg_ui::{IntoView, ViewExt, canvas};
+use elg_ui::{IntoView, LayoutExt, canvas};
 use std::time::Duration;
 
 /// What the run reports of the panic: the report is read at the end, and not printed, as the panic is on purpose.

@@ -7,8 +7,8 @@ use elg_paint::{Color, ShapeStyle, UnitPoint};
 use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, Layer, RectCommand};
 use elg_ui::{
-    CubicKeyframe, EnvironmentValues, KeyframeAnimatorExt, KeyframeTrack, LinearKeyframe, Mount,
-    MoveKeyframe, Rectangle, ShapeExt, SpringKeyframe, TreeRef, ViewExt,
+    AnimationExt, CubicKeyframe, EnvironmentValues, KeyframeTrack, LayoutExt, LinearKeyframe,
+    Mount, MoveKeyframe, Rectangle, ShapeExt, SpringKeyframe, TreeRef,
 };
 
 fn red() -> Color {

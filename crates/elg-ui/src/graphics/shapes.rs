@@ -2,6 +2,7 @@
 
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
+use crate::ext::BasicView;
 use crate::graphics::paint::{DisplayList, is_clear};
 use crate::layout::Layout;
 use crate::tree::{Change, ElementId, ElementKind};
@@ -586,6 +587,8 @@ impl IntoView for Shape {
     }
 }
 
+impl BasicView for Shape {}
+
 macro_rules! shape_view {
     ($($name:ident),*) => {$(
         impl IntoView for $name {
@@ -593,6 +596,8 @@ macro_rules! shape_view {
                 self.into_shape().into_view()
             }
         }
+
+        impl BasicView for $name {}
     )*};
 }
 

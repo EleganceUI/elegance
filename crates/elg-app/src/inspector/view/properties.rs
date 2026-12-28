@@ -6,8 +6,8 @@ use elg_geometry::Alignment;
 use elg_paint::Color;
 use elg_reactive::Computed;
 use elg_ui::{
-    Font, ForEach, HStack, IntoView, ScrollView, Shape, Spacer, Text, ThemeColor, VStack, View,
-    ViewExt, Weight,
+    Font, ForEach, HStack, IntoView, LayoutExt, ScrollView, Shape, Spacer, Text, ThemeColor,
+    VStack, View, Weight,
 };
 use std::rc::Rc;
 

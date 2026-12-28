@@ -11,9 +11,9 @@ use elg_platform::{Modifiers, PointerButton, PointerSource};
 use elg_reactive::{Scope, State, computed, flush_effects};
 use elg_render::display::{Command, Scene};
 use elg_ui::{
-    Button, EventExt, ForEach, HSplitView, HStack, LazyVStack, NumberInput, PaneExt, PointerKind,
-    RangeSlider, Rectangle, ScrollAxes, ScrollPosition, ScrollView, SelectionExt, ShapeExt, Slider,
-    Text, TextArea, TextField, VStack, ViewExt, build_frame,
+    Button, EventExt, ForEach, HSplitView, HStack, LayoutExt, LazyVStack, NumberInput, Placement,
+    PointerKind, RangeSlider, Rectangle, ScrollAxes, ScrollPosition, ScrollView, ShapeExt, Slider,
+    Text, TextArea, TextField, VStack, build_frame,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

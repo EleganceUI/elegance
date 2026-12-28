@@ -8,7 +8,7 @@
 //!   environment key (with [`crate::MenuBarStyle`] set at the app level via `App::menu_bar_style`
 //!   or `MenuBar::set_style`).
 //! - Individual controls accept a style directly via their inherent `.style(...)` builder; subtrees
-//!   apply styles via [`control_style::ControlStyleExt::control_style`] or
+//!   apply styles via [`EnvironmentExt::control_style`](crate::EnvironmentExt::control_style) or
 //!   [`crate::EnvironmentExt::environment`].
 //! - `make_body` (or `make_track`/`make_fill`/`make_thumb` for sliders) is called once per control
 //!   mount with the control's environment active; dynamic visual state is read inside reactive

@@ -1435,8 +1435,8 @@ impl EnvironmentKey for ContainerLayerKey {
 }
 
 /// A view in a layer of its own.
-struct ContainerLayer {
-    content: View,
+pub(crate) struct ContainerLayer {
+    pub(crate) content: View,
 }
 
 impl ViewNode for ContainerLayer {
@@ -1537,18 +1537,3 @@ impl ViewNode for ContainerLayer {
         true
     }
 }
-
-/// Marks a view as a container for what floats with the boundary `Container`.
-#[crate::dot_helpers]
-pub trait FloatingContainerExt: IntoView + Sized {
-    /// What floats inside this view with the boundary `Container` is above what this view holds and
-    /// under the views outside it, kept within it and cut to it, and moves with it when it scrolls
-    /// or moves. Escape and a press outside still close it, as in the window.
-    fn floating_container(self) -> View {
-        View::new(ContainerLayer {
-            content: self.into_view(),
-        })
-    }
-}
-
-impl<V: IntoView> FloatingContainerExt for V {}

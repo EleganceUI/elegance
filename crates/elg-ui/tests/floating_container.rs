@@ -8,9 +8,8 @@ use elg_platform::Key;
 use elg_reactive::State;
 use elg_render::display::Command;
 use elg_ui::{
-    EffectsExt, EventExt, FloatingBoundary, FloatingContainerExt, FloatingEdge, FloatingExt,
-    FloatingOptions, FloatingPlacement, HStack, IntoView, KeyEvent, KeyKind, View, ViewExt, ZStack,
-    window_layer,
+    EventExt, FloatingBoundary, FloatingEdge, FloatingOptions, FloatingPlacement, HStack, IntoView,
+    KeyEvent, KeyKind, LayoutExt, OverlayExt, StyleExt, View, ZStack, window_layer,
 };
 use std::cell::Cell;
 use std::rc::Rc;

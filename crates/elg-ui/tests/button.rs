@@ -11,9 +11,9 @@ use elg_platform::{Key, PointerButton};
 use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, RectCommand};
 use elg_ui::{
-    BorderedButtonStyle, Button, ButtonStyle, ColorScheme, ColorSchemeKey, ControlStyleExt,
-    EnvironmentExt, EventExt, IntoView, KeyKind, PlainButtonStyle, PointerKind,
-    ProminentButtonStyle, Theme, ThemeKey, TintExt, View,
+    BorderedButtonStyle, Button, ButtonStyle, ColorScheme, ColorSchemeKey, EnvironmentExt,
+    EventExt, IntoView, KeyKind, PlainButtonStyle, PointerKind, ProminentButtonStyle, StyleExt,
+    Theme, ThemeKey, View,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -705,15 +705,16 @@ fn a_custom_style_is_made_once_and_sees_the_state_through_reactive_reads() {
 
     trait ForegroundForTest: IntoView + Sized {
         fn foreground_style_for_test(self, state: elg_ui::ButtonConfiguration) -> View {
-            use elg_ui::FontExt;
+            use elg_ui::TextExt;
 
-            self.foreground_style(elg_ui::Prop::from_fn(move || {
-                if state.is_pressed() {
-                    Color::new(1.0, 0.0, 0.0, 1.0)
-                } else {
-                    Color::new(0.0, 0.0, 1.0, 1.0)
-                }
-            }))
+            self.into_view()
+                .foreground_style(elg_ui::Prop::from_fn(move || {
+                    if state.is_pressed() {
+                        Color::new(1.0, 0.0, 0.0, 1.0)
+                    } else {
+                        Color::new(0.0, 0.0, 1.0, 1.0)
+                    }
+                }))
         }
     }
 
@@ -836,7 +837,8 @@ fn a_translucent_tint_is_pressed_by_darkening_what_it_is_made_of() {
 
 #[test]
 fn what_a_button_reads_of_its_size_and_ring_comes_from_the_tokens_where_it_is() {
-    use elg_ui::{TokenSet, TokensExt};
+    use elg_ui::EnvironmentExt;
+    use elg_ui::TokenSet;
 
     let set = TokenSet::new()
         .length("classic.radius.button", 20.0)

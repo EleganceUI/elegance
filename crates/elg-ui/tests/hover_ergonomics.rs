@@ -6,7 +6,7 @@ use common::{Window, square};
 use elg_core::set_time_override;
 use elg_geometry::Point;
 use elg_reactive::{State, flush_effects};
-use elg_ui::{Button, EventExt, If, ViewExt};
+use elg_ui::{Button, EventExt, If, LayoutExt};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

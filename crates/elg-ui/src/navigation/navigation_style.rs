@@ -4,14 +4,13 @@
 use crate::controls::button::{Button, PlainButtonStyle};
 use crate::controls::separator::Separator;
 use crate::environment::prop::{IntoProp, Prop};
-use crate::floating::tooltip::TooltipExt;
-use crate::graphics::decoration::DecorationExt;
+use crate::ext::{LayoutExt, OverlayExt, StyleExt, TextExt};
 use crate::graphics::icon::{Icon, icon};
-use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::layout::modifiers::FlexibleFrameOptions;
 use crate::stacks::{HStack, Spacer, VStack, ZStack};
 use crate::styles::theme::TintKey;
 use crate::text::Text;
-use crate::text::font::{Font, FontExt, Weight};
+use crate::text::font::{Font, Weight};
 use crate::view::branch::If;
 use crate::view::{IntoView, View};
 use elg_geometry::EdgeInsets;

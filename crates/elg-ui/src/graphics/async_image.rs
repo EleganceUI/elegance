@@ -1,12 +1,11 @@
 //! A picture that is fetched from a URL: a view of the phase it is in, loading, shown or failed.
 
 use crate::controls::progress::Progress;
-use crate::floating::tooltip::TooltipExt;
+use crate::ext::{OverlayExt, TextExt};
 use crate::graphics::image::{Image, ImageInterpolation, ImageRenderingMode};
 use crate::graphics::raster::{ImageLimits, probe_image};
 use crate::layout::modifiers::ContentMode;
 use crate::styles::theme::ThemeColor;
-use crate::text::font::FontExt;
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::log_warning;

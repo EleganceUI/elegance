@@ -1,12 +1,10 @@
 //! Skeleton placeholders for loading views: an environment flag and style that render text and
 //! standard controls as rounded placeholder bars while preserving their measured layout.
 
-use crate::environment::environment_ext::EnvironmentExt;
-use crate::environment::prop::{IntoProp, Prop};
+use crate::environment::prop::Prop;
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::graphics::paint::DisplayList;
 use crate::styles::theme::ThemeColor;
-use crate::view::{IntoView, View};
 use elg_geometry::{CornerRadii, Rect};
 use elg_paint::{Color, ShapeStyle};
 use elg_render::display::{Command, RectCommand};
@@ -36,33 +34,6 @@ impl EnvironmentKey for RedactionStyleKey {
         ShapeStyle::Color(environment.color(ThemeColor::Tertiary).with_opacity(0.35))
     }
 }
-
-/// Modifiers that replace text and standard controls with rounded skeleton placeholders while
-/// content is loading.
-#[doc(alias = "redacted")]
-#[doc(alias = "unredacted")]
-#[doc(alias = "skeleton")]
-#[crate::dot_helpers]
-pub trait RedactedExt: IntoView + Sized {
-    /// Renders text and standard controls inside this view as rounded skeleton placeholders while
-    /// `redacted` is true, preserving their measured layout and disabling interaction.
-    fn redacted(self, redacted: impl IntoProp<bool>) -> View {
-        self.environment::<RedactedKey>(redacted)
-    }
-
-    /// Opts this view and its descendants out of an enclosing [`redacted`](Self::redacted)
-    /// modifier so they render normally.
-    fn unredacted(self) -> View {
-        self.redacted(false)
-    }
-
-    /// Sets the fill style (colour or gradient) used by redacted placeholders inside this view.
-    fn redaction_style(self, style: impl IntoProp<ShapeStyle>) -> View {
-        self.environment::<RedactionStyleKey>(style)
-    }
-}
-
-impl<V: IntoView> RedactedExt for V {}
 
 /// Tracks whether the environment is redacted, resolving the active placeholder fill only while
 /// redaction is enabled.

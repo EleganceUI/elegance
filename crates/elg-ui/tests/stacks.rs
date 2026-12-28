@@ -6,7 +6,8 @@ use elg_core::AppCode;
 use elg_geometry::{HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment};
 use elg_ui::{
     ContainerLayout, EnvironmentValues, FlexibleFrameOptions, HStack, IntoView, Layout,
-    LayoutChild, Mount, Rectangle, Spacer, TreeRef, VStack, View, ViewExt, ZStack, container,
+    LayoutChild, LayoutExt, Mount, Placement, Rectangle, Spacer, TreeRef, VStack, View, ZStack,
+    container,
 };
 
 const INFINITY: f32 = f32::INFINITY;

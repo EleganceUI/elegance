@@ -1,12 +1,12 @@
 //! The views as elements of `elg!`: how each is made from the positional arguments of the DSL, and
 //! what its trailing block is.
 
-use crate::dsl::{ElgChildren, ElgNew};
+use crate::dsl::{Children, ChildrenExt, ElgNew};
 use elg_reactive::{Binding, Computed, State};
 use elg_ui::{
     Button, ForEach, GeometryProxy, GeometryReader, Grid, GridRow, HFlow, HStack, IntoItemKey,
     IntoLabel, IntoProp, IntoView, LayoutAxes, Prop, Rectangle, Section, Spacer, Svg, SvgSource,
-    Text, VFlow, VStack, View, ViewThatFits, ZStack,
+    Text, VFlow, VStack, ViewThatFits, ZStack,
 };
 use std::rc::Rc;
 
@@ -35,10 +35,8 @@ impl ElgNew<()> for Text {
     }
 }
 
-impl ElgChildren for Text {
-    type Out = Text;
-
-    fn elg_children(self, children: Vec<View>) -> Text {
+impl ChildrenExt for Text {
+    fn children(self, children: Children) -> Text {
         self.children(children)
     }
 }
@@ -53,11 +51,9 @@ impl ElgNew<()> for Button {
     }
 }
 
-impl crate::dsl::ElgChildren for Button {
-    type Out = Button;
-
-    fn elg_children(self, children: Vec<elg_ui::View>) -> Button {
-        self.label(crate::dsl::single(children))
+impl ChildrenExt for Button {
+    fn children(self, children: Children) -> Button {
+        self.label(children.into_view())
     }
 }
 
@@ -95,10 +91,8 @@ macro_rules! container_views {
             }
         }
 
-        impl ElgChildren for $container {
-            type Out = $container;
-
-            fn elg_children(self, children: Vec<View>) -> $container {
+        impl ChildrenExt for $container {
+            fn children(self, children: Children) -> $container {
                 self.children(children)
             }
         }
@@ -156,12 +150,6 @@ impl<F: Fn(GeometryProxy) -> V + 'static, V: IntoView> ElgNew<(F,)> for Geometry
     fn elg_new((content,): (F,)) -> GeometryReader {
         GeometryReader::new(content)
     }
-}
-
-/// Makes a view of the children of a block that takes exactly one.
-#[allow(dead_code)]
-fn only(children: Vec<View>) -> View {
-    crate::dsl::single(children).into_view()
 }
 
 /// What a `ForEach` of the DSL takes its items from, and the type of them.

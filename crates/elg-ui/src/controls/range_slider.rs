@@ -14,6 +14,7 @@ use crate::events::event_element::{DisabledKey, InControlKey};
 use crate::events::focus_ring::Ring;
 use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent};
+use crate::ext::BasicView;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::styles::redacted::{RedactedKey, paint_placeholder, redaction_prop};
@@ -278,6 +279,8 @@ impl IntoView for RangeSlider {
         })
     }
 }
+
+impl BasicView for RangeSlider {}
 
 struct RangeSliderNode {
     value: RangeValue,

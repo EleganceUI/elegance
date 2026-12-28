@@ -11,10 +11,10 @@ use elg_platform::{GesturePhase, Modifiers, PointerButton, PointerSource};
 use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, Scene};
 use elg_ui::{
-    Button, DecorationExt, DragAxis, DragGesture, EventExt, ForEach, HStack, ItemKey, LazyHStack,
-    LazyVStack, PointerKind, Rectangle, ScrollAxes, ScrollEvent, ScrollExt, ScrollMetrics,
-    ScrollPhase, ScrollPosition, ScrollSnapBehavior, ScrollView, Section, ShapeExt, VStack,
-    ViewExt, build_frame,
+    Button, DragAxis, DragGesture, EventExt, ForEach, HStack, ItemKey, LayoutExt, LazyHStack,
+    LazyVStack, Placement, PointerKind, Rectangle, ScrollAxes, ScrollEvent, ScrollMetrics,
+    ScrollPhase, ScrollPosition, ScrollSnapBehavior, ScrollView, Section, ShapeExt, StyleExt,
+    VStack, build_frame,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

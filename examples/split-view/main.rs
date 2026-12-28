@@ -93,6 +93,7 @@ fn Detail(selected: State<i64>, sidebar_visible: State<bool>) -> impl IntoView {
 }
 
 #[component]
+#[derive(LayoutExt)]
 fn Notes() -> impl IntoView {
     let notes = State::new(String::from("Drag the divider down to close this pane."));
 

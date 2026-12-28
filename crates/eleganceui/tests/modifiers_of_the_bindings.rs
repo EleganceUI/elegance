@@ -84,3 +84,19 @@ fn an_animation_is_given_by_value_and_a_fixed_size_takes_no_arguments() {
 
     assert_eq!(size_of(fixed.into_view()), (30.0, 10.0));
 }
+
+/// A modifier given a plain name declares what the name may complete to, and the same modifier inside it
+/// declares it too: the two do not meet.
+#[test]
+fn a_modifier_takes_a_variable_inside_and_outside_the_same_one() {
+    let amount = 1.0_f32;
+    let view = elg! {
+        VStack {
+            Rectangle().frame(30, 30).tracking(amount).opacity(amount)
+        }
+        .tracking(amount)
+        .opacity(amount)
+    };
+
+    assert_eq!(size_of(view.into_view()), (30.0, 30.0));
+}

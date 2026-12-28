@@ -12,11 +12,10 @@ use elg_paint::{Color, ShapeStyle, UnitPoint};
 use elg_reactive::{State, end_update};
 use elg_render::display::{Command, RectCommand};
 use elg_ui::{
-    Button, Component, EffectsExt, ElementId, ForEach, HStack, If, ImplicitAnimationExt, IntoView,
-    LayoutAnimationExt, MatchedGeometryExt, MatchedGeometryProperties, Namespace, Picker,
-    PickerConfiguration, PickerStyle, Rectangle, ScrollPosition, ScrollView, Shape, ShapeExt,
-    Spacer, TabView, TabViewConfiguration, TabViewStyle, Text, TransitionExt, VStack, View,
-    ViewExt, ZStack,
+    AnimationExt, Button, Component, ElementId, ForEach, HStack, If, IntoView, LayoutExt,
+    MatchedGeometryProperties, Namespace, Picker, PickerConfiguration, PickerStyle, Placement,
+    Rectangle, ScrollPosition, ScrollView, Shape, ShapeExt, Spacer, StyleExt, TabView,
+    TabViewConfiguration, TabViewStyle, Text, VStack, View, ZStack,
 };
 use std::cell::Cell;
 use std::rc::Rc;
