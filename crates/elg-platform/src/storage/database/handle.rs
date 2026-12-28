@@ -15,6 +15,9 @@ pub type DatabaseAnswer<T> = Answer<Result<T>>;
 
 /// An open database, which [`database`] gives. A clone is the same one; it is closed when the last is dropped.
 ///
+/// On a desktop its thread closes the file, a moment after that. Windows removes no file that is open, so a test that
+/// removes the folder at once can fail there.
+///
 /// Every call answers later: on a desktop the database has a thread of its own, so that a large query holds up no
 /// frame. A call begins before it is awaited, and the calls are carried out in their order.
 #[derive(Clone)]
