@@ -287,6 +287,10 @@ impl DatabaseConnection for FakeConnection {
     fn write(&self, writes: Vec<Write>, reply: Reply<DatabaseResult<()>>) {
         self.ask(reply, |database, reply| database.write(writes, reply));
     }
+
+    fn check(&self, reply: Reply<DatabaseResult<()>>) {
+        self.ask(reply, |database, reply| database.check(reply));
+    }
 }
 
 /// The cookies of a page that is at the root of its site.

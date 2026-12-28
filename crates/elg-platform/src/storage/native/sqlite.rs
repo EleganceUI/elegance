@@ -111,6 +111,10 @@ impl DatabaseConnection for SqliteConnection {
             writes.into_iter().try_for_each(|change| write(sql, change))
         });
     }
+
+    fn check(&self, reply: Reply<Result<()>>) {
+        self.run(TransactionBehavior::Deferred, reply, |_| Ok(()));
+    }
 }
 
 impl SqliteConnection {
