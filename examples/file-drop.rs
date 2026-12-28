@@ -34,13 +34,19 @@ fn describe_files(files: &[PathBuf]) -> String {
 
 /// How many files a folder shows, so that a large one does not keep the window waiting.
 const SHOWN: usize = 20;
+/// In how many folders they are looked for: links between folders can lead around in a circle.
+const LOOKED_IN: usize = 100;
 
 /// The first files in `folder` and in the folders in it.
 fn files_in(folder: &Path) -> Vec<PathBuf> {
     let mut folders = vec![folder.to_owned()];
     let mut files = Vec::new();
 
-    while let Some(folder) = folders.pop() {
+    for _ in 0..LOOKED_IN {
+        let Some(folder) = folders.pop() else {
+            break;
+        };
+
         for entry in read_folder(&folder).unwrap_or_default() {
             if files.len() == SHOWN {
                 return files;
