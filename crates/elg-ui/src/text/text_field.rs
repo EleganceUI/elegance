@@ -21,6 +21,7 @@ use crate::events::{
 };
 use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
 use crate::floating::opened_at::OpenedAt;
+use crate::floating::popover::{PopoverOptions, popover_near};
 use crate::floating::{FloatingBoundary, FloatingOptions};
 use crate::graphics::decoration::{DecorationExt, ringed};
 use crate::graphics::effects::EffectsExt;
@@ -48,8 +49,8 @@ use elg_core::throw_usage;
 use elg_geometry::{EdgeInsets, Point, ProposedSize, Rect, Size};
 use elg_paint::ShapeStyle;
 use elg_platform::{Key, PointerButton, PointerSource};
-use elg_reactive::{Binding, State, on_scope_end, untrack};
-use std::cell::RefCell;
+use elg_reactive::{Binding, State, effect, on_scope_end, untrack};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 pub use crate::text::editor::{TextEdit, TextSelection};
@@ -134,8 +135,19 @@ pub struct TextField {
     selection_controller: Option<SelectionController>,
     on_input_filter: Option<InputFilter>,
     format: Option<Format>,
+    popover: Option<TextPopover>,
     area: bool,
     style: Option<AnyTextFieldStyle>,
+}
+
+/// A popover near a place in the text of an input.
+struct TextPopover {
+    at: Binding<Option<usize>>,
+    is_presented: Binding<bool>,
+    content: Rc<dyn Fn() -> View>,
+    options: PopoverOptions,
+    /// Where the place is, which the field says once it has one.
+    place: Rc<RefCell<Option<OpenedAt>>>,
 }
 
 #[crate::dot_helpers]
@@ -155,6 +167,7 @@ impl TextField {
             selection_controller: None,
             on_input_filter: None,
             format: None,
+            popover: None,
             area: false,
             style: None,
         }
@@ -221,6 +234,50 @@ impl TextField {
     /// The same function formats a text that is shown, with [`Text::format`](crate::Text::format).
     pub fn format(mut self, format: impl Fn(&TextFormat) + 'static) -> Self {
         self.format = Some(Rc::new(format));
+
+        self
+    }
+
+    /// Shows what `content` makes in a panel at the place that `at` holds, a byte offset in the text, while it
+    /// holds one: what a mention or a command is completed to, below its first character. The panel stays
+    /// at the place as the text wraps and scrolls, and above it where there is no room below. A press
+    /// outside, or Escape, sets `at` to `None`, and the field keeps focus.
+    ///
+    /// The place does not move as text before it is edited: that is for who sets `at`.
+    pub fn popover_at<V: IntoView>(
+        self,
+        at: impl IntoBinding<Option<usize>>,
+        content: impl Fn() -> V + 'static,
+    ) -> Self {
+        self.popover_at_with(at, content, |options| options)
+    }
+
+    /// The same, with the options that `options` sets on the defaults: `.popover_at(at, content,
+    /// padded: false)` in `elg!`.
+    pub fn popover_at_with<V: IntoView>(
+        mut self,
+        at: impl IntoBinding<Option<usize>>,
+        content: impl Fn() -> V + 'static,
+        options: impl FnOnce(PopoverOptions) -> PopoverOptions,
+    ) -> Self {
+        let at = at.into_binding();
+        let starts_there =
+            PopoverOptions::default().alignment(crate::floating::FloatingAlignment::Start);
+
+        self.popover = Some(TextPopover {
+            at,
+            is_presented: Binding::new(
+                move || at.get().is_some(),
+                move |presented: bool| {
+                    if !presented {
+                        at.set(None);
+                    }
+                },
+            ),
+            content: Rc::new(move || content().into_view()),
+            options: options(starts_there),
+            place: Rc::default(),
+        });
 
         self
     }
@@ -326,6 +383,27 @@ impl TextArea {
         self
     }
 
+    /// As [`TextField::popover_at`].
+    pub fn popover_at<V: IntoView>(
+        self,
+        at: impl IntoBinding<Option<usize>>,
+        content: impl Fn() -> V + 'static,
+    ) -> Self {
+        self.popover_at_with(at, content, |options| options)
+    }
+
+    /// As [`TextField::popover_at_with`].
+    pub fn popover_at_with<V: IntoView>(
+        mut self,
+        at: impl IntoBinding<Option<usize>>,
+        content: impl Fn() -> V + 'static,
+        options: impl FnOnce(PopoverOptions) -> PopoverOptions,
+    ) -> Self {
+        self.field = self.field.popover_at_with(at, content, options);
+
+        self
+    }
+
     /// Overrides the style of this text area.
     pub fn style(mut self, style: impl TextFieldStyle) -> Self {
         self.field = self.field.style(style);
@@ -350,7 +428,22 @@ impl IntoView for TextField {
             throw_usage("TextField: a secure field is one line (line_limit must be 1)");
         }
 
-        View::new(self)
+        let popover = self.popover.as_ref().map(|popover| {
+            (
+                popover.is_presented,
+                popover.content.clone(),
+                popover.options.clone(),
+                popover.place.clone(),
+            )
+        });
+        let field = View::new(self);
+
+        match popover {
+            Some((is_presented, content, options, place)) => {
+                popover_near(field, is_presented, content, options, Some(place))
+            }
+            None => field,
+        }
     }
 }
 
@@ -363,6 +456,8 @@ struct FieldRuntime {
     on_submit: RefCell<Option<Rc<dyn Fn()>>>,
     on_key: RefCell<Option<KeyFilter>>,
     selection_controller: RefCell<Option<SelectionController>>,
+    /// The place in the text that a popover is at.
+    popover_at: Cell<Option<Binding<Option<usize>>>>,
 }
 
 /// State of the field's built-in context menu (Cut / Copy / Paste / Select All).
@@ -412,6 +507,7 @@ impl ViewNode for TextField {
             on_submit: RefCell::new(self.on_submit.clone()),
             on_key: RefCell::new(self.on_key.clone()),
             selection_controller: RefCell::new(self.selection_controller.clone()),
+            popover_at: Cell::new(self.popover.as_ref().map(|popover| popover.at)),
         });
 
         {
@@ -482,6 +578,7 @@ impl ViewNode for TextField {
             touch_scrolling: false,
             touch_last_y: 0.0,
         }));
+        let popover_runtime = runtime.clone();
         let id = context.tree().insert(FieldElement {
             state: access_state,
             runtime,
@@ -530,6 +627,24 @@ impl ViewNode for TextField {
         *menu.anchor.borrow_mut() = Some(body_id);
         context.tree().attach(id, body_id);
 
+        self.say_where_the_popover_is(id, &state, &popover_runtime);
+
+        // The panel is put where the place is as the window is painted.
+        let tree = context.tree().downgrade();
+
+        effect(move || {
+            popover_runtime.env_version.get();
+
+            if popover_runtime
+                .popover_at
+                .get()
+                .is_some_and(|at| at.get().is_some())
+                && let Some(tree) = tree.upgrade()
+            {
+                tree.invalidate_paint(id);
+            }
+        });
+
         id
     }
 
@@ -569,6 +684,10 @@ impl ViewNode for TextField {
         *runtime.environment.borrow_mut() = environment.clone();
         *runtime.on_submit.borrow_mut() = self.on_submit.clone();
         *runtime.on_key.borrow_mut() = self.on_key.clone();
+        runtime
+            .popover_at
+            .set(self.popover.as_ref().map(|popover| popover.at));
+        self.say_where_the_popover_is(id, &state, &runtime);
 
         let controller_changed = {
             let current = runtime.selection_controller.borrow();
@@ -640,6 +759,23 @@ impl ViewNode for TextField {
 }
 
 impl TextField {
+    /// Tells the popover, if there is one, where in the field `id` its place in the text is.
+    fn say_where_the_popover_is(&self, id: ElementId, state: &Shared, runtime: &Rc<FieldRuntime>) {
+        let Some(popover) = &self.popover else {
+            return;
+        };
+        let (state, runtime) = (Rc::downgrade(state), Rc::downgrade(runtime));
+        // A panel that is open stays for as long as the field does, and the binding only until the next update.
+        let place = move || {
+            let at = runtime.upgrade()?.popover_at.get()?.get()?;
+
+            state.upgrade()?.borrow().place_at(at)
+        };
+
+        *popover.place.borrow_mut() =
+            Some(OpenedAt::followed(id, Point::default(), Rc::new(place)));
+    }
+
     fn editor_view(&self, state: &Shared, read_only_state: State<bool>) -> View {
         View::new(Editor {
             state: state.clone(),
@@ -753,6 +889,8 @@ impl ElementKind for FieldElement {
         bounds: Rect,
         proposal: ProposedSize,
     ) {
+        self.state.borrow_mut().field_corner = Point::new(bounds.x, bounds.y);
+
         if let Some(body) = Self::body(layout, id) {
             layout.place(body, Point::new(bounds.x, bounds.y), proposal);
         }
@@ -768,6 +906,10 @@ impl ElementKind for FieldElement {
         }
 
         if let Some(body) = Self::body(layout, id) {
+            let frame = layout.frame_of(id);
+
+            // The text is where it is drawn now too, which is on the way in a layout that is animated.
+            self.state.borrow_mut().field_corner = Point::new(frame.x, frame.y);
             layout.paint(body, list);
         }
     }

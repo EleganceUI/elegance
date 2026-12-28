@@ -4,6 +4,7 @@ use crate::controls::control::IntoBinding;
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::environment::{Environment, EnvironmentValues};
 use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
+use crate::floating::opened_at::OpenedAt;
 use crate::floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
     FloatingOverflow, FloatingPlacement, PopupMotion,
@@ -12,7 +13,8 @@ use crate::layout::modifiers::ViewExt;
 use crate::view::{IntoView, View};
 use elg_geometry::Point;
 use elg_paint::{Color, Shadow};
-use elg_reactive::untrack;
+use elg_reactive::{Binding, untrack};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// How a popover is shown.
@@ -242,43 +244,61 @@ pub trait PopoverExt: IntoView + Sized {
         content: impl Fn() -> V + 'static,
         options: impl FnOnce(PopoverOptions) -> PopoverOptions,
     ) -> View {
-        let options = options(PopoverOptions::default());
-        let padded = options.padded;
-        let style_override = options.style;
-        let style_motion = match &style_override {
-            Some(style) => StyleMotion::Fixed(style.0.motion()),
-            None => StyleMotion::FromEnvironment(|environment| {
-                environment.get::<PopoverStyleKey>().0.motion()
-            }),
-        };
-        let panel = move |environment: &EnvironmentValues| {
-            let style = style_override
-                .clone()
-                .unwrap_or_else(|| untrack(|| Environment::<PopoverStyleKey>::new().get()));
-
-            style.0.make_body(PopoverConfiguration {
-                content: content().into_view(),
-                padded: padded.clone(),
-                environment: environment.clone(),
-            })
-        };
-
-        floating_view(
+        popover_near(
             self.into_view(),
             is_presented.into_binding(),
-            Rc::new(panel),
-            FloatingOptions {
-                placement: options.placement,
-                boundary: options.boundary,
-                dismiss: FloatingDismiss::default(),
-                motion: options.motion,
-            },
-            FloatingKind {
-                style_motion: Some(style_motion),
-                ..FloatingKind::default()
-            },
+            Rc::new(move || content().into_view()),
+            options(PopoverOptions::default()),
+            None,
         )
     }
 }
 
 impl<V: IntoView> PopoverExt for V {}
+
+/// `view`, with what `content` makes in a panel near it while `is_presented` is true: near the place in it that `at`
+/// holds then, if one is given.
+pub(crate) fn popover_near(
+    view: View,
+    is_presented: Binding<bool>,
+    content: Rc<dyn Fn() -> View>,
+    options: PopoverOptions,
+    at: Option<Rc<RefCell<Option<OpenedAt>>>>,
+) -> View {
+    let padded = options.padded;
+    let style_override = options.style;
+    let style_motion = match &style_override {
+        Some(style) => StyleMotion::Fixed(style.0.motion()),
+        None => StyleMotion::FromEnvironment(|environment| {
+            environment.get::<PopoverStyleKey>().0.motion()
+        }),
+    };
+    let panel = move |environment: &EnvironmentValues| {
+        let style = style_override
+            .clone()
+            .unwrap_or_else(|| untrack(|| Environment::<PopoverStyleKey>::new().get()));
+
+        style.0.make_body(PopoverConfiguration {
+            content: content(),
+            padded: padded.clone(),
+            environment: environment.clone(),
+        })
+    };
+
+    floating_view(
+        view,
+        is_presented,
+        Rc::new(panel),
+        FloatingOptions {
+            placement: options.placement,
+            boundary: options.boundary,
+            dismiss: FloatingDismiss::default(),
+            motion: options.motion,
+        },
+        FloatingKind {
+            style_motion: Some(style_motion),
+            at,
+            ..FloatingKind::default()
+        },
+    )
+}

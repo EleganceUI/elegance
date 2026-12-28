@@ -1120,11 +1120,7 @@ impl FloatingLayerElement {
                 .frame_of(anchor)
                 .translated(shift.x - moved.x, shift.y - moved.y);
             let anchor = match opened_at {
-                Some(at) => {
-                    let at = at.place(Point::new(frame.x, frame.y), layout.content_offset(anchor));
-
-                    Rect::new(at.x, at.y, 0.0, 0.0)
-                }
+                Some(at) => at.place(Point::new(frame.x, frame.y), layout.content_offset(anchor)),
                 None => frame,
             };
             let origin = self
