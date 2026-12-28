@@ -260,6 +260,7 @@ pub use styles::tokens::{
 };
 pub use text::font::{Font, FontKey, Fonts, FontsKey, Weight};
 pub use text::format::TextFormat;
+pub use text::geometry::TextGeometry;
 pub use text::selection::SelectionSlot;
 pub use text::sources::{
     register_emoji_font_data, register_emoji_font_file, register_font_data, register_font_file,

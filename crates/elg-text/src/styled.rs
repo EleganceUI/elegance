@@ -15,6 +15,9 @@ pub struct StyledRun {
     pub font: FontId,
     /// Whether no line may break inside it, as for a chip with a background.
     pub keep_together: bool,
+    /// Whether the lines that its paragraph wraps to begin where it ends, as those of an item in a list do
+    /// after its bullet. One that would leave them less than half of the width does nothing.
+    pub hangs: bool,
     /// The size of the run in points, where it is not that of the text. A larger one makes the lines
     /// that it is on higher.
     pub size: Option<f32>,
@@ -78,6 +81,7 @@ impl StyledRun {
             range,
             font,
             keep_together: false,
+            hangs: false,
             size: None,
             tracking: None,
             placeholder: None,
@@ -94,6 +98,7 @@ pub(crate) struct CleanRun {
     pub range: Range<usize>,
     pub font: FontId,
     pub keep_together: bool,
+    pub hangs: bool,
     pub size: Option<f32>,
     pub tracking: Option<f32>,
     pub placeholder: Option<Placeholder>,
@@ -121,6 +126,7 @@ pub(crate) fn clean(text: &str, runs: &[StyledRun]) -> Vec<CleanRun> {
             range: inside(run.range.start)..inside(run.range.end),
             font: run.font,
             keep_together: run.keep_together,
+            hangs: run.hangs,
             size: run.size.map(crate::font::sane_size),
             tracking: run.tracking.map(crate::layout::sane_tracking),
             placeholder: run.placeholder.map(Placeholder::sane),

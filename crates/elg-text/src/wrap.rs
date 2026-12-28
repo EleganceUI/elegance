@@ -24,6 +24,8 @@ pub struct LineRange {
     pub end: usize,
     /// The width of the glyphs without the spaces at the end.
     pub width: f32,
+    /// How far in the line begins, as those of a list do that are below the first one of their item.
+    pub indent: f32,
 }
 
 /// How much over the width a line may run before it wraps, in points. It absorbs float error, so
@@ -51,8 +53,9 @@ pub fn trimmed_width(glyphs: &[BreakGlyph], begin: usize, end: usize) -> f32 {
 ///
 /// A line breaks after the last opportunity that fits, or, with none, before the glyph that does
 /// not fit; every line has at least one glyph. A wrapped line does not start with the spaces it
-/// broke at. An empty paragraph is one empty line.
-pub fn wrap(glyphs: &[BreakGlyph], max_width: f32) -> Vec<LineRange> {
+/// broke at. An empty paragraph is one empty line. Lines after the first begin `indent` further in, and
+/// are as much shorter.
+pub fn wrap(glyphs: &[BreakGlyph], max_width: f32, indent: f32) -> Vec<LineRange> {
     let max_width = if max_width.is_nan() {
         f32::INFINITY
     } else {
@@ -64,11 +67,14 @@ pub fn wrap(glyphs: &[BreakGlyph], max_width: f32) -> Vec<LineRange> {
             begin: 0,
             end: 0,
             width: 0.0,
+            indent: 0.0,
         }];
     }
     let mut lines = Vec::new();
     let mut start = 0;
     while start < n {
+        let indent = if start > 0 { indent } else { 0.0 };
+        let max_width = max_width - indent;
         if start > 0 {
             while start < n && glyphs[start].is_space {
                 start += 1;
@@ -98,6 +104,7 @@ pub fn wrap(glyphs: &[BreakGlyph], max_width: f32) -> Vec<LineRange> {
             begin: start,
             end,
             width: trimmed_width(glyphs, start, end),
+            indent,
         });
         start = end;
     }
@@ -134,7 +141,7 @@ mod tests {
     fn lines(text: &str, width: f32) -> Vec<String> {
         let g = glyphs(text, 1.0);
         let chars: Vec<char> = text.chars().collect();
-        wrap(&g, width)
+        wrap(&g, width, 0.0)
             .iter()
             .map(|l| chars[l.begin..l.end].iter().collect())
             .collect()
@@ -144,11 +151,12 @@ mod tests {
     fn text_that_fits_is_one_line_and_an_empty_paragraph_is_one_empty_line() {
         assert_eq!(lines("hello world", 20.0), ["hello world"]);
         assert_eq!(
-            wrap(&[], 10.0),
+            wrap(&[], 10.0, 0.0),
             [LineRange {
                 begin: 0,
                 end: 0,
-                width: 0.0
+                width: 0.0,
+                indent: 0.0
             }]
         );
         assert_eq!(lines("hello world", f32::INFINITY), ["hello world"]);
@@ -159,7 +167,7 @@ mod tests {
     fn a_line_breaks_after_the_last_space_that_fits_and_hangs_the_space() {
         assert_eq!(lines("hello world", 8.0), ["hello ", "world"]);
         assert_eq!(
-            wrap(&glyphs("hello world", 1.0), 8.0)[0].width,
+            wrap(&glyphs("hello world", 1.0), 8.0, 0.0)[0].width,
             5.0,
             "the hanging space is not part of the width"
         );
@@ -174,7 +182,7 @@ mod tests {
         assert_eq!(lines("ab        cd", 4.0), ["ab        ", "cd"]);
         assert_eq!(lines("      ", 2.0), ["      "], "all spaces: one line");
         let g = glyphs("ab    cd", 1.0);
-        let wrapped = wrap(&g, 3.0);
+        let wrapped = wrap(&g, 3.0, 0.0);
         assert_eq!(
             (wrapped[1].begin, wrapped[1].end),
             (6, 8),
@@ -215,15 +223,15 @@ mod tests {
     fn the_tolerance_lets_text_laid_out_at_its_own_measured_width_fit() {
         let g = glyphs("abc def", 0.1);
         let total: f32 = trimmed_width(&g, 0, g.len());
-        assert_eq!(wrap(&g, total).len(), 1);
-        assert_eq!(wrap(&g, total - 0.2).len(), 2);
+        assert_eq!(wrap(&g, total, 0.0).len(), 1);
+        assert_eq!(wrap(&g, total - 0.2, 0.0).len(), 2);
     }
 
     #[test]
     fn every_glyph_lands_in_exactly_one_line_or_is_a_skipped_space() {
         for width in [0.0, 1.0, 2.5, 5.0, 11.0] {
             let g = glyphs("the quick  brown-fox jumps", 1.0);
-            let wrapped = wrap(&g, width);
+            let wrapped = wrap(&g, width, 0.0);
             let mut previous_end = 0;
             for line in &wrapped {
                 assert!(

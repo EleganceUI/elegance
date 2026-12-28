@@ -435,6 +435,7 @@ impl FieldState {
                 StyledRun {
                     size: (font.size() != self.size()).then_some(font.size()),
                     tracking: piece.style.tracking,
+                    hangs: piece.style.hangs,
                     placeholder: piece.view.map(|_| {
                         self.room_of(piece)
                             .map_or(Placeholder::default(), |room| room.room)
@@ -833,18 +834,22 @@ impl FieldState {
         (byte, x, line)
     }
 
+    /// Shapes the text as it is now for the width that it has, and tells the editor where the caret can stop.
+    pub fn bring_up_to_date(&mut self) {
+        let (_, rebuilt) = self.shape_checked(self.wrap_width);
+
+        if rebuilt || !self.geometry_fresh {
+            self.refresh_geometry();
+        }
+    }
+
     /// Places the text in `frame`: shapes it for the width, scrolls to keep the caret in sight and
     /// tells where the input method is to look.
     pub fn arranged(&mut self, frame: Rect) {
         self.frame = frame;
         self.wrap_width = self.wrap_for(frame.width);
 
-        let wrap = self.wrap_width;
-
-        let (_, rebuilt) = self.shape_checked(wrap);
-        if rebuilt || !self.geometry_fresh {
-            self.refresh_geometry();
-        }
+        self.bring_up_to_date();
 
         let (caret_byte, caret_x, caret_line) = self.caret_stop();
         let line = self.line(caret_line);
@@ -917,12 +922,16 @@ impl FieldState {
         ))
     }
 
-    /// Where the place at `byte` of the text is: as high as the line that it is on, from the top left corner of the
-    /// field. None before the text has a place itself.
-    pub fn place_at(&self, byte: usize) -> Option<Rect> {
-        if self.shaped.is_none() || self.frame.is_empty() {
-            return None;
-        }
+    /// Whether the text has a place.
+    pub fn is_laid_out(&self) -> bool {
+        self.shaped.is_some() && !self.frame.is_empty()
+    }
+
+    /// Where the character at `byte` of the text begins, as high as its line, in the coordinates that the field was
+    /// laid out in, and how far from there it ends: less than 0 for one that is read to the left, and 0 at the end of
+    /// a line. None before the text has a place itself.
+    pub fn character_at(&self, byte: usize) -> Option<(Rect, f32)> {
+        let shaped = self.shaped.as_ref().filter(|_| self.is_laid_out())?;
 
         let text = self.editor.text();
         let mut byte = byte.min(text.len());
@@ -931,14 +940,23 @@ impl FieldState {
             byte -= 1;
         }
 
-        let (x, line) = self.stop_at(self.to_shown(byte));
-        let line = self.line(line);
+        let byte = self.to_shown(byte);
+        let stops = shaped.layout.caret_stops();
+        // Where a line wraps, its end is the same place in the text as the start of the next one, which has the
+        // character.
+        let begins = stops.iter().rposition(|stop| stop.byte <= byte)?;
+        let stop = stops[begins];
+        let width = shaped.layout.character_width(begins);
+        let line = self.line(stop.line);
 
-        Some(Rect::new(
-            self.frame.x - self.field_corner.x + x - self.scroll.x,
-            self.frame.y - self.field_corner.y + line.top - self.scroll.y,
-            0.0,
-            line.height,
+        Some((
+            Rect::new(
+                self.frame.x + stop.x - self.scroll.x,
+                self.frame.y + line.top - self.scroll.y,
+                0.0,
+                line.height,
+            ),
+            width,
         ))
     }
 

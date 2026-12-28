@@ -6,6 +6,7 @@ pub(crate) mod field_state;
 pub(crate) mod flow;
 pub(crate) mod font;
 pub(crate) mod format;
+pub(crate) mod geometry;
 pub(crate) mod selection;
 pub(crate) mod sources;
 pub(crate) mod text_field;

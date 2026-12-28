@@ -453,9 +453,24 @@ impl Paragraph {
         }
     }
 
-    /// The glyphs `begin..end` placed along a line starting at `x = 0.0`.
-    fn place(&self, begin: usize, end: usize) -> Vec<LaidGlyph> {
-        self.place_shifted(begin, end, 0.0)
+    /// The line of the glyphs `range`, as it wrapped.
+    fn line(&self, range: LineRange) -> Line {
+        Line {
+            glyphs: self.place_shifted(range.begin, range.end, self.left_of(range)),
+            width: range.indent + range.width,
+            ellipsis: Vec::new(),
+            end_byte: self.byte_before(range.end),
+            bounds: LineBounds::default(),
+        }
+    }
+
+    /// How far from the left the line begins: what is read from right to left stands in on the right.
+    fn left_of(&self, range: LineRange) -> f32 {
+        if self.data.base_level() % 2 == 1 {
+            0.0
+        } else {
+            range.indent
+        }
     }
 
     /// The glyphs `begin..end` placed along a line starting at `start_x`, adding inter-cluster
@@ -949,7 +964,8 @@ impl FontLibrary {
             let body = piece.strip_suffix('\r').unwrap_or(piece);
 
             let data = self.shaped_paragraph(text, body, start, runs, params)?;
-            let lines = wrap(data.breaks(), max_width);
+            let indent = indent_of(&data, runs, max_width);
+            let lines = wrap(data.breaks(), max_width, indent);
 
             paragraphs.push(Paragraph {
                 start,
@@ -1196,6 +1212,32 @@ fn allowed_lines(options: &LayoutOptions, line_height: f32, line_spacing: f32) -
     allowed
 }
 
+/// How far in the lines of a paragraph begin after its first one: where the last run ends that has them
+/// hang, unless that leaves them less than half of `max_width`.
+fn indent_of(data: &ParagraphData, runs: &[CleanRun], max_width: f32) -> f32 {
+    let hangs = |number: u32| runs.iter().any(|run| run.hangs && run.number == number);
+
+    if !runs.iter().any(|run| run.hangs) {
+        return 0.0;
+    }
+
+    let breaks = data.breaks();
+    let end = (0..breaks.len())
+        .rev()
+        .find(|index| hangs(data.run_at(*index)))
+        .map_or(0, |last| last + 1);
+    let indent: f32 = breaks[..end]
+        .iter()
+        .map(|glyph| glyph.advance + glyph.tracking)
+        .sum();
+
+    if indent > 0.0 && indent < max_width / 2.0 {
+        indent
+    } else {
+        0.0
+    }
+}
+
 /// The first `max_lines` lines of the paragraphs, as they wrapped.
 fn keep_lines(paragraphs: &[Paragraph], max_lines: usize) -> Vec<Line> {
     let mut lines = Vec::new();
@@ -1206,13 +1248,7 @@ fn keep_lines(paragraphs: &[Paragraph], max_lines: usize) -> Vec<Line> {
                 return lines;
             }
 
-            lines.push(Line {
-                glyphs: paragraph.place(range.begin, range.end),
-                width: range.width,
-                ellipsis: Vec::new(),
-                end_byte: paragraph.byte_before(range.end),
-                bounds: LineBounds::default(),
-            });
+            lines.push(paragraph.line(*range));
         }
     }
 
@@ -1223,13 +1259,7 @@ fn keep_lines(paragraphs: &[Paragraph], max_lines: usize) -> Vec<Line> {
 fn line_at_index(paragraphs: &[Paragraph], index: usize) -> Option<Line> {
     let (paragraph, range) = nth_line(paragraphs, index)?;
 
-    Some(Line {
-        glyphs: paragraph.place(range.begin, range.end),
-        width: range.width,
-        ellipsis: Vec::new(),
-        end_byte: paragraph.byte_before(range.end),
-        bounds: LineBounds::default(),
-    })
+    Some(paragraph.line(range))
 }
 
 /// First glyph index of the cluster containing `index` within `begin..`.
@@ -1322,6 +1352,8 @@ fn cut_last_line(
     let mut end = range.end;
     trim_spaces(&mut end);
 
+    let max_width = max_width - range.indent;
+
     // Take clusters off until the visible text and the ellipsis fit the width.
     while end > range.begin
         && trimmed_width(breaks, range.begin, end) + ellipsis_width > max_width + FIT_TOLERANCE
@@ -1337,10 +1369,12 @@ fn cut_last_line(
         return;
     };
 
-    line.glyphs = paragraph.place(range.begin, end);
-    line.width = visible + ellipsis_width;
+    let left = paragraph.left_of(range);
+
+    line.glyphs = paragraph.place_shifted(range.begin, end, left);
+    line.width = range.indent + visible + ellipsis_width;
     line.end_byte = end_byte;
-    line.ellipsis = place_ellipsis(ellipsis, visible, end_byte, paragraph.size);
+    line.ellipsis = place_ellipsis(ellipsis, left + visible, end_byte, paragraph.size);
 }
 
 /// Keeps the trailing `max_lines` lines with a leading ellipsis on the first kept line.
@@ -1398,6 +1432,7 @@ fn cut_head_lines(
     };
     let breaks = paragraph.breaks();
     let glyphs = paragraph.data.glyphs();
+    let max_width = max_width - range.indent;
     let mut start = range.begin;
     let end = range.end;
 
@@ -1413,10 +1448,12 @@ fn cut_head_lines(
     let visible = trimmed_width(breaks, start, end);
     let cut_byte = paragraph.byte_before(start);
 
+    let left = paragraph.left_of(range);
+
     if let Some(first) = lines.first_mut() {
-        first.glyphs = paragraph.place_shifted(start, end, ellipsis_width);
-        first.width = ellipsis_width + visible;
-        first.ellipsis = place_ellipsis(ellipsis, 0.0, cut_byte, paragraph.size);
+        first.glyphs = paragraph.place_shifted(start, end, left + ellipsis_width);
+        first.width = range.indent + ellipsis_width + visible;
+        first.ellipsis = place_ellipsis(ellipsis, left, cut_byte, paragraph.size);
         first.end_byte = paragraph.byte_before(end);
     }
 
@@ -1435,16 +1472,23 @@ fn cut_middle_lines(
     let head_lines = max_lines / 2;
     let tail_lines = max_lines - 1 - head_lines;
 
-    let (p_para, p_begin, p_limit) = if max_lines == 1 {
+    // The line that is cut begins where the one that wrapped there does.
+    let (p_para, p_begin, p_limit, indent, left) = if max_lines == 1 {
         let Some(first) = paragraphs.first() else {
             return Vec::new();
         };
-        (first, 0, first.data.glyphs().len())
+        (first, 0, first.data.glyphs().len(), 0.0, 0.0)
     } else {
         let Some((para, range)) = nth_line(paragraphs, head_lines) else {
             return keep_lines(paragraphs, max_lines);
         };
-        (para, range.begin, range.end)
+        (
+            para,
+            range.begin,
+            range.end,
+            range.indent,
+            para.left_of(range),
+        )
     };
 
     let (s_para, s_begin, s_end) = if tail_lines == 0 {
@@ -1470,7 +1514,7 @@ fn cut_middle_lines(
     let s_breaks = s_para.breaks();
     let s_glyphs = s_para.data.glyphs();
 
-    let budget = (max_width - ellipsis_width).max(0.0);
+    let budget = (max_width - indent - ellipsis_width).max(0.0);
     let half = budget * 0.5;
 
     let mut p_end = p_begin;
@@ -1529,14 +1573,14 @@ fn cut_middle_lines(
     p_width = trimmed_width(p_breaks, p_begin, p_end);
 
     let cut_byte = p_para.byte_before(p_end);
-    let mut combined = p_para.place_shifted(p_begin, p_end, 0.0);
-    let suffix = s_para.place_shifted(s_start, s_end, p_width + ellipsis_width);
+    let mut combined = p_para.place_shifted(p_begin, p_end, left);
+    let suffix = s_para.place_shifted(s_start, s_end, left + p_width + ellipsis_width);
     combined.extend(suffix);
 
     let middle = Line {
         glyphs: combined,
-        width: p_width + ellipsis_width + s_width,
-        ellipsis: place_ellipsis(ellipsis, p_width, cut_byte, p_para.size),
+        width: indent + p_width + ellipsis_width + s_width,
+        ellipsis: place_ellipsis(ellipsis, left + p_width, cut_byte, p_para.size),
         end_byte: s_para.byte_before(s_end),
         bounds: LineBounds::default(),
     };
@@ -2014,6 +2058,46 @@ impl TextLayout {
             .skip(1)
             .take_while(|line| line.bounds.top <= y)
             .count()
+    }
+
+    /// How far the character that begins at the caret stop `index` goes on from there: less than 0 where it is
+    /// read to the left, and 0 at the end of a line. The next stop is not where it ends if the direction of
+    /// reading changes between them.
+    pub fn character_width(&self, index: usize) -> f32 {
+        let Some(&CaretStop { byte, line, .. }) = self.stops.get(index) else {
+            return 0.0;
+        };
+        let glyphs = &self.lines[line].glyphs;
+        let end = self.lines[line].end_byte;
+
+        if byte >= end {
+            return 0.0;
+        }
+
+        // What was cut out of the text is where the ellipsis is.
+        let clusters = || {
+            let ellipsis = self.lines[line].ellipsis.first();
+
+            glyphs.iter().chain(ellipsis).map(|glyph| glyph.cluster)
+        };
+        let begins = clusters().filter(|at| *at <= byte).max().unwrap_or(byte);
+        let ends = clusters().filter(|at| *at > byte).min().unwrap_or(end);
+        let width: f32 = glyphs
+            .iter()
+            .filter(|glyph| glyph.cluster == begins)
+            .map(|glyph| match glyph.bidi_level % 2 {
+                0 => glyph.advance,
+                _ => -glyph.advance,
+            })
+            .sum();
+        // The letters of a ligature share its width.
+        let letters = self
+            .stops
+            .iter()
+            .filter(|stop| stop.line == line && (begins..ends).contains(&stop.byte))
+            .count();
+
+        width / letters.max(1) as f32
     }
 
     /// The nearest caret stop's byte at or after `byte` (when `up`), else at or before it. Bytes
