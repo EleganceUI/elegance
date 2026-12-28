@@ -466,7 +466,7 @@ pub trait EventExt<Out = Self>: Sized {
     /// the pointer that takes that kind of drop gets it, unless it is disabled. Throws a usage
     /// error when `options` takes neither files nor text.
     ///
-    /// Use `eleganceui::desktop::read_file` to read dropped file paths across desktop and web.
+    /// Use `eleganceui::files::read_file` to read dropped file paths across desktop and web.
     fn on_drop(self, options: DropOptions) -> Out {
         self.add_event(taking_drops(options))
     }

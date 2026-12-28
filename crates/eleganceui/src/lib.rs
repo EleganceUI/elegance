@@ -161,14 +161,22 @@ pub mod test {
     pub use elg_test::*;
 }
 
-/// The system's dialogs, notifications, badge and tray icon, as `eleganceui::desktop::TrayMenuItem`. What
-/// a platform implements (`DesktopBackend` and its parts) is not for apps, and is not here.
-pub mod desktop {
+/// The files of the person, on every platform: the dialogs that choose files and folders, and reading what was chosen or
+/// dropped, as `eleganceui::files::read_file`.
+pub mod files {
     pub use elg_platform::desktop::{
-        ChooseFolderOptions, FileFilter, Notification, OpenFilesOptions, ProgressState,
-        SaveFileOptions, TrayIcon, TrayIconOptions, TrayMenuItem, choose_files, choose_folders,
-        choose_save_file, notify, open_path, open_url, read_file, reveal_in_file_manager,
-        set_badge, set_progress,
+        ChooseFolderOptions, FileFilter, FolderEntry, OpenFilesOptions, SaveFileOptions,
+        choose_files, choose_folders, choose_save_file, read_file, read_folder,
+    };
+}
+
+/// What the system does for an app beside its windows: notifications, the badge and progress on the icon, the tray icon,
+/// and opening URLs and files in other apps, as `eleganceui::platform::notify`. What a platform implements
+/// (`DesktopBackend` and its parts) is not for apps, and is not here.
+pub mod platform {
+    pub use elg_platform::desktop::{
+        Notification, ProgressState, TrayIcon, TrayIconOptions, TrayMenuItem, notify, open_path,
+        open_url, reveal_in_file_manager, set_badge, set_progress,
     };
 }
 
