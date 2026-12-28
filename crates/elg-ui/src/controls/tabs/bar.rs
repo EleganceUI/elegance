@@ -16,7 +16,7 @@ use crate::layout::Layout;
 use crate::layout::container::ContainerLayout;
 use crate::layout::modifiers::{LayoutChild, LayoutModifier};
 use crate::router::{Navigator, RouterKey};
-use crate::scroll::{ScrollAxes, ScrollFit, ScrollInfoKey, ScrollPosition, ScrollView};
+use crate::scroll::{ScrollAxes, ScrollFit, ScrollPosition, ScrollView};
 use crate::stacks::{HStackLayout, VStackLayout};
 use crate::tree::{ElementId, ElementKind, TreeRef};
 use crate::view::update::{UpdateOutcome, watch_owned_children};
@@ -139,6 +139,8 @@ pub(super) struct Bar {
     selection: RefCell<Option<TabSelection>>,
     /// The router that the tabs with routes go to them in.
     navigator: RefCell<Navigator>,
+    /// What the bar is in.
+    environment: RefCell<EnvironmentValues>,
     /// The tabs in it, in the order they came.
     tabs: RefCell<Vec<Rc<BarTab>>>,
     /// Rises when a tab comes, goes or changes.
@@ -164,6 +166,7 @@ impl Bar {
             spacing: Cell::new(spacing),
             selection: RefCell::new(selection),
             navigator: RefCell::new(untrack(|| environment.get::<RouterKey>())),
+            environment: RefCell::new(environment.clone()),
             tabs: RefCell::default(),
             version: State::new(0),
             chosen: Cell::new(None),
@@ -433,20 +436,11 @@ impl Bar {
         Some(f(element, &context))
     }
 
-    /// Has what is in the lane be in `environment`, but for what the bar put around it.
+    /// Has what is in the lane be in `environment`, with what the bar and its style set around the lane.
     fn update_context(&self, environment: &EnvironmentValues) {
+        let before = self.environment.replace(environment.clone());
         let next = self.with_lane(|_, context| {
-            let mut inside = environment.clone();
-            let (scroll, bar) = untrack(|| {
-                let before = context.environment();
-
-                (before.get::<ScrollInfoKey>(), before.get::<TabBarKey>())
-            });
-
-            inside.set::<ScrollInfoKey>(scroll);
-            inside.set::<TabBarKey>(bar);
-
-            context.with_environment(inside)
+            context.with_environment(context.environment().moved(&before, environment))
         });
 
         if next.is_some() {
