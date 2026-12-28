@@ -1,11 +1,10 @@
 //! Developer tasks: `cargo xtask <command>`.
 
-mod json;
-#[path = "../../crates/elg-net/src/sha256.rs"]
-mod sha256;
 mod tokens;
-mod web;
 
+use cargo_elegance::web::{BuildOptions, DEFAULT_PORT, Target};
+use std::fs;
+use std::path::Path;
 use std::process::{Command, ExitCode};
 
 fn run(program: &str, args: &[&str]) -> bool {
@@ -496,20 +495,305 @@ fn patched_checks() -> bool {
     passed
 }
 
+const DEFAULT_EXAMPLE: &str = "counter";
+
+/// Parses `cargo xtask web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]` into
+/// `cargo-elegance` build options targeting `eleganceui-examples`.
+fn parse_example_web_args(args: &[String]) -> Option<BuildOptions> {
+    let mut example = DEFAULT_EXAMPLE.to_owned();
+    let mut options = BuildOptions {
+        package: Some("eleganceui-examples".to_owned()),
+        ..BuildOptions::default()
+    };
+    let mut args = args.iter().peekable();
+
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--release" => options.release = true,
+            "--no-webgl" => options.webgl = false,
+            "--serve" => {
+                let port = match args.next_if(|next| !next.starts_with("--")) {
+                    Some(port) => port.parse().ok()?,
+                    None => DEFAULT_PORT,
+                };
+
+                options.serve = Some(port);
+            }
+            name if !name.starts_with("--") => example = name.to_owned(),
+            _ => return None,
+        }
+    }
+
+    options.target = Target::Example(example);
+
+    Some(options)
+}
+
+fn web_example(args: &[String]) -> bool {
+    let Some(options) = parse_example_web_args(args) else {
+        eprintln!("usage: cargo xtask web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]");
+
+        return false;
+    };
+
+    cargo_elegance::web::run_with(&options)
+}
+
+/// `cargo xtask web-perf [EXAMPLE] [flags of tools/web-perf/perf.mjs]`: builds the example for
+/// release through `cargo-elegance` and runs `perf.mjs` against the output folder.
+fn web_perf(args: &[String]) -> bool {
+    let example = args
+        .first()
+        .filter(|arg| !arg.starts_with("--"))
+        .cloned()
+        .unwrap_or_else(|| DEFAULT_EXAMPLE.to_owned());
+    let flags: Vec<String> = args
+        .iter()
+        .filter(|arg| **arg != example)
+        .cloned()
+        .collect();
+    let options = BuildOptions {
+        package: Some("eleganceui-examples".to_owned()),
+        target: Target::Example(example),
+        release: true,
+        ..BuildOptions::default()
+    };
+    let folder = match cargo_elegance::web::build(&options) {
+        Ok(folder) => folder,
+        Err(error) => {
+            eprintln!("xtask: {error}");
+
+            return false;
+        }
+    };
+
+    Command::new("node")
+        .arg("tools/web-perf/perf.mjs")
+        .arg(&folder)
+        .args(&flags)
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Builds a fresh standalone Elegance app outside this workspace (with `eleganceui` as its only
+/// dependency, a custom title, icon, and static assets folder) using `cargo-elegance` with zero
+/// target arguments, and checks every artifact of the generated web bundle.
+fn web_external(args: &[String]) -> bool {
+    let release = match args {
+        [] => false,
+        [flag] if flag == "--release" => true,
+        _ => {
+            eprintln!("usage: cargo xtask web-external [--release]");
+
+            return false;
+        }
+    };
+
+    if !run("cargo", &["build", "-p", "cargo-elegance"]) {
+        eprintln!("xtask: building `cargo-elegance` failed");
+
+        return false;
+    }
+
+    let workspace = match std::env::current_dir() {
+        Ok(dir) => dir,
+        Err(error) => {
+            eprintln!("xtask: could not determine workspace root: {error}");
+
+            return false;
+        }
+    };
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| workspace.join("target"));
+    let exe_name = format!("cargo-elegance{}", std::env::consts::EXE_SUFFIX);
+    let cli = target_dir.join("debug").join(&exe_name);
+
+    if !cli.is_file() {
+        eprintln!("xtask: built binary not found at {}", cli.display());
+
+        return false;
+    }
+
+    let temp = std::env::temp_dir().join(format!("elegance-external-web-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp);
+
+    let outcome = run_external_web_check(&workspace, &cli, &temp, release);
+    let _ = fs::remove_dir_all(&temp);
+
+    match outcome {
+        Ok(()) => {
+            println!("xtask: external app web build check passed");
+
+            true
+        }
+        Err(error) => {
+            eprintln!("xtask: external app web build check failed: {error}");
+
+            false
+        }
+    }
+}
+
+fn run_external_web_check(
+    workspace: &Path,
+    cli: &Path,
+    temp: &Path,
+    release: bool,
+) -> Result<(), String> {
+    let elegance_path = workspace
+        .join("crates")
+        .join("eleganceui")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let cargo_toml = format!(
+        r#"[package]
+name = "external-counter"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+eleganceui = {{ path = "{elegance_path}" }}
+
+[package.metadata.web]
+title = "External Counter"
+icon = "branding/icon.svg"
+assets = "public"
+"#
+    );
+    let main_rs = r#"use std::process::ExitCode;
+use eleganceui::prelude::*;
+
+#[component]
+fn Counter() -> impl IntoView {
+    let mut count = State::new(0);
+
+    elg! {
+        VStack(spacing: 16) {
+            Text("{count}").font(.large_title)
+            HStack(spacing: 8) {
+                Button("-", move || count -= 1)
+                Button("+", move || count += 1)
+            }
+        }
+        .padding(24)
+    }
+}
+
+fn main() -> Result<ExitCode, Error> {
+    App::new()
+        .window(WindowDesc::new("Counter").size(360, 280), Counter)
+        .run()
+}
+"#;
+    let icon_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"></svg>"#;
+    let app_asset = "hello from external app";
+
+    fs::create_dir_all(temp.join("src")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(temp.join("branding")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(temp.join("public")).map_err(|e| e.to_string())?;
+    fs::write(temp.join("Cargo.toml"), cargo_toml).map_err(|e| e.to_string())?;
+    fs::write(temp.join("src/main.rs"), main_rs).map_err(|e| e.to_string())?;
+    fs::write(temp.join("branding/icon.svg"), icon_svg).map_err(|e| e.to_string())?;
+    fs::write(temp.join("public/hello.txt"), app_asset).map_err(|e| e.to_string())?;
+
+    let mut command = Command::new(cli);
+
+    command
+        .current_dir(temp)
+        .env_remove("CARGO_TARGET_DIR")
+        .args(["elegance", "web"]);
+
+    if release {
+        command.arg("--release");
+    }
+
+    let status = command
+        .status()
+        .map_err(|error| format!("could not run {}: {error}", cli.display()))?;
+
+    if !status.success() {
+        return Err(format!("`cargo elegance web` exited with {status}"));
+    }
+
+    let out = temp.join("target").join("web").join("external-counter");
+    let html = fs::read_to_string(out.join("index.html"))
+        .map_err(|e| format!("missing index.html: {e}"))?;
+
+    for expected in [
+        "<title>External Counter</title>",
+        r#"<link rel="icon" href="./icon.svg" />"#,
+        "./gpu/external-counter.",
+        "./webgl/external-counter.",
+        "fonts/Inter.",
+    ] {
+        if !html.contains(expected) {
+            return Err(format!("index.html did not contain `{expected}`"));
+        }
+    }
+
+    for folder in ["gpu", "webgl"] {
+        let dir = out.join(folder);
+        let names: Vec<String> = fs::read_dir(&dir)
+            .map_err(|e| format!("missing {folder}/: {e}"))?
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+
+        if !names.iter().any(|n| n.ends_with(".js"))
+            || !names.iter().any(|n| n.ends_with("_bg.wasm"))
+        {
+            return Err(format!(
+                "{folder}/ missing .js or _bg.wasm artifacts: {names:?}"
+            ));
+        }
+    }
+
+    for required in [
+        "manifest.json",
+        "_headers",
+        "Caddyfile",
+        "icon.svg",
+        "hello.txt",
+        "assets/phosphor/Phosphor.ttf",
+        "assets/fonts/Inter-Extended.ttf",
+    ] {
+        if !out.join(required).is_file() {
+            return Err(format!("missing output file `{required}`"));
+        }
+    }
+
+    let copied_asset = fs::read_to_string(out.join("hello.txt")).map_err(|e| e.to_string())?;
+    let copied_icon = fs::read_to_string(out.join("icon.svg")).map_err(|e| e.to_string())?;
+
+    if copied_asset != app_asset {
+        return Err("copied app asset contents did not match".to_owned());
+    }
+
+    if copied_icon != icon_svg {
+        return Err("copied icon contents did not match".to_owned());
+    }
+
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let command = std::env::args().nth(1).unwrap_or_default();
     let ok = match command.as_str() {
         "ci" => ci(),
         "patched" => patched(),
         "wasm-check" => wasm_check(),
-        "web" => web::web(&std::env::args().skip(2).collect::<Vec<_>>()),
-        "web-perf" => web::perf(&std::env::args().skip(2).collect::<Vec<_>>()),
+        "web" => web_example(&std::env::args().skip(2).collect::<Vec<_>>()),
+        "web-perf" => web_perf(&std::env::args().skip(2).collect::<Vec<_>>()),
+        "web-external" => web_external(&std::env::args().skip(2).collect::<Vec<_>>()),
         "design-tokens" => {
             tokens::design_tokens(std::env::args().nth(2).as_deref() == Some("--check"))
         }
         _ => {
             eprintln!(
-                "usage: cargo xtask <ci|patched|wasm-check|web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]|web-perf [EXAMPLE] [--webgl] [--cpu N] [--kbps N] [--rtt MS] [--scheme light|dark]|design-tokens [--check]>\n\nGPU tests skip when there is no adapter; set ELG_GPU_REQUIRED=1 to make that a failure."
+                "usage: cargo xtask <ci|patched|wasm-check|web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]|web-perf [EXAMPLE] [--webgl] [--cpu N] [--kbps N] [--rtt MS] [--scheme light|dark]|web-external [--release]|design-tokens [--check]>\n\nGPU tests skip when there is no adapter; set ELG_GPU_REQUIRED=1 to make that a failure."
             );
             false
         }
@@ -518,5 +802,39 @@ fn main() -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xtask_web_args_map_to_examples_package() {
+        let args = |list: &[&str]| list.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+        let options = parse_example_web_args(&args(&["other", "--release", "--serve", "9000"]))
+            .expect("valid options");
+
+        assert_eq!(options.package.as_deref(), Some("eleganceui-examples"));
+        assert_eq!(options.target, Target::Example("other".to_owned()));
+        assert!(options.release);
+        assert!(options.webgl);
+        assert_eq!(options.serve, Some(9000));
+
+        assert!(
+            !parse_example_web_args(&args(&["--no-webgl"]))
+                .unwrap()
+                .webgl
+        );
+
+        let default_serve = parse_example_web_args(&args(&["--serve"])).unwrap();
+        assert_eq!(
+            default_serve.target,
+            Target::Example(DEFAULT_EXAMPLE.to_owned())
+        );
+        assert_eq!(default_serve.serve, Some(DEFAULT_PORT));
+
+        assert!(parse_example_web_args(&args(&["--nope"])).is_none());
+        assert!(parse_example_web_args(&args(&["--serve", "port"])).is_none());
     }
 }

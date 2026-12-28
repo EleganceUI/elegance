@@ -1,4 +1,4 @@
-// The loader of a page that `cargo xtask web` made. It is inlined in `index.html`, with `CONFIG`
+// The loader of a page that `cargo elegance web` made. It is inlined in `index.html`, with `CONFIG`
 // replaced by what the build made: the names of the files (they carry a hash of their content) and
 // how big they are once decoded.
 //

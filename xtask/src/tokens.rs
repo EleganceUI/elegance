@@ -4,7 +4,7 @@
 //! Only names and values go into the table. The files are read with a small JSON reader here, so
 //! that nothing but this task depends on one.
 
-use crate::json::{Json, parse};
+use cargo_elegance::json::{Json, parse};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -102,32 +102,6 @@ fn token_line(token: &Json) -> Result<String, String> {
     Ok(format!("    ({name:?}, {value}),\n"))
 }
 
-/// The background of the app in the light and in the dark scheme, as the token file says them
-/// (`classic.color.background`): what a page paints before the app has drawn anything.
-pub fn background_colours() -> Result<(String, String), String> {
-    background_colours_in(Path::new("."))
-}
-
-/// [`background_colours`] for the repository at `root`.
-fn background_colours_in(root: &Path) -> Result<(String, String), String> {
-    let tokens = tokens_of(&root.join(CLASSIC).to_string_lossy())?;
-    let token = tokens
-        .iter()
-        .find(|token| {
-            token.get("name").and_then(|name| name.text().ok()) == Some("classic.color.background")
-        })
-        .ok_or_else(|| format!("{CLASSIC} has no classic.color.background"))?;
-    let scheme = |name: &str| {
-        token
-            .get(name)
-            .and_then(|value| value.text().ok())
-            .map(str::to_owned)
-            .ok_or_else(|| format!("classic.color.background has no {name} colour"))
-    };
-
-    Ok((scheme("light")?, scheme("dark")?))
-}
-
 fn tokens_of(path: &str) -> Result<Vec<Json>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let file = parse(&text).map_err(|e| format!("{path}: {e}"))?;
@@ -203,15 +177,6 @@ pub fn design_tokens(check: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_background_of_the_app_is_read_for_both_schemes() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let (light, dark) = background_colours_in(&root).expect("the classic tokens");
-
-        assert!(light.starts_with('#') && dark.starts_with('#'));
-        assert_ne!(light, dark);
-    }
 
     #[test]
     fn colours_are_red_green_blue_and_alpha_in_one_number() {

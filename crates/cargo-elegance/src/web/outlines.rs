@@ -1,9 +1,6 @@
 //! The complete Latin fonts that a page fetches: the program has them without their outlines, and
 //! `fonts/` beside the page has the files they came from, named with a hash of their content
-//! (`Inter.0123456789.ttf`) and kept for a year, as `gpu/` and `webgl/` are: no other rule of the headers
-//! covers them. The program is told the names when it is built (the variable `ELG_FONT_OUTLINES`). The page
-//! starts the fetch of the fonts that its example asks for (`early-fonts`; all three without the key) while the
-//! program loads, so that no text in them waits for the network; the program fetches the others when it starts.
+//! (`Inter.0123456789.ttf`) and kept for a year, as `gpu/` and `webgl/` are.
 
 use super::dist;
 use std::fs;
@@ -12,12 +9,7 @@ use std::path::{Path, PathBuf};
 /// The folder of the page that has the complete fonts.
 pub const FONTS: &str = "fonts";
 
-/// Where the fonts of the program are.
-const FOLDER: &str = "crates/elg-ui/assets/fonts";
-
-/// The files, by the stem of the name they have in the folder above. A font that the page fetches before the
-/// program has started has its text laid out and drawn in the first frame, at the price of its bytes on the link
-/// that the program downloads on (italic and mono together are about 124 KB gzipped).
+/// The files, by the stem of the name they have in `elg-ui/assets/fonts`.
 const FILES: [&str; 3] = ["Inter", "InterItalic", "JetBrainsMono"];
 
 /// A complete font file and the name it has beside the page.
@@ -27,9 +19,9 @@ pub struct Outline {
     from: PathBuf,
 }
 
-/// The three files with their names, or `None` when one cannot be read.
-pub fn outlines() -> Option<Vec<Outline>> {
-    outlines_in(Path::new(FOLDER))
+/// The three bundled Latin font files from `elg_ui_root`, with their content-hashed names.
+pub fn outlines_from(elg_ui_root: &Path) -> Option<Vec<Outline>> {
+    outlines_in(&elg_ui_root.join("assets").join("fonts"))
 }
 
 fn outlines_in(folder: &Path) -> Option<Vec<Outline>> {
@@ -48,7 +40,7 @@ fn outlines_in(folder: &Path) -> Option<Vec<Outline>> {
         .collect()
 }
 
-/// The value of `ELG_FONT_OUTLINES`: `Inter.ttf=Inter.0123456789.ttf;...`.
+/// The value of `ELG_FONT_OUTLINES`: `Inter.ttf=fonts/Inter.0123456789.ttf;...`.
 pub fn environment(outlines: &[Outline]) -> String {
     outlines
         .iter()
@@ -73,13 +65,12 @@ pub fn copy(folder: &Path, outlines: &[Outline]) -> Option<Vec<String>> {
         .collect()
 }
 
-/// The paths of the files that the page fetches at once: those of the fonts `named` (by the stem of the file,
-/// `Inter`), or all of them when the example has no `early-fonts` key (an empty list names none). A name that is
-/// not one of the fonts is said, and ignored.
+/// The paths of the files that the page fetches at once: those of the fonts `named` (by the stem of
+/// the file, `Inter`), or all of them when no `early-fonts` key is given (an empty list names none).
 pub fn early(outlines: &[Outline], named: Option<&[String]>) -> Vec<String> {
     if let Some(named) = named {
         for name in named.iter().filter(|name| !FILES.contains(&name.as_str())) {
-            eprintln!("xtask: `early-fonts` names {name}, which is not one of {FILES:?}");
+            eprintln!("cargo-elegance: `early-fonts` names {name}, which is not one of {FILES:?}");
         }
     }
 
@@ -122,7 +113,6 @@ mod tests {
         );
         assert!(names.ends_with(".ttf") && names.split(';').count() == 3);
 
-        // The page fetches all three before the program starts.
         let wanted = early(&found, None);
 
         assert_eq!(wanted.len(), 3);
@@ -133,14 +123,12 @@ mod tests {
         );
         assert!(wanted[1].starts_with("fonts/InterItalic."));
 
-        // An example can name the ones it wants at once: the page of the counter has the upright Inter only.
         let upright = early(&found, Some(&["Inter".to_owned()]));
 
         assert_eq!(upright.len(), 1);
         assert!(upright[0].starts_with("fonts/Inter."));
         assert!(early(&found, Some(&[])).is_empty());
 
-        // A file that changes has another name.
         fs::write(folder.join("Inter.ttf"), b"changed").unwrap();
 
         assert_ne!(environment(&outlines_in(&folder).unwrap()), names);

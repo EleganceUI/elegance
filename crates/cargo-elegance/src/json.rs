@@ -1,11 +1,10 @@
-//! A small JSON reader, so that the tasks that read a JSON file (the design tokens, the metadata that
-//! `cargo metadata` prints) need no crate for it.
+//! A small JSON reader, so that `cargo-elegance` and `xtask` need no external JSON crate.
 
 use std::collections::BTreeMap;
 
 /// What a JSON file holds.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Json {
+pub enum Json {
     Null,
     Bool(bool),
     Number(f64),
@@ -126,7 +125,6 @@ impl Reader<'_> {
                         Some(b'u') => {
                             let unit = self.hex4()?;
                             let ch = if (0xD800..=0xDBFF).contains(&unit) {
-                                // High surrogate must be followed by `\uXXXX` low surrogate.
                                 if self.text.get(self.at..self.at + 2) != Some(b"\\u") {
                                     return Err(format!(
                                         "unpaired high surrogate at byte {}",
@@ -229,7 +227,7 @@ impl Reader<'_> {
     }
 }
 
-pub(crate) fn parse(text: &str) -> Result<Json, String> {
+pub fn parse(text: &str) -> Result<Json, String> {
     let mut reader = Reader {
         text: text.as_bytes(),
         at: 0,
@@ -246,24 +244,38 @@ pub(crate) fn parse(text: &str) -> Result<Json, String> {
 }
 
 impl Json {
-    pub(crate) fn get(&self, key: &str) -> Option<&Json> {
+    pub fn get(&self, key: &str) -> Option<&Json> {
         match self {
             Json::Object(members) => members.get(key),
             _ => None,
         }
     }
 
-    pub(crate) fn text(&self) -> Result<&str, String> {
+    pub fn text(&self) -> Result<&str, String> {
         match self {
             Json::String(text) => Ok(text),
             other => Err(format!("{other:?} is not text")),
         }
     }
 
-    pub(crate) fn number(&self) -> Result<f64, String> {
+    pub fn number(&self) -> Result<f64, String> {
         match self {
             Json::Number(number) => Ok(*number),
             other => Err(format!("{other:?} is not a number")),
+        }
+    }
+
+    pub fn array(&self) -> Option<&[Json]> {
+        match self {
+            Json::Array(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    pub fn object(&self) -> Option<&BTreeMap<String, Json>> {
+        match self {
+            Json::Object(members) => Some(members),
+            _ => None,
         }
     }
 }

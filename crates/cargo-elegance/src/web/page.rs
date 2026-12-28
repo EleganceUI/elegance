@@ -1,7 +1,7 @@
-//! The `index.html` of a page, written by the build: what only the build knows (the names of the files,
-//! with the hash of their content, and how big they are) is in it, and so are the title and the colours
-//! of the app, so that the page can never name a file that was not made, and the first thing that is
-//! seen already has the colours of the app.
+//! The `index.html` of a page, written by the build: what only the build knows (the names of the
+//! files, with the hash of their content, and how big they are) is in it, and so are the title and
+//! the colours of the app, so that the page can never name a file that was not made, and the first
+//! thing that is seen already has the colours of the app.
 
 /// A build of the program that the page can load.
 pub struct Build {
@@ -27,8 +27,9 @@ pub struct Meta {
 }
 
 /// The page that loads `gpu` (WebGPU alone) and, where there is one, `webgl` (WebGPU and WebGL).
-/// `early` are the files that the program needs for its first frame (fonts): the page fetches them at once, while
-/// the program downloads, and the program takes them from the page (`elg_net::take_early`) before it lays out.
+/// `early` are the files that the program needs for its first frame (fonts): the page fetches them
+/// at once, while the program downloads, and the program takes them from the page
+/// (`elg_net::take_early`) before it lays out.
 pub fn page(meta: &Meta, gpu: &Build, webgl: Option<&Build>, early: &[String]) -> String {
     let base_tag = meta.base.as_deref().map_or_else(String::new, |href| {
         format!("\n    <base href=\"{}\" />", escape(href))
