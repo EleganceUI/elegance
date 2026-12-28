@@ -53,6 +53,28 @@ fn a_vertical_separator_is_as_tall_as_offered_and_the_inset_leaves_both_ends_cle
 }
 
 #[test]
+fn a_separator_is_as_thick_where_nothing_is_offered_across_it() {
+    // As in a stack that scrolls.
+    let window = Window::sized(
+        Separator::horizontal().fixed_size_axes(false, true),
+        80.0,
+        50.0,
+    );
+
+    assert_eq!(rects(&window)[0].rect, Rect::new(0.0, 0.0, 80.0, 1.0));
+
+    let window = Window::sized(
+        Separator::vertical()
+            .thickness(2.0)
+            .fixed_size_axes(true, false),
+        80.0,
+        50.0,
+    );
+
+    assert_eq!(rects(&window)[0].rect, Rect::new(0.0, 0.0, 2.0, 50.0));
+}
+
+#[test]
 fn separators_sit_between_what_a_stack_holds() {
     let window = Window::sized(
         VStack::new()

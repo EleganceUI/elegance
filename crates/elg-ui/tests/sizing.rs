@@ -308,6 +308,14 @@ fn a_flexible_frame_offers_the_content_what_it_clamps_the_offer_to() {
 
     assert_eq!(seen.borrow().last().map(|p| p.width), Some(Some(30.0)));
 
+    // Also nothing offered: bounds that meet leave only one length.
+    let (content, seen) = recorder(70.0, 70.0);
+    let view = content.frame_flexible(width_range(Some(20.0), None, Some(20.0)));
+
+    size_of(&view, ProposedSize::unspecified());
+
+    assert_eq!(seen.borrow().last().map(|p| p.width), Some(Some(20.0)));
+
     // Offered less than the minimum, it is offered the minimum; more than the maximum, the maximum.
     let (content, seen) = recorder(70.0, 70.0);
     let view = content.frame_flexible(width_range(Some(100.0), None, None));
