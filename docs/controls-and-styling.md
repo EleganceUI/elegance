@@ -43,7 +43,7 @@ See [Styling & Theming Contract](styling-and-theming.md) for the complete matrix
 - **`Slider` & `RangeSlider`:** Continuous or stepped numeric sliders (`f32` or `RangeInclusive<f32>` / `(f32, f32)`) with keyboard navigation and `.on_editing_changed`.
 - **`Stepper` & `NumberInput`:** Discrete stepping and typed/scrubbed numeric fields (`f64`, `f32`, `i32`) with min/max/step/wrap and custom formatter/parser support.
 - **`Picker`:** Selection among typed options (`SegmentedPickerStyle`, `RadioPickerStyle`, `MenuPickerStyle`).
-- **`ComboBox`:** Editable text field paired with a filterable popup option list.
+- **`ComboBox`:** Editable text field paired with a filterable popup option list, which scrolls over its `max_height` (`240` unless set).
 - **`ColorPicker`:** Swatch button with HSV square, hue/opacity sliders, and hex input.
 - **`Progress`:** Determinate (`0.0..=1.0`) or indeterminate progress indicator (`DefaultProgressStyle`, `LinearProgressStyle`, `CircularProgressStyle` with `.size`, `.line_width`, `.sweep`, `.period`).
 - **`DisclosureGroup`:** Collapsible section (controlled via `Binding<bool>` or uncontrolled); collapsed content is not mounted until expanded.

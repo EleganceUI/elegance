@@ -161,6 +161,33 @@ fn the_options_of_a_combo_box_at_the_bottom_do_not_cover_it_as_there_are_more_of
 }
 
 #[test]
+fn the_options_of_a_combo_box_scroll_over_its_largest_height() {
+    let most = State::new(None::<f32>);
+    let value = State::new(String::new());
+    let names = (0..20).map(|index| format!("Font {index}"));
+    let combo = ComboBox::new("Font", value, names);
+    let combo = combo.max_height(move || most.get().unwrap_or(120.0));
+    let mut window = layered(combo.frame(240.0, 30.0));
+
+    step(&mut window);
+    window.events.key(KeyEvent::new(KeyKind::Down, Key::Tab));
+    window.events.key(KeyEvent::new(KeyKind::Down, Key::Down));
+    step(&mut window);
+
+    assert_eq!(window.floats_at().height.round(), 120.0);
+
+    // It follows state while it is open.
+    most.set(Some(280.0));
+    step(&mut window);
+    assert_eq!(window.floats_at().height.round(), 280.0);
+
+    // And is no higher than its options need.
+    value.set("Font 19".to_owned());
+    step(&mut window);
+    assert!(window.floats_at().height < 60.0);
+}
+
+#[test]
 fn color_picker_opens_popover_and_updates_color_from_sv_and_hue_clicks() {
     let color = State::new(Color::rgb(0.0, 0.0, 1.0));
     let picker = ColorPicker::new("Tint", color).frame(200.0, 28.0);

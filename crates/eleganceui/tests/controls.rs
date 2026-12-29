@@ -515,7 +515,7 @@ fn range_slider_combo_box_color_picker_and_table_work_in_the_dsl() {
     let view = elg! {
         VStack(spacing: 8) {
             RangeSlider(interval).min(0.0).max(100.0).step(5.0).min_distance(10.0)
-            ComboBox("Font", font, ["Inter", "JetBrains Mono"])
+            ComboBox("Font", font, ["Inter", "JetBrains Mono"], max_height: 200)
             ColorPicker("Tint", tint)
             Table(rows, |e: &Entry| e.id) {
                 TableColumn("Name", |e: &Entry| Text(e.name.clone()))

@@ -28,6 +28,7 @@ use elg_geometry::{Alignment, EdgeInsets, HorizontalAlignment, Path, Point, Vert
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::Key;
 use elg_reactive::{Binding, State, effect, untrack};
+use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -99,7 +100,7 @@ pub struct ComboBox {
     options: Vec<String>,
     allow_custom: bool,
     case_sensitive: bool,
-    max_visible: usize,
+    max_height: Prop<f32>,
     style: Option<AnyComboBoxStyle>,
 }
 
@@ -116,7 +117,7 @@ impl ComboBox {
             options: options.into_iter().map(Into::into).collect(),
             allow_custom: true,
             case_sensitive: false,
-            max_visible: 8,
+            max_height: 240.0.into_prop(),
             style: None,
         }
     }
@@ -135,9 +136,9 @@ impl ComboBox {
         self
     }
 
-    /// Maximum number of option rows visible before the dropdown scrolls (default `8`).
-    pub fn max_visible(mut self, count: usize) -> Self {
-        self.max_visible = count.max(1);
+    /// The list of options is no higher than this and scrolls where it has more: `240` unless set.
+    pub fn max_height(mut self, height: impl IntoProp<f32>) -> Self {
+        self.max_height = height.into_prop();
 
         self
     }
@@ -159,7 +160,7 @@ impl IntoView for ComboBox {
             options: Rc::new(self.options),
             allow_custom: self.allow_custom,
             case_sensitive: self.case_sensitive,
-            max_visible: self.max_visible,
+            max_height: self.max_height,
             style: self.style,
         });
 
@@ -202,7 +203,7 @@ struct ComboBoxConfig {
     options: Rc<Vec<String>>,
     allow_custom: bool,
     case_sensitive: bool,
-    max_visible: usize,
+    max_height: Prop<f32>,
     environment: EnvironmentValues,
 }
 
@@ -319,7 +320,7 @@ struct ComboBoxNode {
     options: Rc<Vec<String>>,
     allow_custom: bool,
     case_sensitive: bool,
-    max_visible: usize,
+    max_height: Prop<f32>,
     style: Option<AnyComboBoxStyle>,
 }
 
@@ -351,7 +352,7 @@ impl ViewNode for ComboBoxNode {
                 options: self.options.clone(),
                 allow_custom: self.allow_custom,
                 case_sensitive: self.case_sensitive,
-                max_visible: self.max_visible,
+                max_height: self.max_height.clone(),
                 environment,
             }),
             version: State::new(0),
@@ -482,8 +483,14 @@ impl ViewNode for ComboBoxNode {
                     );
 
                     let w = untrack(|| field_width.get()).max(140.0);
-                    let max_visible = popup_shared.config.borrow().max_visible;
-                    let max_height = (max_visible as f32 * 30.0).min(260.0);
+                    let height_shared = popup_shared.clone();
+                    let max_height = Prop::from_environment(move |environment| {
+                        height_shared.version.get();
+
+                        let height = height_shared.config.borrow().max_height.clone();
+
+                        height.get(environment)
+                    });
 
                     ScrollView::new(
                         VStack::new()
@@ -509,7 +516,7 @@ impl ViewNode for ComboBoxNode {
                         o.width(Length::Fill)
                             .min_width(w)
                             .max_width(w.max(280.0))
-                            .height(Length::Fill)
+                            .height(Length::Hug)
                             .max_height(max_height)
                     })
                 },
@@ -539,14 +546,7 @@ impl ViewNode for ComboBoxNode {
         _depth: usize,
         context: &LowerContext,
     ) -> bool {
-        let Some(old) = old
-            .as_any()
-            .and_then(|old| old.downcast_ref::<ComboBoxNode>())
-        else {
-            return false;
-        };
-
-        if self.max_visible != old.max_visible {
+        if !old.as_any().is_some_and(<dyn Any>::is::<ComboBoxNode>) {
             return false;
         }
 
@@ -564,7 +564,7 @@ impl ViewNode for ComboBoxNode {
             options: self.options.clone(),
             allow_custom: self.allow_custom,
             case_sensitive: self.case_sensitive,
-            max_visible: self.max_visible,
+            max_height: self.max_height.clone(),
             environment: context.environment().clone(),
         };
 
