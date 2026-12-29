@@ -429,3 +429,44 @@ fn an_aspect_ratio_that_is_not_positive_and_finite_is_refused() {
         assert_eq!(error.kind(), ErrorKind::Usage);
     }
 }
+
+#[test]
+fn a_frame_makes_a_length_of_whatever_it_is_offered_and_its_content_says() {
+    let sizes = |view: &View, width: f32| size_of(view, both(width, 10.0)).width;
+
+    // Less than nothing is nothing, and not a number is no offer.
+    for length in [Length::Fill, Length::Hug] {
+        let (content, _) = recorder(30.0, 10.0);
+        let view = content.frame_with(|o| o.width(length));
+
+        assert_eq!(sizes(&view, -20.0), 0.0, "{length:?}");
+        assert_eq!(sizes(&view, -INFINITY), 0.0, "{length:?}");
+        assert_eq!(sizes(&view, f32::NAN), 30.0, "{length:?}");
+    }
+
+    let (content, seen) = recorder(30.0, 10.0);
+
+    sizes(&content.frame_with(|o| o.min_height(5.0)), -INFINITY);
+    assert_eq!(seen.borrow()[0].width, Some(0.0));
+
+    // The same goes for what the content says.
+    for odd in [f32::NAN, -INFINITY, -5.0] {
+        let (content, _) = recorder(odd, 10.0);
+
+        assert_eq!(sizes(&content.frame_with(|o| o.height(10.0)), 50.0), 0.0);
+    }
+
+    // Many times what there is has an end, and all of what has none does not.
+    let part = |part: f32, width: f32| {
+        let (content, _) = recorder(30.0, 10.0);
+
+        sizes(
+            &content.frame_with(|o| o.width(Length::Fraction(part))),
+            width,
+        )
+    };
+
+    assert!(part(f32::MAX, 100.0).is_finite());
+    assert_eq!(part(0.5, INFINITY), INFINITY);
+    assert_eq!(part(0.0, INFINITY), 0.0);
+}

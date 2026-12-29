@@ -279,11 +279,8 @@ impl AxisLengths {
 
     /// The length of the frame for content of `length`.
     fn around(&self, length: f32, offered: Option<f32>) -> f32 {
-        let length = if length.is_finite() {
-            length.max(0.0)
-        } else {
-            length
-        };
+        // Not a number is no length.
+        let length = length.max(0.0);
 
         match (self.length, offered) {
             (Some(Length::Hug), Some(offered)) => self.limited(length.min(offered)),
@@ -296,7 +293,12 @@ impl AxisLengths {
         let length = match self.length {
             Some(Length::Points(points)) => Some(points),
             Some(Length::Fraction(part)) => {
-                room().map(|room| if part == 0.0 { 0.0 } else { room * part })
+                room().map(|room| match room {
+                    _ if part == 0.0 => 0.0,
+                    f32::INFINITY => room,
+                    // A part of what there is has an end, however many times it is.
+                    _ => (room * part).min(f32::MAX),
+                })
             }
             Some(Length::Fill) => offered.or(self.ideal),
             Some(Length::Ideal) => self.ideal,
@@ -423,9 +425,14 @@ impl FrameElement {
 
     fn fit(&self, layout: &mut Layout<'_>, proposal: ProposedSize, content: LayoutChild) -> Fitted {
         let Lengths { width, height, .. } = &self.lengths;
+        let offer_of = |length: Option<f32>| {
+            length
+                .filter(|length| !length.is_nan())
+                .map(|length| length.max(0.0))
+        };
         let offered = ProposedSize {
-            width: proposal.width.filter(|length| !length.is_nan()),
-            height: proposal.height.filter(|length| !length.is_nan()),
+            width: offer_of(proposal.width),
+            height: offer_of(proposal.height),
         };
         let room = |axis, offered| room_on(axis, offered, self.scroll_info.as_ref());
         let known_width = width.known(offered.width, || room(Axis::Horizontal, offered.width));
