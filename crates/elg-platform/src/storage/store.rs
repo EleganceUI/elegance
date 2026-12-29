@@ -1,7 +1,7 @@
 //! The two stores of values that an app uses.
 
 use super::current::with_backend;
-use super::{FromValue, KeyValues, StorageBackend, Value};
+use super::{AppId, FromValue, KeyValues, Storage, Value};
 use elg_core::{Error, ErrorKind, Result};
 
 /// The longest key, in bytes.
@@ -17,8 +17,10 @@ pub const MAX_KEY_BYTES: usize = 1024;
 /// ([`ErrorKind::Usage`]), storage that is full or may not be used ([`ErrorKind::Platform`]), and values that are
 /// there but cannot be read ([`ErrorKind::Resource`]), which nothing but [`clear`](Self::clear) and a new value in
 /// place of a single one removes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyValueStore {
+    /// Whose values they are; none for the app that the thread saves for.
+    storage: Option<Storage>,
     lasting: Lasting,
 }
 
@@ -46,26 +48,36 @@ enum Lasting {
 /// # }
 /// ```
 pub fn kv() -> KeyValueStore {
-    KeyValueStore {
-        lasting: Lasting::Saved,
-    }
+    KeyValueStore::saved_in(None)
 }
 
 /// The values that last as long as the app runs, and are never written to a disk by it. On the web they are in
 /// `sessionStorage`, which belongs to one tab and is there after the page is loaded again.
 pub fn session() -> KeyValueStore {
-    KeyValueStore {
-        lasting: Lasting::Session,
-    }
+    KeyValueStore::session_in(None)
 }
 
 impl KeyValueStore {
+    pub(super) fn saved_in(storage: Option<Storage>) -> Self {
+        Self {
+            storage,
+            lasting: Lasting::Saved,
+        }
+    }
+
+    pub(super) fn session_in(storage: Option<Storage>) -> Self {
+        Self {
+            storage,
+            lasting: Lasting::Session,
+        }
+    }
+
     /// The value of `key`, and none where nothing was saved under it. A value that cannot be read as a `T` is an
     /// error, not none: it is there, and was saved as something else.
     pub fn get<T: FromValue>(&self, key: &str) -> Result<Option<T>> {
         check_key(key)?;
 
-        let value = with_backend(|backend, app| self.values(backend).get(app, key))?;
+        let value = self.ask(|values, app| values.get(app, key))?;
 
         let Some(value) = value else {
             return Ok(None);
@@ -91,19 +103,19 @@ impl KeyValueStore {
 
         let value = value.into();
 
-        with_backend(|backend, app| self.values(backend).set(app, key, &value))
+        self.ask(|values, app| values.set(app, key, &value))
     }
 
     /// Removes `key` and its value. A key that is not there is no error.
     pub fn remove(&self, key: &str) -> Result<()> {
         check_key(key)?;
 
-        with_backend(|backend, app| self.values(backend).remove(app, key))
+        self.ask(|values, app| values.remove(app, key))
     }
 
     /// The keys that have a value, in the order of their characters.
     pub fn keys(&self) -> Result<Vec<String>> {
-        let mut keys = with_backend(|backend, app| self.values(backend).keys(app))?;
+        let mut keys = self.ask(|values, app| values.keys(app))?;
 
         keys.sort_unstable();
 
@@ -112,14 +124,18 @@ impl KeyValueStore {
 
     /// Removes every value of this store. Those of other apps are left alone, and so are those of the other store.
     pub fn clear(&self) -> Result<()> {
-        with_backend(|backend, app| self.values(backend).clear(app))
+        self.ask(|values, app| values.clear(app))
     }
 
-    fn values<'a>(&self, backend: &'a dyn StorageBackend) -> &'a dyn KeyValues {
-        match self.lasting {
-            Lasting::Saved => backend.saved(),
-            Lasting::Session => backend.session(),
-        }
+    fn ask<R>(&self, ask: impl FnOnce(&dyn KeyValues, &AppId) -> Result<R>) -> Result<R> {
+        with_backend(self.storage.as_ref(), |backend, app| {
+            let values = match self.lasting {
+                Lasting::Saved => backend.saved(),
+                Lasting::Session => backend.session(),
+            };
+
+            ask(values, app)
+        })
     }
 }
 
@@ -139,7 +155,9 @@ fn check_key(key: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::{AppId, AppStorage, MemoryValues, SecretError, secure, use_storage};
+    use crate::storage::{
+        AppStorage, MemoryValues, SecretError, StorageBackend, secure, use_storage,
+    };
     use std::pin::pin;
     use std::sync::Arc;
     use std::task::{Context, Poll, Waker};

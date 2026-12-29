@@ -132,12 +132,13 @@ mod shapes;
 
 /// What an app saves, under the id that `App::id` gives it: `storage::kv()` for settings and other small values,
 /// `storage::session()` for those that last as long as the app runs, and `storage::secure()` for secrets. Many records
-/// go to `storage::database`, with the feature of that name. What a platform implements (`StorageBackend` and
+/// go to `storage::database`, with the feature of that name. A `Storage` has all of them on any other thread, and in a
+/// program that runs no app. What a platform implements (`StorageBackend` and
 /// its parts) is not for apps, and is not here.
 pub mod storage {
     pub use elg_platform::storage::{
         Answer, FromValue, KeyValueStore, MAX_KEY_BYTES, MAX_SECRET_BYTES, MAX_SECRET_KEY_BYTES,
-        Secret, SecretAnswer, SecretError, SecureStorage, Value, kv, secure, session,
+        Secret, SecretAnswer, SecretError, SecureStorage, Storage, Value, kv, secure, session,
     };
 
     /// Records in tables, with indexes and transactions: SQLite on a desktop and IndexedDB on the web (the feature

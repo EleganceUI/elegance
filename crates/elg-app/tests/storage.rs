@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use elg_app::{App, WindowDesc};
 use elg_core::ErrorKind;
-use elg_platform::storage::{kv, session};
+use elg_platform::storage::{Storage, kv, session};
 use std::rc::Rc;
 
 /// Adds a window that quits the app with its first frame, once `act` ran in it.
@@ -56,6 +56,28 @@ fn an_app_saves_under_its_id_before_and_in_its_run_and_its_session_ends_with_it(
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(kv().keys().unwrap(), ["before", "in"]);
     assert_eq!(session().get::<String>("draft"), Ok(None));
+}
+
+#[test]
+fn an_app_saves_to_the_storage_that_it_was_given_in_its_run_too() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let usual = Storage::new("com.example.notes").unwrap();
+    let in_folder = usual.clone().folder("/try-out");
+
+    h.app.storage(in_folder.clone());
+    kv().set("before", 1).unwrap();
+    quit_after(&h, || kv().set("in", 2).unwrap());
+
+    let result = h.run();
+
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(in_folder.kv().keys().unwrap(), ["before", "in"]);
+    assert!(usual.kv().keys().unwrap().is_empty());
 }
 
 #[test]

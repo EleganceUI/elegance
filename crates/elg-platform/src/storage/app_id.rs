@@ -28,7 +28,7 @@ impl AppId {
             return Err(Error::new(
                 ErrorKind::Usage,
                 format!(
-                    "App::id(): {id:?} is not the id of an app, which is like \"com.example.notes\": two parts or \
+                    "{id:?} is not the id of an app, which is like \"com.example.notes\": two parts or \
                      more with dots between them, of letters, digits, '-' and '_', {MAX_BYTES} characters at most"
                 ),
             ));

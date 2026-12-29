@@ -3,6 +3,8 @@
 use super::database::DatabaseBackend;
 use super::web::CookieJar;
 use super::{AppId, Reply, Secret, SecretError, Value};
+use std::path::Path;
+use std::sync::Arc;
 
 /// Values that are kept by key, those of each app apart from the others'. The keys were checked by the caller.
 ///
@@ -28,7 +30,7 @@ pub trait KeyValues: Send + Sync {
 /// Secrets that are kept by key, those of each app apart from the others'. The keys and the sizes were checked by the
 /// caller.
 ///
-/// It is asked on the UI thread and returns at once. The answer goes to the reply when it is there, in the order of the
+/// It is asked on any thread and returns at once. The answer goes to the reply when it is there, in the order of the
 /// calls. No error has a part of a secret.
 pub trait SecretStore: Send + Sync {
     /// The secret of `key`, and none where it has none.
@@ -41,7 +43,7 @@ pub trait SecretStore: Send + Sync {
     fn remove(&self, app: &AppId, key: &str, reply: Reply<Result<(), SecretError>>);
 }
 
-/// Where the values of apps are kept on a system. It is asked on the UI thread, which waits for the answer.
+/// Where the values of apps are kept on a system. It is asked on any thread, which waits for the answer.
 pub trait StorageBackend: Send + Sync {
     /// The values that are there the next time the app runs.
     fn saved(&self) -> &dyn KeyValues;
@@ -61,6 +63,13 @@ pub trait StorageBackend: Send + Sync {
 
     /// The cookies of the page, where there is one.
     fn cookies(&self) -> Option<&dyn CookieJar> {
+        None
+    }
+
+    /// A storage of its own, with the saved values and the databases of apps in `folder`, each app's in a folder with
+    /// its id. The secrets are the same as here: what a system has for them is no folder. None where there are no
+    /// folders.
+    fn in_folder(&self, _folder: &Path) -> Option<Arc<dyn StorageBackend>> {
         None
     }
 

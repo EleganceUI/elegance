@@ -13,7 +13,7 @@ use elg_platform::storage::database::{
     DatabaseError, Query, Record, Schema, Transaction, checks, database,
 };
 use elg_platform::storage::web::{Cookie, SameSite};
-use elg_platform::storage::{Secret, SecretError};
+use elg_platform::storage::{Secret, SecretError, Storage};
 use elg_test::{
     FakeClipboard, FakeDesktop, FakeStorage, Pixels, TestClock, TestWindow, TestWindowOptions,
 };
@@ -508,6 +508,81 @@ fn the_databases_of_the_fake_storage_pass_the_checks_of_every_backend() {
 
 fn notes() -> Schema {
     Schema::new(|first| first.add_table("notes", "id"))
+}
+
+#[test]
+fn a_folder_of_the_fake_storage_is_found_again_apart_from_the_rest_and_fails_with_it() {
+    let fake = FakeStorage::new();
+    let _installed = fake.install();
+    let usual = Storage::new("com.example.test").unwrap();
+    let in_folder = || usual.clone().folder("/try-out");
+
+    in_folder().kv().set("theme", "dark").unwrap();
+
+    assert_eq!(in_folder().kv().get("theme"), Ok(Some("dark".to_owned())));
+    assert_eq!(usual.kv().get::<String>("theme"), Ok(None));
+    assert!(!PathBuf::from("/try-out").exists());
+
+    // The last folder counts, wherever the storage was before.
+    let by_way_of_another = usual.clone().folder("/other").folder("/try-out");
+
+    assert_eq!(
+        by_way_of_another.kv().get("theme"),
+        Ok(Some("dark".to_owned()))
+    );
+
+    fake.set_error(Some("the disk is full"));
+
+    assert!(in_folder().kv().get::<String>("theme").is_err());
+}
+
+#[test]
+fn each_storage_in_a_folder_has_a_session_of_its_own_as_on_a_desktop() {
+    let fake = FakeStorage::new();
+    let _installed = fake.install();
+    let in_folder = || Storage::new("com.example.test").unwrap().folder("/try-out");
+    let (one, other) = (in_folder(), in_folder());
+
+    one.session().set("draft", "Hello").unwrap();
+
+    assert_eq!(
+        one.clone().session().get("draft"),
+        Ok(Some("Hello".to_owned()))
+    );
+    assert_eq!(other.session().get::<String>("draft"), Ok(None));
+    assert!(one == one.clone() && one != other);
+}
+
+#[test]
+fn a_thread_that_is_handed_a_storage_of_the_test_saves_to_the_fake_one() {
+    let fake = FakeStorage::new();
+    let _installed = fake.install();
+    let storage = Storage::new("com.example.test").unwrap();
+
+    let worker = std::thread::spawn(move || {
+        storage.kv().set("theme", "dark").unwrap();
+        block_on(storage.secure().set("token", "secret")).unwrap();
+
+        let notes = block_on(storage.database("notes", notes())).unwrap();
+
+        block_on(notes.put("notes", Record::new().with("id", 7))).unwrap();
+        notes
+    });
+    let notes = worker.join().unwrap();
+
+    assert_eq!(storage::kv().get("theme"), Ok(Some("dark".to_owned())));
+    assert_eq!(
+        block_on(storage::secure().get("token")),
+        Ok(Some(Secret::from("secret")))
+    );
+    assert_eq!(block_on(notes.count("notes", Query::all())), Ok(1));
+
+    fake.set_database_error(Some(DatabaseError::Full));
+
+    assert_eq!(
+        block_on(notes.count("notes", Query::all())),
+        Err(DatabaseError::Full)
+    );
 }
 
 /// Adds a note as it appears, and shows how many there are.

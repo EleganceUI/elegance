@@ -8,7 +8,8 @@ use std::task::{Context, Poll, Waker};
 /// What a storage that can take its time answers with: a future of a `T`.
 ///
 /// What was asked for has begun before this is awaited, in the order of the calls, and goes on when this is dropped.
-/// Await it in a future of the UI thread, such as one of `TaskContext::spawn_future`.
+/// Await it in a future of the UI thread, such as one of `TaskContext::spawn_future`, or with the executor that another
+/// thread has.
 #[must_use = "the answer says whether it worked: await it"]
 pub struct Answer<T> {
     state: Arc<Mutex<State<T>>>,

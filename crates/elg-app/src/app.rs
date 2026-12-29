@@ -455,6 +455,27 @@ impl App {
         self
     }
 
+    /// Saves to `storage` from here on, in place of the usual one of its id: for an app that keeps what it saves in a
+    /// folder of its own. It gives the app its id too, so [`id`](Self::id) is not needed.
+    ///
+    /// ```no_run
+    /// # use elg_app::App;
+    /// # use elg_platform::storage::{self, Storage};
+    /// # fn main() -> Result<(), elg_core::Error> {
+    /// let app = App::new();
+    ///
+    /// app.storage(Storage::new("com.example.notes")?.folder("/tmp/try-out"));
+    /// storage::kv().set("theme", "dark")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn storage(&self, storage: elg_platform::storage::Storage) -> &Self {
+        self.storage.replace(storage.into());
+        self.use_storage();
+
+        self
+    }
+
     /// What keeps the values that this app saves, instead of the system: for tests, which have
     /// `FakeStorage` for it.
     pub fn storage_backend(

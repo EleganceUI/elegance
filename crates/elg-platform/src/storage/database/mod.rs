@@ -18,9 +18,11 @@ mod schema;
 mod transaction;
 
 pub use backend::{
-    Alteration, Change, DatabaseBackend, DatabaseConnection, Rewrite, Row, Scan, Upgrade, Write,
+    Alteration, Change, DatabaseBackend, DatabaseConnection, OpenDatabase, Rewrite, Row, Scan,
+    Upgrade, Write,
 };
 pub use error::DatabaseError;
+pub(super) use handle::open_database;
 pub use handle::{Database, DatabaseAnswer, database};
 pub use key::Key;
 pub use memory::MemoryDatabases;

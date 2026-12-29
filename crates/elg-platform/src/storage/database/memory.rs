@@ -1,12 +1,11 @@
 //! Databases in memory, for tests.
 
 use super::{
-    Alteration, DatabaseBackend, DatabaseConnection, DatabaseError, Record, Row, Scan, Upgrade,
-    Write,
+    Alteration, DatabaseBackend, DatabaseConnection, DatabaseError, OpenDatabase, Record, Row,
+    Scan, Upgrade, Write,
 };
 use crate::storage::{AppId, Reply};
 use std::collections::{BTreeMap, HashMap};
-use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 type Result<T> = std::result::Result<T, DatabaseError>;
@@ -44,7 +43,7 @@ impl DatabaseBackend for MemoryDatabases {
         name: &str,
         upgrade: Upgrade,
         opened: Reply<Result<()>>,
-    ) -> Result<Rc<dyn DatabaseConnection>> {
+    ) -> Result<OpenDatabase> {
         let stored = self
             .databases
             .lock()
@@ -61,7 +60,7 @@ impl DatabaseBackend for MemoryDatabases {
             all_or_nothing(&stored, |stored| stored.upgrade(&upgrade))
         });
 
-        Ok(Rc::new(MemoryConnection {
+        Ok(Box::new(MemoryConnection {
             stored,
             version: upgrade.version(),
         }))

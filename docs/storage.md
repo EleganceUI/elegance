@@ -34,6 +34,51 @@ The id is in reverse-DNS form: two parts or more with dots between them, of ASCI
 
 Using the storage without an id is an `ErrorKind::Usage` error.
 
+## On another thread, and without a window
+
+The functions above save for the app of the UI thread. Any other thread uses a `Storage`, and so does a program that runs no app, such as a service or a command line tool:
+
+```rust
+use eleganceui::prelude::*;
+use eleganceui::storage::Storage;
+
+fn remember_the_sync() -> Result<(), Error> {
+    let storage = Storage::new("com.example.notes")?;
+    let other = storage.clone();
+
+    std::thread::spawn(move || other.kv().set("last_sync", 42));
+
+    Ok(())
+}
+```
+
+It has `kv()`, `session()`, `secure()` and `database(name, schema)`, which are the same as the functions. Two with the same id are the same storage, so the app finds what `Storage::new` with its id saved, and the other way round. An id that is not a valid one is a `Usage` error.
+
+What answers later is a future, which any executor runs: `tokio` in a service, or `pollster::block_on` on a plain thread. Do not wait for it on the UI thread, which would stand still meanwhile.
+
+A browser has one thread for the page. There a `Storage` works as well, and a database stays on that thread.
+
+## In a folder of your own
+
+`folder` puts the saved values and the databases of an app into a folder that you name, apart from its usual ones. That is for a second copy of an app, or for a test that leaves no trace:
+
+```rust
+let storage = Storage::new("com.example.notes")?.folder("/tmp/try-out");
+
+storage.kv().set("theme", "dark")?;
+
+// From here on the functions save there too.
+app.storage(storage);
+```
+
+`App::storage` gives the app the id of the storage as well, so it takes the place of `App::id`.
+
+In the folder each app has one with its id: `/tmp/try-out/com.example.notes/values` for the values, on macOS too, and `database-<name>.sqlite` beside it. The values of the session are those of this `Storage` and its clones.
+
+Secrets stay in the keychain of the system, under the id of the app, since a file would be a less safe place. For secrets apart from the usual ones, use another id.
+
+A browser has no folders. There the saved values and the databases of such a storage answer with an error, and everything else works. An empty path is an `ErrorKind::Usage` error, for the session too.
+
 ## Saving and reading
 
 ```rust
@@ -56,7 +101,7 @@ kv.clear()?;
 
 A value is text, a number (`f32`, `f64`, and integers up to `i64`), a `bool`, or bytes. For a type of your own, write `From<Theme> for storage::Value` and `storage::FromValue for Theme`. A value that is there and is not of the type you ask for is an error.
 
-The calls are synchronous and are made on the UI thread, before `App::run` too. What was saved is there when `set` returns. That takes a file or a call to another program, so save a value when it is settled, such as at the end of a drag, and not at each step of it.
+The calls are synchronous. `storage::kv()` is for the UI thread, before `App::run` too; another thread uses a [`Storage`](#on-another-thread-and-without-a-window). What was saved is there when `set` returns. That takes a file or a call to another program, so save a value when it is settled, such as at the end of a drag, and not at each step of it.
 
 ## Errors
 
@@ -186,7 +231,7 @@ async fn latest() -> Result<Vec<Record>, DatabaseError> {
 }
 ```
 
-Every call answers later. On a desktop the database has a thread of its own, and a browser reads a large answer in parts, so the app goes on drawing meanwhile. A call begins at once, before it is awaited, and the calls are carried out in their order. Keep the `Database` that `database()` gives, in a `State` for example: a clone is the same one, and it is closed when the last is dropped.
+Every call answers later. On a desktop the database has a thread of its own, and a browser reads a large answer in parts, so the app goes on drawing meanwhile. A call begins at once, before it is awaited, and the calls are carried out in their order. Keep the `Database` that `database()` gives, in a `State` for example: a clone is the same one, on another thread too, and it is closed when the last is dropped.
 
 ### Records and keys
 
@@ -321,5 +366,7 @@ drop(window);
 let window = TestWindow::with_options(elg! { Counter() }, options());
 assert_eq!(window.text_labels(), ["Count: 1"]);
 ```
+
+A `Storage` that is made on the thread of a test is its `FakeStorage` too. Make it there and hand it to the threads that the test starts: one that is made on such a thread is that of the person.
 
 `FakeStorage::set_error` makes every call fail, as storage that is full does, and `restart` ends the session. `FakeStorage::set_secret_error` makes the secure storage alone fail, as `SecretError::Locked` for example, and `set_database_error` the databases, those that are open included. `FakeStorage::cookies` gives the cookies with all that they were set with; they are over by the time of the `TestClock`.

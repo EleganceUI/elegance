@@ -3,8 +3,8 @@
 use crate::clock;
 use elg_core::{Error, ErrorKind, Result};
 use elg_platform::storage::database::{
-    DatabaseBackend, DatabaseConnection, DatabaseError, MemoryDatabases, Record, Scan, Upgrade,
-    Write,
+    DatabaseBackend, DatabaseConnection, DatabaseError, MemoryDatabases, OpenDatabase, Record,
+    Scan, Upgrade, Write,
 };
 use elg_platform::storage::web::{Cookie, CookieJar, Expiry};
 use elg_platform::storage::{
@@ -13,7 +13,7 @@ use elg_platform::storage::{
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
@@ -34,9 +34,19 @@ thread_local! {
 pub struct FakeStorage {
     saved: FakeValues,
     session: FakeValues,
-    cookies: FakeCookies,
-    secrets: FakeSecrets,
+    cookies: Arc<FakeCookies>,
+    secrets: Arc<FakeSecrets>,
     databases: FakeDatabases,
+    folders: Arc<Mutex<Folders>>,
+}
+
+/// What is in the folders that apps named, by their paths. Nothing is written into one.
+type Folders = HashMap<PathBuf, InFolder>;
+
+#[derive(Clone, Default)]
+struct InFolder {
+    saved: Arc<MemoryValues>,
+    databases: Arc<MemoryDatabases>,
 }
 
 impl FakeStorage {
@@ -79,7 +89,8 @@ impl FakeStorage {
         self.cookies.live()
     }
 
-    /// Does what the end of the app does: the values of the session go, and those that were saved stay.
+    /// Does what the end of the app does: the values of the session go, and those that were saved stay. The session of
+    /// a `Storage` that is in a folder is its own, and goes with it.
     pub fn restart(&self) {
         self.session.values.forget_all();
     }
@@ -99,11 +110,31 @@ impl StorageBackend for FakeStorage {
     }
 
     fn secrets(&self) -> Option<&dyn SecretStore> {
-        Some(&self.secrets)
+        Some(&*self.secrets)
     }
 
     fn cookies(&self) -> Option<&dyn CookieJar> {
-        Some(&self.cookies)
+        Some(&*self.cookies)
+    }
+
+    fn in_folder(&self, folder: &Path) -> Option<Arc<dyn StorageBackend>> {
+        let InFolder { saved, databases } = lock(&self.folders)
+            .entry(folder.to_owned())
+            .or_default()
+            .clone();
+
+        // As on a desktop: what is saved is found again by the path, and the session is new. It fails as this one does.
+        Some(Arc::new(Self {
+            saved: self.saved.with(saved),
+            session: self.session.with(Arc::default()),
+            cookies: self.cookies.clone(),
+            secrets: self.secrets.clone(),
+            databases: FakeDatabases {
+                databases,
+                error: self.databases.error.clone(),
+            },
+            folders: self.folders.clone(),
+        }))
     }
 
     fn end_session(&self) {
@@ -113,11 +144,19 @@ impl StorageBackend for FakeStorage {
 
 #[derive(Default)]
 struct FakeValues {
-    values: MemoryValues,
-    error: Mutex<Option<String>>,
+    values: Arc<MemoryValues>,
+    error: Arc<Mutex<Option<String>>>,
 }
 
 impl FakeValues {
+    /// Others, which fail when these do.
+    fn with(&self, values: Arc<MemoryValues>) -> Self {
+        Self {
+            values,
+            error: self.error.clone(),
+        }
+    }
+
     fn set_error(&self, message: Option<&str>) {
         *self.error.lock().unwrap_or_else(|e| e.into_inner()) = message.map(str::to_owned);
     }
@@ -227,12 +266,12 @@ type DatabaseResult<T> = std::result::Result<T, DatabaseError>;
 /// Databases in memory, that answer at once.
 #[derive(Default)]
 struct FakeDatabases {
-    databases: MemoryDatabases,
+    databases: Arc<MemoryDatabases>,
     error: Arc<Mutex<Option<DatabaseError>>>,
 }
 
 struct FakeConnection {
-    connection: Rc<dyn DatabaseConnection>,
+    connection: OpenDatabase,
     error: Arc<Mutex<Option<DatabaseError>>>,
 }
 
@@ -247,12 +286,12 @@ impl DatabaseBackend for FakeDatabases {
         name: &str,
         upgrade: Upgrade,
         opened: Reply<DatabaseResult<()>>,
-    ) -> DatabaseResult<Rc<dyn DatabaseConnection>> {
+    ) -> DatabaseResult<OpenDatabase> {
         if let Some(error) = lock(&self.error).clone() {
             return Err(error);
         }
 
-        Ok(Rc::new(FakeConnection {
+        Ok(Box::new(FakeConnection {
             connection: self.databases.open(app, name, upgrade, opened)?,
             error: self.error.clone(),
         }))

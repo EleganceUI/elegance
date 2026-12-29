@@ -6,8 +6,8 @@
 use super::make_folder;
 use super::worker::Worker;
 use crate::storage::database::{
-    Alteration, DatabaseBackend, DatabaseConnection, DatabaseError, Record, Rewrite, Row, Scan,
-    Upgrade, Write,
+    Alteration, DatabaseBackend, DatabaseConnection, DatabaseError, OpenDatabase, Record, Rewrite,
+    Row, Scan, Upgrade, Write,
 };
 use crate::storage::{AppId, Reply, user_data_root};
 use elg_core::{Error, Os};
@@ -17,7 +17,6 @@ use rusqlite::{
     params_from_iter,
 };
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -65,7 +64,7 @@ impl DatabaseBackend for SqliteDatabases {
         name: &str,
         upgrade: Upgrade,
         opened: Reply<Result<()>>,
-    ) -> Result<Rc<dyn DatabaseConnection>> {
+    ) -> Result<OpenDatabase> {
         let root = self.root.as_ref().ok_or_else(|| {
             Error::platform(
                 "the system does not say where apps keep their data: neither HOME nor its own variable is set",
@@ -89,7 +88,7 @@ impl DatabaseBackend for SqliteDatabases {
             }));
         });
 
-        Ok(Rc::new(connection))
+        Ok(Box::new(connection))
     }
 }
 
@@ -440,7 +439,7 @@ fn failed(error: rusqlite::Error) -> DatabaseError {
 mod tests {
     use super::*;
     use crate::storage::database::{Database, Query, Schema, Transaction, checks, database};
-    use crate::storage::{AppStorage, MemoryValues, StorageBackend, use_storage};
+    use crate::storage::{AppStorage, MemoryValues, Storage, StorageBackend, use_storage};
     use std::sync::atomic::{AtomicU32, Ordering};
 
     /// A storage whose databases are in a folder of the test's own, which goes with it.
@@ -514,6 +513,46 @@ mod tests {
 
     fn note(id: i64) -> Record {
         Record::new().with("id", id).with("date", id % 7)
+    }
+
+    #[test]
+    fn a_database_is_opened_and_used_on_threads_that_have_no_app_and_no_change_is_lost() {
+        let folder = Folder::new();
+        let storage = Storage::new("com.example.notes").unwrap();
+        let opening = storage.database("notes", notes());
+        let database = std::thread::spawn(move || wait(opening))
+            .join()
+            .unwrap()
+            .unwrap();
+
+        let count_one = |record: Option<Record>| {
+            let record = record.unwrap_or_else(|| note(1));
+            let count: i64 = record.get("count")?.unwrap_or(0);
+
+            Ok(Some(record.with("count", count + 1)))
+        };
+        let workers: Vec<_> = (0..4)
+            .map(|_| {
+                let database = database.clone();
+
+                std::thread::spawn(move || {
+                    for _ in 0..25 {
+                        let change = Transaction::new().update("notes", 1, count_one);
+
+                        wait(database.commit(change)).unwrap();
+                    }
+                })
+            })
+            .collect();
+
+        for worker in workers {
+            worker.join().unwrap();
+        }
+
+        let counted = wait(database.get("notes", 1)).unwrap().unwrap();
+
+        assert_eq!(counted.get("count"), Ok(Some(100)));
+        assert!(folder.file().is_file());
     }
 
     #[test]
