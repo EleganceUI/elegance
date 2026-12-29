@@ -15,8 +15,7 @@
 //! [`CachedLayout`](elg_ui::CachedLayout) (see `layout.rs`).
 
 use elg_reactive::{Binding, Computed, Signal, State};
-use elg_ui::{ForEach, If, IntoLabel, IntoProp, IntoView, Prop, Text, View};
-use std::rc::Rc;
+use elg_ui::{If, IntoLabel, IntoProp, IntoView, Match, Prop, Text, View};
 
 pub use crate::children::ChildrenExt;
 pub use elg_ui::Children;
@@ -138,38 +137,11 @@ pub fn if_view(
 }
 
 /// `match value { pattern => view, ... }` in `elg!`: shows the view for the current value. When the
-/// value changes, the old view (and state created in it) is removed and `arms` builds the new one,
-/// as a `ForEach` of one item does.
+/// value changes, the old view (and state created in it) is removed and `arms` builds the new one.
 pub fn match_view<T, V>(value: impl Fn() -> T + 'static, arms: impl Fn(&T) -> V + 'static) -> View
 where
     T: Clone + PartialEq + 'static,
     V: IntoView,
 {
-    let state: Rc<std::cell::RefCell<Option<(T, u64)>>> = Rc::default();
-    let items: Prop<Vec<(u64, T)>> = Prop::from_fn(move || {
-        let current = value();
-        let mut slot = state.borrow_mut();
-        let generation = match slot.as_mut() {
-            Some((last, generation)) if *last == current => *generation,
-            Some((last, generation)) => {
-                *last = current.clone();
-                *generation = generation.wrapping_add(1);
-                *generation
-            }
-            None => {
-                *slot = Some((current.clone(), 0));
-                0
-            }
-        };
-
-        vec![(generation, current)]
-    });
-    let arms = Rc::new(arms);
-
-    ForEach::new(
-        items,
-        |(generation, _)| *generation,
-        move |(_, item): &(u64, T)| arms(item).into_view(),
-    )
-    .into_view()
+    Match::new(value, arms).into_view()
 }

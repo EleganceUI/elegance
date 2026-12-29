@@ -3,6 +3,7 @@
 
 use eleganceui::prelude::*;
 use elg_geometry::{Point, ProposedSize};
+use elg_reactive::{flush_effects, run_lifecycle_actions};
 use elg_ui::{EnvironmentValues, Mount, TreeRef};
 
 fn size_of(view: View) -> (f32, f32) {
@@ -66,7 +67,58 @@ fn match_view_switches_arms_and_resets_branch_state() {
     assert_eq!(tree.frame(mount.root()).expect("placed").width, 20.0);
 
     tab.set(1);
-    elg_reactive::flush_effects();
+    flush_effects();
     tree.place_settled(mount.root(), Point::default(), ProposedSize::default());
     assert_eq!(tree.frame(mount.root()).expect("placed").width, 60.0);
+}
+
+/// The values whose arm appeared, when the row around the `match` and its value change as `change` does.
+fn arms_that_appeared(change: impl FnOnce(State<Vec<(u32, &'static str)>>, State<u8>)) -> Vec<u8> {
+    let appeared = State::new(Vec::new());
+    let (rows, value) = (State::new(vec![(1, "one")]), State::new(0_u8));
+    let view = elg! {
+        ForEach(rows, id: |row| row.0) { row in
+            VStack {
+                Text(row.1)
+                match value.get() {
+                    shown => {
+                        Rectangle()
+                            .frame(10, 10)
+                            .on_appear(move || appeared.update(|all| all.push(shown)))
+                    }
+                }
+            }
+        }
+    };
+    let tree = TreeRef::new();
+    let _mount = Mount::new(&tree, &view.into_view(), EnvironmentValues::new());
+
+    run_lifecycle_actions();
+    change(rows, value);
+    flush_effects();
+    run_lifecycle_actions();
+
+    appeared.get()
+}
+
+#[test]
+fn an_arm_of_a_match_stays_when_the_row_around_it_changes() {
+    let appeared = arms_that_appeared(|rows, value| {
+        value.set(1);
+        flush_effects();
+        run_lifecycle_actions();
+        rows.set(vec![(1, "another")]);
+    });
+
+    assert_eq!(appeared, [0, 1], "it did not appear again with the row");
+}
+
+#[test]
+fn an_arm_of_a_match_is_made_again_when_its_value_changes_with_the_row_around_it() {
+    let appeared = arms_that_appeared(|rows, value| {
+        value.set(1);
+        rows.set(vec![(1, "another")]);
+    });
+
+    assert_eq!(appeared, [0, 1]);
 }

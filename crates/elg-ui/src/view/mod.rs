@@ -5,6 +5,7 @@ pub(crate) mod children;
 pub(crate) mod foreach;
 pub(crate) mod identity;
 pub(crate) mod lifecycle;
+pub(crate) mod matched;
 pub(crate) mod task;
 pub(crate) mod transition;
 pub(crate) mod update;

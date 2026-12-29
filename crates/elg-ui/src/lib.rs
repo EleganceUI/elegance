@@ -276,6 +276,7 @@ pub use view::branch::If;
 pub use view::children::Children;
 pub use view::foreach::{ForEach, IntoItemKey, ItemKey};
 pub use view::lifecycle::{ObservedValue, OnChangeOptions};
+pub use view::matched::Match;
 pub use view::task::{BackgroundFuture, TaskContext, TaskHandle, TaskToken};
 pub use view::transition::{AnimationValue, Watch};
 pub use view::view_modifier::{
