@@ -155,7 +155,8 @@ pub(super) struct Bar {
     /// Whether the content of its tabs is shown, as in a [`TabView`](super::TabView).
     pub shows_pages: bool,
     spacing: Cell<f32>,
-    limits: State<TabLimits>,
+    /// How wide each tab can be, and the environment that this is read in.
+    limits: State<(TabLimits, EnvironmentValues)>,
     selection: RefCell<Option<TabSelection>>,
     /// The router that the tabs with routes go to them in.
     navigator: RefCell<Navigator>,
@@ -185,7 +186,7 @@ impl Bar {
             style,
             shows_pages,
             spacing: Cell::new(spacing),
-            limits: State::new(limits),
+            limits: State::new((limits, environment.clone())),
             selection: RefCell::new(selection),
             navigator: RefCell::new(untrack(|| environment.get::<RouterKey>())),
             environment: RefCell::new(environment.clone()),
@@ -234,7 +235,7 @@ impl Bar {
     /// Whether the tabs have a least or a largest width, for which what a style makes of one has to be as wide as it is
     /// offered.
     pub(super) fn limits_tabs(&self) -> bool {
-        self.limits.peek().are_some()
+        self.limits.peek().0.are_some()
     }
 
     /// Holds the `body` of a tab to the limits.
@@ -246,10 +247,12 @@ impl Bar {
         let limits = self.limits;
         // Not a number is no limit.
         let limit = |of: fn(&TabLimits) -> &Option<Prop<f32>>| {
-            Prop::from_environment(move |environment| {
-                of(&limits.get())
+            Prop::from_fn(move || {
+                let (limits, environment) = limits.get();
+
+                of(&limits)
                     .as_ref()
-                    .map_or(f32::NAN, |limit| limit.get(environment))
+                    .map_or(f32::NAN, |limit| limit.get(&environment))
             })
         };
         let options = FrameOptions::default()
@@ -470,9 +473,10 @@ impl Bar {
         environment: &EnvironmentValues,
     ) {
         batch(|| {
-            if self.limits.peek() != *limits {
-                self.limits.set(limits.clone());
-            }
+            // Told as a change in any case: a limit can be read from the environment, which does not say what changed in
+            // it.
+            self.limits
+                .update(|before| *before = (limits.clone(), environment.clone()));
 
             *self.selection.borrow_mut() = selection;
             *self.navigator.borrow_mut() = untrack(|| environment.get::<RouterKey>());

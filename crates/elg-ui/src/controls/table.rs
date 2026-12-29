@@ -34,7 +34,7 @@ use elg_paint::{Color, ShapeStyle};
 use elg_platform::PointerButton;
 use elg_reactive::{Binding, State, effect, untrack};
 use std::any::Any;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::rc::Rc;
 
@@ -628,8 +628,8 @@ struct TableNode<T: Clone + PartialEq + 'static> {
 
 struct TableShared {
     specs: Rc<Vec<ColumnLayoutSpec>>,
-    sizes: State<Vec<ColumnSize>>,
-    environment: RefCell<EnvironmentValues>,
+    /// The sizes of the columns, and the environment that they are read in.
+    sizes: State<(Vec<ColumnSize>, EnvironmentValues)>,
     titles: Vec<State<String>>,
     sort: Cell<Binding<Option<TableSort>>>,
     sort_version: State<u64>,
@@ -649,10 +649,10 @@ impl TableShared {
 
     /// Takes the sizes of the columns as they are now, and lays the rows out again if one changed. A tracked read.
     fn follow_sizes(&self) {
-        let environment = self.environment.borrow().clone();
+        let (sizes, environment) = self.sizes.get();
         let mut changed = false;
 
-        for (size, spec) in self.sizes.get().iter().zip(self.specs.iter()) {
+        for (size, spec) in sizes.iter().zip(self.specs.iter()) {
             let lengths = size.read(&environment);
 
             changed |= spec.lengths.replace(lengths) != lengths;
@@ -768,8 +768,7 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
         let rows_slot = ViewSlot::new(View::empty());
         let shared = Rc::new(TableShared {
             specs: specs.clone(),
-            sizes: State::new(self.sizes()),
-            environment: RefCell::new(context.environment().clone()),
+            sizes: State::new((self.sizes(), context.environment().clone())),
             titles: titles.clone(),
             sort: Cell::new(sort),
             sort_version,
@@ -1007,8 +1006,10 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
             }
         }
 
-        *shared.environment.borrow_mut() = context.environment().clone();
-        shared.sizes.set(self.sizes());
+        // Told as a change in any case: a size can be read from the environment, which does not say what changed in it.
+        shared
+            .sizes
+            .update(|sizes| *sizes = (self.sizes(), context.environment().clone()));
 
         if let Some(binding) = self.sort {
             shared.sort.set(binding);

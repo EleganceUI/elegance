@@ -484,12 +484,17 @@ impl ViewNode for ComboBoxNode {
 
                     let w = untrack(|| field_width.get()).max(140.0);
                     let height_shared = popup_shared.clone();
-                    let max_height = Prop::from_environment(move |environment| {
+                    // In the environment that the combo box is in now: that of the list is from when it opened.
+                    let max_height = Prop::from_fn(move || {
                         height_shared.version.get();
 
-                        let height = height_shared.config.borrow().max_height.clone();
+                        let (height, environment) = {
+                            let config = height_shared.config.borrow();
 
-                        height.get(environment)
+                            (config.max_height.clone(), config.environment.clone())
+                        };
+
+                        height.get(&environment)
                     });
 
                     ScrollView::new(

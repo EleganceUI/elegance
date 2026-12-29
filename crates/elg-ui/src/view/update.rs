@@ -415,3 +415,104 @@ impl ElementKind for ViewSlotElement {
             .is_some_and(|child| layout.hit_test(child, point, path))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        EnvironmentKey, EnvironmentValues, IntoView, LayoutExt, Length, Prop, Rectangle, ShapeExt,
+        TabBar, TabItem, Table, TableColumn, TreeRef,
+    };
+    use elg_paint::Color;
+    use elg_reactive::{State, flush_effects};
+
+    struct WidthKey;
+
+    impl EnvironmentKey for WidthKey {
+        type Value = f32;
+
+        const NAME: &'static str = "test.width";
+
+        fn default_value(_: &EnvironmentValues) -> f32 {
+            0.0
+        }
+    }
+
+    /// The width of the first element that `is` picks, in the view that `make` makes of the width of its environment: in
+    /// one of 90, and then updated in one of 130.
+    fn widths(is: fn(&TreeRef, ElementId) -> bool, make: impl Fn(Prop<f32>) -> View) -> [f32; 2] {
+        let scope = Scope::new();
+        let given = Prop::from_environment(|environment| environment.get::<WidthKey>());
+        let tree = TreeRef::new();
+        let context = LowerContext::new(tree.clone(), EnvironmentValues::default());
+        let within = |width: f32| {
+            let mut environment = context.environment().clone();
+
+            environment.set::<WidthKey>(width);
+
+            context.with_environment(environment)
+        };
+        let drawn = |root: ElementId| {
+            fn find(
+                tree: &TreeRef,
+                id: ElementId,
+                is: fn(&TreeRef, ElementId) -> bool,
+            ) -> Option<ElementId> {
+                if is(tree, id) {
+                    return Some(id);
+                }
+
+                tree.children(id)
+                    .into_iter()
+                    .find_map(|child| find(tree, child, is))
+            }
+
+            flush_effects();
+            tree.place_settled(root, Point::default(), Size::new(400.0, 100.0).into());
+
+            let found = find(&tree, root, is).expect("it is there");
+
+            tree.frame(found).expect("it is placed").width
+        };
+
+        scope.run(|| {
+            let first = make(given.clone());
+            let root = first.lower(&within(90.0));
+            let before = drawn(root);
+            let outcome = make(given).update_outcome(&first, root, 0, &within(130.0));
+
+            assert!(matches!(outcome, UpdateOutcome::Updated));
+
+            [before, drawn(root)]
+        })
+    }
+
+    #[test]
+    fn the_limits_of_a_control_are_read_in_the_environment_that_it_is_updated_in() {
+        let tabs = widths(
+            |tree, id| tree.name(id) == Some("Tab"),
+            |least| {
+                TabBar::new(State::new(1))
+                    .min_tab_width(least)
+                    .item(TabItem::new(1))
+                    .into_view()
+            },
+        );
+
+        assert_eq!(tabs, [90.0, 130.0]);
+
+        let cells = widths(
+            |tree, id| tree.frame(id).is_some_and(|frame| frame.height == 10.0),
+            |least| {
+                let cell = |_: &u32| Rectangle.fill(Color::BLACK).frame(Length::Fill, 10.0);
+
+                Table::new(vec![1_u32], |row| *row)
+                    .column(TableColumn::new("", cell).width(10).min_width(least))
+                    .into_view()
+            },
+        );
+
+        // Without the padding of a cell.
+        assert_eq!(cells, [70.0, 110.0]);
+    }
+}
