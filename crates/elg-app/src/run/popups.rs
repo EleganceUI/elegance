@@ -73,10 +73,11 @@ impl Run<'_> {
         }
 
         let environment = request.environment.clone();
+        let scope = Scope::new();
         let mut view = None;
 
         run_app_code(AppCode::Body, || {
-            view = Some((request.content)(&environment));
+            view = Some(scope.run(|| (request.content)(&environment)));
         });
 
         let Some(view) = view else {
@@ -123,6 +124,7 @@ impl Run<'_> {
             menu: request.menu,
             level: request.level,
             on_close: request.on_close.clone(),
+            scope: Some(scope),
             frame: (0.0, 0.0, 1.0, 1.0),
             stale: true,
         };

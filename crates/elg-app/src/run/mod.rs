@@ -24,7 +24,7 @@ use elg_platform::{
     PopupSpec, WindowId,
 };
 use elg_reactive::{
-    DeferEffects, cancel_all_timers, clear_lifecycle_actions, end_update, flush_effects,
+    DeferEffects, Scope, cancel_all_timers, clear_lifecycle_actions, end_update, flush_effects,
     has_lifecycle_actions, has_scheduled_effects, next_timer_due, run_due_timers,
     run_lifecycle_actions,
 };

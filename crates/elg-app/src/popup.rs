@@ -4,6 +4,7 @@
 use crate::window::WindowState;
 use elg_geometry::{Point, Rect};
 use elg_platform::WindowId;
+use elg_reactive::Scope;
 use elg_render::display::Command;
 use elg_ui::{FloatingDismiss, FloatingPlacement, FloatingSide, Inlay, PopupHost, PopupRequest};
 use std::cell::{Cell, RefCell};
@@ -122,6 +123,8 @@ pub(crate) struct PopupLive {
     pub level: i32,
     /// What the user closing it does to the views that asked.
     pub on_close: Rc<dyn Fn()>,
+    /// Owns what its content was made with, and ends after the views that read that.
+    pub scope: Option<Scope>,
     /// Where it was last put, `(x, y, width, height)` in the logical points of the parent.
     pub frame: (f32, f32, f32, f32),
     /// The anchor or the size changed since it was last put.

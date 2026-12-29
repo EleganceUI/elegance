@@ -10,7 +10,7 @@ use elg_app::{
 };
 use elg_paint::Color;
 use elg_platform::Event;
-use elg_reactive::State;
+use elg_reactive::{State, effect};
 use elg_ui::FloatingOverflow;
 use elg_ui::{EventExt, LayoutExt, OverlayExt, StyleExt};
 use elg_ui::{FloatingOptions, IntoView, Rectangle, ShapeExt, ZStack};
@@ -136,12 +136,8 @@ fn content_for_the_screen_gets_a_window_by_its_view_and_loses_it_when_it_closes(
     assert!(x < 200.0 && y > 100.0, "{:?}", (x, y));
 }
 
-#[test]
-fn opening_and_closing_a_popup_over_and_over_keeps_no_reactive_state_behind() {
-    if !have_gpu() {
-        return;
-    }
-
+/// How many reactive handles there are, at five moments while a popup is opened and closed thirty-one times.
+fn handles_over_many_popups(view: impl Fn(&State<bool>) -> elg_ui::View) -> Vec<usize> {
     let _one = one_at_a_time();
     let mut h = Harness::new();
 
@@ -187,15 +183,50 @@ fn opening_and_closing_a_popup_over_and_over_keeps_no_reactive_state_behind() {
 
     h.run().expect("the run ends well");
 
-    let counts = counts.borrow();
+    assert_eq!(h.control.popup_windows.borrow().len(), 31);
 
-    // Thirty-one popups were opened and closed; what is held is the same at every check.
+    counts.take()
+}
+
+fn assert_same(counts: &[usize]) {
     assert!(counts.len() >= 5, "{counts:?}");
     assert!(
         counts.windows(2).all(|pair| pair[0] == pair[1]),
         "{counts:?}"
     );
-    assert_eq!(h.control.popup_windows.borrow().len(), 31);
+}
+
+#[test]
+fn opening_and_closing_a_popup_over_and_over_keeps_no_reactive_state_behind() {
+    if !have_gpu() {
+        return;
+    }
+
+    assert_same(&handles_over_many_popups(view));
+}
+
+#[test]
+fn what_the_content_of_a_popup_makes_ends_with_the_popup() {
+    if !have_gpu() {
+        return;
+    }
+
+    let counts = handles_over_many_popups(|shown| {
+        Rectangle
+            .frame(50.0, 20.0)
+            .popover(*shown, || {
+                let width = State::new(80.0_f32);
+
+                effect(move || {
+                    width.get();
+                });
+
+                Rectangle.frame(width, 40.0)
+            })
+            .into_view()
+    });
+
+    assert_same(&counts);
 }
 
 #[test]

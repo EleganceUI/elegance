@@ -320,6 +320,10 @@ impl Run<'_> {
         // leaks them.
         if let Some(current) = self.live.iter().position(|w| w.id == id) {
             self.live[current].content = Box::new(Gone);
+
+            if let Some(popup) = &mut self.live[current].popup {
+                popup.scope = None;
+            }
         }
 
         let _ = run_lifecycle_actions();
