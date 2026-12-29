@@ -77,7 +77,7 @@ In the folder each app has one with its id: `/tmp/try-out/com.example.notes/valu
 
 Secrets stay in the keychain of the system, under the id of the app, since a file would be a less safe place. For secrets apart from the usual ones, use another id.
 
-A browser has no folders. There the saved values and the databases of such a storage answer with an error, and everything else works.
+A browser has no folders. There the saved values and the databases of such a storage answer with an error, and everything else works. An empty path is an `ErrorKind::Usage` error, for the session too.
 
 ## Saving and reading
 

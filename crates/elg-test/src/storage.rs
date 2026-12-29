@@ -37,8 +37,16 @@ pub struct FakeStorage {
     cookies: Arc<FakeCookies>,
     secrets: Arc<FakeSecrets>,
     databases: FakeDatabases,
-    /// Those of the folders that an app named. Nothing is written into one.
-    folders: Mutex<HashMap<PathBuf, Arc<FakeStorage>>>,
+    folders: Arc<Mutex<Folders>>,
+}
+
+/// What is in the folders that apps named, by their paths. Nothing is written into one.
+type Folders = HashMap<PathBuf, InFolder>;
+
+#[derive(Clone, Default)]
+struct InFolder {
+    saved: Arc<MemoryValues>,
+    databases: Arc<MemoryDatabases>,
 }
 
 impl FakeStorage {
@@ -81,28 +89,10 @@ impl FakeStorage {
         self.cookies.live()
     }
 
-    /// Does what the end of the app does: the values of the session go, and those that were saved stay.
+    /// Does what the end of the app does: the values of the session go, and those that were saved stay. The session of
+    /// a `Storage` that is in a folder is its own, and goes with it.
     pub fn restart(&self) {
         self.session.values.forget_all();
-
-        for folder in lock(&self.folders).values() {
-            folder.restart();
-        }
-    }
-
-    /// One with saved values, a session and databases of its own, that fails as this one is made to.
-    fn beside(&self) -> Self {
-        Self {
-            saved: self.saved.beside(),
-            session: self.session.beside(),
-            cookies: self.cookies.clone(),
-            secrets: self.secrets.clone(),
-            databases: FakeDatabases {
-                databases: MemoryDatabases::default(),
-                error: self.databases.error.clone(),
-            },
-            folders: Mutex::default(),
-        }
     }
 }
 
@@ -128,12 +118,23 @@ impl StorageBackend for FakeStorage {
     }
 
     fn in_folder(&self, folder: &Path) -> Option<Arc<dyn StorageBackend>> {
-        let storage = lock(&self.folders)
+        let InFolder { saved, databases } = lock(&self.folders)
             .entry(folder.to_owned())
-            .or_insert_with(|| Arc::new(self.beside()))
+            .or_default()
             .clone();
 
-        Some(storage)
+        // As on a desktop: what is saved is found again by the path, and the session is new. It fails as this one does.
+        Some(Arc::new(Self {
+            saved: self.saved.with(saved),
+            session: self.session.with(Arc::default()),
+            cookies: self.cookies.clone(),
+            secrets: self.secrets.clone(),
+            databases: FakeDatabases {
+                databases,
+                error: self.databases.error.clone(),
+            },
+            folders: self.folders.clone(),
+        }))
     }
 
     fn end_session(&self) {
@@ -143,14 +144,15 @@ impl StorageBackend for FakeStorage {
 
 #[derive(Default)]
 struct FakeValues {
-    values: MemoryValues,
+    values: Arc<MemoryValues>,
     error: Arc<Mutex<Option<String>>>,
 }
 
 impl FakeValues {
-    fn beside(&self) -> Self {
+    /// Others, which fail when these do.
+    fn with(&self, values: Arc<MemoryValues>) -> Self {
         Self {
-            values: MemoryValues::default(),
+            values,
             error: self.error.clone(),
         }
     }
@@ -264,7 +266,7 @@ type DatabaseResult<T> = std::result::Result<T, DatabaseError>;
 /// Databases in memory, that answer at once.
 #[derive(Default)]
 struct FakeDatabases {
-    databases: MemoryDatabases,
+    databases: Arc<MemoryDatabases>,
     error: Arc<Mutex<Option<DatabaseError>>>,
 }
 

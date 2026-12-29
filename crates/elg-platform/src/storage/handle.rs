@@ -5,9 +5,9 @@ use super::database::{Database, DatabaseError, Schema, open_database};
 use super::no_folder::NoFolder;
 use super::{AppId, KeyValueStore, SecureStorage, StorageBackend};
 use elg_core::{Error, Result};
-use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
+use std::{fmt, io};
 
 /// What an app saves, on any thread and in a program that runs no app: a service, a command line tool, or a thread
 /// that works beside the window.
@@ -51,7 +51,8 @@ impl Storage {
     /// The values of its session belong to this storage and its clones. Secrets stay in the keychain of the system,
     /// under the id alone, as they are saved in no less safe place.
     ///
-    /// A browser has no folders: there the saved values and the databases answer with an error.
+    /// A browser has no folders: there the saved values and the databases answer with an error. Where the path is no
+    /// good, as an empty one is, the values of the session do so too: a usage error, or that of the system.
     ///
     /// ```no_run
     /// # use elg_platform::storage::Storage;
@@ -65,25 +66,16 @@ impl Storage {
     #[must_use = "the storage that it is called on stays where it is"]
     pub fn folder(self, folder: impl AsRef<Path>) -> Self {
         let folder = folder.as_ref();
-        let kept = std::path::absolute(folder)
-            .ok()
-            .and_then(|folder| self.backend.in_folder(&folder));
-
-        let backend = kept.unwrap_or_else(|| {
-            let error = Error::platform(format!(
-                "the storage can't be in the folder {:?} on this platform",
-                folder.display()
-            ));
-
-            Arc::new(NoFolder {
-                error,
-                system: self.backend,
-            })
-        });
+        let backend = match std::path::absolute(folder) {
+            Ok(path) => self.backend.in_folder(&path),
+            // A browser, which has no folder for a path to begin in.
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => None,
+            Err(error) => Some(NoFolder::bad_path(folder, &error, self.backend.clone())),
+        };
 
         Self {
             id: self.id,
-            backend,
+            backend: backend.unwrap_or_else(|| NoFolder::unsupported(folder, self.backend)),
         }
     }
 
@@ -217,6 +209,26 @@ mod tests {
         assert_eq!(kv().get::<String>("theme"), Ok(None));
 
         storage.session().set("draft", "Hello").unwrap();
+
+        assert_eq!(session().get("draft"), Ok(Some("Hello".to_owned())));
+    }
+
+    #[test]
+    fn an_empty_path_is_a_usage_error_and_the_session_is_not_that_of_the_app() {
+        run_as("com.example.notes", &Arc::default());
+        session().set("draft", "Hello").unwrap();
+
+        let storage = Storage::new("com.example.notes").unwrap().folder("");
+
+        for store in [storage.kv(), storage.session()] {
+            let error = store.get::<String>("draft").unwrap_err();
+
+            assert_eq!(error.kind(), ErrorKind::Usage);
+            assert!(!error.message().contains("platform"), "{error}");
+        }
+
+        // As when an app that was given it ends.
+        storage.backend.end_session();
 
         assert_eq!(session().get("draft"), Ok(Some("Hello".to_owned())));
     }

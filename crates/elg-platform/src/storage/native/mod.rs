@@ -159,13 +159,24 @@ mod tests {
             storage.clone().session().get("draft"),
             Ok(Some("Hello".to_owned()))
         );
-        assert_eq!(
-            Storage::new("com.example.notes")
-                .unwrap()
-                .session()
-                .get::<String>("draft"),
-            Ok(None)
-        );
+        for other in [
+            folder.storage("com.example.notes"),
+            Storage::new("com.example.notes").unwrap(),
+        ] {
+            assert_eq!(other.session().get::<String>("draft"), Ok(None));
+            assert!(other != storage);
+        }
+    }
+
+    #[test]
+    fn the_last_folder_counts() {
+        let (one, other) = (Folder::new(), Folder::new());
+        let storage = one.storage("com.example.notes").folder(&other.0);
+
+        storage.kv().set("theme", "dark").unwrap();
+
+        assert!(other.0.join("com.example.notes/values").is_file());
+        assert!(!one.0.exists());
     }
 
     #[cfg(feature = "database")]

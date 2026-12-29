@@ -1,16 +1,58 @@
-//! The storage of an app that names a folder where there is none.
+//! The storage of an app that names a folder where it can't have one.
 
 use super::database::{DatabaseBackend, DatabaseError, OpenDatabase, Upgrade};
 use super::web::CookieJar;
 use super::{AppId, KeyValues, Reply, SecretStore, StorageBackend, Value};
-use elg_core::{Error, Result};
+use elg_core::{Error, ErrorKind, Result};
+use std::io;
+use std::path::Path;
 use std::sync::Arc;
 
 /// Answers with an error where something is to be saved, so that nothing goes where the app does not look for it. What
 /// a folder has no part in is that of the system.
 pub(super) struct NoFolder {
-    pub(super) error: Error,
-    pub(super) system: Arc<dyn StorageBackend>,
+    error: Error,
+    /// Whether the session is that of the system: where there are no folders, an app has no other. It is not where the
+    /// path is no good, as an app that asked to be apart would then change the session of the first.
+    has_session: bool,
+    system: Arc<dyn StorageBackend>,
+}
+
+impl NoFolder {
+    /// For a platform that has no folders.
+    pub(super) fn unsupported(
+        folder: &Path,
+        system: Arc<dyn StorageBackend>,
+    ) -> Arc<dyn StorageBackend> {
+        Arc::new(Self {
+            error: Error::platform(format!(
+                "the storage can't be in the folder {folder:?}: this platform has no folders"
+            )),
+            has_session: true,
+            system,
+        })
+    }
+
+    /// For a path that names no folder, for the reason in `error`.
+    pub(super) fn bad_path(
+        folder: &Path,
+        error: &io::Error,
+        system: Arc<dyn StorageBackend>,
+    ) -> Arc<dyn StorageBackend> {
+        let kind = match error.kind() {
+            io::ErrorKind::InvalidInput => ErrorKind::Usage,
+            _ => ErrorKind::Platform,
+        };
+
+        Arc::new(Self {
+            error: Error::new(
+                kind,
+                format!("the storage can't be in the folder {folder:?}: {error}"),
+            ),
+            has_session: false,
+            system,
+        })
+    }
 }
 
 impl StorageBackend for NoFolder {
@@ -19,7 +61,11 @@ impl StorageBackend for NoFolder {
     }
 
     fn session(&self) -> &dyn KeyValues {
-        self.system.session()
+        if self.has_session {
+            self.system.session()
+        } else {
+            self
+        }
     }
 
     fn databases(&self) -> Option<&dyn DatabaseBackend> {
@@ -35,7 +81,9 @@ impl StorageBackend for NoFolder {
     }
 
     fn end_session(&self) {
-        self.system.end_session();
+        if self.has_session {
+            self.system.end_session();
+        }
     }
 }
 

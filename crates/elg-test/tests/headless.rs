@@ -514,22 +514,43 @@ fn notes() -> Schema {
 fn a_folder_of_the_fake_storage_is_found_again_apart_from_the_rest_and_fails_with_it() {
     let fake = FakeStorage::new();
     let _installed = fake.install();
-    let in_folder = || {
-        Storage::new("com.example.test")
-            .unwrap()
-            .folder("/try-out")
-            .kv()
-    };
+    let usual = Storage::new("com.example.test").unwrap();
+    let in_folder = || usual.clone().folder("/try-out");
 
-    in_folder().set("theme", "dark").unwrap();
+    in_folder().kv().set("theme", "dark").unwrap();
 
-    assert_eq!(in_folder().get("theme"), Ok(Some("dark".to_owned())));
-    assert_eq!(storage::kv().get::<String>("theme"), Ok(None));
+    assert_eq!(in_folder().kv().get("theme"), Ok(Some("dark".to_owned())));
+    assert_eq!(usual.kv().get::<String>("theme"), Ok(None));
     assert!(!PathBuf::from("/try-out").exists());
+
+    // The last folder counts, wherever the storage was before.
+    let by_way_of_another = usual.clone().folder("/other").folder("/try-out");
+
+    assert_eq!(
+        by_way_of_another.kv().get("theme"),
+        Ok(Some("dark".to_owned()))
+    );
 
     fake.set_error(Some("the disk is full"));
 
-    assert!(in_folder().get::<String>("theme").is_err());
+    assert!(in_folder().kv().get::<String>("theme").is_err());
+}
+
+#[test]
+fn each_storage_in_a_folder_has_a_session_of_its_own_as_on_a_desktop() {
+    let fake = FakeStorage::new();
+    let _installed = fake.install();
+    let in_folder = || Storage::new("com.example.test").unwrap().folder("/try-out");
+    let (one, other) = (in_folder(), in_folder());
+
+    one.session().set("draft", "Hello").unwrap();
+
+    assert_eq!(
+        one.clone().session().get("draft"),
+        Ok(Some("Hello".to_owned()))
+    );
+    assert_eq!(other.session().get::<String>("draft"), Ok(None));
+    assert!(one == one.clone() && one != other);
 }
 
 #[test]
