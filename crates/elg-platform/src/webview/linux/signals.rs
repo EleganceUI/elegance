@@ -66,6 +66,14 @@ fn upgrade_live(user_data: *mut c_void) -> Option<Rc<LinuxState>> {
     weak.upgrade().filter(|s| !s.destroyed.get())
 }
 
+fn run_app_returning<T>(f: impl FnOnce() -> T) -> Option<T> {
+    let mut out = None;
+    run_app_code(AppCode::EventHandler, || {
+        out = Some(f());
+    });
+    out
+}
+
 /// Connects all WebKitWebView, WebKitUserContentManager, WebKitWebContext, and GtkWidget signals.
 pub(super) fn connect_all(state: &Rc<LinuxState>) {
     let api = state.api;
@@ -402,10 +410,8 @@ unsafe extern "C" fn on_decide_policy(
                 is_main_frame,
                 is_user_initiated,
             };
-            let result = run_app_code(AppCode::EventHandler, || {
-                (state.callbacks.on_navigate)(&nav_req)
-            })
-            .unwrap_or(NavigationDecision::Cancel);
+            let result = run_app_returning(|| (state.callbacks.on_navigate)(&nav_req))
+                .unwrap_or(NavigationDecision::Cancel);
 
             match result {
                 NavigationDecision::Allow => {
@@ -448,10 +454,8 @@ unsafe extern "C" fn on_decide_policy(
                 url: url.clone(),
                 is_user_initiated,
             };
-            let answer = run_app_code(AppCode::EventHandler, || {
-                (state.callbacks.on_new_window)(&new_req)
-            })
-            .unwrap_or(NewWindowDecision::Cancel);
+            let answer = run_app_returning(|| (state.callbacks.on_new_window)(&new_req))
+                .unwrap_or(NewWindowDecision::Cancel);
 
             if answer == NewWindowDecision::OpenInCurrent && validate_url(&url).is_ok() {
                 state.load_url_live(&url);
@@ -504,10 +508,8 @@ unsafe extern "C" fn on_create(
         url: url.clone(),
         is_user_initiated,
     };
-    let decision = run_app_code(AppCode::EventHandler, || {
-        (state.callbacks.on_new_window)(&req)
-    })
-    .unwrap_or(NewWindowDecision::Cancel);
+    let decision = run_app_returning(|| (state.callbacks.on_new_window)(&req))
+        .unwrap_or(NewWindowDecision::Cancel);
 
     if decision == NewWindowDecision::OpenInCurrent && validate_url(&url).is_ok() {
         state.load_url_live(&url);
@@ -688,10 +690,8 @@ unsafe extern "C" fn on_decide_destination(
         mime_type,
         total_bytes,
     };
-    let decision = run_app_code(AppCode::EventHandler, || {
-        (state.callbacks.on_download)(&dl_req)
-    })
-    .unwrap_or(DownloadDecision::Cancel);
+    let decision = run_app_returning(|| (state.callbacks.on_download)(&dl_req))
+        .unwrap_or(DownloadDecision::Cancel);
 
     match decision {
         DownloadDecision::Allow(path) => {
@@ -940,7 +940,7 @@ unsafe extern "C" fn on_uri_scheme_request(request: *mut c_void, user_data: *mut
         body,
     };
 
-    let Some(resp) = run_app_code(AppCode::EventHandler, || handler(&req)) else {
+    let Some(resp) = run_app_returning(|| handler(&req)) else {
         finish_scheme_error(api, request, "custom protocol handler panicked");
         return;
     };
