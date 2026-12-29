@@ -4,7 +4,7 @@ use crate::environment::{EnvironmentScope, EnvironmentValues};
 use crate::ext::ModifierFn;
 use crate::floating::FloatingBoundary;
 use crate::floating::floating_layer::{
-    ContainerLayerKey, FloatingLayer, FloatingLayerKey, MenuLevelKey, NewPanel,
+    ContainerLayerKey, FloatingLayer, FloatingLayerKey, InMenuKey, MenuLevelKey, NewPanel,
 };
 use crate::floating::opened_at::OpenedAt;
 use crate::floating::opened_from::{OpenedFrom, OpenedFromKey};
@@ -163,6 +163,8 @@ impl Shared {
         };
         // One deeper than the menu this is opened from.
         let level = untrack(|| context.environment().get::<MenuLevelKey>()) + 1;
+
+        environment.set::<InMenuKey>(menu);
 
         if menu {
             environment.set::<MenuLevelKey>(level);

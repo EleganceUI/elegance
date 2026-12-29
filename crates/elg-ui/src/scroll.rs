@@ -10,7 +10,7 @@ use crate::events::{
     KeyEvent, KeyKind, PointerEvent, PointerKind, ScrollEvent, contains,
 };
 use crate::ext::BasicView;
-use crate::floating::floating_layer::MenuLevelKey;
+use crate::floating::floating_layer::InMenuKey;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::styles::theme::ThemeColor;
@@ -2448,11 +2448,11 @@ impl GestureRecognizer for ScrollTouchRecognizer {
 }
 
 impl ScrollHandler {
-    /// Whether it is in a menu, or in what one opened.
+    /// Whether it is in a menu, and not in a popover or a sheet that was opened from one.
     fn is_in_menu(&self) -> bool {
         let state = self.state.borrow();
 
-        untrack(|| state.environment.get::<MenuLevelKey>()) >= 0
+        untrack(|| state.environment.get::<InMenuKey>())
     }
 
     /// Repaints the scroll view without invalidating lazy lists inside it (for indicator fades).

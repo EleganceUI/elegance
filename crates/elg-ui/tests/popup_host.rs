@@ -10,11 +10,12 @@ use elg_paint::ShapeStyle;
 use elg_platform::{Key, PointerButton};
 use elg_reactive::State;
 use elg_render::display::Command;
+use elg_test::{TestWindow, TestWindowOptions};
 use elg_ui::{
-    EnvironmentExt, EnvironmentValues, EventDispatcher, EventExt, FloatingBoundary,
-    FloatingOptions, FocusManager, If, IntoView, KeyEvent, KeyKind, LayoutExt, Mount,
+    Button, EnvironmentExt, EnvironmentValues, EventDispatcher, EventExt, FloatingBoundary,
+    FloatingOptions, FocusManager, If, IntoView, KeyEvent, KeyKind, LayoutExt, Menu, Mount,
     OpenedFromKey, OverlayExt, PointerKind, PopupExit, PopupHost, PopupHostKey, PopupMotion,
-    PopupRequest, StyleExt, TreeRef, window_layer,
+    PopupRequest, ScrollPosition, ScrollView, StyleExt, TreeRef, VStack, View, window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -406,4 +407,70 @@ impl PopupHost for Keeping {
     fn close_menus(&self, _from_level: i32) {}
 
     fn move_to(&self, _popup: u64, _anchor: Rect) {}
+}
+
+/// A window that shows `view` in `environment`, as an app makes one for a popup.
+fn window_in(view: View, environment: EnvironmentValues) -> Window {
+    let options = TestWindowOptions::raw(200.0, 200.0).environment(environment);
+    let mut window = Window(TestWindow::with_options(window_layer(view), options));
+
+    layout(&mut window);
+
+    window
+}
+
+#[test]
+fn the_arrows_scroll_in_a_popover_of_a_menu_and_not_in_the_menu() {
+    let clock = Clock::start();
+    let scrolled = |in_popover: bool| {
+        let host = Rc::new(Keeping::default());
+        let (menu_shown, popover_shown) = (State::new(false), State::new(false));
+        let place = ScrollPosition::new();
+        let given = place.clone();
+        let list = move || {
+            let rows = VStack::new()
+                .child(Button::new("First", || {}))
+                .child(square().frame(50.0, 900.0));
+
+            ScrollView::new(rows)
+                .position(given.clone())
+                .frame(100.0, 100.0)
+        };
+        let button = square().menu(menu_shown, move || {
+            Menu::new().child(if in_popover {
+                square()
+                    .frame(20.0, 20.0)
+                    .popover(popover_shown.binding(), list.clone())
+            } else {
+                list()
+            })
+        });
+        let mut environment = EnvironmentValues::default();
+
+        environment.set::<PopupHostKey>(Some(host.clone() as Rc<dyn PopupHost>));
+
+        let mut behind = window_in(button, environment);
+
+        menu_shown.set(true);
+        layout(&mut behind);
+
+        let request = host.0.take().expect("the menu was asked for");
+        let mut window = window_in(
+            (request.content)(&request.environment),
+            request.environment.clone(),
+        );
+
+        popover_shown.set(in_popover);
+        layout(&mut window);
+        window.press(Key::Tab);
+        assert!(window.events.focus().focused().is_some());
+        window.press(Key::Down);
+        clock.advance(5.0);
+        layout(&mut window);
+
+        place.offset().y
+    };
+
+    assert_eq!(scrolled(false), 0.0);
+    assert!(scrolled(true) > 0.0);
 }
