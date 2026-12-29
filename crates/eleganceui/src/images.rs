@@ -27,7 +27,7 @@ impl IntoImage for &str {
 
 impl IntoImage for String {
     fn into_image(self) -> Image {
-        Image::system(&self)
+        Image::system(self)
     }
 }
 

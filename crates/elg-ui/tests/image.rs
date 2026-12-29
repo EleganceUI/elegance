@@ -240,7 +240,7 @@ fn registering_from_several_threads_at_once_works() {
     }
 
     for i in 0..8 {
-        let _ = Image::system(&format!("test-thread-{i}.a"));
+        let _ = Image::system(format!("test-thread-{i}.a"));
     }
 }
 
