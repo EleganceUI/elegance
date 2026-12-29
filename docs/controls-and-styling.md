@@ -49,7 +49,7 @@ See [Styling & Theming Contract](styling-and-theming.md) for the complete matrix
 - **`DisclosureGroup`:** Collapsible section (controlled via `Binding<bool>` or uncontrolled); collapsed content is not mounted until expanded.
 - **`TabView`:** A bar of tabs with the content of the selected one, on any side (`TabPlacement`: `Top`, `Bottom`, `Leading`, `Trailing`). Matches tabs by value across updates so the open tab preserves its state, scroll position, and focus when other tabs are added, removed, or reordered. See [Tabs](#tabs-tabview-tabbar).
 - **`TabBar` & `TabItem`:** The bar by itself, with any views in it and in its tabs.
-- **`Table`:** Virtualized multi-column data table with sortable columns, draggable column resizing, and optional row selection.
+- **`Table`:** Virtualized multi-column data table with sortable columns, draggable column resizing, and optional row selection. A `TableColumn` takes the lengths of a frame: `width: 110`, `.fraction(0.25)` of the table or `.fill` (the default, an even share of the rest), with `min_width` and `max_width` as the limits, also of a drag.
 - **`Separator` & `WindowControls`:** Horizontal/vertical dividers and platform-matched custom titlebar buttons (`WindowControlsStyle`).
 
 ## Tabs (`TabView`, `TabBar`)

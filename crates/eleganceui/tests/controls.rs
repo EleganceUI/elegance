@@ -519,7 +519,8 @@ fn range_slider_combo_box_color_picker_and_table_work_in_the_dsl() {
             ColorPicker("Tint", tint)
             Table(rows, |e: &Entry| e.id) {
                 TableColumn("Name", |e: &Entry| Text(e.name.clone()))
-                    .width(TableWidth::Flex(1.0))
+                    .width(.fill)
+                    .max_width(300)
                     .sort_by(|a, b| a.name.cmp(&b.name))
             }
             .frame(height: 120)

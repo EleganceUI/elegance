@@ -92,7 +92,7 @@ pub use controls::stepper::{
 };
 pub use controls::table::{
     AnyTableStyle, DefaultTableStyle, SortOrder, Table, TableColumn, TableConfiguration, TableSort,
-    TableStyle, TableStyleKey, TableWidth,
+    TableStyle, TableStyleKey,
 };
 pub use controls::tabs::{
     AnyTabStyle, CardTabStyle, PillTabStyle, Tab, TabBar, TabBarConfiguration, TabConfiguration,
