@@ -914,10 +914,23 @@ fn follow_focus(context: &LowerContext, id: ElementId, shared: Rc<FocusedShared>
 
     // The focus manager has the new focus before it says so, so the write that a change of focus
     // makes finds nothing to do here.
+    let is_made = Cell::new(false);
+
     effect(move || {
         shared.swapped.get();
 
         let wanted = shared.binding.get().get();
+
+        // The element is not in the one around it yet as this runs first. What follows focus there would take focus
+        // that comes here for focus that left it: it comes with the next run, when the element is in its place.
+        if !is_made.replace(true) {
+            if wanted {
+                shared.swapped.update(|swapped| *swapped += 1);
+            }
+
+            return;
+        }
+
         let within = focus.contains_focus(id);
 
         if wanted == within {
