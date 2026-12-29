@@ -279,7 +279,8 @@ impl SplitState {
 
     /// The sizes of the panes for `available` room: each at what it prefers, held to what it can
     /// be, and then the difference given to the panes with the highest layout priority first, the
-    /// last of equals first.
+    /// last of equals first. Where there is no room for the least of each, they give way below it in
+    /// the same order.
     fn resolve(
         &mut self,
         layout: &mut Layout<'_>,
@@ -317,12 +318,23 @@ impl SplitState {
 
         let mut difference = available - total;
 
-        for index in order {
+        for &index in &order {
             if difference.abs() < 0.01 {
                 break;
             }
 
             let next = (sizes[index] + difference).clamp(ranges[index].min, ranges[index].max);
+
+            difference -= next - sizes[index];
+            sizes[index] = next;
+        }
+
+        for index in order {
+            if difference > -0.01 {
+                break;
+            }
+
+            let next = (sizes[index] + difference).max(0.0);
 
             difference -= next - sizes[index];
             sizes[index] = next;
@@ -618,6 +630,22 @@ impl SplitState {
         }
     }
 
+    /// Where `pane` is drawn along the axis, without what reaches past its room: a pane that was given less than the
+    /// least it can be is laid out at that least.
+    fn drawn(&self, layout: &Layout<'_>, pane: ElementId) -> (f32, f32) {
+        let (start, end) = span(self.axis, layout.frame_of(pane));
+        let room = self
+            .panes
+            .iter()
+            .position(|open| *open == pane)
+            .and_then(|index| self.sizes.get(index));
+        let over = room.map_or(0.0, |room| {
+            (along(self.axis, layout.target_of(pane).size()) - room).max(0.0)
+        });
+
+        (start, (end - over).max(start))
+    }
+
     /// The room between the open panes around `pane` as they are drawn, without the dividers, from its start to its end.
     fn gap(&self, layout: &Layout<'_>, split: Rect, pane: ElementId) -> (f32, f32) {
         let at = self.order.iter().position(|other| *other == pane);
@@ -629,7 +657,7 @@ impl SplitState {
         let (mut start, mut end) = span(self.axis, split);
 
         if let Some(previous) = previous {
-            start = span(self.axis, layout.frame_of(*previous)).1;
+            start = self.drawn(layout, *previous).1;
 
             // There is no divider after the last open pane.
             if !is_hidden || next.is_some() {
@@ -638,7 +666,7 @@ impl SplitState {
         }
 
         if let Some(next) = next {
-            end = span(self.axis, layout.frame_of(*next)).0;
+            end = self.drawn(layout, *next).0;
 
             if !is_hidden {
                 end -= self.look.thickness;
@@ -675,7 +703,7 @@ impl SplitState {
     /// What is seen of `pane`: its drawn frame, over the whole of the split view across. One that slides in or out is
     /// seen only between the panes around it. `None` where nothing is.
     fn seen(&self, layout: &Layout<'_>, split: Rect, pane: ElementId) -> Option<Rect> {
-        let (mut start, mut end) = span(self.axis, layout.frame_of(pane));
+        let (mut start, mut end) = self.drawn(layout, pane);
         let slides = self.hidden.contains(&pane)
             || (self.closable.contains_key(&pane) && layout.is_moving(pane));
 
@@ -1128,7 +1156,7 @@ impl ElementKind for SplitElement {
         let along_size = match offered_along {
             Some(0.0) => min_total,
             Some(length) if length.is_infinite() => max_total,
-            Some(length) if length.is_finite() => length.max(min_total),
+            Some(length) if length.is_finite() => length.max(0.0),
             _ => ideal_total,
         };
         let cross_measure = |layout: &mut Layout<'_>, offer: Option<f32>| {
@@ -1367,12 +1395,17 @@ impl ElementKind for SplitElement {
         point: Point,
         path: &mut Vec<ElementId>,
     ) -> bool {
-        let (axis, panes, dividers) = {
-            let state = self.shared.borrow();
-
-            (state.axis, state.panes.clone(), state.dividers.clone())
-        };
         let split_frame = layout.frame_of(id);
+        let (panes, dividers) = {
+            let state = self.shared.borrow();
+            let panes: Vec<(ElementId, Rect)> = state
+                .panes
+                .iter()
+                .filter_map(|pane| Some((*pane, state.seen(layout, split_frame, *pane)?)))
+                .collect();
+
+            (panes, state.dividers.clone())
+        };
 
         for divider in dividers {
             if layout.hit_test(divider, point, path) {
@@ -1380,19 +1413,9 @@ impl ElementKind for SplitElement {
             }
         }
 
-        panes.iter().any(|pane| {
-            let frame = layout.frame_of(*pane);
-            let share = match axis {
-                Axis::Horizontal => {
-                    Rect::new(frame.x, split_frame.y, frame.width, split_frame.height)
-                }
-                Axis::Vertical => {
-                    Rect::new(split_frame.x, frame.y, split_frame.width, frame.height)
-                }
-            };
-
-            contains(share, point) && layout.hit_test(*pane, point, path)
-        })
+        panes
+            .into_iter()
+            .any(|(pane, seen)| contains(seen, point) && layout.hit_test(pane, point, path))
     }
 }
 
