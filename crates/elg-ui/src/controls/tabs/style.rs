@@ -79,6 +79,12 @@ impl TabConfiguration {
         self.bar.placement
     }
 
+    /// Whether the bar says how wide its tabs can be. The body is offered the width that the tab comes to then, and
+    /// has to fill it; what it is drawn from has its own width otherwise.
+    pub fn is_limited(&self) -> bool {
+        self.bar.limits_tabs()
+    }
+
     /// Selects the tab, as a press on it does.
     pub fn select(&self) {
         self.bar.select(&self.tab);
@@ -156,7 +162,7 @@ crate::environment::define_style_key! {
 }
 
 /// The label in the font and colour of the built-in styles, as wide as it is, with `padding` around it; of tabs that
-/// are one below the other it takes the width of the bar.
+/// are one below the other it takes the width of the bar, and of those with limits the width that they come to.
 fn padded_label(tab: &TabConfiguration, selected: ThemeColor, padding: EdgeInsets) -> View {
     let state = tab.clone();
     let foreground = Prop::from_environment(move |environment: &EnvironmentValues| {
@@ -173,11 +179,27 @@ fn padded_label(tab: &TabConfiguration, selected: ThemeColor, padding: EdgeInset
     let label = tab
         .label()
         .font(Font::platform(13.0, Weight::Medium))
-        .foreground_style(foreground)
+        .foreground_style(foreground);
+    let is_horizontal = tab.placement().is_horizontal();
+
+    if tab.is_limited() {
+        let alignment = if is_horizontal {
+            Alignment::CENTER
+        } else {
+            Alignment::LEADING
+        };
+
+        return label
+            .line_limit(1)
+            .frame_with(|o| o.width(Length::Fill).alignment(alignment))
+            .padding_insets(padding);
+    }
+
+    let label = label
         .frame_with(|o| o.width(Length::Ideal))
         .padding_insets(padding);
 
-    if tab.placement().is_horizontal() {
+    if is_horizontal {
         return label;
     }
 

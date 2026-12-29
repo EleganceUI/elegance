@@ -6,14 +6,15 @@ use super::item::TabItemNode;
 use super::style::{AnyTabStyle, TabBarConfiguration, TabStyle, TabStyleKey};
 use super::{DEFAULT_TAB_SPACING, TabPlacement, TabTarget, TabValue};
 use crate::controls::control::IntoBinding;
-use crate::environment::prop::Number;
+use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::focus::{FocusKey, FocusManager, can_have_focus};
 use crate::events::{KeyEvent, KeyKind};
-use crate::ext::{BasicView, EventExt, ModifierExt};
+use crate::ext::{BasicView, EventExt, LayoutExt, ModifierExt};
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::layout::container::ContainerLayout;
+use crate::layout::frame::{FrameOptions, Length};
 use crate::layout::modifiers::{LayoutChild, LayoutModifier};
 use crate::router::{Navigator, RouterKey};
 use crate::scroll::{ScrollAxes, ScrollFit, ScrollPosition, ScrollView};
@@ -63,6 +64,24 @@ impl TabSelection {
             }),
             takes: |value| value.downcast::<T>().is_some(),
         }
+    }
+}
+
+/// How wide each tab of a bar can be.
+#[derive(Clone, PartialEq, Default)]
+pub(super) struct TabLimits {
+    pub min: Option<Prop<f32>>,
+    pub max: Option<Prop<f32>>,
+}
+
+impl TabLimits {
+    /// Whether tabs that were made with the one can take the other: a style draws a tab with limits in another way.
+    pub(super) fn like(&self, other: &Self) -> bool {
+        self.are_some() == other.are_some()
+    }
+
+    fn are_some(&self) -> bool {
+        self.min.is_some() || self.max.is_some()
     }
 }
 
@@ -136,6 +155,7 @@ pub(super) struct Bar {
     /// Whether the content of its tabs is shown, as in a [`TabView`](super::TabView).
     pub shows_pages: bool,
     spacing: Cell<f32>,
+    limits: State<TabLimits>,
     selection: RefCell<Option<TabSelection>>,
     /// The router that the tabs with routes go to them in.
     navigator: RefCell<Navigator>,
@@ -155,6 +175,7 @@ impl Bar {
         selection: Option<TabSelection>,
         placement: TabPlacement,
         spacing: f32,
+        limits: TabLimits,
         style: AnyTabStyle,
         shows_pages: bool,
         environment: &EnvironmentValues,
@@ -164,6 +185,7 @@ impl Bar {
             style,
             shows_pages,
             spacing: Cell::new(spacing),
+            limits: State::new(limits),
             selection: RefCell::new(selection),
             navigator: RefCell::new(untrack(|| environment.get::<RouterKey>())),
             environment: RefCell::new(environment.clone()),
@@ -207,6 +229,41 @@ impl Bar {
         }
 
         closest.map(|(_, id)| id)
+    }
+
+    /// Whether the tabs have a least or a largest width, for which what a style makes of one has to be as wide as it is
+    /// offered.
+    pub(super) fn limits_tabs(&self) -> bool {
+        self.limits.peek().are_some()
+    }
+
+    /// Holds the `body` of a tab to the limits.
+    pub(super) fn limited(&self, body: View) -> View {
+        if !self.limits_tabs() {
+            return body;
+        }
+
+        let limits = self.limits;
+        // Not a number is no limit.
+        let limit = |of: fn(&TabLimits) -> &Option<Prop<f32>>| {
+            Prop::from_environment(move |environment| {
+                of(&limits.get())
+                    .as_ref()
+                    .map_or(f32::NAN, |limit| limit.get(environment))
+            })
+        };
+        let options = FrameOptions::default()
+            .min_width(limit(|limits| &limits.min))
+            .max_width(limit(|limits| &limits.max));
+
+        // Side by side, each is as wide as it would like to be, and one below the other they take the width of the bar.
+        body.frame_with(|_| {
+            if self.placement.is_horizontal() {
+                options.width(Length::Ideal)
+            } else {
+                options
+            }
+        })
     }
 
     /// The number of the selected tab. A tracked read.
@@ -409,9 +466,14 @@ impl Bar {
         selection: Option<TabSelection>,
         items: &[View],
         spacing: f32,
+        limits: &TabLimits,
         environment: &EnvironmentValues,
     ) {
         batch(|| {
+            if self.limits.peek() != *limits {
+                self.limits.set(limits.clone());
+            }
+
             *self.selection.borrow_mut() = selection;
             *self.navigator.borrow_mut() = untrack(|| environment.get::<RouterKey>());
             self.changed();
@@ -650,6 +712,7 @@ pub struct TabBar<T: 'static = ()> {
     selection: Option<Binding<T>>,
     placement: TabPlacement,
     spacing: f32,
+    limits: TabLimits,
     fit: ScrollFit,
     items: Vec<View>,
     style: Option<AnyTabStyle>,
@@ -673,6 +736,7 @@ impl<T: PartialEq + Clone + 'static> TabBar<T> {
             selection,
             placement: TabPlacement::Top,
             spacing: DEFAULT_TAB_SPACING,
+            limits: TabLimits::default(),
             fit: ScrollFit::Hug,
             items: Vec::new(),
             style: None,
@@ -690,6 +754,20 @@ impl<T: PartialEq + Clone + 'static> TabBar<T> {
     /// The gap between what is in the bar.
     pub fn spacing(mut self, spacing: impl Number) -> Self {
         self.spacing = spacing.to_f32();
+
+        self
+    }
+
+    /// No tab is less wide than this; its label is in the middle of what is over.
+    pub fn min_tab_width(mut self, width: impl IntoProp<f32>) -> Self {
+        self.limits.min = Some(width.into_prop());
+
+        self
+    }
+
+    /// No tab is wider than this; a label that does not fit is cut off with an ellipsis.
+    pub fn max_tab_width(mut self, width: impl IntoProp<f32>) -> Self {
+        self.limits.max = Some(width.into_prop());
 
         self
     }
@@ -730,6 +808,7 @@ impl<T: PartialEq + Clone + 'static> IntoView for TabBar<T> {
             selection: self.selection.map(TabSelection::of),
             placement: self.placement,
             spacing: self.spacing,
+            limits: self.limits,
             fit: self.fit,
             items: self.items,
             style: self.style,
@@ -743,6 +822,7 @@ struct TabBarNode {
     selection: Option<TabSelection>,
     placement: TabPlacement,
     spacing: f32,
+    limits: TabLimits,
     fit: ScrollFit,
     items: Vec<View>,
     style: Option<AnyTabStyle>,
@@ -762,6 +842,7 @@ impl ViewNode for TabBarNode {
             self.selection.clone(),
             self.placement,
             self.spacing,
+            self.limits.clone(),
             style,
             false,
             context.environment(),
@@ -783,7 +864,11 @@ impl ViewNode for TabBarNode {
         let same_kind = old
             .as_any()
             .and_then(|old| old.downcast_ref::<TabBarNode>())
-            .is_some_and(|old| old.placement == self.placement && old.fit == self.fit);
+            .is_some_and(|old| {
+                old.placement == self.placement
+                    && old.fit == self.fit
+                    && old.limits.like(&self.limits)
+            });
 
         if !same_kind {
             return false;
@@ -801,6 +886,7 @@ impl ViewNode for TabBarNode {
             self.selection.clone(),
             &self.items,
             self.spacing,
+            &self.limits,
             context.environment(),
         );
 

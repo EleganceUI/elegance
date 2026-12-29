@@ -92,10 +92,11 @@ fn DocTabs(docs: State<Vec<Doc>>, open: State<u32>) -> impl IntoView {
 
 - **What is in it:** `TabBar` takes any views in any order: tabs, a `ForEach` of them, buttons, fields and spacers. It is as long as what is in it until it runs out of room, and scrolls then; a `Spacer()` makes it as long as it is offered. A button beside the bar, not in it, stays in sight while the tabs scroll.
 - **How long it is:** `fit`, as in a [`ScrollView`](layout-and-navigation.md#scrolling--snap-behavior-scrollview). `TabBar` is `.hug` by default; `.fill` makes it as long as it is offered, for a style with a background or a line under all of the bar. The bar of a `TabView` is `.fill` by default; `.hug` makes it only as long as its tabs.
+- **How wide a tab is:** as wide as what is in it. `min_tab_width: 80` and `max_tab_width: 200`, on a `TabBar` or a `TabView`, are limits for all of its tabs; a label that does not fit ends in an ellipsis.
 - **What is in a tab:** any views. A button in a tab takes the presses on it, and the rest of the tab selects it. With `on_close`, a middle click and the Delete key close a tab too.
 - **Keys:** the arrows, Home and End go from tab to tab.
 - **What it selects:** a `State` or a `Binding`, a query parameter (`nav.query_binding`), or routes: `TabBar { TabItem(to: route) { .. } }` without a selection. See [Tabs & Controls in the URL](layout-and-navigation.md#tabs--controls-in-the-url).
-- **How it looks:** `UnderlineTabStyle` (default), `PillTabStyle`, `CardTabStyle`, or a `TabStyle` of your own. `make_body` draws one tab from its `TabConfiguration` (`is_selected`, `is_hovered`, `is_pressed`, `is_focused`, `is_enabled`, `is_closable`, `close`), and `make_bar` what is around the tabs. A style can be set on the bar, on one tab, or for a subtree with `.control_style(...)`.
+- **How it looks:** `UnderlineTabStyle` (default), `PillTabStyle`, `CardTabStyle`, or a `TabStyle` of your own. `make_body` draws one tab from its `TabConfiguration` (`is_selected`, `is_hovered`, `is_pressed`, `is_focused`, `is_enabled`, `is_closable`, `close`; where `is_limited`, the body has to fill the width it is offered), and `make_bar` what is around the tabs. A style can be set on the bar, on one tab, or for a subtree with `.control_style(...)`.
 
 ## Rich Text (`Text`)
 
