@@ -40,8 +40,8 @@ use elg_ui::{
     ColorScheme, ContentMode, CoordinateSpace, DragActivation, DragAxis, FloatingAlignment,
     FloatingBoundary, FloatingEdge, FloatingOverflow, Font, GesturePriority, ImageInterpolation,
     ImageRenderingMode, LayoutAxes, MatchedGeometryProperties, PointerStyle, Prop, ScrollAxes,
-    ScrollSnapBehavior, StrokePaintOrder, TabPlacement, TextAlignment, ThemeBlur, ThemeColor,
-    TruncationMode, Weight, WindowControlsStyle,
+    ScrollFit, ScrollSnapBehavior, StrokePaintOrder, TabPlacement, TextAlignment, ThemeBlur,
+    ThemeColor, TruncationMode, Weight, WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -225,6 +225,8 @@ dots! {
     }
     paging { ScrollSnapBehavior => ScrollSnapBehavior::Paging }
     view_aligned { ScrollSnapBehavior => ScrollSnapBehavior::ViewAligned }
+    ideal { ScrollFit => ScrollFit::Ideal }
+    hug { ScrollFit => ScrollFit::Hug }
     // Also a number, so a length: `.frame(max_width: .infinity)`.
     infinity { f32 => f32::INFINITY }
 
@@ -257,7 +259,7 @@ dots! {
     tail { TruncationMode => TruncationMode::Tail }
 
     fit { ContentMode => ContentMode::Fit }
-    fill { ContentMode => ContentMode::Fill }
+    fill { ContentMode => ContentMode::Fill, ScrollFit => ScrollFit::Fill }
     nearest { ImageInterpolation => ImageInterpolation::Nearest }
     original { ImageRenderingMode => ImageRenderingMode::Original }
     template { ImageRenderingMode => ImageRenderingMode::Template }

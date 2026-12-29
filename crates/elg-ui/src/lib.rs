@@ -231,8 +231,8 @@ pub use router::{
     RouteRestParam, Router, RouterKey, Slot, UntypedRoute, UrlPath, route_helpers,
 };
 pub use scroll::{
-    ScrollAxes, ScrollMetrics, ScrollPhase, ScrollPosition, ScrollSnapBehavior, ScrollSnapRequest,
-    ScrollView,
+    ScrollAxes, ScrollFit, ScrollMetrics, ScrollPhase, ScrollPosition, ScrollSnapBehavior,
+    ScrollSnapRequest, ScrollView,
 };
 pub use split::{HSplitView, SplitViewOptions, VSplitView};
 pub use stacks::flow::{HFlow, HFlowLayout, VFlow, VFlowLayout};

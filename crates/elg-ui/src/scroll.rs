@@ -453,6 +453,7 @@ type MetricsCallback = Rc<dyn Fn(&ScrollMetrics)>;
 
 /// Content that is shown through a window of its own, which is all the room that the scroll view is
 /// offered: the content has its ideal size along the axes that scroll, and what is offered across.
+/// [`fit`](Self::fit) says otherwise.
 /// The wheel, a touch pad, the keys that the view in focus does not take (the arrows, Page Up and Down,
 /// Home and End), dragging the scroll bars, and Tab to a view that is out of sight scroll it.
 pub struct ScrollView {
@@ -467,9 +468,10 @@ pub struct ScrollView {
     fit: ScrollFit,
 }
 
-/// How a scroll view and its content share the room along the axes that scroll.
+/// How a [`ScrollView`] and its content share the room along the axes that scroll. Content that is longer than
+/// the room has its ideal size and scrolls in each of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum ScrollFit {
+pub enum ScrollFit {
     /// The view takes the room it is offered, and the content its ideal size.
     #[default]
     Ideal,
@@ -497,13 +499,6 @@ impl ScrollView {
         }
     }
 
-    /// How the view and its content share the room along the axes that scroll.
-    pub(crate) fn fit(mut self, fit: ScrollFit) -> Self {
-        self.fit = fit;
-
-        self
-    }
-
     /// What it scrolls, instead of what it was made with.
     pub fn content(mut self, content: impl IntoView) -> Self {
         self.content = content.into_view();
@@ -515,6 +510,14 @@ impl ScrollView {
         let axes = axes.into();
 
         self.axes = axes;
+
+        self
+    }
+
+    /// How the view and its content share the room along the axes that scroll; by default
+    /// ([`ScrollFit::Ideal`]) the view takes all of it and the content its ideal size.
+    pub fn fit(mut self, fit: impl Into<ScrollFit>) -> Self {
+        self.fit = fit.into();
 
         self
     }
@@ -1671,6 +1674,11 @@ impl ViewNode for ScrollView {
                 s.overscroll = None;
                 invalidate_layout = true;
                 notify_lists = s.lists.clone();
+            }
+
+            if s.fit != self.fit {
+                s.fit = self.fit;
+                invalidate_layout = true;
             }
 
             let same_position = match (&s.position, &self.position) {

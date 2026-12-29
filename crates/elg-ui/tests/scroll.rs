@@ -11,7 +11,8 @@ use elg_platform::Key;
 use elg_reactive::{Scope, State, effect};
 use elg_render::display::{Command, RectCommand, Scroll};
 use elg_ui::{
-    EventExt, If, KeyKind, LayoutExt, ScrollAxes, ScrollEvent, ScrollPosition, ScrollView, VStack,
+    EventExt, If, KeyKind, LayoutExt, ScrollAxes, ScrollEvent, ScrollFit, ScrollPosition,
+    ScrollView, Spacer, VStack,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -132,6 +133,95 @@ fn the_content_starts_at_the_corner_along_the_axes_that_scroll_and_is_centred_ac
     };
 
     assert!(near(content.rect.x, 0.0) && near(content.rect.width, 400.0));
+}
+
+/// A square of 30 points, one of 60 while there is `more`, a spacer, and one of 10 at the end.
+fn spaced(more: State<bool>) -> VStack {
+    VStack::new()
+        .spacing(0.0)
+        .child(square().frame(20.0, 30.0))
+        .child(If::new(more, square().frame(20.0, 60.0)))
+        .child(Spacer::new().min_length(0.0))
+        .child(square().frame(20.0, 10.0))
+}
+
+/// Where the last square in the first scroll view is, in the content.
+fn last_square(window: &Window) -> f32 {
+    scrolls(window, 1.0)[0]
+        .children
+        .iter()
+        .filter_map(|command| match command {
+            Command::Rect(rect) => Some(rect.rect.y),
+            _ => None,
+        })
+        .next_back()
+        .expect("a square")
+}
+
+#[test]
+fn a_spacer_has_the_room_that_is_left_to_fill_only_where_the_view_is_told_to_fill() {
+    let more = State::new(false);
+    let ideal = Window::sized(ScrollView::new(spaced(more)), 20.0, 100.0);
+
+    assert_eq!(last_square(&ideal), 30.0, "right after what is before it");
+
+    let mut window = Window::sized(
+        ScrollView::new(spaced(more)).fit(ScrollFit::Fill),
+        20.0,
+        100.0,
+    );
+
+    assert_eq!(last_square(&window), 90.0, "at the end of the view");
+    assert!(!wheel(&mut window, 0.0, 50.0, true), "it all shows");
+
+    window.resize(20.0, 95.0);
+    window.relayout();
+    assert_eq!(last_square(&window), 85.0, "it goes with the view");
+
+    // What is longer than the view scrolls, with nothing left for the spacer.
+    more.set(true);
+    window.frame();
+    window.resize(20.0, 80.0);
+    window.relayout();
+    assert_eq!(last_square(&window), 90.0);
+    assert!(wheel(&mut window, 0.0, 1000.0, true));
+    assert_eq!(offset(&window).y, 20.0);
+}
+
+#[test]
+fn a_view_that_hugs_its_content_is_as_long_as_that_until_it_runs_out_of_room() {
+    let more = State::new(false);
+    let mut window = Window::sized(
+        ScrollView::new(spaced(more)).fit(ScrollFit::Hug),
+        20.0,
+        80.0,
+    );
+    let length = |window: &Window| {
+        let offered = ProposedSize {
+            width: Some(20.0),
+            height: Some(80.0),
+        };
+
+        window.tree.size_that_fits(window.root, offered).height
+    };
+
+    // A spacer takes all that is offered.
+    assert_eq!(length(&window), 80.0);
+
+    let short = Window::sized(
+        ScrollView::new(square().frame(20.0, 40.0)).fit(ScrollFit::Hug),
+        20.0,
+        80.0,
+    );
+
+    assert_eq!(length(&short), 40.0);
+
+    more.set(true);
+    window.frame();
+    window.relayout();
+    assert_eq!(length(&window), 80.0);
+    assert!(wheel(&mut window, 0.0, 1000.0, true));
+    assert_eq!(offset(&window).y, 20.0);
 }
 
 #[test]
