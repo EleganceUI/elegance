@@ -629,16 +629,23 @@ impl FieldState {
         last.top + last.height
     }
 
-    /// The height of as many lines as there have to be, of which the text has `lines`.
+    /// The height of as many lines as there have to be, of which the text has `lines`. A field that grows up to a
+    /// number of lines has no more than that.
     fn least_height(&self, lines: usize) -> f32 {
-        if self.min_lines <= 1 {
+        let least = if self.editor.is_area() {
+            self.min_lines
+        } else {
+            self.min_lines.min(self.editor.max_lines())
+        };
+
+        if least <= 1 {
             return 0.0;
         }
 
-        let there = lines.min(self.min_lines);
+        let there = lines.min(least);
         let last = self.line(there - 1);
 
-        last.top + last.height + (self.min_lines - there) as f32 * self.line_height()
+        last.top + last.height + (least - there) as f32 * self.line_height()
     }
 
     /// The width that lines wrap at in a frame `width` wide, if they do.

@@ -1559,6 +1559,22 @@ fn a_text_is_as_high_as_its_least_lines_and_grows_from_there() {
     least.set(2);
     check(2.0, around + lines(2.0));
 
+    // No more than the field grows to.
+    let mut short = height(
+        TextField::new("", content)
+            .line_limit(2usize)
+            .min_lines(5usize)
+            .into_view(),
+    );
+
+    for text in ["", "a\nb\nc\nd"] {
+        content.set(text.to_owned());
+
+        let short = short();
+
+        assert!((short - around - lines(2.0)).abs() < 1.0, "{short}");
+    }
+
     // The least lines are there in less room as well.
     let squeezed = Window::sized(
         TextArea::new("", content).min_lines(4usize).into_view(),

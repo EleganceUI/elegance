@@ -213,7 +213,8 @@ impl TextField {
         self
     }
 
-    /// For a field with a `line_limit` over 1: it is at least this many lines high, also where the text has fewer.
+    /// For a field with a `line_limit` over 1: it is at least this many lines high, also where the text has fewer, and
+    /// never more than the limit.
     pub fn min_lines(mut self, lines: impl IntoProp<usize>) -> Self {
         self.min_lines = lines.into_prop();
 
@@ -1237,9 +1238,13 @@ impl ViewNode for Editor {
             "min_lines",
             self.min_lines.clone(),
             |element: &mut EditorElement, lines| {
-                element.state.borrow_mut().min_lines = lines;
+                let before = std::mem::replace(&mut element.state.borrow_mut().min_lines, lines);
 
-                Change::Layout
+                if before == lines {
+                    Change::None
+                } else {
+                    Change::Layout
+                }
             },
         );
 
