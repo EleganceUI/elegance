@@ -492,6 +492,16 @@ pub trait EventHandler {
         false
     }
 
+    /// Whether the view leaves a second click to a handler of double clicks that is on nothing but this view.
+    fn yields_double_click(&self) -> bool {
+        false
+    }
+
+    /// Whether the press of `event` is the last of the clicks that this handler of several waits for.
+    fn takes_double_click(&self, _event: &PointerEvent) -> bool {
+        false
+    }
+
     /// Whether the view is hit anywhere in its frame, and not only where its content is.
     fn covers_frame(&self) -> bool {
         false

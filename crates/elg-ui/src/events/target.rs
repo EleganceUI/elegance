@@ -119,6 +119,14 @@ impl EventTarget {
         self.with(|handler| handler.hover_ends_on_press())
     }
 
+    pub(crate) fn yields_double_click(&self) -> bool {
+        self.with(|handler| handler.yields_double_click())
+    }
+
+    pub(crate) fn takes_double_click(&self, event: &PointerEvent) -> bool {
+        self.while_enabled(|handler| handler.takes_double_click(event))
+    }
+
     pub fn hover(&self, inside: bool) -> EventResult {
         self.with(|handler| handler.hover(inside))
     }

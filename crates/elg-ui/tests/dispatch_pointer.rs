@@ -10,8 +10,8 @@ use elg_paint::Color;
 use elg_platform::{Modifiers, PointerButton};
 use elg_reactive::{State, effect, flush_effects};
 use elg_ui::{
-    EventExt, HStack, HoverDelay, LayoutExt, PointerKind, PointerStyle, Rectangle, ShapeExt,
-    Spacer, StyleExt, VStack, View,
+    Button, EventExt, HStack, HoverDelay, LayoutExt, PointerKind, PointerStyle, Rectangle,
+    ShapeExt, Spacer, StyleExt, VStack, View,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -1049,6 +1049,48 @@ fn what_is_over_a_drag_area_takes_the_press() {
     let over = Rectangle.fill(Color::BLACK).frame(60.0, 20.0);
 
     assert_eq!(misplaced_drag_areas(drag_bar().overlay(over)), []);
+}
+
+#[test]
+fn a_double_click_handler_on_a_control_takes_the_second_click_from_it() {
+    let presses = Rc::new(Cell::new(0));
+    let doubles = Rc::new(Cell::new(0));
+    let (pressed, doubled) = (presses.clone(), doubles.clone());
+    let button = Button::new(square(), move || pressed.set(pressed.get() + 1))
+        .padding(0.0)
+        .on_double_click(move |_| doubled.set(doubled.get() + 1));
+    let mut window = Window::new(button);
+
+    window.move_to(50.0, 50.0);
+
+    for count in [1, 2] {
+        window.button(PointerKind::Down, 50.0, 50.0, PointerButton::Left, count);
+        window.button(PointerKind::Up, 50.0, 50.0, PointerButton::Left, count);
+    }
+
+    assert_eq!((presses.get(), doubles.get()), (1, 1));
+}
+
+#[test]
+fn a_control_among_others_keeps_the_second_click_from_a_handler_around_them() {
+    let presses = Rc::new(Cell::new(0));
+    let doubles = Rc::new(Cell::new(0));
+    let (pressed, doubled) = (presses.clone(), doubles.clone());
+    let row = HStack::new()
+        .spacing(0.0)
+        .child(Button::new(square(), move || pressed.set(pressed.get() + 1)).frame(25.0, 50.0))
+        .child(square().frame(25.0, 50.0))
+        .on_double_click(move |_| doubled.set(doubled.get() + 1));
+    let mut window = Window::new(row);
+
+    window.move_to(30.0, 50.0);
+
+    for count in [1, 2] {
+        window.button(PointerKind::Down, 30.0, 50.0, PointerButton::Left, count);
+        window.button(PointerKind::Up, 30.0, 50.0, PointerButton::Left, count);
+    }
+
+    assert_eq!((presses.get(), doubles.get()), (2, 0));
 }
 
 #[test]

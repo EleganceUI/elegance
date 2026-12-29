@@ -291,7 +291,7 @@ impl EventDispatcher {
             };
 
             for target in order {
-                if target.phase() != phase {
+                if target.phase() != phase || self.leaves_double_click(target, path, event) {
                     continue;
                 }
 
@@ -342,6 +342,42 @@ impl EventDispatcher {
         !self.in_press()
             || self.captured_button == Some(button)
             || self.gesture_button == Some(button)
+    }
+
+    /// Whether the press is the second click that a handler on nothing but `control` waits for, as that of
+    /// `on_double_click` on a button is. A handler around more than the control is not asked: the clicks on one of the
+    /// controls in a row are not those on the row.
+    fn leaves_double_click(
+        &self,
+        control: &EventTarget,
+        path: &[EventTarget],
+        event: &PointerEvent,
+    ) -> bool {
+        if event.kind != PointerKind::Down
+            || event.click_count < 2
+            || !control.yields_double_click()
+        {
+            return false;
+        }
+
+        let mut inside = control.id();
+
+        while let Some(around) = self.tree.parent(inside) {
+            if self.tree.children(around).len() > 1 {
+                return false;
+            }
+
+            if path
+                .iter()
+                .any(|target| target.id() == around && target.takes_double_click(event))
+            {
+                return true;
+            }
+
+            inside = around;
+        }
+
+        false
     }
 
     /// A press anywhere but in the window's selected text, with any button, ends its selection

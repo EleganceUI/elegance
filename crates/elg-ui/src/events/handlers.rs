@@ -45,6 +45,12 @@ pub(crate) struct ClickHandler {
 }
 
 impl EventHandler for ClickHandler {
+    fn takes_double_click(&self, event: &PointerEvent) -> bool {
+        let count = self.options.count;
+
+        count > 1 && event.button == self.options.button && event.click_count.is_multiple_of(count)
+    }
+
     fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
         if event.kind == PointerKind::Cancel {
             self.pressed = false;
