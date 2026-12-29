@@ -74,7 +74,8 @@ struct Presence {
     generation: u32,
 }
 
-type FloatingContent = Rc<dyn Fn(&EnvironmentValues) -> View>;
+/// Makes what floats, in the environment that it is shown in.
+pub(crate) type FloatingContent = Rc<dyn Fn(&EnvironmentValues) -> View>;
 
 /// What the element and the effect of a floating view share.
 struct Shared {
@@ -555,7 +556,7 @@ impl ElementKind for FloatingAnchor {
 
 struct FloatingNode {
     anchor: View,
-    content: Rc<dyn Fn(&EnvironmentValues) -> View>,
+    content: FloatingContent,
     is_presented: Binding<bool>,
     options: FloatingOptions,
     kind: FloatingKind,
@@ -741,7 +742,7 @@ impl ViewNode for FloatingNode {
 pub(crate) fn floating_view(
     anchor: View,
     is_presented: Binding<bool>,
-    content: Rc<dyn Fn(&EnvironmentValues) -> View>,
+    content: FloatingContent,
     options: FloatingOptions,
     kind: FloatingKind,
 ) -> View {
@@ -757,7 +758,7 @@ pub(crate) fn floating_view(
 /// The modifier that shows `content` floating at a view.
 pub(crate) fn floating(
     is_presented: Binding<bool>,
-    content: Rc<dyn Fn(&EnvironmentValues) -> View>,
+    content: FloatingContent,
     options: FloatingOptions,
     kind: FloatingKind,
 ) -> impl ModifierFn {

@@ -16,7 +16,7 @@ use crate::events::{
 use crate::ext::BasicView;
 use crate::ext::{EnvironmentExt, LayoutExt, StyleExt, TextExt};
 use crate::floating::floating_layer::MenuLevelKey;
-use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
+use crate::floating::floating_view::{FloatingContent, FloatingKind, StyleMotion, floating_view};
 use crate::floating::opened_at::{Follow, OpenedAt, point};
 use crate::floating::popover::panel_shadow;
 use crate::floating::{
@@ -997,7 +997,7 @@ impl MenuOptions {
 fn styled(
     menu: Rc<dyn Fn() -> View>,
     style: Option<AnyMenuStyle>,
-) -> (Rc<dyn Fn(&EnvironmentValues) -> View>, StyleMotion) {
+) -> (FloatingContent, StyleMotion) {
     let motion = match &style {
         Some(style) => StyleMotion::Fixed(style.0.motion()),
         None => StyleMotion::FromEnvironment(menu_motion),
