@@ -41,6 +41,8 @@ pub(crate) fn prop_inner(ty: &Type) -> Option<&Type> {
 
 /// A prop that is a closure: `impl Fn(Id) -> bool`, or an `Option` of one.
 struct Closure {
+    /// The `for<'a>` before the `Fn`.
+    lifetimes: Option<syn::BoundLifetimes>,
     arguments: Vec<Type>,
     output: syn::ReturnType,
     optional: bool,
@@ -72,6 +74,7 @@ impl Closure {
             match (&last.arguments, last.ident.to_string().as_str()) {
                 (syn::PathArguments::Parenthesized(call), "Fn") => {
                     found = Some(Self {
+                        lifetimes: bound.lifetimes.clone(),
                         arguments: call.inputs.iter().cloned().collect(),
                         output: call.output.clone(),
                         optional: inner.is_some(),
@@ -86,19 +89,35 @@ impl Closure {
     }
 
     fn call(&self) -> TokenStream {
-        let (arguments, output) = (&self.arguments, &self.output);
+        let (lifetimes, arguments, output) = (&self.lifetimes, &self.arguments, &self.output);
 
-        quote!(::std::ops::Fn(#(#arguments),*) #output)
+        quote!(#lifetimes ::std::ops::Fn(#(#arguments),*) #output)
+    }
+
+    /// The closure as it is kept.
+    fn shared(&self) -> Type {
+        let call = self.call();
+
+        syn::parse_quote!(::std::rc::Rc<dyn #call>)
     }
 
     /// What the component keeps.
     fn kept(&self) -> Type {
-        let call = self.call();
+        let shared = self.shared();
 
         if self.optional {
-            syn::parse_quote!(::std::option::Option<::std::rc::Rc<dyn #call>>)
+            syn::parse_quote!(::std::option::Option<#shared>)
         } else {
-            syn::parse_quote!(::std::rc::Rc<dyn #call>)
+            shared
+        }
+    }
+
+    fn returns_nothing(&self) -> bool {
+        match &self.output {
+            syn::ReturnType::Default => true,
+            syn::ReturnType::Type(_, ty) => {
+                matches!(&**ty, Type::Tuple(tuple) if tuple.elems.is_empty())
+            }
         }
     }
 
@@ -130,16 +149,25 @@ impl Closure {
         )
     }
 
-    /// The closure for the body, which calls the one that is kept as `field`.
+    /// The closure for the body, which calls the one that is kept as `field`. Its types are those that the function of the
+    /// body asks for: written here, a lifetime of the call could not be named.
     fn argument(&self, field: &syn::Ident) -> TokenStream {
         let names: Vec<_> = (0..self.arguments.len())
             .map(|i| format_ident!("__a{}", i))
             .collect();
-        let arguments = &self.arguments;
-        let calls = quote!(move |#(#names: #arguments),*| __call(#(#names),*));
+        let calls = quote!(move |#(#names),*| __call(#(#names),*));
 
         if self.optional {
-            quote!(::std::clone::Clone::clone(&self.#field).map(|__call| #calls))
+            let call = self.call();
+
+            // Within an `Option` a closure is not told what it is to be.
+            quote!({
+                fn __typed<F: #call>(call: F) -> F {
+                    call
+                }
+
+                ::std::clone::Clone::clone(&self.#field).map(|__call| __typed(#calls))
+            })
         } else {
             quote!({
                 let __call = ::std::clone::Clone::clone(&self.#field);
@@ -151,23 +179,35 @@ impl Closure {
 
     /// What a closure is that is given as the default: `|| {}`, or `.none` where it is optional.
     fn default(&self, value: Option<TokenStream>, at: &Type) -> syn::Result<TokenStream> {
-        match value {
-            None if self.optional => Ok(quote!(::std::option::Option::None)),
+        let value = match value {
+            None if self.optional => return Ok(quote!(::std::option::Option::None)),
             // One that does nothing.
-            None if matches!(self.output, syn::ReturnType::Default) => {
+            None if self.returns_nothing() => {
                 let ignored = self.arguments.iter().map(|_| quote!(_));
 
-                Ok(quote!(::std::rc::Rc::new(|#(#ignored),*| {})))
+                quote!(|#(#ignored),*| {})
             }
-            None => Err(syn::Error::new_spanned(
-                at,
-                "a closure that returns something has no default of its own: `#[prop(default = || ..)]`",
-            )),
-            Some(value) if self.optional => {
-                Ok(quote!(::std::option::Option::Some(::std::rc::Rc::new(#value))))
+            None => {
+                return Err(syn::Error::new_spanned(
+                    at,
+                    "a closure that returns something has no default of its own: `#[prop(default = || ..)]`",
+                ));
             }
-            Some(value) => Ok(quote!(::std::rc::Rc::new(#value))),
-        }
+            Some(value) => value,
+        };
+        // Said here, so that what the closure is given needs no types.
+        let shared = self.shared();
+        let kept = quote!({
+            let __default: #shared = ::std::rc::Rc::new(#value);
+
+            __default
+        });
+
+        Ok(if self.optional {
+            quote!(::std::option::Option::Some(#kept))
+        } else {
+            kept
+        })
     }
 }
 

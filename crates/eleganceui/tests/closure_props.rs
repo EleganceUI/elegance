@@ -121,3 +121,56 @@ fn a_component_hands_the_closures_that_it_is_given_to_another() {
 
     assert_eq!(*calls.borrow(), ["removed", "ADA 1", "ada 2"]);
 }
+
+/// Closures that say everything there is to say about what they are given and return.
+#[component]
+fn Search(
+    #[prop(default)] on_pick: impl Fn(usize, &str),
+    #[prop(default)] on_close: impl Fn() -> (),
+    #[prop(default = |name| name.len() > 2)] shows: impl Fn(&str) -> bool,
+    #[prop(default = |name| name.trim())] short: impl for<'a> Fn(&'a str) -> &'a str,
+    #[prop(default = |name| name.len())] rank: Option<impl for<'a> Fn(&'a str) -> usize>,
+) -> impl IntoView {
+    let name = " Ada ";
+    let picked = short(name).to_owned();
+    let rank = rank.map_or(0, |rank| rank(&picked));
+
+    elg! {
+        HStack(spacing: 0) {
+            {square(move || on_pick(rank, &picked))}
+            {square(on_close)}
+            if shows(name) {
+                {square(|| {})}
+            }
+        }
+    }
+}
+
+#[test]
+fn a_default_closure_and_one_with_lifetimes_need_no_types() {
+    let (calls, call) = calls();
+
+    // All that it does by default can be done.
+    for x in [10.0, 30.0] {
+        click(elg! { Search() }, Point::new(x, 10.0));
+    }
+
+    assert_eq!(size_of(elg! { Search() }).0, 60.0);
+    assert_eq!(size_of(elg! { Search(shows: |_| false) }).0, 40.0);
+
+    let picked = call.clone();
+    let search = elg! {
+        Search(
+            on_pick: move |rank, name| picked(format!("{rank} {name}")),
+            short: |name| name.trim_start(),
+        )
+    };
+
+    click(search, Point::new(10.0, 10.0));
+    click(
+        elg! { Search(on_close: move || call("closed".to_owned())) },
+        Point::new(30.0, 10.0),
+    );
+
+    assert_eq!(*calls.borrow(), ["4 Ada ", "closed"]);
+}
