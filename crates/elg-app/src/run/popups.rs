@@ -173,6 +173,9 @@ impl Run<'_> {
             return;
         }
 
+        // It goes from now on, and not from the last frame, which may be long ago.
+        set_frame_time(seconds_now());
+
         if popup.shown_in != ShownIn::Own || !popup.exit.start() {
             self.destroy_popup(index);
 

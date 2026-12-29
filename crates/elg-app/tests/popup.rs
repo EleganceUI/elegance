@@ -311,6 +311,17 @@ fn the_window_of_a_popup_stays_until_its_content_has_gone_with_its_motion() {
 }
 
 #[test]
+fn a_popup_that_was_open_for_longer_than_its_motion_takes_goes_with_all_of_it() {
+    if !have_gpu() {
+        return;
+    }
+
+    let open_for = Duration::from_millis(600);
+
+    assert_eq!(destroyed_after_closing(fades(), open_for, blue), (0, 2));
+}
+
+#[test]
 fn what_the_content_of_a_popup_made_is_there_until_the_content_has_gone() {
     if !have_gpu() {
         return;
