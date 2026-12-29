@@ -172,6 +172,11 @@ impl EventDispatcher {
 
         let hits = self.tree.hit_test(self.root, event.location);
         let path = self.targets(&hits);
+
+        if event.kind == PointerKind::Down && self.begins_press(event.button) {
+            self.pressed_on = path.iter().map(EventTarget::id).collect();
+        }
+
         let mut redraw = if is_touch {
             self.pointer_inside = false;
 
@@ -235,12 +240,24 @@ impl EventDispatcher {
                 self.gesture_button = None;
             }
 
+            // What the press was carried over is hovered now. That does not say whether the release was consumed.
+            if !is_touch && !self.in_press() {
+                let consumed = self.consumed;
+
+                redraw |= self.update_hover(&path, true);
+                self.consumed |= consumed;
+            }
+
             return redraw;
         }
 
         // A handler of hover that panicked has ended the press this one began.
         if self.press_dead {
             return redraw;
+        }
+
+        if event.kind == PointerKind::Down {
+            redraw |= self.end_hovers_on_press();
         }
 
         if !is_touch {
@@ -317,6 +334,14 @@ impl EventDispatcher {
         }
 
         redraw
+    }
+
+    /// Whether a press of `button` begins one, and is not another button in one that lasts. The release of an earlier
+    /// press of the same button never came.
+    fn begins_press(&self, button: PointerButton) -> bool {
+        !self.in_press()
+            || self.captured_button == Some(button)
+            || self.gesture_button == Some(button)
     }
 
     /// A press anywhere but in the window's selected text, with any button, ends its selection

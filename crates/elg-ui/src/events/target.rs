@@ -115,6 +115,10 @@ impl EventTarget {
         }
     }
 
+    pub(crate) fn hover_ends_on_press(&self) -> bool {
+        self.with(|handler| handler.hover_ends_on_press())
+    }
+
     pub fn hover(&self, inside: bool) -> EventResult {
         self.with(|handler| handler.hover(inside))
     }

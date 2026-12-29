@@ -486,6 +486,12 @@ pub trait EventHandler {
         None
     }
 
+    /// Whether a press on the view ends its hover, also while it waits to be told of it: it is not hovered again
+    /// before the pointer left.
+    fn hover_ends_on_press(&self) -> bool {
+        false
+    }
+
     /// Whether the view is hit anywhere in its frame, and not only where its content is.
     fn covers_frame(&self) -> bool {
         false

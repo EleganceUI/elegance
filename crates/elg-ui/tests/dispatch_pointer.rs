@@ -1050,3 +1050,30 @@ fn what_is_over_a_drag_area_takes_the_press() {
 
     assert_eq!(misplaced_drag_areas(drag_bar().overlay(over)), []);
 }
+
+#[test]
+fn nothing_else_is_hovered_while_a_view_has_the_press() {
+    let (first, second) = (State::new(false), State::new(false));
+    let half = |hovered: State<bool>| square().frame(25.0, 50.0).on_click(|_| {}).hovered(hovered);
+    let mut window = Window::new(
+        HStack::new()
+            .spacing(0.0)
+            .child(half(first))
+            .child(half(second)),
+    );
+
+    window.move_to(30.0, 50.0);
+    window.down(30.0, 50.0);
+    window.move_to(60.0, 50.0);
+
+    assert_eq!((first.peek(), second.peek()), (false, false), "held");
+
+    window.move_to(30.0, 50.0);
+
+    assert_eq!((first.peek(), second.peek()), (true, false), "and back");
+
+    window.move_to(60.0, 50.0);
+    window.up(60.0, 50.0);
+
+    assert_eq!((first.peek(), second.peek()), (false, true), "let go");
+}
