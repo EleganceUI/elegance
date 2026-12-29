@@ -455,7 +455,7 @@ fn core_flow_controls_and_modal_overlays_work_in_the_dsl() {
             DisclosureGroup("Details", expanded) {
                 Text("Expanded body")
             }
-            TabView(tab, placement: .top) {
+            TabView(tab, placement: .top, fit: .hug) {
                 Tab(Section::General, "General") {
                     Text("General tab")
                 }
@@ -464,7 +464,7 @@ fn core_flow_controls_and_modal_overlays_work_in_the_dsl() {
                 }
                 Button("+", move || {})
             }
-            TabBar(tab, spacing: 4, placement: .top) {
+            TabBar(tab, spacing: 4, placement: .top, fit: .fill) {
                 TabItem(Section::General, on_close: move || {}) {
                     Image("star")
                     Text("General")

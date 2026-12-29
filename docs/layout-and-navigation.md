@@ -14,6 +14,24 @@
 
 `ScrollView` supports vertical, horizontal, or two-axis scrolling (`ScrollAxes::Vertical`, `Horizontal`, `Both`), programmatic scroll control (`ScrollPosition`), metrics observation, and view-aligned snapping (`ScrollSnapBehavior::ViewAligned` + `.scroll_target()` on child views).
 
+`fit` says how the view and content that is shorter than it share the room:
+
+- **`.ideal`** (default): the view takes the room it is offered, and the content its ideal size.
+- **`.fill`:** the content is offered all of the room, so a `Spacer()` in it can push what comes after it to the end. Content that is longer scrolls as ever.
+- **`.hug`:** as `.fill`, and the view is only as long as its content until it runs out of room.
+
+```rust
+elg! {
+    ScrollView(fit: .fill) {
+        VStack {
+            Text("At the top")
+            Spacer()
+            Text("At the bottom, or after the rest once it scrolls")
+        }
+    }
+}
+```
+
 ## Responsive & Geometry Primitives
 
 - **`GeometryReader`:** Provides a `GeometryProxy` with the container's logical size and frames in any `CoordinateSpace`.

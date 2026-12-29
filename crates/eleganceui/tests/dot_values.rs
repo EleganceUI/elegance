@@ -86,6 +86,18 @@ fn the_axes_of_a_scroll_view_are_a_dot_value() {
 }
 
 #[test]
+fn the_fit_of_a_scroll_view_is_a_dot_value() {
+    let ideal = elg! { ScrollView(fit: .ideal) { Rectangle().frame(10, 40) } };
+    let fill = elg! { ScrollView(fit: .fill) { Rectangle().frame(10, 40) } };
+    let hug = elg! { ScrollView(fit: .hug) { Rectangle().frame(10, 40) } };
+
+    // Only a view that hugs is no longer than its content.
+    assert_eq!(size_of(ideal.into_view()), (200.0, 300.0));
+    assert_eq!(size_of(fill.into_view()), (200.0, 300.0));
+    assert_eq!(size_of(hug.into_view()), (200.0, 40.0));
+}
+
+#[test]
 fn image_interpolation_rendering_mode_and_focal_content_mode_use_dot_values() {
     let view = elg! {
         Image(Vec::<u8>::new())

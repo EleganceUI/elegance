@@ -9,8 +9,8 @@ use elg_platform::{Key, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
     AccessRole, AccessTree, Button, CardTabStyle, ElementId, EventExt, ForEach, HStack, IntoView,
-    LayoutExt, PointerKind, ScrollPosition, Spacer, Tab, TabBar, TabItem, TabPlacement, TabView,
-    Text, TextField, VStack, View, build_accessibility_tree,
+    LayoutExt, PointerKind, Prop, ScrollFit, ScrollPosition, Spacer, Tab, TabBar, TabItem,
+    TabPlacement, TabView, Text, TextField, VStack, View, build_accessibility_tree,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -272,6 +272,125 @@ fn a_spacer_in_a_bar_pushes_what_is_after_it_to_the_end() {
             assert!((button.max_y() - HEIGHT).abs() < 1.0, "{button:?}");
         }
     }
+}
+
+/// How long the bar is along its tabs, and where the last of them ends.
+fn length_and_last(window: &Window, placement: TabPlacement) -> (f32, f32) {
+    let bar = drawn(window, "ScrollView")[0];
+    let last = *drawn(window, "Tab").last().expect("a tab");
+
+    if placement.is_horizontal() {
+        (bar.width, last.max_x() - bar.x)
+    } else {
+        (bar.height, last.max_y() - bar.y)
+    }
+}
+
+#[test]
+fn a_bar_and_the_one_of_a_tab_view_are_as_long_as_their_fit_says() {
+    for (placement, room) in [(TabPlacement::Top, WIDTH), (TabPlacement::Leading, HEIGHT)] {
+        let bar = |fit: Option<ScrollFit>| {
+            let bar = TabBar::new(State::new(1))
+                .placement(placement)
+                .item(item(1))
+                .item(item(2));
+            let bar = match fit {
+                Some(fit) => bar.fit(fit),
+                None => bar,
+            };
+            // Beside something that takes the rest.
+            let rest = Spacer::new().min_length(0);
+            let row = if placement.is_horizontal() {
+                HStack::new()
+                    .spacing(0.0)
+                    .child(bar)
+                    .child(rest)
+                    .into_view()
+            } else {
+                VStack::new()
+                    .spacing(0.0)
+                    .child(bar)
+                    .child(rest)
+                    .into_view()
+            };
+
+            length_and_last(&Window::sized(row, WIDTH, HEIGHT), placement)
+        };
+        let view = |fit: Option<ScrollFit>| {
+            let view = TabView::new(State::new(1))
+                .placement(placement)
+                .tab(1, "One", Text::new("First"))
+                .tab(2, "Two", Text::new("Second"));
+            let view = match fit {
+                Some(fit) => view.fit(fit),
+                None => view,
+            };
+
+            length_and_last(&Window::sized(view, WIDTH, HEIGHT), placement)
+        };
+
+        for (length, last) in [
+            bar(None),
+            bar(Some(ScrollFit::Hug)),
+            view(Some(ScrollFit::Hug)),
+        ] {
+            assert!(
+                (length - last).abs() < 1.0,
+                "{placement:?}: {length} {last}"
+            );
+            assert!(length < room - 10.0, "{placement:?}: {length}");
+        }
+
+        for (length, last) in [
+            bar(Some(ScrollFit::Fill)),
+            view(None),
+            view(Some(ScrollFit::Fill)),
+        ] {
+            assert!((length - room).abs() < 1.0, "{placement:?}: {length}");
+            assert!(last < room - 10.0, "{placement:?}: {last}");
+        }
+    }
+}
+
+#[test]
+fn a_bar_and_a_tab_view_that_are_updated_take_their_new_fit() {
+    let fit = State::new(ScrollFit::Hug);
+    let made = |view: fn(ScrollFit) -> View| {
+        let one = Prop::from_fn(move || vec![(1, fit.get())]);
+
+        Window::sized(
+            VStack::new().child(ForEach::new(one, |one| one.0, move |one| view(one.1))),
+            WIDTH,
+            HEIGHT,
+        )
+    };
+    let mut windows = [
+        made(|fit| {
+            TabBar::new(State::new(1))
+                .item(item(1))
+                .fit(fit)
+                .into_view()
+        }),
+        made(|fit| {
+            TabView::new(State::new(1))
+                .tab(1, "One", Text::new("First"))
+                .fit(fit)
+                .into_view()
+        }),
+    ];
+    let lengths = |windows: &[Window]| -> Vec<f32> {
+        windows
+            .iter()
+            .map(|window| drawn(window, "ScrollView")[0].width)
+            .collect()
+    };
+
+    assert!(lengths(&windows).iter().all(|length| *length < WIDTH / 2.0));
+
+    fit.set(ScrollFit::Fill);
+    windows.iter_mut().for_each(refresh);
+
+    assert_eq!(lengths(&windows), [WIDTH, WIDTH]);
 }
 
 #[test]

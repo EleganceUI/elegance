@@ -13,8 +13,8 @@ use elg_ui::{
     EnvironmentExt, EnvironmentKey, EnvironmentValues, EventExt, ForEach, HSplitView, HStack, If,
     IntoView, Layout, LayoutChild, LayoutExt, LayoutKey, LazyVStack, LifecycleExt, Menu,
     MenuButton, MenuItem, ModifierExt, Navigator, OverlayExt, Placement, Router, RouterKey,
-    ScrollPosition, ScrollView, StyleExt, Text, TokenSet, UntypedRoute, VStack, View, ViewModifier,
-    build_accessibility_tree, canvas, when, window_layer,
+    ScrollFit, ScrollPosition, ScrollView, Spacer, StyleExt, Text, TokenSet, UntypedRoute, VStack,
+    View, ViewModifier, build_accessibility_tree, canvas, when, window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -1099,4 +1099,37 @@ fn redacted_and_redaction_style_update_in_place_keeping_element_ids() {
             .iter()
             .any(|cmd| matches!(cmd, Command::Glyphs(_)))
     );
+}
+
+#[test]
+fn a_scroll_view_that_is_updated_takes_its_new_fit() {
+    let version = State::new(0_u32);
+    let mut window = updatable(version, |v| {
+        let content = VStack::new()
+            .spacing(0.0)
+            .child(square().frame(20.0, 30.0))
+            .child(Spacer::new().min_length(0.0))
+            .child(square().frame(20.0, 10.0));
+        let fit = match v {
+            0 => ScrollFit::Ideal,
+            _ => ScrollFit::Fill,
+        };
+
+        ScrollView::new(content).fit(fit).frame(20.0, 100.0)
+    });
+    let scroll = |window: &Window| window.tree.children(first_row(window))[0];
+    let content = |window: &Window| {
+        let content = window.tree.children(scroll(window))[0];
+
+        window.tree.frame(content).unwrap().height
+    };
+    let id = scroll(&window);
+
+    assert_eq!(content(&window), 40.0);
+
+    version.set(1);
+    refresh(&mut window);
+
+    assert_eq!(scroll(&window), id, "it is the same view");
+    assert_eq!(content(&window), 100.0);
 }

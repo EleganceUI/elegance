@@ -91,6 +91,7 @@ fn DocTabs(docs: State<Vec<Doc>>, open: State<u32>) -> impl IntoView {
 ```
 
 - **What is in it:** `TabBar` takes any views in any order: tabs, a `ForEach` of them, buttons, fields and spacers. It is as long as what is in it until it runs out of room, and scrolls then; a `Spacer()` makes it as long as it is offered. A button beside the bar, not in it, stays in sight while the tabs scroll.
+- **How long it is:** `fit`, as in a [`ScrollView`](layout-and-navigation.md#scrolling--snap-behavior-scrollview). `TabBar` is `.hug` by default; `.fill` makes it as long as it is offered, for a style with a background or a line under all of the bar. The bar of a `TabView` is `.fill` by default; `.hug` makes it only as long as its tabs.
 - **What is in a tab:** any views. A button in a tab takes the presses on it, and the rest of the tab selects it. With `on_close`, a middle click and the Delete key close a tab too.
 - **Keys:** the arrows, Home and End go from tab to tab.
 - **What it selects:** a `State` or a `Binding`, a query parameter (`nav.query_binding`), or routes: `TabBar { TabItem(to: route) { .. } }` without a selection. See [Tabs & Controls in the URL](layout-and-navigation.md#tabs--controls-in-the-url).

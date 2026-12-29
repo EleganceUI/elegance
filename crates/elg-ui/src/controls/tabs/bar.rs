@@ -625,8 +625,8 @@ fn reveal_offset(horizontal: bool, tab: Rect, viewport: Rect, current: Point) ->
 ///
 /// Its block holds any views in any order: [`TabItem`](super::TabItem)s, a `ForEach` of them, and buttons, spacers or
 /// fields among them. The bar is as long as what is in it until it is out of room, and scrolls then; a spacer in it
-/// makes it as long as it is offered. The arrows, Home and End go from tab to tab. How the tabs look is the
-/// [`TabStyle`]'s.
+/// makes it as long as it is offered, and [`fit`](Self::fit) says otherwise. The arrows, Home and End go from tab to
+/// tab. How the tabs look is the [`TabStyle`]'s.
 ///
 /// ```ignore
 /// TabBar(open, spacing: 4) {
@@ -650,6 +650,7 @@ pub struct TabBar<T: 'static = ()> {
     selection: Option<Binding<T>>,
     placement: TabPlacement,
     spacing: f32,
+    fit: ScrollFit,
     items: Vec<View>,
     style: Option<AnyTabStyle>,
 }
@@ -672,6 +673,7 @@ impl<T: PartialEq + Clone + 'static> TabBar<T> {
             selection,
             placement: TabPlacement::Top,
             spacing: DEFAULT_TAB_SPACING,
+            fit: ScrollFit::Hug,
             items: Vec::new(),
             style: None,
         }
@@ -688,6 +690,14 @@ impl<T: PartialEq + Clone + 'static> TabBar<T> {
     /// The gap between what is in the bar.
     pub fn spacing(mut self, spacing: impl Number) -> Self {
         self.spacing = spacing.to_f32();
+
+        self
+    }
+
+    /// How the bar and what is in it share the room along it. By default ([`ScrollFit::Hug`]) it is only as long as
+    /// what is in it; with [`ScrollFit::Fill`] it takes all that it is offered, also without a spacer.
+    pub fn fit(mut self, fit: impl Into<ScrollFit>) -> Self {
+        self.fit = fit.into();
 
         self
     }
@@ -720,6 +730,7 @@ impl<T: PartialEq + Clone + 'static> IntoView for TabBar<T> {
             selection: self.selection.map(TabSelection::of),
             placement: self.placement,
             spacing: self.spacing,
+            fit: self.fit,
             items: self.items,
             style: self.style,
         })
@@ -732,6 +743,7 @@ struct TabBarNode {
     selection: Option<TabSelection>,
     placement: TabPlacement,
     spacing: f32,
+    fit: ScrollFit,
     items: Vec<View>,
     style: Option<AnyTabStyle>,
 }
@@ -754,7 +766,7 @@ impl ViewNode for TabBarNode {
             false,
             context.environment(),
         );
-        let id = bar_view(&bar, self.items.clone(), ScrollFit::Hug).lower(context);
+        let id = bar_view(&bar, self.items.clone(), self.fit).lower(context);
 
         context.tree().keep_binding(id, "tab_bar", bar);
 
@@ -771,7 +783,7 @@ impl ViewNode for TabBarNode {
         let same_kind = old
             .as_any()
             .and_then(|old| old.downcast_ref::<TabBarNode>())
-            .is_some_and(|old| old.placement == self.placement);
+            .is_some_and(|old| old.placement == self.placement && old.fit == self.fit);
 
         if !same_kind {
             return false;
