@@ -1139,3 +1139,52 @@ fn what_may_flip_leaves_its_view_free_as_it_grows() {
     high.set(120.0);
     assert_eq!(floats_at(&mut window), (80.0, 120.0));
 }
+
+#[test]
+fn a_popover_has_the_size_that_it_is_given_with_the_space_around_it_on_top() {
+    let most = State::new(90.0);
+    let shown = |padded: bool, content: fn() -> View| {
+        let mut window = layered(square().frame(50.0, 20.0).popover_with(
+            State::new(true),
+            content,
+            move |options| {
+                options
+                    .boundary(FloatingBoundary::Window)
+                    .padded(padded)
+                    .min_width(120)
+                    .max_width(200)
+                    .max_height(most)
+            },
+        ));
+
+        layout(&mut window);
+
+        window
+    };
+    let size = |window: &Window| {
+        let panel = window.floats_at();
+
+        (panel.width, panel.height)
+    };
+
+    let small = || square().frame(40.0, 30.0);
+    let large = || {
+        square().frame_with(|o| {
+            o.width(elg_ui::Length::Fill)
+                .ideal_width(300.0)
+                .height(400.0)
+        })
+    };
+
+    assert_eq!(size(&shown(false, small)), (120.0, 30.0));
+    assert_eq!(size(&shown(true, small)), (144.0, 54.0));
+
+    let mut window = shown(false, large);
+
+    assert_eq!(size(&window), (200.0, 90.0));
+
+    // It follows state while it is open.
+    most.set(140.0);
+    layout(&mut window);
+    assert_eq!(size(&window), (200.0, 140.0));
+}

@@ -2,6 +2,7 @@
 
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::{IntoProp, Prop};
+use crate::ext::LayoutExt;
 use crate::graphics::paint::DisplayList;
 use crate::layout::modifiers::LayoutChild;
 use crate::layout::{Layout, aligned_position, aligned_position_in};
@@ -120,7 +121,69 @@ impl FrameOptions {
     }
 }
 
+/// Gives the options of a panel, which hold a [`FrameOptions`] as `frame`, the lengths of it for what the panel shows.
+macro_rules! framed_content {
+    ($options:ty) => {
+        #[crate::dot_helpers]
+        impl $options {
+            /// How wide what it shows is, as in [`frame`](crate::LayoutExt::frame). What the style puts around that
+            /// comes on top, for this and the others.
+            pub fn width(mut self, width: impl IntoProp<crate::Length>) -> Self {
+                self.frame = self.frame.width(width);
+
+                self
+            }
+
+            /// What it shows is at least this wide.
+            pub fn min_width(mut self, width: impl IntoProp<f32>) -> Self {
+                self.frame = self.frame.min_width(width);
+
+                self
+            }
+
+            /// What it shows is at most this wide.
+            pub fn max_width(mut self, width: impl IntoProp<f32>) -> Self {
+                self.frame = self.frame.max_width(width);
+
+                self
+            }
+
+            /// How high what it shows is, as in [`frame`](crate::LayoutExt::frame).
+            pub fn height(mut self, height: impl IntoProp<crate::Length>) -> Self {
+                self.frame = self.frame.height(height);
+
+                self
+            }
+
+            /// What it shows is at least this high.
+            pub fn min_height(mut self, height: impl IntoProp<f32>) -> Self {
+                self.frame = self.frame.min_height(height);
+
+                self
+            }
+
+            /// What it shows is at most this high.
+            pub fn max_height(mut self, height: impl IntoProp<f32>) -> Self {
+                self.frame = self.frame.max_height(height);
+
+                self
+            }
+        }
+    };
+}
+
+pub(crate) use framed_content;
+
 impl FrameOptions {
+    /// `view` in this frame, or as it is where that says nothing.
+    pub(crate) fn around(&self, view: View) -> View {
+        if *self == Self::default() {
+            return view;
+        }
+
+        view.frame_with(|_| self.clone())
+    }
+
     fn limits(&self) -> [&Option<Prop<f32>>; 6] {
         [
             &self.min_width,

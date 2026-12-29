@@ -482,7 +482,7 @@ fn core_flow_controls_and_modal_overlays_work_in_the_dsl() {
                 Button("+", move || {})
             }
         }
-        .sheet(show_sheet, || Text("Sheet body"))
+        .sheet(show_sheet, || Text("Sheet body"), width: 420, max_height: 300)
         .alert(show_alert, "Confirm", "Continue?", [AlertAction::cancel("Cancel")])
     };
 
