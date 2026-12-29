@@ -16,7 +16,7 @@ mod chrome;
 mod clipboard;
 mod coasting;
 mod handler;
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "macos", feature = "webview")))]
 mod handles;
 mod hosted;
 mod key_map;

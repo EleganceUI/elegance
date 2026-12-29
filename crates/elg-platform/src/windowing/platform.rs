@@ -524,7 +524,17 @@ impl Platform for WinitPlatform {
             )))
         }
 
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            let known = self.windows.get(&window)?;
+            let parent_view = super::handles::ns_view_of(&known.window)?;
+
+            Some(Rc::new(crate::webview::macos::MacOsWebViewBackend::new(
+                parent_view,
+            )))
+        }
+
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = window;
 
