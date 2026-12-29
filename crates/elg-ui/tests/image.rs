@@ -4,6 +4,8 @@ mod common;
 
 use common::Window;
 use elg_core::{Error, ErrorKind};
+use elg_reactive::State;
+use elg_render::display::Command;
 use elg_ui::{
     Font, IconFont, IconNames, IconSetOptions, IconVariant, Image, IntoView, Label, TextExt,
     register_icon_set,
@@ -272,4 +274,44 @@ fn an_icon_is_a_glyph_that_takes_the_size_of_the_font_and_a_label_has_a_gap_and_
     let width = alone.tree.frame(alone.root).expect("placed").width;
 
     assert!(text.width > width + 6.0, "{text:?} {width}");
+}
+
+/// The glyphs that a window draws.
+fn glyphs(window: &Window) -> Vec<u32> {
+    window
+        .tree
+        .paint(window.root, 1.0)
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Glyphs(run) => Some(run.glyphs.iter().map(|glyph| glyph.glyph)),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+#[test]
+fn the_name_of_an_icon_follows_state() {
+    let open = State::new(false);
+    let name = move || {
+        if open.get() {
+            "caret-down"
+        } else {
+            "caret-right"
+        }
+    };
+    let mut window = Window::fill(Image::system(name));
+    let mut shows = |icon: &str| {
+        window.frame();
+        window.relayout();
+
+        glyphs(&window) == glyphs(&Window::fill(Image::system(icon)))
+    };
+
+    assert!(shows("caret-right") && !shows("caret-down"));
+
+    open.set(true);
+
+    assert!(shows("caret-down") && !shows("caret-right"));
 }

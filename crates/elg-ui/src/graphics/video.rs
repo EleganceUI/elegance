@@ -14,7 +14,7 @@ use crate::ext::{AccessibilityExt, LayoutExt, StyleExt, TextExt};
 use crate::graphics::image::Image;
 use crate::graphics::shapes::Capsule;
 use crate::layout::Layout;
-use crate::stacks::{HStack, ZStack};
+use crate::stacks::HStack;
 use crate::text::Text;
 use crate::text::font::{Font, Weight};
 use crate::tree::{Change, ElementId, ElementKind};
@@ -403,15 +403,13 @@ fn clock(seconds: f64) -> String {
     }
 }
 
-/// Two icons with one showing: an image does not change, and its opacity can.
-fn switch_icon(on: &str, off: &str, showing_on: impl Fn() -> bool + Clone + 'static) -> View {
-    let for_off = showing_on.clone();
-
-    ZStack::new()
-        .child(Image::system(on).opacity(move || if showing_on() { 1.0 } else { 0.0 }))
-        .child(Image::system(off).opacity(move || if for_off() { 0.0 } else { 1.0 }))
-        .into_view()
-        .frame(18, 18)
+/// The icon `on` while `showing_on` is true, and else `off`.
+fn switch_icon(
+    on: &'static str,
+    off: &'static str,
+    showing_on: impl Fn() -> bool + 'static,
+) -> View {
+    Image::system(move || if showing_on() { on } else { off }).frame(18, 18)
 }
 
 /// A button of an icon that does not look like a button.
