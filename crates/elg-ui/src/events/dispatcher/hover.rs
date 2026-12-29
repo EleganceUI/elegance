@@ -69,6 +69,17 @@ impl EventDispatcher {
         self.guarded(in_press, Self::tick_now)
     }
 
+    /// Takes what the pointer is over now that a press has ended or gone to another view. That says nothing about whether
+    /// the event was consumed.
+    pub(super) fn hover_after_press(&mut self, path: &[EventTarget], in_press: bool) -> bool {
+        let consumed = self.consumed;
+        let redraw = self.update_hover(path, in_press);
+
+        self.consumed |= consumed;
+
+        redraw
+    }
+
     /// What of `path` the pointer can be over. While a press lasts, that is what it began on and what is in the view
     /// that has it: what else it is carried over is not told.
     fn hoverable(&self, path: &[EventTarget]) -> Vec<EventTarget> {

@@ -157,6 +157,13 @@ impl EventDispatcher {
             }
         }
 
+        // As after a release, what the press was carried over is hovered now.
+        if source != PointerSource::Touch && self.pointer_inside && !self.in_press() {
+            let path = self.path_at(location);
+
+            redraw |= self.hover_after_press(&path, false);
+        }
+
         redraw
     }
 
@@ -173,7 +180,10 @@ impl EventDispatcher {
         let hits = self.tree.hit_test(self.root, event.location);
         let path = self.targets(&hits);
 
-        if event.kind == PointerKind::Down && self.begins_press(event.button) {
+        let captor = self.captured.as_ref().map(EventTarget::id);
+        let begins_press = self.begins_press(event.button);
+
+        if event.kind == PointerKind::Down && begins_press {
             self.pressed_on = path.iter().map(EventTarget::id).collect();
         }
 
@@ -240,12 +250,9 @@ impl EventDispatcher {
                 self.gesture_button = None;
             }
 
-            // What the press was carried over is hovered now. That does not say whether the release was consumed.
+            // What the press was carried over is hovered now.
             if !is_touch && !self.in_press() {
-                let consumed = self.consumed;
-
-                redraw |= self.update_hover(&path, true);
-                self.consumed |= consumed;
+                redraw |= self.hover_after_press(&path, false);
             }
 
             return redraw;
@@ -266,6 +273,19 @@ impl EventDispatcher {
         }
 
         redraw |= self.bubble(&path, &event);
+
+        // Another button gave the press to another view: that is what it is on now.
+        if event.kind == PointerKind::Down
+            && !begins_press
+            && self.captured.as_ref().map(EventTarget::id) != captor
+        {
+            self.pressed_on = path.iter().map(EventTarget::id).collect();
+
+            if !is_touch {
+                redraw |= self.hover_after_press(&path, true);
+                redraw |= self.end_hovers_on_press();
+            }
+        }
 
         if event.kind == PointerKind::Down
             && (self.gesture_button.is_none()
@@ -345,8 +365,8 @@ impl EventDispatcher {
     }
 
     /// Whether the press is the second click that a handler on nothing but `control` waits for, as that of
-    /// `on_double_click` on a button is. A handler around more than the control is not asked: the clicks on one of the
-    /// controls in a row are not those on the row.
+    /// `on_double_click` on a button is, also on one that is decorated. A handler around more than the control is not
+    /// asked: the clicks on one of the controls in a row are not those on the row.
     fn leaves_double_click(
         &self,
         control: &EventTarget,
@@ -363,7 +383,7 @@ impl EventDispatcher {
         let mut inside = control.id();
 
         while let Some(around) = self.tree.parent(inside) {
-            if self.tree.children(around).len() > 1 {
+            if self.tree.content_of(around) != Some(inside) {
                 return false;
             }
 
