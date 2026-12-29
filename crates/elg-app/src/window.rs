@@ -146,8 +146,8 @@ impl WindowDesc {
         self
     }
 
-    /// The largest the user can make the window; `f32::INFINITY` is no limit on that axis. One below the
-    /// [`min_size`](Self::min_size) is that.
+    /// The largest the user can make the window; `f32::INFINITY` is no limit on that axis, as is what is not a number. One
+    /// below the [`min_size`](Self::min_size) is that.
     pub fn max_size(mut self, width: f32, height: f32) -> Self {
         self.max_size = Some(Size::new(width, height));
 
@@ -184,13 +184,20 @@ impl WindowDesc {
                 (size.width.is_finite() && size.height.is_finite())
                     .then(|| (size.width.max(0.0), size.height.max(0.0)))
             }),
-            max_size: self.max_size.map(|size| {
+            max_size: self.max_size.and_then(|size| {
+                let finite = |length: f32| if length.is_finite() { length } else { 0.0 };
                 let least = self.min_size.unwrap_or_default();
+                let least = Size::new(finite(least.width), finite(least.height));
+                let width = longest(size.width, least.width);
+                let height = longest(size.height, least.height);
 
-                (
-                    longest(size.width, least.width),
-                    longest(size.height, least.height),
-                )
+                // The window system is asked for a limit where there is one, and then for one on both axes.
+                (width.is_some() || height.is_some()).then(|| {
+                    (
+                        width.unwrap_or(NO_LIMIT.max(least.width)),
+                        height.unwrap_or(NO_LIMIT.max(least.height)),
+                    )
+                })
             }),
             position: self.position,
             resizable: self.resizable,
@@ -207,18 +214,14 @@ impl WindowDesc {
     }
 }
 
-/// How long a side of a window can be made. A window system counts in whole numbers of pixels, so no limit is one that no
-/// display comes to.
-fn longest(length: f32, least: f32) -> f32 {
-    const NONE: f32 = 100_000.0;
+/// A window system counts in whole numbers of pixels, so no limit is one that no display comes to.
+const NO_LIMIT: f32 = 100_000.0;
 
-    if !length.is_finite() {
-        return NONE;
-    }
+/// How long a side of a window can be made that is at least `least`; none where there is no limit.
+fn longest(length: f32, least: f32) -> Option<f32> {
+    let is_limit = !length.is_nan() && length < NO_LIMIT;
 
-    length
-        .max(if least.is_finite() { least } else { 0.0 })
-        .clamp(1.0, NONE)
+    is_limit.then(|| length.max(least).max(1.0))
 }
 
 /// What a window asks of its content for one frame.
@@ -1004,6 +1007,36 @@ mod opacity_tests {
         assert_eq!(width, 480.0);
         assert!(height.is_finite() && height > 50_000.0);
         assert_eq!(most(window().max_size(-1.0, 0.0)), Some((1.0, 1.0)));
+
+        // No limit on either is none to ask for, and less than nothing is the least there can be.
+        assert_eq!(most(window().max_size(f32::INFINITY, f32::INFINITY)), None);
+        assert_eq!(most(window().max_size(f32::NAN, f32::NAN)), None);
+        assert_eq!(
+            most(
+                window()
+                    .min_size(400.0, 300.0)
+                    .max_size(f32::NEG_INFINITY, 500.0)
+            ),
+            Some((400.0, 500.0))
+        );
+
+        // It is not below the least size, however large that is.
+        assert_eq!(
+            most(
+                window()
+                    .min_size(200_000.0, 300.0)
+                    .max_size(f32::INFINITY, 500.0)
+            ),
+            Some((200_000.0, 500.0))
+        );
+        assert_eq!(
+            most(
+                window()
+                    .min_size(200_000.0, 300.0)
+                    .max_size(150_000.0, 500.0)
+            ),
+            Some((200_000.0, 500.0))
+        );
     }
 
     #[test]
