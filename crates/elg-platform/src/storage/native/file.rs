@@ -32,7 +32,8 @@ type Values = BTreeMap<String, Value>;
 pub struct FileValues {
     /// The folder that has those of the apps; none where the system does not say which it is.
     root: Option<PathBuf>,
-    /// The file that was read last, so that reading a value does not read the file again.
+    /// The file that was read last, so that reading a value does not read the file again. It is held for a moment, and
+    /// never while the lock of a file is waited for.
     read: Mutex<Option<ReadFile>>,
 }
 
@@ -84,15 +85,17 @@ impl FileValues {
     /// Gives the values of `app` to `use_values`, from the file where it changed since it was read.
     fn with_values<R>(&self, app: &AppId, use_values: impl FnOnce(&Values) -> R) -> Result<R> {
         let path = self.file(app)?;
-        let mut read = self.lock_read();
 
-        if let Some(read) = &*read
+        if let Some(read) = &*self.lock_read()
             && read.path == path
             && read.stamp == stamp(&path)
         {
             return Ok(use_values(&read.values));
         }
 
+        // `read` is free from here on: a thread that writes has the lock of the file as it takes `read`, so one that
+        // waited for that lock with `read` in its hands would hold up both.
+        //
         // What another program does to the file meanwhile can keep it from being opened, on Windows above all. With the
         // lock nobody does.
         let (stamp, values) = load(&path).or_else(|error| match lock(&path) {
@@ -101,7 +104,8 @@ impl FileValues {
         })?;
         let answer = use_values(&values);
 
-        *read = Some(ReadFile {
+        // A thread may have put a later file here meanwhile. Its stamp tells the next one to read that again.
+        *self.lock_read() = Some(ReadFile {
             path,
             stamp,
             values,
@@ -601,7 +605,8 @@ mod tests {
         let is_writing = Arc::downgrade(&writing);
 
         std::thread::scope(|scope| {
-            for reader in &readers {
+            // The last is a thread of the program that writes.
+            for reader in readers.iter().chain([&writer]) {
                 let is_writing = is_writing.clone();
 
                 scope.spawn(move || {
@@ -610,6 +615,8 @@ mod tests {
                     }
                 });
             }
+
+            let writer = &writer;
 
             scope.spawn(move || {
                 for number in 0..100 {
@@ -624,6 +631,40 @@ mod tests {
         for reader in &readers {
             assert_eq!(reader.get(&notes(), "a").unwrap(), None);
         }
+    }
+
+    #[test]
+    fn a_thread_that_waits_to_read_the_file_does_not_hold_up_the_one_that_writes_it() {
+        let folder = Folder::new();
+        let store = folder.open();
+
+        store.set(&notes(), "a", &1.into()).unwrap();
+
+        let good = fs::read(folder.file()).unwrap();
+
+        std::thread::scope(|scope| {
+            // As a thread that writes has it, with a file that can't be read meanwhile.
+            let writing = lock(&folder.file()).unwrap();
+
+            fs::write(folder.file(), "").unwrap();
+
+            let reading = scope.spawn(|| store.get(&notes(), "a"));
+
+            std::thread::sleep(Duration::from_millis(100));
+
+            // What was written is kept in memory before the file is given back.
+            let begun = Instant::now();
+
+            drop(store.lock_read());
+
+            let waited = begun.elapsed();
+
+            fs::write(folder.file(), good).unwrap();
+            drop(writing);
+
+            assert_eq!(reading.join().unwrap(), Ok(Some(1.into())));
+            assert!(waited < LOCK_TIMEOUT / 2, "{waited:?}");
+        });
     }
 
     #[cfg(unix)]
