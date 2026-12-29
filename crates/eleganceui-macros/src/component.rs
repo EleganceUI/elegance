@@ -3,7 +3,8 @@
 // becomes a struct `Name` whose props are set by builder methods (named arguments in elg!),
 // and which is a Component once every required prop is set. Required props are type
 // parameters that start as `Missing`, so a missing one is a compile error. A prop `children: Children`
-// takes the block, and is empty without one. A `derive` or an `ext` under the attribute is the struct's.
+// takes the block, and is empty without one. A prop `on_remove: impl Fn()` takes any closure, which the component
+// keeps in an `Rc`; the body has one that it can clone. A `derive` or an `ext` under the attribute is the struct's.
 //
 // On an impl or a trait it is `methods.rs` that expands it.
 
@@ -14,7 +15,10 @@ use syn::{FnArg, Item, ItemFn, Pat, Token, Type, parse::Parser, punctuated::Punc
 
 struct Prop {
     name: syn::Ident,
+    /// What the component keeps.
     ty: Type,
+    /// What it is asked for as, where it is a closure.
+    closure: Option<Closure>,
     default: Option<TokenStream>,
     /// The `#[ext(..)]` of a `ViewModifiers`: the families that it takes.
     ext: Vec<syn::Attribute>,
@@ -35,8 +39,146 @@ pub(crate) fn prop_inner(ty: &Type) -> Option<&Type> {
     }
 }
 
+/// A prop that is a closure: `impl Fn(Id) -> bool`, or an `Option` of one.
+struct Closure {
+    arguments: Vec<Type>,
+    output: syn::ReturnType,
+    optional: bool,
+}
+
+impl Closure {
+    /// The closure that a prop of the type `ty` is. An `impl` of anything else is an error.
+    fn of(ty: &Type) -> syn::Result<Option<Self>> {
+        let inner = option_of(ty);
+        let Type::ImplTrait(asked) = inner.unwrap_or(ty) else {
+            return Ok(None);
+        };
+        let other = || {
+            syn::Error::new_spanned(
+                asked,
+                "a prop is of one type, or a closure, `impl Fn(..)`: the component may call it any number of times",
+            )
+        };
+        let mut found = None;
+
+        for bound in &asked.bounds {
+            let syn::TypeParamBound::Trait(bound) = bound else {
+                continue;
+            };
+            let Some(last) = bound.path.segments.last() else {
+                return Err(other());
+            };
+
+            match (&last.arguments, last.ident.to_string().as_str()) {
+                (syn::PathArguments::Parenthesized(call), "Fn") => {
+                    found = Some(Self {
+                        arguments: call.inputs.iter().cloned().collect(),
+                        output: call.output.clone(),
+                        optional: inner.is_some(),
+                    });
+                }
+                (syn::PathArguments::None, "Clone") => {}
+                _ => return Err(other()),
+            }
+        }
+
+        found.map(Some).ok_or_else(other)
+    }
+
+    fn call(&self) -> TokenStream {
+        let (arguments, output) = (&self.arguments, &self.output);
+
+        quote!(::std::ops::Fn(#(#arguments),*) #output)
+    }
+
+    /// What the component keeps.
+    fn kept(&self) -> Type {
+        let call = self.call();
+
+        if self.optional {
+            syn::parse_quote!(::std::option::Option<::std::rc::Rc<dyn #call>>)
+        } else {
+            syn::parse_quote!(::std::rc::Rc<dyn #call>)
+        }
+    }
+
+    /// What the function of the body is given.
+    fn given(&self) -> Type {
+        let call = self.call();
+        let closure = quote!(impl #call + ::std::clone::Clone + 'static);
+
+        if self.optional {
+            syn::parse_quote!(::std::option::Option<#closure>)
+        } else {
+            syn::parse_quote!(#closure)
+        }
+    }
+
+    /// The setter's parameter type and the conversion to what is kept. The parameter is the closure itself, also
+    /// where it is optional, so that what it is given needs no types.
+    fn setter_input(&self) -> (TokenStream, TokenStream) {
+        let call = self.call();
+        let kept = quote!(::std::rc::Rc::new(value));
+
+        (
+            quote!(impl #call + 'static),
+            if self.optional {
+                quote!(::std::option::Option::Some(#kept))
+            } else {
+                kept
+            },
+        )
+    }
+
+    /// The closure for the body, which calls the one that is kept as `field`.
+    fn argument(&self, field: &syn::Ident) -> TokenStream {
+        let names: Vec<_> = (0..self.arguments.len())
+            .map(|i| format_ident!("__a{}", i))
+            .collect();
+        let arguments = &self.arguments;
+        let calls = quote!(move |#(#names: #arguments),*| __call(#(#names),*));
+
+        if self.optional {
+            quote!(::std::clone::Clone::clone(&self.#field).map(|__call| #calls))
+        } else {
+            quote!({
+                let __call = ::std::clone::Clone::clone(&self.#field);
+
+                #calls
+            })
+        }
+    }
+
+    /// What a closure is that is given as the default: `|| {}`, or `.none` where it is optional.
+    fn default(&self, value: Option<TokenStream>, at: &Type) -> syn::Result<TokenStream> {
+        match value {
+            None if self.optional => Ok(quote!(::std::option::Option::None)),
+            // One that does nothing.
+            None if matches!(self.output, syn::ReturnType::Default) => {
+                let ignored = self.arguments.iter().map(|_| quote!(_));
+
+                Ok(quote!(::std::rc::Rc::new(|#(#ignored),*| {})))
+            }
+            None => Err(syn::Error::new_spanned(
+                at,
+                "a closure that returns something has no default of its own: `#[prop(default = || ..)]`",
+            )),
+            Some(value) if self.optional => {
+                Ok(quote!(::std::option::Option::Some(::std::rc::Rc::new(#value))))
+            }
+            Some(value) => Ok(quote!(::std::rc::Rc::new(#value))),
+        }
+    }
+}
+
 /// The setter's parameter type and the conversion to the prop's type.
-fn setter_input(ty: &Type) -> (TokenStream, TokenStream) {
+fn setter_input(prop: &Prop) -> (TokenStream, TokenStream) {
+    if let Some(closure) = &prop.closure {
+        return closure.setter_input();
+    }
+
+    let ty = &prop.ty;
+
     match prop_inner(ty) {
         Some(inner) => (
             quote!(impl ::eleganceui::IntoProp<#inner>),
@@ -46,19 +188,27 @@ fn setter_input(ty: &Type) -> (TokenStream, TokenStream) {
     }
 }
 
-fn option_inner(ty: &Type) -> bool {
-    if let Type::Path(path) = ty
-        && let Some(last) = path.path.segments.last()
-    {
-        return last.ident == "Option"
-            && matches!(last.arguments, syn::PathArguments::AngleBracketed(_));
+/// `Option<T>` -> `T`.
+fn option_of(ty: &Type) -> Option<&Type> {
+    let Type::Path(path) = ty else { return None };
+    let last = path.path.segments.last()?;
+    let syn::PathArguments::AngleBracketed(args) = &last.arguments else {
+        return None;
+    };
+
+    match args.args.first() {
+        Some(syn::GenericArgument::Type(inner)) if last.ident == "Option" => Some(inner),
+        _ => None,
     }
-    false
 }
 
 // `#[prop(default)]` or `#[prop(default = expr)]`, where `expr` may use the DSL's leading-dot
 // names: `#[prop(default = .compact)]`, `#[prop(default = Font::platform(12.0, .bold))]`.
-fn prop_default(attrs: &mut Vec<syn::Attribute>, ty: &Type) -> syn::Result<Option<TokenStream>> {
+fn prop_default(
+    attrs: &mut Vec<syn::Attribute>,
+    ty: &Type,
+    closure: Option<&Closure>,
+) -> syn::Result<Option<TokenStream>> {
     let mut default: Option<TokenStream> = None;
     let mut error: Option<syn::Error> = None;
     attrs.retain(|attr| {
@@ -89,6 +239,13 @@ fn prop_default(attrs: &mut Vec<syn::Attribute>, ty: &Type) -> syn::Result<Optio
                             rewritten
                         }
                     };
+
+                    if let Some(closure) = closure {
+                        default = Some(closure.default(Some(value), ty)?);
+
+                        return Ok(());
+                    }
+
                     // Converted as the setter converts, so `default = "Untitled"` works for both
                     // `Prop<String>` and `String`; a lone `.name` converts into the prop's type.
                     default = Some(match (prop_inner(ty), is_dot) {
@@ -98,6 +255,8 @@ fn prop_default(attrs: &mut Vec<syn::Attribute>, ty: &Type) -> syn::Result<Optio
                         (None, true) => quote!(<#ty as ::std::convert::From<_>>::from(#value)),
                         (None, false) => quote!(::std::convert::Into::<#ty>::into(#value)),
                     });
+                } else if let Some(closure) = closure {
+                    default = Some(closure.default(None, ty)?);
                 } else {
                     default = Some(quote!(::std::default::Default::default()));
                 }
@@ -177,7 +336,8 @@ fn of_function(attr: TokenStream, mut function: ItemFn) -> syn::Result<TokenStre
                 "components are functions, not methods",
             ));
         };
-        let default = prop_default(&mut typed.attrs, &typed.ty)?;
+        let closure = Closure::of(&typed.ty)?;
+        let default = prop_default(&mut typed.attrs, &typed.ty, closure.as_ref())?;
         // What a `ViewModifiers` takes is said to the derives, which are on the struct.
         let ext = take_attributes(&mut typed.attrs, "ext");
         let Pat::Ident(pat) = typed.pat.as_ref() else {
@@ -186,9 +346,15 @@ fn of_function(attr: TokenStream, mut function: ItemFn) -> syn::Result<TokenStre
                 "a prop is a plain name: `title: String`",
             ));
         };
-        let ty = (*typed.ty).clone();
         let default =
-            default.or_else(|| option_inner(&ty).then(|| quote!(::std::option::Option::None)));
+            default.or_else(|| option_of(&typed.ty).map(|_| quote!(::std::option::Option::None)));
+        let ty = match &closure {
+            Some(closure) => {
+                *typed.ty = closure.given();
+                closure.kept()
+            }
+            None => (*typed.ty).clone(),
+        };
         // A component made without a block has no children, and one that is given no modifiers has none.
         let default = default.or_else(|| {
             (is_type(&ty, "Children") || is_type(&ty, "ViewModifiers"))
@@ -197,6 +363,7 @@ fn of_function(attr: TokenStream, mut function: ItemFn) -> syn::Result<TokenStre
         props.push(Prop {
             name: pat.ident.clone(),
             ty,
+            closure,
             default,
             ext,
             of_the_body: true,
@@ -232,6 +399,7 @@ fn of_function(attr: TokenStream, mut function: ItemFn) -> syn::Result<TokenStre
         props.push(Prop {
             name: kept.clone(),
             ty: syn::parse_quote!(::eleganceui::__private::ViewModifiers),
+            closure: None,
             default: Some(quote!(::std::default::Default::default())),
             ext: Vec::new(),
             of_the_body: false,
@@ -312,7 +480,7 @@ fn of_function(attr: TokenStream, mut function: ItemFn) -> syn::Result<TokenStre
     let setters = set().map(|(i, p)| {
         let field = &p.name;
         let ty = &p.ty;
-        let (input, convert) = setter_input(ty);
+        let (input, convert) = setter_input(p);
         let moved = props.iter().filter(|q| q.name != p.name).map(|q| {
             let f = &q.name;
             quote!(#f: self.#f)
@@ -337,11 +505,13 @@ fn of_function(attr: TokenStream, mut function: ItemFn) -> syn::Result<TokenStre
         }
     });
 
-    let dot_helpers = set().filter_map(|(_, p)| {
-        crate::methods::target(&p.ty, &[], crate::methods::Mode::Facade).map(|target| {
-            crate::methods::helper(&p.name, 0, &target, &vis, &[], crate::methods::Mode::Facade)
-        })
-    });
+    let dot_helpers = set()
+        .filter(|(_, p)| p.closure.is_none())
+        .filter_map(|(_, p)| {
+            crate::methods::target(&p.ty, &[], crate::methods::Mode::Facade).map(|target| {
+                crate::methods::helper(&p.name, 0, &target, &vis, &[], crate::methods::Mode::Facade)
+            })
+        });
 
     let children = props
         .iter()
@@ -360,7 +530,11 @@ fn of_function(attr: TokenStream, mut function: ItemFn) -> syn::Result<TokenStre
         .filter_map(|(i, p)| param_of(i).map(|_| &p.ty));
     let args = props.iter().filter(|p| p.of_the_body).map(|p| {
         let field = &p.name;
-        quote!(::std::clone::Clone::clone(&self.#field))
+
+        match &p.closure {
+            Some(closure) => closure.argument(field),
+            None => quote!(::std::clone::Clone::clone(&self.#field)),
+        }
     });
     let body = quote!(#body_fn(#(#args),*));
     let body = if keeps_modifiers {
@@ -450,6 +624,28 @@ mod tests {
             out.contains("Into :: < String > :: into (\"Untitled\")"),
             "{out}"
         );
+    }
+
+    #[test]
+    fn a_prop_of_an_impl_is_a_closure_that_can_be_called_again() {
+        let error = |prop: proc_macro2::TokenStream| {
+            expand_inner(quote!(), quote!(fn Row(#prop) -> impl IntoView {}))
+                .expect_err("it is no prop")
+                .to_string()
+        };
+
+        for prop in [
+            quote!(action: impl FnMut()),
+            quote!(action: Option<impl FnOnce()>),
+            quote!(content: impl IntoView),
+            quote!(action: impl Fn() + Send),
+        ] {
+            assert!(error(prop.clone()).contains("`impl Fn(..)`"), "{prop}");
+        }
+
+        let answer = error(quote!(#[prop(default)] asks: impl Fn() -> bool));
+
+        assert!(answer.contains("no default of its own"), "{answer}");
     }
 
     #[test]
