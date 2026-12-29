@@ -1,9 +1,10 @@
 //! Which app the thread saves for, and what keeps its values.
 
-use super::{AppId, StorageBackend};
+use super::handle::unsupported;
+use super::{AppId, Storage, StorageBackend};
 use elg_core::{Error, ErrorKind, Result};
-use std::cell::{OnceCell, RefCell};
-use std::sync::Arc;
+use std::cell::RefCell;
+use std::sync::{Arc, OnceLock};
 
 /// Whose values are kept, and by what.
 #[derive(Clone, Default)]
@@ -17,8 +18,10 @@ pub struct AppStorage {
 
 thread_local! {
     static CURRENT: RefCell<AppStorage> = RefCell::default();
-    static SYSTEM: OnceCell<Option<Arc<dyn StorageBackend>>> = const { OnceCell::new() };
 }
+
+/// What the system has, which is one for all threads: so the values of a session are the same on each of them.
+static SYSTEM: OnceLock<Option<Arc<dyn StorageBackend>>> = OnceLock::new();
 
 /// Makes `storage` the one that this thread uses from now on.
 pub fn use_storage(storage: AppStorage) {
@@ -36,30 +39,34 @@ pub fn current_storage() -> AppStorage {
 /// Ends the run of the app: the values of its session go, where no tab keeps them. What it saved can be used after
 /// the run as before it.
 pub fn end_session() {
-    if let Some(backend) = backend_of(&current_storage()) {
+    if let Some(backend) = system_or_own() {
         backend.end_session();
     }
 }
 
-fn backend_of(storage: &AppStorage) -> Option<Arc<dyn StorageBackend>> {
-    storage.backend.clone().or_else(|| {
-        SYSTEM.with(|system| {
-            system
-                .get_or_init(crate::system::system_storage_backend)
-                .clone()
-        })
+/// The backend that was given to this thread, or that of the system.
+pub(super) fn system_or_own() -> Option<Arc<dyn StorageBackend>> {
+    current_storage().backend.or_else(|| {
+        SYSTEM
+            .get_or_init(crate::system::system_storage_backend)
+            .clone()
     })
 }
 
-/// Asks the backend for the values of the app.
+/// Asks the backend for the values of the app: those of `storage`, or of the app that this thread saves for.
 pub(super) fn with_backend<R>(
+    storage: Option<&Storage>,
     ask: impl FnOnce(&dyn StorageBackend, &AppId) -> Result<R>,
 ) -> Result<R> {
+    if let Some(storage) = storage {
+        return ask(storage.backend.as_ref(), &storage.id);
+    }
+
     let id = current_storage().id.unwrap_or_else(|| {
         Err(Error::new(
             ErrorKind::Usage,
-            "the storage needs the id of the app, which App::id(\"com.example.notes\") gives it, and is used on the \
-             UI thread",
+            "the storage needs the id of the app, which App::id(\"com.example.notes\") gives it on the UI thread; \
+             another thread uses a Storage",
         ))
     })?;
 
@@ -68,12 +75,7 @@ pub(super) fn with_backend<R>(
 
 /// Asks the backend for what is not kept by the id of the app.
 pub(super) fn with_any_backend<R>(ask: impl FnOnce(&dyn StorageBackend) -> Result<R>) -> Result<R> {
-    let backend = backend_of(&current_storage()).ok_or_else(|| {
-        Error::new(
-            ErrorKind::Platform,
-            "the storage is not supported on this platform",
-        )
-    })?;
+    let backend = system_or_own().ok_or_else(unsupported)?;
 
     ask(backend.as_ref())
 }

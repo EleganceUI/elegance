@@ -13,7 +13,7 @@ use elg_platform::storage::database::{
     DatabaseError, Query, Record, Schema, Transaction, checks, database,
 };
 use elg_platform::storage::web::{Cookie, SameSite};
-use elg_platform::storage::{Secret, SecretError};
+use elg_platform::storage::{Secret, SecretError, Storage};
 use elg_test::{
     FakeClipboard, FakeDesktop, FakeStorage, Pixels, TestClock, TestWindow, TestWindowOptions,
 };
@@ -508,6 +508,38 @@ fn the_databases_of_the_fake_storage_pass_the_checks_of_every_backend() {
 
 fn notes() -> Schema {
     Schema::new(|first| first.add_table("notes", "id"))
+}
+
+#[test]
+fn a_thread_that_is_handed_a_storage_of_the_test_saves_to_the_fake_one() {
+    let fake = FakeStorage::new();
+    let _installed = fake.install();
+    let storage = Storage::new("com.example.test").unwrap();
+
+    let worker = std::thread::spawn(move || {
+        storage.kv().set("theme", "dark").unwrap();
+        block_on(storage.secure().set("token", "secret")).unwrap();
+
+        let notes = block_on(storage.database("notes", notes())).unwrap();
+
+        block_on(notes.put("notes", Record::new().with("id", 7))).unwrap();
+        notes
+    });
+    let notes = worker.join().unwrap();
+
+    assert_eq!(storage::kv().get("theme"), Ok(Some("dark".to_owned())));
+    assert_eq!(
+        block_on(storage::secure().get("token")),
+        Ok(Some(Secret::from("secret")))
+    );
+    assert_eq!(block_on(notes.count("notes", Query::all())), Ok(1));
+
+    fake.set_database_error(Some(DatabaseError::Full));
+
+    assert_eq!(
+        block_on(notes.count("notes", Query::all())),
+        Err(DatabaseError::Full)
+    );
 }
 
 /// Adds a note as it appears, and shows how many there are.

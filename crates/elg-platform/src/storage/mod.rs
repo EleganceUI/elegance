@@ -8,8 +8,9 @@
 //!
 //! What one platform alone has is in a module of its own, which is in every build: [`web`] has the cookies of a page.
 //!
-//! Everything is saved under the [`AppId`] of the app, and is called on the thread that gave the app its id: the UI
-//! thread, before the app runs as well, so that what was saved can say how its first window looks.
+//! Everything is saved under the [`AppId`] of the app. The functions are for the thread that gave the app its id: the
+//! UI thread, before the app runs as well, so that what was saved can say how its first window looks. A [`Storage`] is
+//! for every other thread, and for a program that has no app.
 
 mod answer;
 mod app_id;
@@ -17,6 +18,7 @@ mod backend;
 mod current;
 pub mod database;
 mod folder;
+mod handle;
 mod memory;
 mod secret;
 mod secure;
@@ -33,6 +35,7 @@ pub use app_id::AppId;
 pub use backend::{KeyValues, SecretStore, StorageBackend};
 pub use current::{AppStorage, current_storage, end_session, use_storage};
 pub use folder::user_data_root;
+pub use handle::Storage;
 pub use memory::MemoryValues;
 pub use secret::{MAX_SECRET_BYTES, Secret, SecretError};
 pub use secure::{MAX_SECRET_KEY_BYTES, SecretAnswer, SecureStorage, secure};

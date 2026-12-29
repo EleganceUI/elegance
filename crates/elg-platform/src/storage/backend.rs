@@ -28,7 +28,7 @@ pub trait KeyValues: Send + Sync {
 /// Secrets that are kept by key, those of each app apart from the others'. The keys and the sizes were checked by the
 /// caller.
 ///
-/// It is asked on the UI thread and returns at once. The answer goes to the reply when it is there, in the order of the
+/// It is asked on any thread and returns at once. The answer goes to the reply when it is there, in the order of the
 /// calls. No error has a part of a secret.
 pub trait SecretStore: Send + Sync {
     /// The secret of `key`, and none where it has none.
@@ -41,7 +41,7 @@ pub trait SecretStore: Send + Sync {
     fn remove(&self, app: &AppId, key: &str, reply: Reply<Result<(), SecretError>>);
 }
 
-/// Where the values of apps are kept on a system. It is asked on the UI thread, which waits for the answer.
+/// Where the values of apps are kept on a system. It is asked on any thread, which waits for the answer.
 pub trait StorageBackend: Send + Sync {
     /// The values that are there the next time the app runs.
     fn saved(&self) -> &dyn KeyValues;

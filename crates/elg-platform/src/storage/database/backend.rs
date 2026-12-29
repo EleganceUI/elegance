@@ -2,12 +2,17 @@
 
 use super::{DatabaseError, Record};
 use crate::storage::{AppId, Reply};
-use std::rc::Rc;
 use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, DatabaseError>;
 
-/// The databases of apps, those of each app apart from the others'. It is asked on the UI thread, and returns at once.
+/// An open database as a backend gives it. Any thread can use it, but in a browser, where it belongs to the page.
+#[cfg(not(target_arch = "wasm32"))]
+pub type OpenDatabase = Box<dyn DatabaseConnection + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+pub type OpenDatabase = Box<dyn DatabaseConnection>;
+
+/// The databases of apps, those of each app apart from the others'. It is asked on any thread, and returns at once.
 pub trait DatabaseBackend: Send + Sync {
     /// Opens the database `name`, which has only lower case letters, digits and `_`, and makes it where it is not there.
     /// It is brought to the last version of `upgrade` first, by the versions that it has not had, all of them or none.
@@ -21,7 +26,7 @@ pub trait DatabaseBackend: Send + Sync {
         name: &str,
         upgrade: Upgrade,
         opened: Reply<Result<()>>,
-    ) -> Result<Rc<dyn DatabaseConnection>>;
+    ) -> Result<OpenDatabase>;
 }
 
 /// An open database, which is closed when this is dropped. The calls are carried out in their order.

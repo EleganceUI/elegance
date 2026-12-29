@@ -10,8 +10,8 @@
 
 use super::dom::{self, js_error};
 use crate::storage::database::{
-    Alteration, DatabaseBackend, DatabaseConnection, DatabaseError, Record, Rewrite, Row, Scan,
-    Upgrade, Write,
+    Alteration, DatabaseBackend, DatabaseConnection, DatabaseError, OpenDatabase, Record, Rewrite,
+    Row, Scan, Upgrade, Write,
 };
 use crate::storage::{Answer, AppId, Reply, answer};
 use elg_core::Error;
@@ -61,7 +61,7 @@ impl DatabaseBackend for IndexedDatabases {
         name: &str,
         upgrade: Upgrade,
         opened: Reply<Result<()>>,
-    ) -> Result<Rc<dyn DatabaseConnection>> {
+    ) -> Result<OpenDatabase> {
         let request = factory()?
             .open_with_u32(&format!("{}/{name}", app.folded()), upgrade.version())
             .map_err(failed)?;
@@ -83,7 +83,7 @@ impl DatabaseBackend for IndexedDatabases {
             }
         });
 
-        Ok(Rc::new(WebConnection { state }))
+        Ok(Box::new(WebConnection { state }))
     }
 }
 

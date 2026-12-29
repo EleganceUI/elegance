@@ -3,8 +3,8 @@
 use crate::clock;
 use elg_core::{Error, ErrorKind, Result};
 use elg_platform::storage::database::{
-    DatabaseBackend, DatabaseConnection, DatabaseError, MemoryDatabases, Record, Scan, Upgrade,
-    Write,
+    DatabaseBackend, DatabaseConnection, DatabaseError, MemoryDatabases, OpenDatabase, Record,
+    Scan, Upgrade, Write,
 };
 use elg_platform::storage::web::{Cookie, CookieJar, Expiry};
 use elg_platform::storage::{
@@ -13,7 +13,6 @@ use elg_platform::storage::{
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
@@ -232,7 +231,7 @@ struct FakeDatabases {
 }
 
 struct FakeConnection {
-    connection: Rc<dyn DatabaseConnection>,
+    connection: OpenDatabase,
     error: Arc<Mutex<Option<DatabaseError>>>,
 }
 
@@ -247,12 +246,12 @@ impl DatabaseBackend for FakeDatabases {
         name: &str,
         upgrade: Upgrade,
         opened: Reply<DatabaseResult<()>>,
-    ) -> DatabaseResult<Rc<dyn DatabaseConnection>> {
+    ) -> DatabaseResult<OpenDatabase> {
         if let Some(error) = lock(&self.error).clone() {
             return Err(error);
         }
 
-        Ok(Rc::new(FakeConnection {
+        Ok(Box::new(FakeConnection {
             connection: self.databases.open(app, name, upgrade, opened)?,
             error: self.error.clone(),
         }))

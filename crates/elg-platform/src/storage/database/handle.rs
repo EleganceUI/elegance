@@ -1,12 +1,17 @@
 //! The database that an app uses.
 
 use super::schema::{Tables, is_name};
-use super::{DatabaseConnection, DatabaseError, Key, Query, Record, Scan, Schema, Transaction};
+use super::{DatabaseError, Key, OpenDatabase, Query, Record, Scan, Schema, Transaction};
+use crate::storage::Storage;
 use crate::storage::answer::{Answer, Reply, answer, answer_by};
 use crate::storage::current::with_backend;
 use elg_core::Error;
 use std::fmt;
-use std::rc::Rc;
+// A database of a browser belongs to the page, which has one thread.
+#[cfg(target_arch = "wasm32")]
+use std::rc::Rc as Shared;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Arc as Shared;
 
 type Result<T> = std::result::Result<T, DatabaseError>;
 
@@ -19,12 +24,17 @@ pub type DatabaseAnswer<T> = Answer<Result<T>>;
 /// removes the folder at once can fail there.
 ///
 /// Every call answers later: on a desktop the database has a thread of its own, so that a large query holds up no
-/// frame. A call begins before it is awaited, and the calls are carried out in their order.
+/// frame. A call begins before it is awaited, and the calls are carried out in their order. Any thread can call it but
+/// in a browser, where it stays on that of the page.
 #[derive(Clone)]
 pub struct Database {
-    name: Rc<str>,
-    tables: Rc<Tables>,
-    connection: Rc<dyn DatabaseConnection>,
+    open: Shared<Open>,
+}
+
+struct Open {
+    name: String,
+    tables: Tables,
+    connection: OpenDatabase,
 }
 
 /// Opens the database `name` of the app, and makes it where it is not there. One that an earlier version of the app
@@ -50,7 +60,16 @@ pub struct Database {
 /// # }
 /// ```
 pub fn database(name: &str, schema: Schema) -> impl Future<Output = Result<Database>> + use<> {
-    let opening = open(name, schema);
+    open_database(None, name, schema)
+}
+
+/// Opens the database of `storage`, or of the app that this thread saves for.
+pub(in crate::storage) fn open_database(
+    storage: Option<&Storage>,
+    name: &str,
+    schema: Schema,
+) -> impl Future<Output = Result<Database>> + use<> {
+    let opening = open(storage, name, schema);
 
     async move {
         let (database, opened) = opening?;
@@ -62,7 +81,11 @@ pub fn database(name: &str, schema: Schema) -> impl Future<Output = Result<Datab
 }
 
 /// Begins to open a database, and says when it is.
-fn open(name: &str, schema: Schema) -> Result<(Database, DatabaseAnswer<()>)> {
+fn open(
+    storage: Option<&Storage>,
+    name: &str,
+    schema: Schema,
+) -> Result<(Database, DatabaseAnswer<()>)> {
     if !is_name(name) {
         return Err(Error::usage(format!(
             "{name:?} is no name of a database: it has letters, digits and '_', and at most 64 of them"
@@ -75,7 +98,7 @@ fn open(name: &str, schema: Schema) -> Result<(Database, DatabaseAnswer<()>)> {
     let name = name.to_ascii_lowercase();
     let (reply, opened) = answer(Err(stopped()));
 
-    let connection = with_backend(|backend, app| {
+    let connection = with_backend(storage, |backend, app| {
         let databases = backend
             .databases()
             .ok_or_else(|| Error::platform("databases are not supported on this platform"))?;
@@ -83,9 +106,11 @@ fn open(name: &str, schema: Schema) -> Result<(Database, DatabaseAnswer<()>)> {
         Ok(databases.open(app, &name, upgrade, reply))
     })??;
     let database = Database {
-        name: name.into(),
-        tables: Rc::new(tables),
-        connection,
+        open: Shared::new(Open {
+            name,
+            tables,
+            connection,
+        }),
     };
 
     Ok((database, opened))
@@ -120,7 +145,7 @@ impl Database {
         });
 
         match self.scan(table, query) {
-            Ok(Some(scan)) => self.connection.count(scan, reply),
+            Ok(Some(scan)) => self.open.connection.count(scan, reply),
             Ok(None) => self.answer_nothing(0, reply),
             Err(error) => reply.send(Err(error)),
         }
@@ -142,9 +167,9 @@ impl Database {
     pub fn commit(&self, transaction: Transaction) -> DatabaseAnswer<()> {
         let (reply, answer) = answer(Err(stopped()));
 
-        match transaction.into_writes(&self.tables) {
-            Ok(writes) if writes.is_empty() => self.connection.check(reply),
-            Ok(writes) => self.connection.write(writes, reply),
+        match transaction.into_writes(&self.open.tables) {
+            Ok(writes) if writes.is_empty() => self.open.connection.check(reply),
+            Ok(writes) => self.open.connection.write(writes, reply),
             Err(error) => reply.send(Err(error)),
         }
 
@@ -153,7 +178,7 @@ impl Database {
 
     fn read(&self, table: &str, query: Query, reply: Reply<Result<Vec<Record>>>) {
         match self.scan(table, query) {
-            Ok(Some(scan)) => self.connection.read(scan, reply),
+            Ok(Some(scan)) => self.open.connection.read(scan, reply),
             Ok(None) => self.answer_nothing(Vec::new(), reply),
             Err(error) => reply.send(Err(error)),
         }
@@ -166,11 +191,12 @@ impl Database {
             reply.send(checked.map(|()| nothing));
         });
 
-        self.connection.check(checked);
+        self.open.connection.check(checked);
     }
 
     fn scan(&self, table: &str, query: Query) -> Result<Option<Scan>> {
         let shape = self
+            .open
             .tables
             .get(table)
             .ok_or_else(|| Error::usage(format!("the database has no table {table:?}")))?;
@@ -182,14 +208,14 @@ impl Database {
 /// Two are equal where one is a clone of the other, so that a `State` can have one.
 impl PartialEq for Database {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.connection, &other.connection)
+        Shared::ptr_eq(&self.open, &other.open)
     }
 }
 
 impl fmt::Debug for Database {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Database")
-            .field("name", &self.name)
+            .field("name", &self.open.name)
             .finish_non_exhaustive()
     }
 }
