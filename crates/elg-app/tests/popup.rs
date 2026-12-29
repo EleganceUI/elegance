@@ -4,6 +4,7 @@
 mod common;
 
 use common::*;
+use elg_animation::{Animation, Transition};
 use elg_app::{
     AppHandle, Built, FrameRequest, InputEvent, ViewContent, WindowContent, WindowDesc,
     WindowHandle,
@@ -13,10 +14,10 @@ use elg_platform::Event;
 use elg_reactive::{State, effect};
 use elg_ui::FloatingOverflow;
 use elg_ui::{EventExt, LayoutExt, OverlayExt, StyleExt};
-use elg_ui::{FloatingOptions, IntoView, Rectangle, ShapeExt, ZStack};
+use elg_ui::{FloatingOptions, IntoView, PopupMotion, Rectangle, ShapeExt, ZStack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A view's content that lets the test act as the turns of the loop go by.
 struct Scripted {
@@ -227,6 +228,80 @@ fn what_the_content_of_a_popup_makes_ends_with_the_popup() {
     });
 
     assert_same(&counts);
+}
+
+/// How many windows of popups were destroyed two turns after a popup with this motion closed, and once the run is over.
+fn destroyed_after_closing(motion: PopupMotion) -> (usize, usize) {
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let shown = State::new(false);
+    let toggle = shown;
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let soon = Rc::new(Cell::new(0));
+    let noted = soon.clone();
+    let closed_at = Cell::new(None);
+    let view = Rectangle
+        .frame(50.0, 20.0)
+        .floating(
+            shown.binding(),
+            || Rectangle.fill(Color::hex(0x0A84FF)).frame(80.0, 40.0),
+            FloatingOptions {
+                motion: Some(motion),
+                ..FloatingOptions::default()
+            },
+        )
+        .into_view();
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Popups").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(view),
+            turns: 0,
+            act: Box::new(move |turn| {
+                match turn {
+                    2 => toggle.set(true),
+                    6 => {
+                        toggle.set(false);
+                        closed_at.set(Some(Instant::now()));
+                    }
+                    8 => noted.set(log.destroyed.borrow().len()),
+                    _ => {}
+                }
+
+                if closed_at
+                    .get()
+                    .is_some_and(|at| turn > 8 && at.elapsed() > Duration::from_secs(1))
+                {
+                    handle.quit();
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    (soon.get(), h.control.destroyed.borrow().len())
+}
+
+#[test]
+fn the_window_of_a_popup_stays_until_its_content_has_gone_with_its_motion() {
+    if !have_gpu() {
+        return;
+    }
+
+    let fades = PopupMotion::new(Transition::opacity(), Animation::linear(0.3));
+
+    // The window of the app is destroyed as well, at the end.
+    assert_eq!(destroyed_after_closing(PopupMotion::none()), (1, 2));
+    assert_eq!(destroyed_after_closing(fades), (0, 2));
 }
 
 #[test]

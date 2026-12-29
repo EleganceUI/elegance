@@ -10,6 +10,7 @@ impl Run<'_> {
         elg_core::elg_zone!("popups");
 
         self.check_focus();
+        self.take_away_popups_that_left();
 
         let parents: Vec<(WindowId, Vec<PopupOp>)> = self
             .live
@@ -124,6 +125,8 @@ impl Run<'_> {
             menu: request.menu,
             level: request.level,
             on_close: request.on_close.clone(),
+            exit: request.exit.clone(),
+            leaving: false,
             scope: Some(scope),
             frame: (0.0, 0.0, 1.0, 1.0),
             stale: true,
@@ -148,7 +151,49 @@ impl Run<'_> {
             return;
         };
 
-        self.destroy_popup(index);
+        self.dismiss_popup(index);
+    }
+
+    /// Takes a popup away: at once where its content has no motion or is not in its own window, and else once that
+    /// has gone.
+    pub(super) fn dismiss_popup(&mut self, index: usize) {
+        let id = self.live[index].id;
+
+        // What floats near it goes first.
+        self.destroy_popups_of(id);
+
+        let Some(index) = self.live_index(id) else {
+            return;
+        };
+        let Some(popup) = &mut self.live[index].popup else {
+            return;
+        };
+
+        if popup.leaving {
+            return;
+        }
+
+        if popup.shown_in != ShownIn::Own || !popup.exit.start() {
+            self.destroy_popup(index);
+
+            return;
+        }
+
+        popup.leaving = true;
+        popup.scope = None;
+        self.set_covered(index, true);
+    }
+
+    /// Destroys the popups whose content has gone since they were closed.
+    fn take_away_popups_that_left(&mut self) {
+        while let Some(index) = self.live.iter().position(|w| {
+            !w.closed
+                && w.popup
+                    .as_ref()
+                    .is_some_and(|popup| popup.leaving && popup.exit.is_over())
+        }) {
+            self.destroy_popup(index);
+        }
     }
 
     /// Destroys a popup at once: it is removed from the render thread, which it is waited for.

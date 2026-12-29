@@ -25,8 +25,8 @@ impl Run<'_> {
         for (_, id, on_close) in menus {
             run_app_code(AppCode::EventHandler, || on_close());
 
-            if let Some(index) = self.live.iter().position(|w| w.id == id && !w.closed) {
-                self.destroy_popup(index);
+            if let Some(index) = self.live_index(id) {
+                self.dismiss_popup(index);
             }
         }
     }

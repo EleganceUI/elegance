@@ -150,7 +150,7 @@ pub use floating::popover::{
     AnyPopoverStyle, DefaultPopoverStyle, PlainPopoverStyle, PopoverConfiguration, PopoverOptions,
     PopoverStyle, PopoverStyleKey,
 };
-pub use floating::popup_host::{PopupHost, PopupHostKey, PopupRequest};
+pub use floating::popup_host::{PopupExit, PopupHost, PopupHostKey, PopupRequest};
 pub use floating::sheet::{
     AnySheetStyle, DefaultSheetStyle, PlainSheetStyle, SheetConfiguration, SheetOptions,
     SheetStyle, SheetStyleKey,

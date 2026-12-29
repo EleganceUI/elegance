@@ -3,15 +3,18 @@
 
 mod common;
 
-use common::{Window, square};
+use common::{Clock, Window, square};
+use elg_animation::{Animation, Transition};
 use elg_geometry::{Point, Rect};
+use elg_paint::ShapeStyle;
 use elg_platform::{Key, PointerButton};
 use elg_reactive::State;
+use elg_render::display::Command;
 use elg_ui::{
     EnvironmentExt, EnvironmentValues, EventDispatcher, EventExt, FloatingBoundary,
     FloatingOptions, FocusManager, If, IntoView, KeyEvent, KeyKind, LayoutExt, Mount,
-    OpenedFromKey, OverlayExt, PointerKind, PopupHost, PopupHostKey, PopupRequest, StyleExt,
-    TreeRef, window_layer,
+    OpenedFromKey, OverlayExt, PointerKind, PopupExit, PopupHost, PopupHostKey, PopupMotion,
+    PopupRequest, StyleExt, TreeRef, window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -292,4 +295,115 @@ fn a_key_in_a_popup_whose_view_has_gone_still_comes_to_what_is_around_the_popup(
     popup.key(KeyEvent::new(KeyKind::Down, Key::Function(5)));
 
     assert_eq!(heard.get(), 2);
+}
+
+#[test]
+fn content_for_a_window_of_its_own_comes_in_with_its_motion() {
+    let clock = Clock::start();
+    let (content, _) = shown_by_a_host(PopupMotion::new(
+        Transition::opacity(),
+        Animation::linear(1.0),
+    ));
+
+    clock.advance(0.5);
+    assert!((opacity_of(&content) - 0.5).abs() < 0.05);
+
+    clock.advance(0.6);
+    assert_eq!(opacity_of(&content), 1.0, "it is there");
+}
+
+#[test]
+fn content_for_a_window_of_its_own_is_there_at_once_with_no_motion() {
+    let _clock = Clock::start();
+
+    assert_eq!(opacity_of(&shown_by_a_host(PopupMotion::none()).0), 1.0);
+}
+
+#[test]
+fn content_for_a_window_of_its_own_goes_with_its_motion_when_the_host_starts_that() {
+    let clock = Clock::start();
+    let (content, exit) = shown_by_a_host(PopupMotion::new(
+        Transition::opacity(),
+        Animation::linear(1.0),
+    ));
+
+    clock.advance(1.1);
+    assert!(exit.start());
+
+    clock.advance(0.5);
+    assert!((opacity_of(&content) - 0.5).abs() < 0.05);
+    assert!(!exit.is_over());
+
+    clock.advance(0.6);
+    assert!(exit.is_over());
+}
+
+#[test]
+fn content_for_a_window_of_its_own_with_no_motion_has_nothing_to_wait_for() {
+    let _clock = Clock::start();
+    let (_content, exit) = shown_by_a_host(PopupMotion::none());
+
+    assert!(!exit.start());
+    assert!(exit.is_over());
+}
+
+/// The content of a popup with this motion, in the window that a host makes for it, and how it goes.
+fn shown_by_a_host(motion: PopupMotion) -> (Window, PopupExit) {
+    let host = Rc::new(Keeping::default());
+    let options = FloatingOptions {
+        motion: Some(motion),
+        ..FloatingOptions::default()
+    };
+    let shown = State::new(false);
+    let view = square()
+        .floating(shown.binding(), || square().into_view(), options)
+        .environment::<PopupHostKey>(Some(host.clone() as Rc<dyn PopupHost>));
+    let mut window = Window::new(window_layer(view));
+
+    layout(&mut window);
+    shown.set(true);
+    layout(&mut window);
+
+    let request = host.0.take().expect("it was asked for");
+
+    (
+        Window::new((request.content)(&request.environment)),
+        request.exit,
+    )
+}
+
+/// How opaque the most see-through thing is that the window draws.
+fn opacity_of(window: &Window) -> f32 {
+    let drawn = window.tree.paint(window.root, 1.0);
+
+    drawn
+        .commands
+        .iter()
+        .map(|command| match command {
+            Command::Layer(layer) => layer.opacity,
+            Command::Rect(rect) => match &rect.fill {
+                ShapeStyle::Color(color) => color.a,
+                _ => 1.0,
+            },
+            _ => 1.0,
+        })
+        .fold(1.0, f32::min)
+}
+
+/// Keeps what it is asked for last.
+#[derive(Default)]
+struct Keeping(RefCell<Option<PopupRequest>>);
+
+impl PopupHost for Keeping {
+    fn open(&self, request: PopupRequest) -> u64 {
+        self.0.replace(Some(request));
+
+        1
+    }
+
+    fn close(&self, _popup: u64) {}
+
+    fn close_menus(&self, _from_level: i32) {}
+
+    fn move_to(&self, _popup: u64, _anchor: Rect) {}
 }

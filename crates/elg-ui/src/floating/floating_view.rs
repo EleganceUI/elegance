@@ -8,7 +8,9 @@ use crate::floating::floating_layer::{
 };
 use crate::floating::opened_at::OpenedAt;
 use crate::floating::opened_from::{OpenedFrom, OpenedFromKey};
-use crate::floating::popup_host::{PopupHost, PopupHostKey, PopupRequest};
+use crate::floating::popup_host::{
+    MovingContent, PopupExit, PopupHost, PopupHostKey, PopupRequest,
+};
 use crate::floating::{FloatingOptions, PopupMotion};
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
@@ -282,6 +284,8 @@ impl Shared {
         let content = self.content.borrow().clone();
         let (environment, level) = self.prepare_popup_environment(true);
         let motion = self.resolve_motion(&environment);
+        let exit = PopupExit::default();
+        let its_exit = exit.clone();
         let layer = untrack(|| context.environment().get::<FloatingLayerKey>());
         let popup = host.open(PopupRequest {
             tooltip: kind.look_only,
@@ -292,13 +296,21 @@ impl Shared {
             // Made where the environment is the one the content is made in, as in the window.
             content: Rc::new(move |environment| {
                 let _environment = EnvironmentScope::enter(environment);
+                let content = content(environment);
 
-                content(environment)
+                match &motion {
+                    Some(motion) => View::new(MovingContent {
+                        content,
+                        motion: motion.clone(),
+                        exit: its_exit.clone(),
+                    }),
+                    None => content,
+                }
             }),
             environment,
             dismiss: options.dismiss,
             leaves_keys: kind.leaves_keys,
-            motion,
+            exit,
             since: layer.map_or(0, |layer| layer.next()),
             on_close: self.closed_by_user(),
         });

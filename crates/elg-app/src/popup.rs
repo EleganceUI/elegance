@@ -6,7 +6,9 @@ use elg_geometry::{Point, Rect};
 use elg_platform::WindowId;
 use elg_reactive::Scope;
 use elg_render::display::Command;
-use elg_ui::{FloatingDismiss, FloatingPlacement, FloatingSide, Inlay, PopupHost, PopupRequest};
+use elg_ui::{
+    FloatingDismiss, FloatingPlacement, FloatingSide, Inlay, PopupExit, PopupHost, PopupRequest,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -123,6 +125,10 @@ pub(crate) struct PopupLive {
     pub level: i32,
     /// What the user closing it does to the views that asked.
     pub on_close: Rc<dyn Fn()>,
+    /// How its content goes when it closes.
+    pub exit: PopupExit,
+    /// It is closed, and stays until its content has gone. Nothing that the user does is for it.
+    pub leaving: bool,
     /// Owns what its content was made with, and ends after the views that read that.
     pub scope: Option<Scope>,
     /// Where it was last put, `(x, y, width, height)` in the logical points of the parent.
@@ -186,8 +192,12 @@ impl PopupLive {
         matches!(self.shown_in, ShownIn::Joining(_) | ShownIn::Parent)
     }
 
-    /// When it is to be looked at whether one of the two windows that show it can stop.
+    /// When it is to be looked at whether it is gone, or whether one of the two windows that show it can stop.
     pub fn due(&self) -> Option<f64> {
+        if self.leaving {
+            return self.exit.is_over().then_some(0.0);
+        }
+
         match self.shown_in {
             ShownIn::Joining(first) => first.map(|(_, due)| due),
             ShownIn::Parting(due) => Some(due),
