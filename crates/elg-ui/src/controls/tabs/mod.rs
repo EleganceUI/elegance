@@ -109,6 +109,7 @@ pub struct TabView<T: 'static> {
     selection: Binding<T>,
     placement: TabPlacement,
     spacing: f32,
+    fit: ScrollFit,
     items: Vec<View>,
     style: Option<AnyTabStyle>,
 }
@@ -120,6 +121,7 @@ impl<T: PartialEq + Clone + 'static> TabView<T> {
             selection: selection.into_binding(),
             placement: TabPlacement::Top,
             spacing: DEFAULT_TAB_SPACING,
+            fit: ScrollFit::Fill,
             items: Vec::new(),
             style: None,
         }
@@ -135,6 +137,14 @@ impl<T: PartialEq + Clone + 'static> TabView<T> {
     /// The gap between what is in the bar.
     pub fn spacing(mut self, spacing: impl Number) -> Self {
         self.spacing = spacing.to_f32();
+
+        self
+    }
+
+    /// How the bar and what is in it share the room along it. By default ([`ScrollFit::Fill`]) it is as long as the
+    /// side of the content that it is on; with [`ScrollFit::Hug`] it is only as long as what is in it.
+    pub fn fit(mut self, fit: impl Into<ScrollFit>) -> Self {
+        self.fit = fit.into();
 
         self
     }
@@ -168,6 +178,7 @@ impl<T: PartialEq + Clone + 'static> IntoView for TabView<T> {
             selection: TabSelection::of(self.selection),
             placement: self.placement,
             spacing: self.spacing,
+            fit: self.fit,
             items: self.items,
             style: self.style,
         })
@@ -180,6 +191,7 @@ struct TabViewNode {
     selection: TabSelection,
     placement: TabPlacement,
     spacing: f32,
+    fit: ScrollFit,
     items: Vec<View>,
     style: Option<AnyTabStyle>,
 }
@@ -202,7 +214,7 @@ impl ViewNode for TabViewNode {
             true,
             context.environment(),
         );
-        let id = arranged(&bar, self.items.clone()).lower(context);
+        let id = arranged(&bar, self.items.clone(), self.fit).lower(context);
 
         context.tree().keep_binding(id, "tab_view", bar);
 
@@ -219,7 +231,7 @@ impl ViewNode for TabViewNode {
         let same_kind = old
             .as_any()
             .and_then(|old| old.downcast_ref::<TabViewNode>())
-            .is_some_and(|old| old.placement == self.placement);
+            .is_some_and(|old| old.placement == self.placement && old.fit == self.fit);
 
         if !same_kind {
             return false;
@@ -246,9 +258,9 @@ impl ViewNode for TabViewNode {
 
 /// The bar and the content of its selected tab, side by side as the placement says, with the line that the style may
 /// have between them.
-fn arranged(bar: &Rc<Bar>, items: Vec<View>) -> View {
+fn arranged(bar: &Rc<Bar>, items: Vec<View>, fit: ScrollFit) -> View {
     let placement = bar.placement;
-    let strip = bar_view(bar, items, ScrollFit::Fill);
+    let strip = bar_view(bar, items, fit);
     let content = pages_view(bar)
         .frame_flexible(
             FlexibleFrameOptions::default()
