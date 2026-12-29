@@ -98,31 +98,31 @@ pub(crate) fn pump_events() -> bool {
     unsafe { (api.g_main_context_pending)(ptr::null_mut()) != 0 }
 }
 
-pub(super) struct LinuxState {
-    pub(super) api: &'static WebKitGtkApi,
-    pub(super) destroyed: Cell<bool>,
-    pub(super) parent_xid: u32,
-    pub(super) host_window: *mut c_void,
-    pub(super) fixed: *mut c_void,
-    pub(super) webview: *mut c_void,
-    pub(super) user_content_manager: *mut c_void,
-    pub(super) profile: ProfileContext,
-    pub(super) callbacks: WebViewCallbacks,
-    pub(super) signals: RefCell<Vec<SignalHandle>>,
-    pub(super) pending_initial_source: RefCell<Option<WebViewSource>>,
-    pub(super) pending_pre_nav_cookies: Cell<usize>,
-    pub(super) last_load_failed: Cell<bool>,
-    pub(super) focused: Cell<bool>,
-    pub(super) reparented: Cell<bool>,
-    pub(super) child_xid: Cell<c_ulong>,
-    pub(super) xdisplay: Cell<*mut c_void>,
-    pub(super) context_menu: bool,
-    pub(super) devtools_enabled: bool,
+struct LinuxState {
+    api: &'static WebKitGtkApi,
+    destroyed: Cell<bool>,
+    parent_xid: u32,
+    host_window: *mut c_void,
+    fixed: *mut c_void,
+    webview: *mut c_void,
+    user_content_manager: *mut c_void,
+    profile: ProfileContext,
+    callbacks: WebViewCallbacks,
+    signals: RefCell<Vec<SignalHandle>>,
+    pending_initial_source: RefCell<Option<WebViewSource>>,
+    pending_pre_nav_cookies: Cell<usize>,
+    last_load_failed: Cell<bool>,
+    focused: Cell<bool>,
+    reparented: Cell<bool>,
+    child_xid: Cell<c_ulong>,
+    xdisplay: Cell<*mut c_void>,
+    context_menu: bool,
+    devtools_enabled: bool,
 }
 
 impl LinuxState {
     /// Starts the deferred initial navigation once pre-mount cookies have committed (if any).
-    pub(super) fn maybe_start_initial_source(&self) {
+    fn maybe_start_initial_source(&self) {
         if self.destroyed.get() || self.pending_pre_nav_cookies.get() > 0 {
             return;
         }
@@ -138,7 +138,7 @@ impl LinuxState {
         }
     }
 
-    pub(super) fn load_url_live(&self, url: &str) {
+    fn load_url_live(&self, url: &str) {
         if self.destroyed.get() {
             return;
         }
