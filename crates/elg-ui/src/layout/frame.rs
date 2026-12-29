@@ -469,11 +469,7 @@ impl ElementKind for FrameElement {
         Self::content(layout, id).map_or(0.0, |content| content.layout_priority(layout))
     }
 
-    fn pane_size(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-    ) -> Option<Binding<Option<f32>>> {
+    fn pane_size(&mut self, layout: &mut Layout<'_>, id: ElementId) -> Option<crate::PaneSize> {
         Self::content(layout, id).and_then(|content| layout.pane_size(content.element()))
     }
 

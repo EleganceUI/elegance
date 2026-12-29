@@ -84,7 +84,7 @@ elg! {
 Draggable dividers between panes:
 
 - **`.pane_size(binding)`** (`Placement`): persists and restores a pane's `Option<f32>` size (`None` uses its ideal size). Double-clicking a divider resets adjacent panes to their ideal sizes. Spare room goes to the pane with the highest `.layout_priority(...)`, and to the last of equals, so give your main pane a priority if it is not the last.
-- **Least sizes:** a pane is no smaller than its content can be, which a `.frame(min_width: ...)` says. In a split view that has no room for the least of each, the panes give way in the order that they take spare room in, and a pane is cut off where its room ends.
+- **Limits:** `.pane_size(width, min: 140, max: 360)` is how far a divider can go. Both follow state, and count whatever the content can be. One that takes the room that is left has limits without a size of its own: `.pane_size(|| None, min: 480)`. A pane without them is no smaller than its content can be and grows only if its content fills. In a split view that has no room for the least of each, the panes give way in the order that they take spare room in, and a pane is cut off where its room ends.
 - **`.pane_visible(binding)`** (`Placement`): makes a pane closable by dragging its divider well past its minimum size, reopens it if dragged back during the same drag, and restores its pre-close size when reopened. A change of the binding in `with_animation(...)` slides the pane out or in. A pane that is not visible stays mounted, with its state.
 
 The shell of an app with a sidebar is an `HSplitView` with a list of `Link`s in one pane and the router's `Slot()` in the other (see `examples/split-view`).
@@ -100,8 +100,7 @@ fn Workspace() -> impl IntoView {
     elg! {
         HSplitView {
             Text("Sidebar")
-                .frame(width: .fill, min_width: 140, max_width: 360)
-                .pane_size(sidebar_width)
+                .pane_size(sidebar_width, min: 140, max: 360)
                 .pane_visible(sidebar_open)
             Text("Editor")
                 .frame(width: .fill, height: .fill, min_width: 240)

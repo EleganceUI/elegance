@@ -610,7 +610,7 @@ impl<'a> Layout<'a> {
 
     /// The size that the view in `id`'s place keeps as a pane of a split view; see
     /// [`ElementKind::pane_size`](crate::tree::ElementKind::pane_size).
-    pub fn pane_size(&mut self, id: ElementId) -> Option<elg_reactive::Binding<Option<f32>>> {
+    pub fn pane_size(&mut self, id: ElementId) -> Option<crate::PaneSize> {
         self.tree
             .with_taken(id, |tree, kind| kind.pane_size(&mut Layout::new(tree), id))
             .flatten()

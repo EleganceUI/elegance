@@ -5,7 +5,7 @@ use crate::graphics::effects::{Effects, effect};
 use crate::layout::layout_value::{LayoutKey, LayoutValueNode};
 use crate::layout::modifiers::{LayoutPriorityModifier, layout_modified};
 use crate::scroll::ScrollTargetView;
-use crate::split::{PaneSizeModifier, PaneVisibleModifier};
+use crate::split::{PaneSize, PaneSizeModifier, PaneSizeOptions, PaneVisibleModifier};
 use crate::stacks::grid_view::{GridCell, grid_cell};
 use crate::view::identity::IdNode;
 use crate::view::lifecycle::ObservedValue;
@@ -67,7 +67,21 @@ pub trait Placement<Out = Self>: Sized {
     /// window gains or loses goes to a pane as [`HSplitView`](crate::HSplitView) says, without being written. A pane that is hidden by
     /// an `If` and shown again has the size that it had.
     fn pane_size(self, size: impl IntoBinding<Option<f32>>) -> Out {
-        self.place(layout_modified(PaneSizeModifier(size.into_binding())))
+        self.pane_size_with(size, |options| options)
+    }
+
+    /// The same, with limits: `.pane_size(size, min: 180, max: 400)` in `elg!`. A divider stops at them, whatever the
+    /// content can be. Without one, the content says it: a pane is no smaller than its content can be, and no larger than
+    /// its content gets when it is offered more, so a pane without a largest size grows only if its content fills.
+    fn pane_size_with(
+        self,
+        size: impl IntoBinding<Option<f32>>,
+        options: impl FnOnce(PaneSizeOptions) -> PaneSizeOptions,
+    ) -> Out {
+        self.place(layout_modified(PaneSizeModifier(PaneSize {
+            size: size.into_binding(),
+            limits: options(PaneSizeOptions::default()),
+        })))
     }
 
     /// Whether the view shows as a pane of an [`HSplitView`](crate::HSplitView) or a [`VSplitView`](crate::VSplitView), making it closable

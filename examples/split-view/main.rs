@@ -129,8 +129,7 @@ fn GamePage(id: i64) -> impl IntoView {
                 // Without this, spare room goes to the last pane, whatever size that was given.
                 .layout_priority(1)
             Notes()
-                .frame(height: .fill, min_height: 80, max_height: 260)
-                .pane_size(notes_height)
+                .pane_size(notes_height, min: 80, max: 260)
                 .pane_visible(notes_visible)
         }
     }

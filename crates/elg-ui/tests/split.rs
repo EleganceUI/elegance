@@ -622,6 +622,95 @@ fn dragging_a_divider_writes_the_sizes_of_the_panes_next_to_it_as_they_can_be() 
 }
 
 #[test]
+fn the_limits_that_a_pane_is_given_count_and_not_what_its_content_can_be() {
+    let size = State::new(None);
+    let limited = |content: View| {
+        let mut window = Window::sized(
+            HSplitView::new()
+                .pane(content.pane_size_with(size, |o| o.min(60.0).max(120.0)))
+                .pane(side("Right"))
+                .into_view()
+                .frame(301.0, 100.0),
+            301.0,
+            100.0,
+        );
+        let mut seen = vec![widths(&window)[0]];
+
+        for offset in [200.0, -100.0] {
+            drag_first_divider(&mut window, offset);
+            seen.push(widths(&window)[0]);
+        }
+
+        size.set(None);
+
+        seen
+    };
+
+    // One that would be smaller, one that could be larger, and one that cannot be as small.
+    assert_eq!(limited(square()), [60.0, 120.0, 60.0]);
+    assert_eq!(limited(side("Left")), [60.0, 120.0, 60.0]);
+    assert_eq!(
+        limited(h_pane("Left", 90.0, 200.0, f32::INFINITY)),
+        [120.0, 120.0, 60.0]
+    );
+}
+
+#[test]
+fn a_pane_without_a_size_of_its_own_has_limits_and_its_content_gives_way_with_it() {
+    let size = State::new(Some(100.0));
+    let main = side("Main").pane_size_with(|| None, |o| o.min(200.0));
+    let split = HSplitView::new()
+        .pane(side("Left").pane_size_with(size, |o| o.min(100.0)))
+        .pane(main.layout_priority(1.0))
+        .into_view()
+        .frame(Length::Fill, Length::Fill);
+    let mut window = Window::sized(split, 401.0, 100.0);
+
+    assert_eq!(widths(&window), [100.0, 300.0]);
+
+    drag_first_divider(&mut window, 200.0);
+    assert_eq!(widths(&window), [200.0, 200.0]);
+
+    // With no room for the least of each it is narrower than that, and so is what is in it.
+    window.resize(251.0, 100.0);
+    settle(&mut window);
+    assert_eq!(widths(&window), [100.0, 150.0]);
+}
+
+#[test]
+fn a_pane_follows_the_state_that_its_limits_read() {
+    let (min, max) = (State::new(50.0), State::new(400.0));
+    let size = State::new(Some(200.0));
+    let mut window = Window::sized(
+        HSplitView::new()
+            .pane(side("Left").pane_size_with(size, |o| o.min(min).max(move || max.get() / 2.0)))
+            .pane(side("Right"))
+            .into_view()
+            .frame(301.0, 100.0),
+        301.0,
+        100.0,
+    );
+
+    assert_eq!(widths(&window), [200.0, 100.0]);
+
+    max.set(300.0);
+    settle(&mut window);
+    assert_eq!(widths(&window), [150.0, 150.0]);
+
+    // The least wins over the most.
+    min.set(180.0);
+    settle(&mut window);
+    assert_eq!(widths(&window), [180.0, 120.0]);
+
+    // What the app gave is kept.
+    min.set(f32::NAN);
+    max.set(f32::INFINITY);
+    settle(&mut window);
+    assert_eq!(widths(&window), [200.0, 100.0]);
+    assert_eq!(size.peek(), Some(200.0));
+}
+
+#[test]
 fn what_an_app_makes_of_a_dragged_size_is_the_size() {
     let size = State::new(Some(100.0));
     let in_tens = Binding::new(

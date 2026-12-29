@@ -84,6 +84,42 @@ impl SplitViewOptions {
     }
 }
 
+/// How small and how large a divider can make a pane, in the place of what its content can be. Both accept numbers, state
+/// and closures.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PaneSizeOptions {
+    /// The least the pane can be.
+    pub min: Option<Prop<f32>>,
+    /// The most it can be.
+    pub max: Option<Prop<f32>>,
+}
+
+#[crate::dot_helpers]
+impl PaneSizeOptions {
+    /// At least this large.
+    pub fn min(mut self, size: impl IntoProp<f32>) -> Self {
+        self.min = Some(size.into_prop());
+
+        self
+    }
+
+    /// At most this large. A least size above it wins.
+    pub fn max(mut self, size: impl IntoProp<f32>) -> Self {
+        self.max = Some(size.into_prop());
+
+        self
+    }
+}
+
+/// What a view says about its size as a pane of a split view: see
+/// [`Placement::pane_size_with`](crate::Placement::pane_size_with).
+#[derive(Clone)]
+pub struct PaneSize {
+    /// The size it has, and none for its ideal one.
+    pub size: Binding<Option<f32>>,
+    pub limits: PaneSizeOptions,
+}
+
 /// What the dividers look like now.
 #[derive(Clone, Copy)]
 struct DividerLook {
@@ -212,15 +248,28 @@ fn proposal(axis: Axis, along: Option<f32>, across: Option<f32>) -> ProposedSize
     }
 }
 
-fn limits(layout: &mut Layout<'_>, axis: Axis, pane: ElementId, across: Option<f32>) -> Limits {
+/// What `pane` can be: what it was given with its size, and where it was given nothing, what its content can be.
+fn limits(
+    layout: &mut Layout<'_>,
+    axis: Axis,
+    pane: ElementId,
+    across: Option<f32>,
+    environment: &EnvironmentValues,
+) -> Limits {
+    let (least, most) = layout
+        .pane_size(pane)
+        .map(|given| untrack(|| read_limits(&given.limits, environment)))
+        .unwrap_or_default();
     let fit = |layout: &mut Layout<'_>, offered: Option<f32>| {
         along(
             axis,
             layout.size_that_fits(pane, proposal(axis, offered, across)),
         )
     };
-    let min = fit(layout, Some(0.0)).max(0.0);
-    let max = fit(layout, Some(f32::INFINITY)).max(min);
+    let min = least.unwrap_or_else(|| fit(layout, Some(0.0)).max(0.0));
+    let max = most
+        .unwrap_or_else(|| fit(layout, Some(f32::INFINITY)))
+        .max(min);
     let ideal = fit(layout, None).clamp(min, max);
 
     Limits { min, max, ideal }
@@ -242,6 +291,28 @@ fn read_given_size(binding: Binding<Option<f32>>) -> Option<f32> {
     run_app_code(AppCode::Layout, || size = binding.get());
 
     size.filter(|size| size.is_finite())
+}
+
+/// The least and the most that a pane was given.
+fn read_limits(
+    limits: &PaneSizeOptions,
+    environment: &EnvironmentValues,
+) -> (Option<f32>, Option<f32>) {
+    let read = |limit: &Option<Prop<f32>>| {
+        let mut size = None;
+
+        // What gives it is the app's: one that panics is reported and counts as none.
+        run_app_code(AppCode::Layout, || {
+            size = limit.as_ref().map(|limit| limit.get(environment));
+        });
+
+        size.filter(|size| !size.is_nan()).map(|size| size.max(0.0))
+    };
+
+    (
+        read(&limits.min).filter(|size| size.is_finite()),
+        read(&limits.max),
+    )
 }
 
 /// Whether dragging a closable pane to `proposed` size closes it.
@@ -293,7 +364,7 @@ impl SplitState {
         let mut total = 0.0;
 
         for pane in &self.panes {
-            let range = limits(layout, axis, *pane, across);
+            let range = limits(layout, axis, *pane, across, &self.environment);
             let size = self
                 .preferred
                 .get(pane)
@@ -356,8 +427,8 @@ impl SplitState {
         let first_slot = pane_slot(layout, id, first_pane);
         let second_slot = pane_slot(layout, id, second_pane);
         let across = Some(self.across);
-        let first_limits = limits(layout, self.axis, first_pane, across);
-        let second_limits = limits(layout, self.axis, second_pane, across);
+        let first_limits = limits(layout, self.axis, first_pane, across, &self.environment);
+        let second_limits = limits(layout, self.axis, second_pane, across, &self.environment);
         let first_given = self.given.get(&first_pane).copied();
         let second_given = self.given.get(&second_pane).copied();
         let first_given_start =
@@ -397,8 +468,20 @@ impl SplitState {
         {
             let across = Some(self.across);
 
-            drag.first_limits = limits(layout, self.axis, drag.first_pane, across);
-            drag.second_limits = limits(layout, self.axis, drag.second_pane, across);
+            drag.first_limits = limits(
+                layout,
+                self.axis,
+                drag.first_pane,
+                across,
+                &self.environment,
+            );
+            drag.second_limits = limits(
+                layout,
+                self.axis,
+                drag.second_pane,
+                across,
+                &self.environment,
+            );
         }
 
         let raw_first = drag.first_start + offset;
@@ -508,8 +591,20 @@ impl SplitState {
         if self.panes.contains(&drag.first_pane) && self.panes.contains(&drag.second_pane) {
             let across = Some(self.across);
 
-            drag.first_limits = limits(layout, self.axis, drag.first_pane, across);
-            drag.second_limits = limits(layout, self.axis, drag.second_pane, across);
+            drag.first_limits = limits(
+                layout,
+                self.axis,
+                drag.first_pane,
+                across,
+                &self.environment,
+            );
+            drag.second_limits = limits(
+                layout,
+                self.axis,
+                drag.second_pane,
+                across,
+                &self.environment,
+            );
         }
 
         let first = drag.first_limits;
@@ -608,7 +703,16 @@ impl SplitState {
                 let ideal = self.preferred.get(pane).copied();
 
                 ideal
-                    .unwrap_or_else(|| limits(layout, self.axis, *pane, Some(self.across)).ideal)
+                    .unwrap_or_else(|| {
+                        limits(
+                            layout,
+                            self.axis,
+                            *pane,
+                            Some(self.across),
+                            &self.environment,
+                        )
+                        .ideal
+                    })
                     .min(room.max(0.0))
             };
             let is_last = !self
@@ -724,16 +828,24 @@ impl SplitState {
         })
     }
 
-    /// Reads the `pane_visible` and `pane_size` bindings for all panes, subscribing to changes.
+    /// Reads the `pane_visible` and `pane_size` bindings for all panes, and their limits, subscribing to changes.
     /// Returns the open panes, hidden closable panes, and given sizes for all panes.
     fn read_bindings(&mut self, layout: &mut Layout<'_>, all_panes: &[ElementId]) -> PaneBindings {
         self.closable = all_panes
             .iter()
             .filter_map(|pane| Some((*pane, layout.pane_visible(*pane)?)))
             .collect();
+
+        let mut limits = Vec::new();
+
         self.given = all_panes
             .iter()
             .filter_map(|pane| Some((*pane, layout.pane_size(*pane)?)))
+            .map(|(pane, given)| {
+                limits.push(given.limits);
+
+                (pane, given.size)
+            })
             .collect();
 
         let mut visibility = HashMap::new();
@@ -750,6 +862,11 @@ impl SplitState {
                 .iter()
                 .map(|(pane, given)| (*pane, read_given_size(*given)))
                 .collect();
+
+            // Only to hear of their changes: they are read again where they are used.
+            for limits in &limits {
+                read_limits(limits, &self.environment);
+            }
         });
 
         let mut open = Vec::with_capacity(all_panes.len());
@@ -1122,10 +1239,14 @@ impl ElementKind for SplitElement {
     }
 
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, offered: ProposedSize) -> Size {
-        let (axis, dividers) = {
+        let (axis, dividers, environment) = {
             let state = self.shared.borrow();
 
-            (state.axis, state.dividers.clone())
+            (
+                state.axis,
+                state.dividers.clone(),
+                state.environment.clone(),
+            )
         };
         let panes: Vec<ElementId> = layout
             .layout_children(id)
@@ -1148,7 +1269,7 @@ impl ElementKind for SplitElement {
         };
         let pane_limits: Vec<Limits> = panes
             .iter()
-            .map(|pane| limits(layout, axis, *pane, offered_across))
+            .map(|pane| limits(layout, axis, *pane, offered_across, &environment))
             .collect();
         let min_total = pane_limits.iter().map(|l| l.min).sum::<f32>() + lines;
         let max_total = pane_limits.iter().map(|l| l.max).sum::<f32>() + lines;
@@ -1246,7 +1367,7 @@ impl ElementKind for SplitElement {
                 {
                     saved
                 } else {
-                    limits(layout, axis, pane, Some(across)).ideal
+                    limits(layout, axis, pane, Some(across), &state.environment).ideal
                 };
 
                 state.preferred.insert(pane, initial);
@@ -1258,7 +1379,9 @@ impl ElementKind for SplitElement {
                 continue;
             }
 
-            let size = size.unwrap_or_else(|| limits(layout, axis, pane, Some(across)).ideal);
+            let size = size.unwrap_or_else(|| {
+                limits(layout, axis, pane, Some(across), &state.environment).ideal
+            });
 
             state.preferred.insert(pane, size);
         }
@@ -1702,7 +1825,7 @@ fn fit_dividers(tree: &TreeRef, id: ElementId, shared: &Shared, environment: &En
 }
 
 /// Says what size a view keeps as a pane.
-pub(crate) struct PaneSizeModifier(pub(crate) Binding<Option<f32>>);
+pub(crate) struct PaneSizeModifier(pub(crate) PaneSize);
 
 impl LayoutModifier for PaneSizeModifier {
     fn size_that_fits(
@@ -1724,8 +1847,8 @@ impl LayoutModifier for PaneSizeModifier {
         content.place(layout, Point::new(bounds.x, bounds.y), proposal);
     }
 
-    fn pane_size(&self) -> Option<Binding<Option<f32>>> {
-        Some(self.0)
+    fn pane_size(&self) -> Option<PaneSize> {
+        Some(self.0.clone())
     }
 }
 

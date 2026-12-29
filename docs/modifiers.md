@@ -215,7 +215,7 @@ fn members() -> View {
 Every component has these, one that derives nothing included. On a component they stay around the modifiers that follow, so a `.padding(...)` after a `.layout_value(...)` does not hide it from the parent. Single modifiers, chosen with `#[ext(only(...))]`, are written before them.
 
 - `.grid_cell_columns(n)` / `.grid_cell_alignment(align)` / `.grid_column_alignment(align)`: the cell of a `Grid`.
-- `.pane_size(binding)` / `.pane_visible(binding)`: split-view pane sizing and drag-to-close visibility.
+- `.pane_size(binding, min: .., max: ..)` / `.pane_visible(binding)`: split-view pane sizing within limits, and drag-to-close visibility.
 - `.scroll_target()`: snap boundary for `ScrollSnapBehavior::ViewAligned`.
 - `.layout_priority(priority)`: higher priority children are offered space first in stacks.
 - `.layout_value::<K>(value)`: passes custom data to a `ContainerLayout`.

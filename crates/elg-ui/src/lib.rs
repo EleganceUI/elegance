@@ -235,7 +235,7 @@ pub use scroll::{
     ScrollAxes, ScrollFit, ScrollMetrics, ScrollPhase, ScrollPosition, ScrollSnapBehavior,
     ScrollSnapRequest, ScrollView,
 };
-pub use split::{HSplitView, SplitViewOptions, VSplitView};
+pub use split::{HSplitView, PaneSize, PaneSizeOptions, SplitViewOptions, VSplitView};
 pub use stacks::flow::{HFlow, HFlowLayout, VFlow, VFlowLayout};
 pub use stacks::grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolve_grid_tracks};
 pub use stacks::grid_view::{Grid, GridCell, GridRow, HGrid, VGrid};

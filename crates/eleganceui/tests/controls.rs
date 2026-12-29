@@ -176,7 +176,7 @@ fn split_views_take_their_panes_from_the_block_and_a_navigation_split_view_its_c
     let shown = State::new(true);
     let sized = elg! {
         HSplitView {
-            Rectangle().frame(50, 20).pane_size(width).pane_visible(shown)
+            Rectangle().frame(50, 20).pane_size(width, min: 40, max: 120).pane_visible(shown)
             Rectangle().frame(50, 20)
         }
     };

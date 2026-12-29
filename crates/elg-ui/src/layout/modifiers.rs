@@ -145,7 +145,7 @@ pub trait LayoutModifier: 'static {
     }
 
     /// The size that the modified view keeps as a pane of a split view, which otherwise is its content's.
-    fn pane_size(&self) -> Option<Binding<Option<f32>>> {
+    fn pane_size(&self) -> Option<crate::PaneSize> {
         None
     }
 
@@ -258,11 +258,7 @@ impl ElementKind for LayoutModifierElement {
         if self.failed { None } else { baseline }
     }
 
-    fn pane_size(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-    ) -> Option<Binding<Option<f32>>> {
+    fn pane_size(&mut self, layout: &mut Layout<'_>, id: ElementId) -> Option<crate::PaneSize> {
         let mut own = None;
 
         // Its answer is app code: a panic is reported and counts as none.
@@ -807,11 +803,7 @@ impl ElementKind for RelativeFrameElement {
         Self::content(layout, id).map_or(0.0, |content| content.layout_priority(layout))
     }
 
-    fn pane_size(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-    ) -> Option<Binding<Option<f32>>> {
+    fn pane_size(&mut self, layout: &mut Layout<'_>, id: ElementId) -> Option<crate::PaneSize> {
         Self::content(layout, id).and_then(|content| layout.pane_size(content.element()))
     }
 
