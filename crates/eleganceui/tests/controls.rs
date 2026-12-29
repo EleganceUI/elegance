@@ -86,7 +86,7 @@ fn menus_are_made_of_items_and_open_near_a_view() {
     let open = State::new(false);
     let file = || {
         elg! {
-            Menu {
+            Menu(max_height: 300) {
                 MenuItem("New", || {})
                 Submenu("Recent", || elg! { Menu { MenuItem("One", || {}) } })
             }

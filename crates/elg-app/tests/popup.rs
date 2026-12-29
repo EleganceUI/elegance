@@ -581,19 +581,28 @@ fn a_press_in_the_room_around_a_popups_panel_is_outside_it_and_one_in_the_panel_
 
 /// A menu button in a window of 400 by 300, whose menu has two items that count what they run.
 fn menu_view(chosen: &Rc<std::cell::Cell<u32>>) -> elg_ui::View {
+    menu_view_of(chosen, None)
+}
+
+/// The same, with items that scroll over `max_height`, if there is one.
+fn menu_view_of(chosen: &Rc<std::cell::Cell<u32>>, max_height: Option<f32>) -> elg_ui::View {
     let (first, second) = (chosen.clone(), chosen.clone());
 
     menu_button("File", move || {
         let (first, second) = (first.clone(), second.clone());
 
-        elg_ui::Menu::new()
+        let menu = elg_ui::Menu::new()
             .child(elg_ui::MenuItem::new("A", move || {
                 first.set(first.get() + 1)
             }))
             .child(elg_ui::MenuItem::new("B", move || {
                 second.set(second.get() + 10)
-            }))
-            .into_view()
+            }));
+
+        match max_height {
+            Some(height) => menu.max_height(height).into_view(),
+            None => menu.into_view(),
+        }
     })
     .into_view()
 }
@@ -628,6 +637,14 @@ fn pointer(window: elg_platform::WindowId, pressed: bool, at: (f32, f32)) -> Eve
 /// what had been done by the twentieth: what the items ran, and how many windows of popups were made
 /// and destroyed.
 fn with_menu_open(act: impl Fn(&Control) + 'static) -> (u32, usize, usize) {
+    with_menu_open_of(None, act)
+}
+
+/// The same, with items that scroll over `max_height`, if there is one.
+fn with_menu_open_of(
+    max_height: Option<f32>,
+    act: impl Fn(&Control) + 'static,
+) -> (u32, usize, usize) {
     let mut h = Harness::new();
 
     h.control.popups_supported.set(true);
@@ -640,7 +657,7 @@ fn with_menu_open(act: impl Fn(&Control) + 'static) -> (u32, usize, usize) {
     let left: Rc<RefCell<(u32, usize, usize)>> = Rc::default();
     let noted = left.clone();
     let counted = chosen.clone();
-    let view = menu_view(&chosen);
+    let view = menu_view_of(&chosen, max_height);
     let window = elg_platform::WindowId(1);
 
     std::thread::spawn(move || {
@@ -700,6 +717,23 @@ fn a_menu_is_a_popup_that_is_given_the_keys_and_closes_when_an_item_is_chosen() 
     assert_eq!(made, 1, "the menu is a window of its own");
     assert_eq!(chosen, 1);
     assert_eq!(destroyed, 1);
+}
+
+#[test]
+fn the_arrows_go_from_item_to_item_in_a_menu_that_scrolls() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+
+    let (chosen, ..) = with_menu_open_of(Some(30.0), |control| {
+        for pressed in [elg_app::Key::Down, elg_app::Key::Down, elg_app::Key::Enter] {
+            control.send(key(elg_platform::WindowId(1), pressed));
+        }
+    });
+
+    assert_eq!(chosen, 10, "the second item");
 }
 
 #[test]

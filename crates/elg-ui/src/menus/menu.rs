@@ -26,6 +26,7 @@ use crate::floating::{
 use crate::graphics::icon::{Icon, icon};
 use crate::graphics::shapes::Shape;
 use crate::layout::frame::Length;
+use crate::scroll::ScrollView;
 use crate::stacks::{HStack, Spacer, VStack};
 use crate::styles::redacted::RedactedKey;
 use crate::styles::theme::ThemeColor;
@@ -305,6 +306,7 @@ impl ViewNode for MenuPanel {
 #[derive(Default)]
 pub struct Menu {
     items: Vec<View>,
+    max_height: Option<Prop<f32>>,
     style: Option<AnyMenuStyle>,
 }
 
@@ -327,6 +329,14 @@ impl Menu {
         self
     }
 
+    /// The items take no more height than this and scroll where they need more. What the style puts around them comes on
+    /// top.
+    pub fn max_height(mut self, height: impl IntoProp<f32>) -> Self {
+        self.max_height = Some(height.into_prop());
+
+        self
+    }
+
     /// Overrides the style of this menu.
     pub fn style(mut self, style: impl MenuStyle) -> Self {
         self.style = Some(AnyMenuStyle::new(style));
@@ -337,12 +347,18 @@ impl Menu {
 
 impl IntoView for Menu {
     fn into_view(self) -> View {
+        let items = VStack::new()
+            .alignment(HorizontalAlignment::Leading)
+            .spacing(2.0)
+            .children(self.items)
+            .into_view();
         let panel = View::new(MenuPanel {
-            items: VStack::new()
-                .alignment(HorizontalAlignment::Leading)
-                .spacing(2.0)
-                .children(self.items)
-                .into_view(),
+            items: match self.max_height {
+                Some(height) => ScrollView::new(items)
+                    .into_view()
+                    .frame_with(|o| o.height(Length::Hug).max_height(height)),
+                None => items,
+            },
         });
 
         match self.style {

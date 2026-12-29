@@ -10,6 +10,7 @@ use crate::events::{
     KeyEvent, KeyKind, PointerEvent, PointerKind, ScrollEvent, contains,
 };
 use crate::ext::BasicView;
+use crate::floating::floating_layer::MenuLevelKey;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::styles::theme::ThemeColor;
@@ -22,7 +23,7 @@ use elg_animation::{
 use elg_geometry::{Axis, CornerRadii, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{GesturePhase, Key, PointerButton, PointerSource};
-use elg_reactive::{DeferEffects, State, without_scope};
+use elg_reactive::{DeferEffects, State, untrack, without_scope};
 use elg_render::display::{Command, RectCommand, Scroll};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -2447,6 +2448,13 @@ impl GestureRecognizer for ScrollTouchRecognizer {
 }
 
 impl ScrollHandler {
+    /// Whether it is in a menu, or in what one opened.
+    fn is_in_menu(&self) -> bool {
+        let state = self.state.borrow();
+
+        untrack(|| state.environment.get::<MenuLevelKey>()) >= 0
+    }
+
     /// Repaints the scroll view without invalidating lazy lists inside it (for indicator fades).
     fn repaint(&self) {
         let (tree, id) = {
@@ -3070,6 +3078,11 @@ impl EventHandler for ScrollHandler {
 
     fn key(&mut self, event: &KeyEvent) -> EventResult {
         if event.kind != KeyKind::Down {
+            return EventResult::NONE;
+        }
+
+        // In a menu they go from item to item, which scrolls to the one they come to.
+        if matches!(event.key, Key::Up | Key::Down | Key::Home | Key::End) && self.is_in_menu() {
             return EventResult::NONE;
         }
 

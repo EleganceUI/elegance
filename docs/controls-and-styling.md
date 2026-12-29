@@ -171,6 +171,7 @@ fn FileButton() -> impl IntoView {
 }
 ```
 
+- **`Menu(max_height: 300) { .. }`:** the items scroll where they need more, and the arrow keys bring theirs into sight. It is the same for a menu, a submenu and a context menu.
 - **`Menu`, `MenuItem`, `Submenu`:** Both `MenuItem` and `Submenu` accept any `IntoLabel` view (text, icons, badges, keycaps, avatars, or full `HStack` rows).
 - Views inside a custom menu item can read `MenuItemHighlightedKey` and `MenuItemDestructiveKey` from the environment so their colors react to selection and destructive styling.
 - `Menu::style(...)` sets the menu panel style; `.menu_with(..., |o| o.style(...))` and `.context_menu_with(..., |o| o.style(...))` style individual menus.

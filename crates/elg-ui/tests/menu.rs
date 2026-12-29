@@ -1047,6 +1047,122 @@ fn a_menu_sizes_to_its_widest_custom_view_item_and_custom_row_spacers_fill_the_w
 }
 
 #[test]
+fn a_menu_over_its_largest_height_scrolls_and_the_arrows_bring_their_item_into_sight() {
+    let chosen = Rc::new(Cell::new(None));
+    let choose = chosen.clone();
+    let most = State::new(100.0);
+    let mut window = Window::sized(
+        window_layer(
+            ZStack::new()
+                .alignment(Alignment::TOP_LEADING)
+                .child(common::square().frame(400.0, 300.0))
+                .child(common::menu_button("Many", move || {
+                    let choose = choose.clone();
+
+                    Menu::new()
+                        .children((0..12).map(|index| {
+                            let choose = choose.clone();
+
+                            MenuItem::new(format!("Item {index}"), move || choose.set(Some(index)))
+                        }))
+                        .max_height(most)
+                        .into_view()
+                })),
+        ),
+        400.0,
+        300.0,
+    );
+
+    layout(&mut window);
+    window.click(20.0, 15.0);
+    layout(&mut window);
+
+    let scroll = |window: &Window| {
+        fn find(window: &Window, id: ElementId) -> Option<Rect> {
+            if window.tree.name(id) == Some("ScrollView") {
+                return window.tree.frame(id);
+            }
+
+            window
+                .tree
+                .children(id)
+                .into_iter()
+                .find_map(|child| find(window, child))
+        }
+
+        find(window, window.root).expect("a scroll view")
+    };
+    let shown = scroll(&window);
+    let first = rows(&window)[0].1;
+
+    assert_eq!(shown.height, 100.0);
+    // The rows are as wide as the panel, as those of a menu that does not scroll.
+    assert!(near(first.width, 190.0), "{first:?}");
+
+    // One after the other, and no further than one with each press.
+    for _ in 0..8 {
+        key(&mut window, Key::Down);
+    }
+
+    elg_animation::set_frame_time(5.0);
+    window.tree.paint(window.root, 1.0);
+
+    let row = rows(&window)[7];
+    let shift = window.tree.drawn_shift(row.0);
+
+    assert!(
+        row.1.y + shift.y >= shown.y - 0.5 && row.1.max_y() + shift.y <= shown.max_y() + 0.5,
+        "{:?} moved by {shift:?} is in {shown:?}",
+        row.1
+    );
+
+    most.set(150.0);
+    layout(&mut window);
+    assert_eq!(scroll(&window).height, 150.0);
+
+    key(&mut window, Key::Enter);
+    assert_eq!(chosen.get(), Some(7));
+
+    elg_animation::set_frame_time(0.0);
+}
+
+#[test]
+fn a_menu_under_its_largest_height_is_as_high_as_its_items() {
+    let height = |most: Option<f32>| {
+        let mut window = Window::sized(
+            window_layer(
+                ZStack::new()
+                    .alignment(Alignment::TOP_LEADING)
+                    .child(common::square().frame(400.0, 300.0))
+                    .child(common::menu_button("Few", move || {
+                        let menu = Menu::new()
+                            .child(MenuItem::new("One", || {}))
+                            .child(MenuItem::new("Two", || {}));
+
+                        match most {
+                            Some(most) => menu.max_height(most).into_view(),
+                            None => menu.into_view(),
+                        }
+                    })),
+            ),
+            400.0,
+            300.0,
+        );
+
+        layout(&mut window);
+        window.click(20.0, 15.0);
+        layout(&mut window);
+
+        rows(&window)
+            .into_iter()
+            .map(|row| row.1)
+            .collect::<Vec<Rect>>()
+    };
+
+    assert_eq!(height(Some(200.0)), height(None));
+}
+
+#[test]
 fn a_menu_sizes_to_a_wide_custom_submenu_label() {
     let button = common::menu_button("File", || {
         Menu::new()
