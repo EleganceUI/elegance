@@ -157,6 +157,33 @@ fn a_view_goes_on_past_its_edge_and_stops_when_the_drag_comes_back() {
 }
 
 #[test]
+fn the_view_that_a_drag_came_from_scrolls_past_its_edge_unless_the_drag_can_be_dropped_there() {
+    // It never was at the edge on its way there.
+    assert!(goes((50.0, 280.0)) > 200.0);
+
+    for takes in [false, true] {
+        let position = ScrollPosition::new();
+        let rows = Rectangle.fill(BLUE).frame(100.0, 1000.0).draggable(1_u32);
+        let below = Rectangle.fill(BLUE).frame(100.0, 100.0);
+        let below = if takes {
+            below.drop_destination(|_: u32, _| true).into_view()
+        } else {
+            below.into_view()
+        };
+        let both = VStack::new()
+            .spacing(0.0)
+            .child(tall(rows.into_view(), &position))
+            .child(below);
+        let mut window = layered(both, 100.0, 200.0);
+
+        press(&mut window, (50.0, 50.0), (50.0, 150.0));
+        frames(&mut window, 10);
+
+        assert_eq!(position.offset().y > 0.0, !takes);
+    }
+}
+
+#[test]
 fn a_drag_goes_on_when_its_row_is_scrolled_away_and_drops_on_what_came_under_it() {
     let (mut window, _, position, drops, outcomes) = dragged((50.0, 195.0));
 

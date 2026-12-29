@@ -248,27 +248,37 @@ impl EventDispatcher {
         }
     }
 
-    /// Scrolls the innermost view at whose edge the drag is, if there is more of it that way. The one that scrolls goes on
-    /// while the drag is past its edge.
+    /// Scrolls the innermost view at whose edge the drag is, if there is more of it that way. The one that scrolls and
+    /// those that the drag came from also do while it is past their edge, over nothing else that takes it.
     fn scroll_in_app_drag(&mut self, location: Point) {
         let Some(session) = &self.in_app_drag else {
             return;
         };
         let before = session.scrolls;
-        let mut views = self.scroll_path_at(location);
+        let speed = |view: EventTarget| {
+            let speed = view.drag_speed(self.tree.map_to_local(view.id(), location));
 
-        views.reverse();
-        views.extend(before.and_then(|id| self.tree.event_target(id)));
+            (speed != Point::default()).then_some((view, speed))
+        };
+        let inside = self.scroll_path_at(location).into_iter().rev();
+        let left = before.and_then(|id| self.tree.event_target(id));
+        let past = left
+            .into_iter()
+            .chain(self.chain_to(session.source).into_iter().rev());
+        let found = inside
+            .filter_map(speed)
+            .find(|(view, _)| before == Some(view.id()) || self.has_part_in(view.id(), session))
+            .or_else(|| {
+                past.filter_map(speed).find(|(view, _)| {
+                    let around = self.ancestor_ids(view.id());
 
-        let found = views.iter().find_map(|view| {
-            let id = view.id();
-            let speed = view.drag_speed(self.tree.map_to_local(id, location));
-            let scrolls =
-                speed != Point::default() && (before == Some(id) || self.has_part_in(id, session));
-
-            scrolls.then_some((view, speed))
-        });
-        let now = found.map(|(view, _)| view.id());
+                    session
+                        .target
+                        .as_ref()
+                        .is_none_or(|(target, _)| around.contains(target))
+                })
+            });
+        let now = found.as_ref().map(|(view, _)| view.id());
 
         if let Some((view, speed)) = found {
             view.drift(speed);
@@ -315,8 +325,6 @@ impl EventDispatcher {
 
     /// Recomputes the active drop destination under `location` in window coordinates, and what scrolls there.
     pub(super) fn retarget_in_app_drag(&mut self, location: Point) {
-        self.scroll_in_app_drag(location);
-
         let (found, move_call) = {
             let Some(session) = &self.in_app_drag else {
                 return;
@@ -376,6 +384,8 @@ impl EventDispatcher {
 
             run_app_code(AppCode::EventHandler, || on_move(payload, local));
         }
+
+        self.scroll_in_app_drag(location);
     }
 
     /// Checks whether the active drag's source or target went away or became disabled.
