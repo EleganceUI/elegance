@@ -194,6 +194,7 @@ fn members() -> View {
 ## Overlays, Popups & Menus (`OverlayExt`)
 
 - `.popover(is_presented, content)` / `.popover_with(..., |o| ...)`
+- `.menu(is_presented, menu)` / `.menu_with(..., |o| ...)`
 - `.sheet(is_presented, content)` / `.sheet_with(..., |o| ...)`
 - `.alert(is_presented, title, message, actions)` / `.alert_with(..., |o| ...)`
 - `.tooltip(text)` / `.tooltip_with(text, |o| ...)` / `.tooltip_view(content, |o| ...)`

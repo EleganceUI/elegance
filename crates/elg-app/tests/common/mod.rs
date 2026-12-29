@@ -7,6 +7,15 @@ pub use elg_test::{
     PopupFrame, Seen, SeenFrame, WindowLog, have_gpu, held_in, images_in, one_at_a_time,
 };
 
+/// A button that opens and closes `menu`.
+pub fn menu_button(title: &'static str, menu: impl Fn() -> elg_ui::View + 'static) -> elg_ui::View {
+    use elg_ui::OverlayExt;
+
+    let open = elg_reactive::State::new(false);
+
+    elg_ui::Button::new(title, move || open.toggle()).menu(open, menu)
+}
+
 /// The fonts the checked-in test files make, as the system font.
 pub fn test_fonts() -> elg_ui::Fonts {
     use elg_text::{FontDescription, FontLibrary, Weight};

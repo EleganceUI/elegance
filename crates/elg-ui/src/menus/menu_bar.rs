@@ -1,15 +1,16 @@
 //! The menu bar of an app: the menus it gives, as items with titles, shortcuts and actions; what
 //! the platform shows of them; and the bar that is drawn in a window where the system has none.
 
+use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle};
 use crate::controls::separator::Separator;
-use crate::environment::prop::{IntoProp, Prop};
+use crate::environment::prop::Prop;
 use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
 use crate::events::callback;
 use crate::events::handlers::keeps_focus_on_press;
 use crate::ext::BasicView;
-use crate::ext::{EventExt, LayoutExt, Placement};
+use crate::ext::{EventExt, LayoutExt, OverlayExt, Placement};
 use crate::keymap::{KeySequence, Keymap};
-use crate::menus::menu::{Menu, MenuButton, MenuButtonOptions, MenuItem, Submenu};
+use crate::menus::menu::{Menu, MenuItem, Submenu};
 use crate::menus::menu_bar_style::{
     DefaultMenuBarStyle, MenuBarConfiguration, MenuBarStyle, MenuBarTitleConfiguration,
     SharedMenuBarStyle,
@@ -1122,6 +1123,21 @@ impl IntoView for MenuBarView {
 
 impl BasicView for MenuBarView {}
 
+/// Draws the button of a menu as the style of the bar says, which knows whether the menu is open.
+struct TitleStyle {
+    bar: SharedMenuBarStyle,
+    open: State<bool>,
+}
+
+impl ButtonStyle for TitleStyle {
+    fn make_body(&self, button: ButtonConfiguration) -> View {
+        self.bar.make_title(MenuBarTitleConfiguration {
+            button,
+            open: self.open,
+        })
+    }
+}
+
 /// The bar across the top of a window: a button for each menu, which opens it.
 pub fn menu_bar_view(
     menus: Prop<Vec<MenuItemShown>>,
@@ -1154,20 +1170,15 @@ fn bar_view(
             move |entry: &(usize, MenuItemShown)| {
                 let menu = entry.1.clone();
                 let (command, checked) = (command.clone(), checked.clone());
-                let (submenu, look) = (menu.submenu.clone(), look.clone());
+                let (submenu, bar) = (menu.submenu.clone(), look.clone());
+                let open = State::new(false);
 
-                MenuButton::new(menu.title.clone(), move || {
-                    menu_entries(&submenu, command.clone(), checked.clone())
-                })
-                .options(MenuButtonOptions {
-                    shows_indicator: false.into_prop(),
-                    ..MenuButtonOptions::default()
-                })
-                .look(move |button, open| {
-                    look.make_title(MenuBarTitleConfiguration { button, open })
-                })
-                .into_view()
-                .disabled(!menu.enabled)
+                Button::new(menu.title.clone(), move || open.set(true))
+                    .style(TitleStyle { bar, open })
+                    .menu(open, move || {
+                        menu_entries(&submenu, command.clone(), checked.clone())
+                    })
+                    .disabled(!menu.enabled)
             },
         ))
         .into_view();

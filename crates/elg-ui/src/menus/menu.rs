@@ -1,12 +1,11 @@
-//! Menus: a panel of items that opens from a button, from a submenu row or at the pointer, shown
+//! Menus: a panel of items that opens near a view, from a submenu row or at the pointer, shown
 //! in the layer of the window above the views. Up and Down move through the items, Enter chooses,
 //! Escape closes, Left leaves a submenu and Right enters one.
 
-use crate::controls::button::{
-    AnyButtonStyle, ButtonConfiguration, ButtonStyle, ButtonStyleKey, IntoLabel,
-};
+use crate::accessibility::{AccessibilitySpec, with_accessibility};
+use crate::controls::button::IntoLabel;
 use crate::controls::control::{ControlOptions, lower_control_with};
-use crate::environment::prop::{IntoProp, Prop};
+use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentScope, EnvironmentValues};
 use crate::events::callback;
 use crate::events::event_element::{DisabledKey, handled, handler_ref};
@@ -15,14 +14,14 @@ use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
 };
 use crate::ext::BasicView;
-use crate::ext::{AccessibilityExt, EnvironmentExt, LayoutExt, StyleExt, TextExt};
+use crate::ext::{EnvironmentExt, LayoutExt, StyleExt, TextExt};
 use crate::floating::floating_layer::MenuLevelKey;
 use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
 use crate::floating::opened_at::{Follow, OpenedAt, point};
 use crate::floating::popover::panel_shadow;
 use crate::floating::{
-    FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions, FloatingPlacement,
-    PopupMotion,
+    FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
+    FloatingOverflow, FloatingPlacement, PopupMotion,
 };
 use crate::graphics::icon::{Icon, icon};
 use crate::graphics::shapes::Shape;
@@ -37,8 +36,8 @@ use crate::view::branch::If;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Alignment, EdgeInsets, HorizontalAlignment, Point, Rect, VerticalAlignment};
 use elg_paint::{Color, ShapeStyle};
-use elg_platform::{AccessRole, Key, PointerButton};
-use elg_reactive::{State, untrack};
+use elg_platform::{Key, PointerButton};
+use elg_reactive::{Binding, State, untrack};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -896,315 +895,141 @@ pub(crate) fn menu_motion(environment: &EnvironmentValues) -> Option<PopupMotion
     environment.get::<MenuStyleKey>().0.motion()
 }
 
-/// How a menu button is made.
+/// How a menu that opens near a view is shown.
 #[derive(Clone)]
-pub struct MenuButtonOptions {
-    /// Below the button, a little away from it, and above it when there is no room.
+pub struct MenuOptions {
+    /// Below the view, a little away from it, and above it when there is no room.
     pub placement: FloatingPlacement,
-    /// A chevron after the label.
-    pub shows_indicator: Prop<bool>,
     /// How the menu comes and goes; with none, what the menu style says.
     pub motion: Option<PopupMotion>,
+    /// Optional style override for this menu; unset inherits [`MenuStyleKey`].
+    pub style: Option<AnyMenuStyle>,
 }
 
-impl Default for MenuButtonOptions {
+impl Default for MenuOptions {
     fn default() -> Self {
         Self {
             placement: FloatingPlacement {
                 spacing: 4.0,
                 ..FloatingPlacement::default()
             },
-            shows_indicator: true.into_prop(),
             motion: None,
+            style: None,
         }
     }
 }
-
-/// A button that opens a menu below it, drawn by the button style of the environment.
-pub struct MenuButton {
-    label: View,
-    menu: Rc<dyn Fn() -> View>,
-    options: MenuButtonOptions,
-    look: Option<MenuButtonLook>,
-    button_style: Option<AnyButtonStyle>,
-    menu_style: Option<AnyMenuStyle>,
-}
-
-/// What draws a menu button in place of the button style, from the button and whether the menu is open.
-type MenuButtonLook = Rc<dyn Fn(ButtonConfiguration, State<bool>) -> View>;
 
 #[crate::dot_helpers]
-impl MenuButton {
-    pub fn new(label: impl IntoLabel, menu: impl Fn() -> View + 'static) -> Self {
-        Self {
-            label: label.into_label(),
-            menu: Rc::new(menu),
-            options: MenuButtonOptions::default(),
-            look: None,
-            button_style: None,
-            menu_style: None,
-        }
-    }
-
-    pub fn options(mut self, options: MenuButtonOptions) -> Self {
-        self.options = options;
-
-        self
-    }
-
-    /// Overrides the button style of this menu button's trigger.
-    pub fn button_style(mut self, style: impl ButtonStyle) -> Self {
-        self.button_style = Some(AnyButtonStyle::new(style));
-
-        self
-    }
-
-    /// Overrides the menu style of the popup menu opened by this button.
-    pub fn menu_style(mut self, style: impl MenuStyle) -> Self {
-        self.menu_style = Some(AnyMenuStyle::new(style));
-
-        self
-    }
-
-    pub(super) fn look(
+impl MenuOptions {
+    /// Where it goes, as `placement` changes the placement it has.
+    pub fn placement(
         mut self,
-        look: impl Fn(ButtonConfiguration, State<bool>) -> View + 'static,
+        placement: impl FnOnce(FloatingPlacement) -> FloatingPlacement,
     ) -> Self {
-        self.look = Some(Rc::new(look));
+        self.placement = placement(self.placement);
+
+        self
+    }
+
+    /// The side of the view it is on.
+    pub fn edge(mut self, edge: impl Into<FloatingEdge>) -> Self {
+        self.placement.edge = edge.into();
+
+        self
+    }
+
+    /// How it lines up with the view along that side.
+    pub fn alignment(mut self, alignment: impl Into<FloatingAlignment>) -> Self {
+        self.placement.alignment = alignment.into();
+
+        self
+    }
+
+    /// What it does when the room on that side runs out while it is open.
+    pub fn overflow(mut self, overflow: impl Into<FloatingOverflow>) -> Self {
+        self.placement.overflow = overflow.into();
+
+        self
+    }
+
+    /// The space between it and the view, in points.
+    pub fn spacing(mut self, spacing: impl Number) -> Self {
+        self.placement.spacing = spacing.to_f32();
+
+        self
+    }
+
+    /// How far it is moved after it was placed, in points.
+    pub fn offset(mut self, offset: impl Into<Point>) -> Self {
+        self.placement.offset = offset.into();
+
+        self
+    }
+
+    /// What it does as it comes and goes.
+    pub fn motion(mut self, motion: PopupMotion) -> Self {
+        self.motion = Some(motion);
+
+        self
+    }
+
+    /// Overrides the style of this menu.
+    pub fn style(mut self, style: impl MenuStyle) -> Self {
+        self.style = Some(AnyMenuStyle::new(style));
 
         self
     }
 }
 
-struct MenuButtonControl {
-    label: View,
-    open: State<bool>,
-    look: Option<MenuButtonLook>,
-    button_style: Option<AnyButtonStyle>,
-}
-
-impl ViewNode for MenuButtonControl {
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn lower(&self, context: &LowerContext) -> ElementId {
-        let style = self
-            .button_style
-            .clone()
-            .unwrap_or_else(|| untrack(|| context.environment().get::<ButtonStyleKey>()));
-        let slot = crate::view::update::ViewSlot::new(self.label.clone());
-        let open = self.open;
-        let look = self.look.clone();
-        let slot_view = slot.view();
-        let id = lower_control_with(
-            context,
-            "MenuButton",
-            Rc::new(move || open.set(true)),
-            ControlOptions::default(),
-            move |state| {
-                let button = ButtonConfiguration::new(slot_view, state);
-
-                match look {
-                    Some(look) => look(button, open),
-                    None => style.make_body(button),
-                }
-            },
-        );
-
-        context
-            .tree()
-            .keep_binding(id, "menu_button_label", Rc::new(slot));
-
-        id
-    }
-
-    fn update(
-        &self,
-        old: &dyn ViewNode,
-        id: ElementId,
-        _depth: usize,
-        context: &LowerContext,
-    ) -> bool {
-        let Some(old) = old
-            .as_any()
-            .and_then(|old| old.downcast_ref::<MenuButtonControl>())
-        else {
-            return false;
-        };
-
-        let same_look = match (&self.look, &old.look) {
-            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        };
-
-        if !same_look {
-            return false;
-        }
-
-        let Some(slot) = context
-            .tree()
-            .binding(id, "menu_button_label")
-            .and_then(|slot| slot.downcast::<crate::view::update::ViewSlot>().ok())
-        else {
-            return false;
-        };
-
-        let open = self.open;
-
-        if !crate::controls::control::update_control(
-            context,
-            id,
-            "MenuButton",
-            Rc::new(move || open.set(true)),
-            ControlOptions::default(),
-        ) {
-            return false;
-        }
-
-        slot.update(&self.label);
-
-        true
-    }
-}
-
-struct MenuButtonShared {
-    open: State<bool>,
-    inner: RefCell<View>,
-}
-
-struct MenuButtonNode {
-    label: View,
+/// What makes a menu in the style that it is given, if it is given one, and how that comes and goes.
+fn styled(
     menu: Rc<dyn Fn() -> View>,
-    options: MenuButtonOptions,
-    look: Option<MenuButtonLook>,
-    button_style: Option<AnyButtonStyle>,
-    menu_style: Option<AnyMenuStyle>,
+    style: Option<AnyMenuStyle>,
+) -> (Rc<dyn Fn(&EnvironmentValues) -> View>, StyleMotion) {
+    let motion = match &style {
+        Some(style) => StyleMotion::Fixed(style.0.motion()),
+        None => StyleMotion::FromEnvironment(menu_motion),
+    };
+    let content = Rc::new(move |_: &EnvironmentValues| match &style {
+        Some(style) => menu().environment::<MenuStyleKey>(style.clone()),
+        None => menu(),
+    });
+
+    (content, motion)
 }
 
-impl MenuButtonNode {
-    fn build(&self, open: State<bool>) -> View {
-        let shown_label = If::new(
-            self.options.shows_indicator.clone(),
-            HStack::new()
-                .spacing(6.0)
-                .child(self.label.clone())
-                .child(icon(Icon::ChevronDown, 12.0, Weight::Bold)),
-        )
-        .otherwise(self.label.clone())
-        .into_view();
-        let button = View::new(MenuButtonControl {
-            label: shown_label,
-            open,
-            look: self.look.clone(),
-            button_style: self.button_style.clone(),
-        })
-        .accessibility_role(AccessRole::PopupButton);
-        let menu = self.menu.clone();
-        let menu_style = self.menu_style.clone();
-        let style_motion = match &menu_style {
-            Some(style) => StyleMotion::Fixed(style.0.motion()),
-            None => StyleMotion::FromEnvironment(menu_motion),
-        };
+/// `view`, with `menu` near it while `is_presented` is true.
+pub(crate) fn menu_near(
+    view: View,
+    is_presented: Binding<bool>,
+    menu: Rc<dyn Fn() -> View>,
+    options: MenuOptions,
+) -> View {
+    let (content, style_motion) = styled(menu, options.style);
 
-        floating_view(
-            button,
-            open.binding(),
-            Rc::new(move |_| match &menu_style {
-                Some(style) => menu().environment::<MenuStyleKey>(style.clone()),
-                None => menu(),
-            }),
-            FloatingOptions {
-                placement: self.options.placement,
-                boundary: FloatingBoundary::Screen,
-                dismiss: FloatingDismiss::default(),
-                motion: self.options.motion.clone(),
+    floating_view(
+        with_accessibility(
+            view,
+            AccessibilitySpec {
+                opens_menu: true,
+                ..AccessibilitySpec::default()
             },
-            FloatingKind {
-                menu: true,
-                style_motion: Some(style_motion),
-                ..FloatingKind::default()
-            },
-        )
-    }
+        ),
+        is_presented,
+        content,
+        FloatingOptions {
+            placement: options.placement,
+            boundary: FloatingBoundary::Screen,
+            dismiss: FloatingDismiss::default(),
+            motion: options.motion,
+        },
+        FloatingKind {
+            menu: true,
+            style_motion: Some(style_motion),
+            ..FloatingKind::default()
+        },
+    )
 }
-
-impl ViewNode for MenuButtonNode {
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn lower(&self, context: &LowerContext) -> ElementId {
-        let open = State::new(false);
-        let inner = self.build(open);
-        let id = inner.lower(context);
-
-        context.tree().keep_binding(
-            id,
-            "menu_button",
-            Rc::new(MenuButtonShared {
-                open,
-                inner: RefCell::new(inner),
-            }),
-        );
-
-        id
-    }
-
-    fn update(
-        &self,
-        old: &dyn ViewNode,
-        id: ElementId,
-        _depth: usize,
-        context: &LowerContext,
-    ) -> bool {
-        if old
-            .as_any()
-            .and_then(|old| old.downcast_ref::<MenuButtonNode>())
-            .is_none()
-        {
-            return false;
-        }
-
-        let Some(shared) = context
-            .tree()
-            .binding(id, "menu_button")
-            .and_then(|shared| shared.downcast::<MenuButtonShared>().ok())
-        else {
-            return false;
-        };
-
-        let next = self.build(shared.open);
-        let prev = shared.inner.borrow().clone();
-
-        if matches!(
-            next.update_outcome(&prev, id, 0, context),
-            crate::view::update::UpdateOutcome::Updated
-        ) {
-            shared.inner.replace(next);
-
-            true
-        } else {
-            false
-        }
-    }
-}
-
-impl IntoView for MenuButton {
-    fn into_view(self) -> View {
-        View::new(MenuButtonNode {
-            label: self.label,
-            menu: self.menu,
-            options: self.options,
-            look: self.look,
-            button_style: self.button_style,
-            menu_style: self.menu_style,
-        })
-    }
-}
-
-impl BasicView for MenuButton {}
 
 /// Opens a menu at the pointer when the right button is released over the view, or from the keyboard
 /// with the Menu key or Shift+F10.
@@ -1396,19 +1221,11 @@ pub(crate) struct ContextMenuNode {
 
 impl ContextMenuNode {
     fn build(&self, shared: &ContextMenuShared) -> View {
-        let menu = self.menu.clone();
-        let menu_style = self.options.style.clone();
-        let style_motion = match &menu_style {
-            Some(style) => StyleMotion::Fixed(style.0.motion()),
-            None => StyleMotion::FromEnvironment(menu_motion),
-        };
+        let (menu, style_motion) = styled(self.menu.clone(), self.options.style.clone());
         let anchor = floating_view(
             self.content.clone(),
             shared.open.binding(),
-            Rc::new(move |_| match &menu_style {
-                Some(style) => menu().environment::<MenuStyleKey>(style.clone()),
-                None => menu(),
-            }),
+            menu,
             FloatingOptions {
                 boundary: FloatingBoundary::Screen,
                 ..FloatingOptions::default()

@@ -18,7 +18,7 @@ use elg_ui::{
     AnimationValue, BasicView, CameraView, Capsule, Checkbox, Circle, ColorPicker, ComboBox,
     CubicKeyframe, DisclosureGroup, GridItem, HGrid, HSplitView, HStack, Image, IntoBinding,
     IntoItemKey, IntoLabel, IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack,
-    LinearKeyframe, Link, LinkStyle, Menu, MenuBarView, MenuButton, MenuItem, MoveKeyframe, Number,
+    LinearKeyframe, Link, LinkStyle, Menu, MenuBarView, MenuItem, MoveKeyframe, Number,
     NumberInput, PhaseAnimator, Picker, Progress, Prop, RangeSlider, Routable, Router, ScrollView,
     Separator, Slider, Slot, SpringKeyframe, StackSeparators, Stepper, Submenu, Tab, TabBar,
     TabItem, TabView, Table, TableColumn, TextArea, TextField, TimelineContext, TimelineView,
@@ -262,14 +262,6 @@ impl ElgNew<()> for Menu {
 impl ChildrenExt for Menu {
     fn children(self, children: Children) -> Menu {
         self.children(children)
-    }
-}
-
-impl<L: IntoLabel, V: IntoView, F: Fn() -> V + 'static> ElgNew<(L, F)> for MenuButton {
-    type Out = MenuButton;
-
-    fn elg_new((label, menu): (L, F)) -> MenuButton {
-        MenuButton::new(label, move || menu().into_view())
     }
 }
 

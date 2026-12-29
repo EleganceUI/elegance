@@ -149,9 +149,30 @@ TextArea("Message", draft)
 
 ## Menus & Custom Menu Items
 
-- **`Menu`, `MenuButton`, `MenuItem`, `Submenu`:** Both `MenuItem` and `Submenu` accept any `IntoLabel` view (text, icons, badges, keycaps, avatars, or full `HStack` rows).
+- **`.menu(open, menu)` / `.menu_with(..., |o| ...)`:** Shows a menu near any view while `open` is true, so a button, a shortcut or other code can open it. A press outside, Escape or choosing an item closes it. Takes `edge`, `alignment`, `overflow`, `spacing`, `offset`, `motion` and `style`, as in `.menu(open, menu, alignment: .end)`. To screen readers a `Button` with a menu is a popup button.
+
+```rust
+use eleganceui::prelude::*;
+
+#[component]
+fn FileButton() -> impl IntoView {
+    let open = State::new(false);
+
+    elg! {
+        Button("File", move || open.toggle())
+            .menu(open, || elg! {
+                Menu {
+                    MenuItem("New", || {})
+                    MenuItem("Open…", || {})
+                }
+            })
+    }
+}
+```
+
+- **`Menu`, `MenuItem`, `Submenu`:** Both `MenuItem` and `Submenu` accept any `IntoLabel` view (text, icons, badges, keycaps, avatars, or full `HStack` rows).
 - Views inside a custom menu item can read `MenuItemHighlightedKey` and `MenuItemDestructiveKey` from the environment so their colors react to selection and destructive styling.
-- `Menu::style(...)` sets the menu panel style; `MenuButton` exposes both `.button_style(...)` and `.menu_style(...)`; `.context_menu_with(..., |o| o.style(...))` styles individual context menus.
+- `Menu::style(...)` sets the menu panel style; `.menu_with(..., |o| o.style(...))` and `.context_menu_with(..., |o| o.style(...))` style individual menus.
 - **`MenuBar`:** Native screen/window menu bar on macOS and Windows, in-window bar elsewhere (`App::menu_bar`, `MenuBarStyle`).
 
 ## Selectable Lists & Field-Driven Selection (`EventExt`)

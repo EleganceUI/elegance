@@ -11,10 +11,10 @@ use elg_render::display::Command;
 use elg_ui::{
     AccessRole, AccessibilityExt, AnimationExt, Component, ContainerLayout, Environment,
     EnvironmentExt, EnvironmentKey, EnvironmentValues, EventExt, ForEach, HSplitView, HStack, If,
-    IntoView, Layout, LayoutChild, LayoutExt, LayoutKey, LazyVStack, LifecycleExt, Menu,
-    MenuButton, MenuItem, ModifierExt, Navigator, OverlayExt, Placement, Router, RouterKey,
-    ScrollFit, ScrollPosition, ScrollView, Spacer, StyleExt, Text, TokenSet, UntypedRoute, VStack,
-    View, ViewModifier, build_accessibility_tree, canvas, when, window_layer,
+    IntoView, Layout, LayoutChild, LayoutExt, LayoutKey, LazyVStack, LifecycleExt, Menu, MenuItem,
+    ModifierExt, Navigator, OverlayExt, Placement, Router, RouterKey, ScrollFit, ScrollPosition,
+    ScrollView, Spacer, StyleExt, Text, TokenSet, UntypedRoute, VStack, View, ViewModifier,
+    build_accessibility_tree, canvas, when, window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -782,7 +782,7 @@ fn menu_button_stays_open_and_updates_items_preserving_focus() {
             move |item| {
                 let v = item.1;
 
-                MenuButton::new(format!("menu-{v}"), move || {
+                common::menu_button(format!("menu-{v}"), move || {
                     Menu::new()
                         .child(MenuItem::new(format!("first-{v}"), || {}))
                         .child(MenuItem::new(format!("second-{v}"), || {}))

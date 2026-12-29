@@ -102,6 +102,8 @@ pub struct AccessibilitySpec {
     /// does about what is asked of it.
     pub describe: Option<Describe>,
     pub perform: Option<Perform>,
+    /// A menu opens near it, so a button is a popup button.
+    pub(crate) opens_menu: bool,
     pub(crate) environment: Option<EnvironmentValues>,
 }
 
@@ -119,6 +121,7 @@ pub(crate) struct ResolvedSpec {
     toggled: Option<Rc<dyn Fn() -> Option<ToggleState>>>,
     selected: Option<Rc<dyn Fn() -> bool>>,
     describe: Option<Describe>,
+    opens_menu: bool,
 }
 
 #[crate::dot_helpers]
@@ -171,6 +174,7 @@ impl AccessibilitySpec {
             toggled: self.toggled.clone(),
             selected: self.selected.clone(),
             describe: self.describe.clone(),
+            opens_menu: self.opens_menu,
         }
     }
 }
@@ -207,6 +211,8 @@ struct Pending {
     toggled: Option<Rc<dyn Fn() -> Option<ToggleState>>>,
     selected: Option<Rc<dyn Fn() -> bool>>,
     describe: Option<Describe>,
+    /// Says something of a button alone, so it makes no group of several views.
+    opens_menu: bool,
 }
 
 impl Pending {
@@ -243,6 +249,7 @@ impl Pending {
         }
 
         self.combine |= spec.combine;
+        self.opens_menu |= spec.opens_menu;
 
         if self.action.is_none() && spec.action.is_some() {
             self.action = spec.action.clone();
@@ -267,6 +274,10 @@ impl Pending {
         // always take precedence over the described control's defaults.
         if let Some(describe) = &self.describe {
             elg_core::run_app_code(elg_core::AppCode::Body, || describe(info));
+        }
+
+        if self.opens_menu && info.role == AccessRole::Button {
+            info.role = AccessRole::PopupButton;
         }
 
         if let Some(role) = self.role {

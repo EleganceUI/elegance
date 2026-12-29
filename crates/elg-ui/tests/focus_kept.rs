@@ -11,8 +11,8 @@ use elg_platform::{Key, Modifiers};
 use elg_reactive::State;
 use elg_ui::{
     AccessibilityAction, AccessibilityActionKind, Button, ElementId, EventExt, ForEach, If,
-    IntoView, LayoutExt, Menu, MenuButton, MenuItem, OverlayExt, PopupMotion, Rectangle, ShapeExt,
-    TextField, TextInputEvent, VStack, View, ZStack, when, window_layer,
+    IntoView, LayoutExt, Menu, MenuItem, OverlayExt, PopupMotion, Rectangle, ShapeExt, TextField,
+    TextInputEvent, VStack, View, ZStack, when, window_layer,
 };
 
 /// `view` at the corner of a window that shows sheets and menus.
@@ -234,7 +234,7 @@ fn a_sheet_that_a_menu_item_opened_gives_focus_back_to_the_button_of_the_menu() 
             .child(MenuItem::new("Rename", move || open.set(true)))
             .into_view()
     };
-    let view = MenuButton::new("File", menu)
+    let view = common::menu_button("File", menu)
         .into_view()
         .sheet(open, move || TextField::new("Name", name));
     let mut window = layered(view);
@@ -477,7 +477,7 @@ fn open_menu(window: &mut Window, button: ElementId) {
 #[test]
 fn a_menu_that_another_one_takes_the_place_of_does_not_give_focus_back() {
     let menu = |name: &'static str| {
-        MenuButton::new(name, move || {
+        common::menu_button(name, move || {
             Menu::new().child(MenuItem::new(name, || {})).into_view()
         })
     };
@@ -507,7 +507,7 @@ fn a_menu_whose_item_opens_a_sheet_without_a_field_does_not_give_focus_back_behi
     let open = State::new(false);
     // The sheet is there before the menu goes.
     let field = TextField::new("Name", text("")).sheet(open, move || button("sure", said));
-    let mut window = layered(VStack::new().child(field).child(MenuButton::new(
+    let mut window = layered(VStack::new().child(field).child(common::menu_button(
         "File",
         move || {
             Menu::new()

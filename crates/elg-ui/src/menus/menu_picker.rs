@@ -1,11 +1,16 @@
 //! A picker as a button that opens a menu of its options.
 
-use crate::controls::button::BorderedButtonStyle;
+use crate::controls::button::{BorderedButtonStyle, Button};
 use crate::controls::picker::{PickerConfiguration, PickerStyle};
 use crate::environment::prop::Prop;
-use crate::menus::menu::{Menu, MenuButton, MenuItem};
+use crate::ext::OverlayExt;
+use crate::graphics::icon::{Icon, icon};
+use crate::menus::menu::{Menu, MenuItem};
+use crate::stacks::HStack;
 use crate::text::Text;
-use crate::view::{IntoView, View};
+use crate::text::font::Weight;
+use crate::view::View;
+use elg_reactive::State;
 
 /// The chosen option on a bordered button that opens a menu of the options, the chosen one with a
 /// check mark.
@@ -22,7 +27,14 @@ impl PickerStyle for MenuPickerStyle {
                 .unwrap_or_default()
         });
 
-        MenuButton::new(Text::new(title), move || {
+        let label = HStack::new()
+            .spacing(6.0)
+            .child(Text::new(title))
+            .child(icon(Icon::ChevronDown, 12.0, Weight::Bold));
+        let open = State::new(false);
+        let button = Button::new(label, move || open.set(true)).style(BorderedButtonStyle);
+
+        button.menu(open, move || {
             let items = picker.labels().iter().enumerate().map(|(index, label)| {
                 let (chosen, choose) = (picker.clone(), picker.clone());
 
@@ -30,9 +42,7 @@ impl PickerStyle for MenuPickerStyle {
                     .checked(Prop::from_fn(move || chosen.selected() == Some(index)))
             });
 
-            Menu::new().children(items).into_view()
+            Menu::new().children(items)
         })
-        .button_style(BorderedButtonStyle)
-        .into_view()
     }
 }

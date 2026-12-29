@@ -13,8 +13,8 @@ use elg_platform::{Event, WindowId};
 use elg_reactive::State;
 use elg_ui::{
     EventExt, FloatingBoundary, FloatingOptions, IntoView, KeyBinding, KeyKind, KeySequence,
-    KeyTaken, Keymap, LayoutExt, Menu, MenuBarItem, MenuBarPlacement, MenuBarView, MenuButton,
-    MenuItem, MenuRole, OverlayExt, PointerKind, Rectangle, ShapeExt, TextField, VStack, View,
+    KeyTaken, Keymap, LayoutExt, Menu, MenuBarItem, MenuBarPlacement, MenuBarView, MenuItem,
+    MenuRole, OverlayExt, PointerKind, Rectangle, ShapeExt, TextField, VStack, View,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -304,7 +304,7 @@ fn from_what_floats(popups: bool, menu: bool, opener_takes: bool) -> Vec<&'stati
     };
     let opener = Rectangle.fill(Color::hex(0xFF3B30)).frame(50.0, 20.0);
     let opener = if menu {
-        MenuButton::new("File", move || content().into_view()).into_view()
+        menu_button("File", move || content().into_view()).into_view()
     } else {
         // What the popover is for is beside it, and not around it.
         opener
@@ -429,7 +429,7 @@ fn with_a_menu(popups: bool, takes: bool) -> (Vec<&'static str>, u32, (usize, us
     let heard = Heard::default();
     let chosen = Rc::new(Cell::new(0));
     let count = chosen.clone();
-    let view = MenuButton::new("File", move || {
+    let view = menu_button("File", move || {
         let count = count.clone();
 
         Menu::new()
@@ -496,7 +496,7 @@ fn shortcuts_over(popups: bool, menu: bool) -> (Vec<&'static str>, (usize, usize
         }
     };
     let opener = if menu {
-        MenuButton::new("File", || {
+        menu_button("File", || {
             Menu::new().child(MenuItem::new("Open", || {})).into_view()
         })
         .into_view()

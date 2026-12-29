@@ -8,8 +8,8 @@ use elg_platform::{Key, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
     ElementId, EventExt, FloatingBoundary, FloatingDismiss, If, IntoView, KeyEvent, KeyKind,
-    LayoutExt, MenuButton, MenuItem, OverlayExt, PointerKind, Rectangle, ScrollEvent, ScrollView,
-    StyleExt, VStack, View, ZStack, when, window_layer,
+    LayoutExt, MenuItem, OverlayExt, PointerKind, Rectangle, ScrollEvent, ScrollView, StyleExt,
+    VStack, View, ZStack, when, window_layer,
 };
 
 /// Lays the window out and paints it, which is when a menu hears that what it is for moved, and does what came of it.
@@ -117,7 +117,9 @@ fn a_menu_of_a_scroll_view_moves_with_what_is_scrolled_in_it() {
 
 #[test]
 fn the_menu_of_a_button_closes_once_nothing_of_the_button_is_in_sight() {
-    let button = MenuButton::new("File", copy).into_view().frame(400.0, 40.0);
+    let button = common::menu_button("File", copy)
+        .into_view()
+        .frame(400.0, 40.0);
     let mut window = window(in_a_list(100.0, button));
 
     window.click(200.0, 120.0);

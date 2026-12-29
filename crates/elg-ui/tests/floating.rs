@@ -672,8 +672,7 @@ fn scrolls_only_beside_the_menu(window: &mut Window, offset: State<f32>) {
 #[test]
 fn what_is_behind_a_menu_scrolls_and_the_menu_stays_open() {
     let (mut window, offset) = over_a_list(|_| {
-        elg_ui::MenuButton::new("File", || elg_ui::MenuItem::new("New", || {}).into_view())
-            .into_view()
+        common::menu_button("File", || elg_ui::MenuItem::new("New", || {}).into_view()).into_view()
     });
 
     layout(&mut window);

@@ -15,8 +15,8 @@ use elg_platform::{Event, WindowId};
 use elg_reactive::State;
 use elg_render::display::Command;
 use elg_ui::{
-    EventExt, FloatingOptions, IntoView, LayoutExt, LifecycleExt, Menu, MenuButton, MenuItem,
-    OverlayExt, PopupMotion, Rectangle, ShapeExt, TextField, View, ZStack,
+    EventExt, FloatingOptions, IntoView, LayoutExt, LifecycleExt, Menu, MenuItem, OverlayExt,
+    PopupMotion, Rectangle, ShapeExt, TextField, View, ZStack,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -695,7 +695,7 @@ fn a_menu_behind_a_sheet_stays_as_the_window_changes_and_as_another_opens_in_the
     let _one = one_at_a_time();
     let sheet = State::new(false);
     let button = |title: &'static str| {
-        MenuButton::new(title, || {
+        menu_button(title, || {
             Menu::new().child(MenuItem::new("Item", || {})).into_view()
         })
     };

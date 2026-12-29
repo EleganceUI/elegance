@@ -583,7 +583,7 @@ fn a_press_in_the_room_around_a_popups_panel_is_outside_it_and_one_in_the_panel_
 fn menu_view(chosen: &Rc<std::cell::Cell<u32>>) -> elg_ui::View {
     let (first, second) = (chosen.clone(), chosen.clone());
 
-    elg_ui::MenuButton::new("File", move || {
+    menu_button("File", move || {
         let (first, second) = (first.clone(), second.clone());
 
         elg_ui::Menu::new()
@@ -1167,7 +1167,7 @@ fn right_opens_a_submenu_as_a_popup_of_the_menu_and_left_closes_it() {
     let window = elg_platform::WindowId(1);
     let ran = Rc::new(std::cell::Cell::new(0));
     let counted = ran.clone();
-    let view = elg_ui::MenuButton::new("File", move || {
+    let view = menu_button("File", move || {
         let counted = counted.clone();
 
         elg_ui::Menu::new()

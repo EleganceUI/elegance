@@ -29,10 +29,6 @@ pub struct ButtonConfiguration {
 }
 
 impl ButtonConfiguration {
-    pub(crate) fn new(label: View, state: ControlState) -> Self {
-        Self { label, state }
-    }
-
     /// What the button shows.
     pub fn label(&self) -> View {
         self.label.clone()
@@ -73,12 +69,6 @@ crate::environment::define_style_key! {
     default = ProminentButtonStyle,
     any_doc = "A style of buttons as the environment holds it.",
     key_doc = "The style of the buttons below, which is read when a button is made.",
-}
-
-impl AnyButtonStyle {
-    pub(crate) fn make_body(&self, button: ButtonConfiguration) -> View {
-        self.0.make_body(button)
-    }
 }
 
 /// What can stand for a button's label: a title, which is a text, or any view.

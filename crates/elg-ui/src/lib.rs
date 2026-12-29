@@ -211,9 +211,9 @@ pub use layout::modifiers::{
 };
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position, aligned_position_in};
 pub use menus::menu::{
-    AnyMenuStyle, ContextMenuOptions, DefaultMenuStyle, Menu, MenuButton, MenuButtonOptions,
-    MenuConfiguration, MenuItem, MenuItemConfiguration, MenuItemDestructiveKey,
-    MenuItemHighlightedKey, MenuStyle, MenuStyleKey, PlainMenuStyle, Submenu,
+    AnyMenuStyle, ContextMenuOptions, DefaultMenuStyle, Menu, MenuConfiguration, MenuItem,
+    MenuItemConfiguration, MenuItemDestructiveKey, MenuItemHighlightedKey, MenuOptions, MenuStyle,
+    MenuStyleKey, PlainMenuStyle, Submenu,
 };
 pub use menus::menu_bar::{
     KeyboardShortcut, MenuBar, MenuBarItem, MenuBarKey, MenuBarPlacement, MenuBarView,

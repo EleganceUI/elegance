@@ -82,16 +82,21 @@ fn controls_take_a_label_and_a_binding_or_just_the_binding() {
 }
 
 #[test]
-fn menus_are_made_of_items_and_a_button_that_opens_them() {
-    let view = elg! {
-        MenuButton("File", || {
-            elg! {
-                Menu {
-                    MenuItem("New", || {})
-                    Submenu("Recent", || elg! { Menu { MenuItem("One", || {}) } })
-                }
+fn menus_are_made_of_items_and_open_near_a_view() {
+    let open = State::new(false);
+    let file = || {
+        elg! {
+            Menu {
+                MenuItem("New", || {})
+                Submenu("Recent", || elg! { Menu { MenuItem("One", || {}) } })
             }
-        })
+        }
+    };
+    let view = elg! {
+        HStack {
+            Button("File", move || open.toggle()).menu(open, file)
+            Text("File").menu(open, file, edge: .top, alignment: .end, style: PlainMenuStyle)
+        }
     };
 
     let _ = view.into_view();
