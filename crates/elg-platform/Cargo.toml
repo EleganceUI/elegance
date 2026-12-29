@@ -315,7 +315,7 @@ required-features = ["system"]
 name = "dx12_shaders"
 required-features = ["system", "patched-wgpu-hal"]
 
-# Embedded WKWebView smoke test on macOS (custom protocol, IPC, JS eval, HttpOnly cookies, storage).
+# Embedded WebView smoke test on macOS and Linux (custom protocol, IPC, JS eval, HttpOnly cookies, storage).
 [[test]]
 name = "webview_smoke"
 harness = false

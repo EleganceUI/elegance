@@ -204,8 +204,26 @@ impl WinitPlatform {
             return;
         };
 
+        #[cfg(all(target_os = "linux", feature = "webview"))]
+        let timeout = {
+            let more = crate::webview::linux::pump_events();
+            if more {
+                Some(Duration::ZERO)
+            } else if crate::webview::linux::has_live_webviews() {
+                let cap = Duration::from_millis(8);
+                Some(timeout.map_or(cap, |t| t.min(cap)))
+            } else {
+                timeout
+            }
+        };
+
         let mut handler = Handler(self.shared.clone());
         let status = event_loop.pump_app_events(timeout, &mut handler);
+
+        #[cfg(all(target_os = "linux", feature = "webview"))]
+        if crate::webview::linux::has_live_webviews() {
+            let _ = crate::webview::linux::pump_events();
+        }
 
         if let PumpStatus::Exit(_) = status {
             self.shared.events.borrow_mut().push_back(Event::Quit);
@@ -534,7 +552,17 @@ impl Platform for WinitPlatform {
             )))
         }
 
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(target_os = "linux")]
+        {
+            let known = self.windows.get(&window)?;
+            let parent_xid = super::handles::x11_window_id_of(&known.window);
+
+            Some(Rc::new(crate::webview::linux::LinuxWebViewBackend::new(
+                parent_xid,
+            )))
+        }
+
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         {
             let _ = window;
 

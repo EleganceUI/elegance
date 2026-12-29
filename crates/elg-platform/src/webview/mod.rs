@@ -5,6 +5,8 @@
 //! [`WebViewBackend`] and [`WebViewInstance`].
 
 pub mod json;
+#[cfg(all(feature = "system", target_os = "linux"))]
+pub(crate) mod linux;
 #[cfg(all(feature = "system", target_os = "macos"))]
 pub(crate) mod macos;
 #[cfg(all(feature = "system", windows))]
