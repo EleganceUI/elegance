@@ -6,9 +6,9 @@ use std::rc::Rc;
 
 /// The webview backend for the current window, if embedded webviews are supported.
 ///
-/// Desktop windows inject a native OS backend (WebView2 on Windows, etc.), WebAssembly windows
-/// inject the DOM `<iframe>` backend, and headless [`TestWindow`] instances can inject a
-/// `FakeWebView` backend.
+/// Desktop windows inject a native OS backend (WebView2 on Windows, WKWebView on macOS, etc.),
+/// WebAssembly windows inject the DOM `<iframe>` backend, and headless `TestWindow` instances can
+/// inject a `FakeWebView` backend.
 pub struct WebViewHostKey;
 
 impl EnvironmentKey for WebViewHostKey {
