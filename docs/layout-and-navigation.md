@@ -233,5 +233,6 @@ fn SettingsPage() -> impl IntoView {
 Desktop apps can open and manage multiple windows at runtime using `AppHandle` (read from `Environment<AppKey>` or inside `App` callbacks):
 
 - `App::new().window(WindowDesc::new(...), RootView)` creates initial windows.
+- `WindowDesc::new("Settings").size(520, 400).min_size(400.0, 300.0).max_size(720.0, f32::INFINITY)` limits how small and how large the user can make a window. An infinite length is no limit on that axis.
 - `app.open_window(WindowDesc::new(...), || view)` opens additional windows dynamically and returns a `WindowHandle` (`set_title`, `focus`, `close`, `minimize`, `toggle_maximized`).
 - Shared state (`Arc` / channels / UI-thread `State` created with `without_scope`) stays synchronized across windows, and each window can maintain its own `Router` and menu bar (see `examples/multi-window.rs`).

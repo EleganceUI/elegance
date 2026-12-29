@@ -316,6 +316,16 @@ impl Shared {
             ));
         }
 
+        if let Some((width, height)) = desc.max_size
+            && width.is_finite()
+            && height.is_finite()
+        {
+            attributes = attributes.with_max_inner_size(LogicalSize::new(
+                f64::from(width.max(1.0)),
+                f64::from(height.max(1.0)),
+            ));
+        }
+
         if let Some(position) = desc.position {
             attributes = attributes.with_position(placing::given_back(position));
         }
