@@ -13,6 +13,7 @@ use elg_platform::storage::{
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
@@ -33,9 +34,11 @@ thread_local! {
 pub struct FakeStorage {
     saved: FakeValues,
     session: FakeValues,
-    cookies: FakeCookies,
-    secrets: FakeSecrets,
+    cookies: Arc<FakeCookies>,
+    secrets: Arc<FakeSecrets>,
     databases: FakeDatabases,
+    /// Those of the folders that an app named. Nothing is written into one.
+    folders: Mutex<HashMap<PathBuf, Arc<FakeStorage>>>,
 }
 
 impl FakeStorage {
@@ -81,6 +84,25 @@ impl FakeStorage {
     /// Does what the end of the app does: the values of the session go, and those that were saved stay.
     pub fn restart(&self) {
         self.session.values.forget_all();
+
+        for folder in lock(&self.folders).values() {
+            folder.restart();
+        }
+    }
+
+    /// One with saved values, a session and databases of its own, that fails as this one is made to.
+    fn beside(&self) -> Self {
+        Self {
+            saved: self.saved.beside(),
+            session: self.session.beside(),
+            cookies: self.cookies.clone(),
+            secrets: self.secrets.clone(),
+            databases: FakeDatabases {
+                databases: MemoryDatabases::default(),
+                error: self.databases.error.clone(),
+            },
+            folders: Mutex::default(),
+        }
     }
 }
 
@@ -98,11 +120,20 @@ impl StorageBackend for FakeStorage {
     }
 
     fn secrets(&self) -> Option<&dyn SecretStore> {
-        Some(&self.secrets)
+        Some(&*self.secrets)
     }
 
     fn cookies(&self) -> Option<&dyn CookieJar> {
-        Some(&self.cookies)
+        Some(&*self.cookies)
+    }
+
+    fn in_folder(&self, folder: &Path) -> Option<Arc<dyn StorageBackend>> {
+        let storage = lock(&self.folders)
+            .entry(folder.to_owned())
+            .or_insert_with(|| Arc::new(self.beside()))
+            .clone();
+
+        Some(storage)
     }
 
     fn end_session(&self) {
@@ -113,10 +144,17 @@ impl StorageBackend for FakeStorage {
 #[derive(Default)]
 struct FakeValues {
     values: MemoryValues,
-    error: Mutex<Option<String>>,
+    error: Arc<Mutex<Option<String>>>,
 }
 
 impl FakeValues {
+    fn beside(&self) -> Self {
+        Self {
+            values: MemoryValues::default(),
+            error: self.error.clone(),
+        }
+    }
+
     fn set_error(&self, message: Option<&str>) {
         *self.error.lock().unwrap_or_else(|e| e.into_inner()) = message.map(str::to_owned);
     }

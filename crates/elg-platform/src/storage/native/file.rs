@@ -1,5 +1,5 @@
-//! The values of an app in one file, for a system that has no store of settings for every program: `values` in the
-//! folder of the app.
+//! The values of an app in one file, for a system that has no store of settings for every program, and for an app that
+//! names a folder of its own: `values` in the folder of the app.
 //!
 //! The file is text: a line that says what it is, and a line for each value, with its key and the value
 //! ([`value_to_text`]) and a tab between them. It is replaced as a whole by one that is complete on the disk, so that
@@ -59,7 +59,7 @@ impl FileValues {
         }))
     }
 
-    fn in_folder(root: Option<PathBuf>) -> Self {
+    pub(super) fn in_folder(root: Option<PathBuf>) -> Self {
         Self {
             root,
             read: Mutex::new(None),

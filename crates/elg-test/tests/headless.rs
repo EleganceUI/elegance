@@ -511,6 +511,28 @@ fn notes() -> Schema {
 }
 
 #[test]
+fn a_folder_of_the_fake_storage_is_found_again_apart_from_the_rest_and_fails_with_it() {
+    let fake = FakeStorage::new();
+    let _installed = fake.install();
+    let in_folder = || {
+        Storage::new("com.example.test")
+            .unwrap()
+            .folder("/try-out")
+            .kv()
+    };
+
+    in_folder().set("theme", "dark").unwrap();
+
+    assert_eq!(in_folder().get("theme"), Ok(Some("dark".to_owned())));
+    assert_eq!(storage::kv().get::<String>("theme"), Ok(None));
+    assert!(!PathBuf::from("/try-out").exists());
+
+    fake.set_error(Some("the disk is full"));
+
+    assert!(in_folder().get::<String>("theme").is_err());
+}
+
+#[test]
 fn a_thread_that_is_handed_a_storage_of_the_test_saves_to_the_fake_one() {
     let fake = FakeStorage::new();
     let _installed = fake.install();

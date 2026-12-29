@@ -20,6 +20,7 @@ pub mod database;
 mod folder;
 mod handle;
 mod memory;
+mod no_folder;
 mod secret;
 mod secure;
 mod store;

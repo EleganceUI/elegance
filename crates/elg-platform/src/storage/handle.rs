@@ -2,9 +2,11 @@
 
 use super::current::system_or_own;
 use super::database::{Database, DatabaseError, Schema, open_database};
+use super::no_folder::NoFolder;
 use super::{AppId, KeyValueStore, SecureStorage, StorageBackend};
 use elg_core::{Error, Result};
 use std::fmt;
+use std::path::Path;
 use std::sync::Arc;
 
 /// What an app saves, on any thread and in a program that runs no app: a service, a command line tool, or a thread
@@ -40,6 +42,49 @@ impl Storage {
         let backend = system_or_own().ok_or_else(unsupported)?;
 
         Ok(Self { id, backend })
+    }
+
+    /// The same app with its saved values and its databases in `folder`, apart from those that it has elsewhere: for a
+    /// second copy of an app, or a test that is to leave no trace. They are in a folder in it with the id of the app,
+    /// which is made as something is saved. A path that is relative begins where the program is now.
+    ///
+    /// The values of its session belong to this storage and its clones. Secrets stay in the keychain of the system,
+    /// under the id alone, as they are saved in no less safe place.
+    ///
+    /// A browser has no folders: there the saved values and the databases answer with an error.
+    ///
+    /// ```no_run
+    /// # use elg_platform::storage::Storage;
+    /// # fn main() -> Result<(), elg_core::Error> {
+    /// let storage = Storage::new("com.example.notes")?.folder("/tmp/try-out");
+    ///
+    /// storage.kv().set("theme", "dark")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use = "the storage that it is called on stays where it is"]
+    pub fn folder(self, folder: impl AsRef<Path>) -> Self {
+        let folder = folder.as_ref();
+        let kept = std::path::absolute(folder)
+            .ok()
+            .and_then(|folder| self.backend.in_folder(&folder));
+
+        let backend = kept.unwrap_or_else(|| {
+            let error = Error::platform(format!(
+                "the storage can't be in the folder {:?} on this platform",
+                folder.display()
+            ));
+
+            Arc::new(NoFolder {
+                error,
+                system: self.backend,
+            })
+        });
+
+        Self {
+            id: self.id,
+            backend,
+        }
     }
 
     /// The values that are there the next time the app runs, as [`kv`](super::kv) gives them.
@@ -153,6 +198,27 @@ mod tests {
         assert_eq!(kv().get::<String>("theme"), Ok(None));
         assert_eq!(notes, Storage::new("com.example.notes").unwrap());
         assert_ne!(notes, mail);
+    }
+
+    #[test]
+    fn where_there_are_no_folders_nothing_is_saved_elsewhere_and_the_session_goes_on() {
+        run_as("com.example.notes", &Arc::default());
+
+        let storage = Storage::new("com.example.notes").unwrap().folder("try-out");
+        let error = storage.kv().set("theme", "dark").unwrap_err();
+        let opening = storage.database("notes", Schema::new(|v| v.add_table("notes", "id")));
+
+        assert_eq!(error.kind(), ErrorKind::Platform);
+        assert!(error.message().contains("try-out"), "{error}");
+        assert_eq!(
+            crate::storage::answer::wait_for(opening).unwrap_err(),
+            DatabaseError::Failed(error)
+        );
+        assert_eq!(kv().get::<String>("theme"), Ok(None));
+
+        storage.session().set("draft", "Hello").unwrap();
+
+        assert_eq!(session().get("draft"), Ok(Some("Hello".to_owned())));
     }
 
     #[test]

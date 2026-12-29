@@ -16,6 +16,16 @@ pub struct AppStorage {
     pub backend: Option<Arc<dyn StorageBackend>>,
 }
 
+/// An app that saves to `storage`.
+impl From<Storage> for AppStorage {
+    fn from(storage: Storage) -> Self {
+        Self {
+            id: Some(Ok(storage.id)),
+            backend: Some(storage.backend),
+        }
+    }
+}
+
 thread_local! {
     static CURRENT: RefCell<AppStorage> = RefCell::default();
 }

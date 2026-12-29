@@ -3,6 +3,8 @@
 use super::database::DatabaseBackend;
 use super::web::CookieJar;
 use super::{AppId, Reply, Secret, SecretError, Value};
+use std::path::Path;
+use std::sync::Arc;
 
 /// Values that are kept by key, those of each app apart from the others'. The keys were checked by the caller.
 ///
@@ -61,6 +63,13 @@ pub trait StorageBackend: Send + Sync {
 
     /// The cookies of the page, where there is one.
     fn cookies(&self) -> Option<&dyn CookieJar> {
+        None
+    }
+
+    /// A storage of its own, with the saved values and the databases of apps in `folder`, each app's in a folder with
+    /// its id. The secrets are the same as here: what a system has for them is no folder. None where there are no
+    /// folders.
+    fn in_folder(&self, _folder: &Path) -> Option<Arc<dyn StorageBackend>> {
         None
     }
 

@@ -58,6 +58,27 @@ What answers later is a future, which any executor runs: `tokio` in a service, o
 
 A browser has one thread for the page. There a `Storage` works as well, and a database stays on that thread.
 
+## In a folder of your own
+
+`folder` puts the saved values and the databases of an app into a folder that you name, apart from its usual ones. That is for a second copy of an app, or for a test that leaves no trace:
+
+```rust
+let storage = Storage::new("com.example.notes")?.folder("/tmp/try-out");
+
+storage.kv().set("theme", "dark")?;
+
+// From here on the functions save there too.
+app.storage(storage);
+```
+
+`App::storage` gives the app the id of the storage as well, so it takes the place of `App::id`.
+
+In the folder each app has one with its id: `/tmp/try-out/com.example.notes/values` for the values, on macOS too, and `database-<name>.sqlite` beside it. The values of the session are those of this `Storage` and its clones.
+
+Secrets stay in the keychain of the system, under the id of the app, since a file would be a less safe place. For secrets apart from the usual ones, use another id.
+
+A browser has no folders. There the saved values and the databases of such a storage answer with an error, and everything else works.
+
 ## Saving and reading
 
 ```rust
