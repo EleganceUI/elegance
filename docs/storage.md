@@ -159,6 +159,8 @@ A database has tables of records, for an app that has many of them or looks for 
 
 It is a Cargo feature of `eleganceui`, `database`, which is off by default. SQLite is compiled into the program, so a desktop build with the feature needs a C compiler.
 
+Cargo allows one version alone of a library like SQLite in a build. If another crate of yours brings it too, such as `rusqlite` or `sqlx`, Elegance takes any `rusqlite` from 0.39 to 0.44, so that they can agree on one: `cargo update -p rusqlite --precise 0.39.0` picks an older one where Cargo does not find it by itself.
+
 ```rust
 use eleganceui::storage::database::{DatabaseError, Query, Record, Schema, database};
 

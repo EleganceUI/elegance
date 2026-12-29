@@ -88,8 +88,9 @@ web-sys = { workspace = true, features = [
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies]
 rfd = { workspace = true, optional = true }
 # Databases (storage::native::sqlite). The SQLite of the crate and not that of the system, so that it is the same on
-# every machine: building it needs a C compiler.
-rusqlite = { version = "0.44", default-features = false, optional = true, features = ["bundled"] }
+# every machine: building it needs a C compiler. A program can have one crate alone that links SQLite, so an app that
+# has another (its own `rusqlite`, or `sqlx`) needs them to agree on `libsqlite3-sys`: hence a range of versions.
+rusqlite = { version = ">=0.39, <0.45", default-features = false, optional = true, features = ["bundled"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The screen readers of the desktop, over AT-SPI (windowing/access_adapter), with its own executor (async-io).
