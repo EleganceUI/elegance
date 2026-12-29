@@ -50,7 +50,7 @@ fn PopoverApp() -> impl IntoView {
                 .foreground_style(.secondary)
         }
         .padding(24)
-        .frame(max_width: .infinity, max_height: .infinity)
+        .frame(width: .fill, height: .fill)
     }
 }
 

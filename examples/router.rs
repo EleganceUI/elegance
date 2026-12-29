@@ -137,7 +137,7 @@ impl LinkStyle for SidebarLinkStyle {
                 .font(Font::platform(13.5, .medium))
                 .foreground_style(move || if marked.is_active() { ThemeColor::Accent } else { ThemeColor::Primary })
                 .padding(horizontal: 10, vertical: 7)
-                .frame(max_width: .infinity, alignment: .leading)
+                .frame(width: .fill, alignment: .leading)
                 .background_in(
                     Prop::from_environment(move |env| {
                         ShapeStyle::Color(if filled.is_active() {
@@ -228,7 +228,7 @@ fn AppShell() -> impl IntoView {
 
                 TextField("/path?query=value", url_input)
                     .on_submit(submit_url.clone())
-                    .frame(max_width: .infinity)
+                    .frame(width: .fill)
 
                 Button("Go", submit_url)
                     .style(BorderedButtonStyle)
@@ -319,11 +319,11 @@ fn AppShell() -> impl IntoView {
                             .style(BorderedButtonStyle)
                     }
                     .padding(10)
-                    .frame(max_width: .infinity, alignment: .leading)
+                    .frame(width: .fill, alignment: .leading)
                     .background_in(.background, RoundedRectangle(8))
                 }
                 .padding(12)
-                .frame(width: 215, max_height: .infinity, alignment: .top_leading)
+                .frame(width: 215, height: .fill, alignment: .top_leading)
                 .background_in(.surface, Rectangle())
 
                 { Separator::vertical() }
@@ -338,13 +338,13 @@ fn AppShell() -> impl IntoView {
                         })
                         .animation(Animation::smooth(0.18))
                         .padding(24)
-                        .frame(max_width: .infinity, alignment: .top_leading)
+                        .frame(width: .fill, alignment: .top_leading)
                 }
-                .frame(max_width: .infinity, max_height: .infinity)
+                .frame(width: .fill, height: .fill)
             }
-            .frame(max_width: .infinity, max_height: .infinity)
+            .frame(width: .fill, height: .fill)
         }
-        .frame(max_width: .infinity, max_height: .infinity)
+        .frame(width: .fill, height: .fill)
     }
 }
 
@@ -377,7 +377,7 @@ fn OverviewPage() -> impl IntoView {
                     )
                 }
                 .padding(16)
-                .frame(max_width: .infinity, alignment: .top_leading)
+                .frame(width: .fill, alignment: .top_leading)
                 .background_in(.surface, RoundedRectangle(12))
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -392,7 +392,7 @@ fn OverviewPage() -> impl IntoView {
                     })
                 }
                 .padding(16)
-                .frame(max_width: .infinity, alignment: .top_leading)
+                .frame(width: .fill, alignment: .top_leading)
                 .background_in(.surface, RoundedRectangle(12))
             }
 
@@ -418,7 +418,7 @@ fn OverviewPage() -> impl IntoView {
                 }
             }
             .padding(16)
-            .frame(max_width: .infinity, alignment: .leading)
+            .frame(width: .fill, alignment: .leading)
             .background_in(.surface, RoundedRectangle(12))
         }
     }
@@ -508,7 +508,7 @@ fn ProjectsPage(q: String) -> impl IntoView {
                             )
                         }
                         .padding(14)
-                        .frame(max_width: .infinity, alignment: .leading)
+                        .frame(width: .fill, alignment: .leading)
                         .background_in(.surface, RoundedRectangle(10))
                     }
                 }
@@ -586,7 +586,7 @@ fn ProjectDetailPage(id: u64) -> impl IntoView {
                 }
             }
             .padding(16)
-            .frame(max_width: .infinity, alignment: .leading)
+            .frame(width: .fill, alignment: .leading)
             .background_in(.surface, RoundedRectangle(12))
         }
     }
@@ -627,7 +627,7 @@ fn FilesPage(rest: Vec<String>) -> impl IntoView {
                 }
             }
             .padding(12)
-            .frame(max_width: .infinity, alignment: .leading)
+            .frame(width: .fill, alignment: .leading)
             .background_in(.surface, RoundedRectangle(10))
 
             VStack(alignment: .leading, spacing: 8) {
@@ -637,7 +637,7 @@ fn FilesPage(rest: Vec<String>) -> impl IntoView {
                     .foreground_style(.secondary)
             }
             .padding(16)
-            .frame(max_width: .infinity, alignment: .leading)
+            .frame(width: .fill, alignment: .leading)
             .background_in(.surface, RoundedRectangle(12))
         }
     }
@@ -680,7 +680,7 @@ fn SettingsGeneralPage() -> impl IntoView {
             Toggle("Share anonymous performance metrics", telemetry)
         }
         .padding(16)
-        .frame(max_width: .infinity, alignment: .leading)
+        .frame(width: .fill, alignment: .leading)
         .background_in(.surface, RoundedRectangle(12))
     }
 }
@@ -704,7 +704,7 @@ fn SettingsAppearancePage() -> impl IntoView {
             .foreground_style(.secondary)
         }
         .padding(16)
-        .frame(max_width: .infinity, alignment: .leading)
+        .frame(width: .fill, alignment: .leading)
         .background_in(.surface, RoundedRectangle(12))
     }
 }
@@ -741,7 +741,7 @@ fn SettingsProfilePage() -> impl IntoView {
                 .foreground_style(.secondary)
 
             TextField("Short bio", draft_bio)
-                .frame(max_width: 420)
+                .frame(width: .fill, max_width: 420)
 
             HStack(spacing: 10) {
                 Button("Save Changes", move || {
@@ -763,7 +763,7 @@ fn SettingsProfilePage() -> impl IntoView {
             }
         }
         .padding(16)
-        .frame(max_width: .infinity, alignment: .leading)
+        .frame(width: .fill, alignment: .leading)
         .background_in(.surface, RoundedRectangle(12))
         .alert(
             show_confirm,
@@ -809,7 +809,7 @@ fn FocusModePage() -> impl IntoView {
             }
         }
         .padding(32)
-        .frame(max_width: .infinity, max_height: .infinity, alignment: .center)
+        .frame(width: .fill, height: .fill, alignment: .center)
     }
 }
 
@@ -833,7 +833,7 @@ fn NotFoundPage(path: String) -> impl IntoView {
             }
         }
         .padding(20)
-        .frame(max_width: .infinity, alignment: .leading)
+        .frame(width: .fill, alignment: .leading)
         .background_in(.surface, RoundedRectangle(12))
     }
 }

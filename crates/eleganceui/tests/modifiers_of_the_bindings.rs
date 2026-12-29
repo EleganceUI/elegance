@@ -80,7 +80,7 @@ fn an_animation_is_given_by_value_and_a_fixed_size_takes_no_arguments() {
 
     assert!(turned.get());
 
-    let fixed = elg! { Rectangle().frame(30, 10).fixed_size() };
+    let fixed = elg! { Rectangle().frame(30, 10).frame(.ideal, .ideal) };
 
     assert_eq!(size_of(fixed.into_view()), (30.0, 10.0));
 }

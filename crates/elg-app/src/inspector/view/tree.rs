@@ -7,8 +7,8 @@ use elg_paint::Color;
 use elg_reactive::Computed;
 use elg_ui::{
     EventExt, Font, ForEach, HStack, InspectBadges, InspectRow, IntoView, Layout, LayoutChild,
-    LayoutExt, LayoutModifier, LazyVStack, ModifierExt, Rectangle, ScrollAxes, ScrollView, Shape,
-    Spacer, StyleExt, Text, TextField, ThemeColor, VStack, View, Weight,
+    LayoutExt, LayoutModifier, LazyVStack, Length, ModifierExt, Rectangle, ScrollAxes, ScrollView,
+    Shape, Spacer, StyleExt, Text, TextField, ThemeColor, VStack, View, Weight,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -93,7 +93,7 @@ pub(super) fn tree_pane(model: &Rc<Model>) -> View {
             .child(
                 TextField::new("Search views, text, properties…", model.search)
                     .into_view()
-                    .frame_with(|o| o.max_width(f32::INFINITY)),
+                    .frame_with(|o| o.width(Length::Fill)),
             )
             .child(
                 Text::new(move || {
@@ -164,15 +164,15 @@ pub(super) fn tree_pane(model: &Rc<Model>) -> View {
             list.into_view()
                 .padding(4)
                 .background_in(ThemeColor::Surface, Shape::rounded_rectangle(8.0))
-                .frame_with(|o| o.max_width(f32::INFINITY).max_height(f32::INFINITY)),
+                .frame_with(|o| o.width(Length::Fill).height(Length::Fill)),
         )
         .child(breadcrumbs_bar(model))
         .into_view()
         .frame_with(|o| {
-            o.min_width(220)
+            o.width(Length::Fill)
+                .min_width(220)
                 .ideal_width(480)
-                .max_width(f32::INFINITY)
-                .max_height(f32::INFINITY)
+                .height(Length::Fill)
         })
 }
 
@@ -234,7 +234,7 @@ fn tree_row(model: &Rc<Model>, row: &InspectRow) -> View {
             .font(Font::platform(12.0, Weight::Semibold))
             .line_limit(1)
             .into_view()
-            .fixed_size_axes(true, false),
+            .frame_with(|o| o.width(Length::Ideal)),
     );
 
     if !row.info.detail.is_empty() {
@@ -243,7 +243,7 @@ fn tree_row(model: &Rc<Model>, row: &InspectRow) -> View {
                 .line_limit(1)
                 .foreground_style(ThemeColor::Secondary)
                 .into_view()
-                .fixed_size_axes(true, false),
+                .frame_with(|o| o.width(Length::Ideal)),
         );
     }
 
@@ -259,7 +259,7 @@ fn tree_row(model: &Rc<Model>, row: &InspectRow) -> View {
                 .foreground_style(ThemeColor::Tertiary)
                 .line_limit(1)
                 .into_view()
-                .fixed_size_axes(true, false),
+                .frame_with(|o| o.width(Length::Ideal)),
         )
         .into_view()
         .padding_insets(EdgeInsets {
@@ -342,7 +342,7 @@ fn badge_chip(label: &'static str, color: Color) -> View {
         .foreground_style(color)
         .line_limit(1)
         .into_view()
-        .fixed_size_axes(true, false)
+        .frame_with(|o| o.width(Length::Ideal))
         .padding_with(|p| p.horizontal(4).vertical(1))
         .background_in(color.with_opacity(0.16), Shape::rounded_rectangle(3.0))
 }
@@ -382,7 +382,7 @@ fn breadcrumbs_bar(model: &Rc<Model>) -> View {
                             .line_limit(1)
                             .foreground_style(ThemeColor::Tertiary)
                             .into_view()
-                            .fixed_size_axes(true, false),
+                            .frame_with(|o| o.width(Length::Ideal)),
                     );
                 }
                 row.child(
@@ -391,7 +391,7 @@ fn breadcrumbs_bar(model: &Rc<Model>) -> View {
                         .foreground_style(ThemeColor::Secondary)
                         .line_limit(1)
                         .into_view()
-                        .fixed_size_axes(true, false)
+                        .frame_with(|o| o.width(Length::Ideal))
                         .padding_with(|p| p.horizontal(3).vertical(1))
                         .content_shape(Rectangle)
                         .on_click(click),
@@ -408,10 +408,10 @@ fn breadcrumbs_bar(model: &Rc<Model>) -> View {
     .axes(ScrollAxes::Horizontal)
     .position(model.breadcrumb_scroll.clone())
     .into_view()
-    .fixed_size_axes(false, true)
+    .frame_with(|o| o.height(Length::Ideal))
     .frame_with(|o| {
         o.min_height(24)
-            .max_width(f32::INFINITY)
+            .width(Length::Fill)
             .alignment(Alignment::LEADING)
     })
     .background_in(ThemeColor::Surface, Shape::rounded_rectangle(6.0))

@@ -117,10 +117,9 @@ fn members() -> View {
 
 - `.padding(length)` / `.padding_edges(edges, length)` / `.padding_insets(insets)` / `.padding_with(|p| ...)`
   In `elg!`: `.padding(16)`, `.padding(horizontal: 12, vertical: 8)`, `.padding(top: 4, leading: 8)`.
-- `.frame(width, height)` / `.frame_size(size)` / `.frame_flexible(options)` / `.frame_with(|f| ...)`
-  In `elg!`: `.frame(width: 240)`, `.frame(max_width: .infinity, alignment: .leading)`.
-- `.relative_frame(...)` / `.container_relative_frame(...)`: sizes relative to parent or enclosing scroll/container bounds.
-- `.fixed_size()` / `.fixed_size_axes(axes)`: opts out of parent size compression along one or both axes.
+- `.frame(width, height)` / `.frame_with(|f| ...)`: how large a view is, as [How Large a View Is](layout-and-navigation.md#how-large-a-view-is-frame) says.
+  In `elg!`: `.frame(width: 240)`, `.frame(width: .fill, alignment: .leading)`, `.frame(height: .hug, max_height: 280)`.
+- `.container_relative_frame(...)`: a share of the columns or rows of a scroll view or container.
 - `.aspect_ratio(ratio, mode)` / `.aspect_ratio_with(...)`: constrains width/height ratio (`ContentMode::Fit` or `Fill`).
 - `.safe_area_padding(...)` / `.ignores_safe_area(...)`: respects or extends past display safe area insets.
 - `.on_size_change(action)`: observes laid-out size in device pixels.

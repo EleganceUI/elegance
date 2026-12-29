@@ -18,7 +18,7 @@ use crate::controls::control::IntoBinding;
 use crate::environment::prop::Number;
 use crate::ext::{BasicView, LayoutExt, StyleExt};
 use crate::graphics::shapes::{Rectangle, ShapeExt};
-use crate::layout::modifiers::FlexibleFrameOptions;
+use crate::layout::frame::Length;
 use crate::router::RouteTarget;
 use crate::scroll::ScrollFit;
 use crate::stacks::{HStack, VStack};
@@ -262,12 +262,11 @@ fn arranged(bar: &Rc<Bar>, items: Vec<View>, fit: ScrollFit) -> View {
     let placement = bar.placement;
     let strip = bar_view(bar, items, fit);
     let content = pages_view(bar)
-        .frame_flexible(
-            FlexibleFrameOptions::default()
-                .max_width(f32::INFINITY)
-                .max_height(f32::INFINITY)
-                .alignment(Alignment::TOP_LEADING),
-        )
+        .frame_with(|o| {
+            o.width(Length::Fill)
+                .height(Length::Fill)
+                .alignment(Alignment::TOP_LEADING)
+        })
         .clipped();
     let divider = bar.style.0.has_divider().then(|| divider(placement));
 
@@ -294,14 +293,11 @@ fn arranged(bar: &Rc<Bar>, items: Vec<View>, fit: ScrollFit) -> View {
 
 /// A hairline along a bar.
 fn divider(placement: TabPlacement) -> View {
-    let line = FlexibleFrameOptions::default();
-    let line = if placement.is_horizontal() {
-        line.max_width(f32::INFINITY)
-            .min_height(1.0)
-            .max_height(1.0)
-    } else {
-        line.min_width(1.0).max_width(1.0).max_height(f32::INFINITY)
-    };
+    let line = Rectangle.fill(ThemeColor::Outline);
 
-    Rectangle.fill(ThemeColor::Outline).frame_flexible(line)
+    if placement.is_horizontal() {
+        line.frame(Length::Fill, 1.0)
+    } else {
+        line.frame(1.0, Length::Fill)
+    }
 }

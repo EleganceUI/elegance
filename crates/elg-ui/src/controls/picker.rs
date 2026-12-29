@@ -9,7 +9,7 @@ use crate::events::event_element::DisabledKey;
 use crate::ext::BasicView;
 use crate::ext::{LayoutExt, StyleExt, TextExt};
 use crate::graphics::shapes::Shape;
-use crate::layout::modifiers::FlexibleFrameOptions;
+use crate::layout::frame::Length;
 use crate::stacks::HStack;
 use crate::styles::theme::ThemeColor;
 use crate::text::Text;
@@ -260,7 +260,7 @@ impl ButtonStyle for SegmentStyle {
             .font(font)
             .foreground_style(color)
             .padding_insets(padding)
-            .frame_flexible(FlexibleFrameOptions::default().max_width(f32::INFINITY))
+            .frame_with(|o| o.width(Length::Fill))
             .background_in(
                 fill,
                 Shape::rounded_rectangle(length_here("classic.radius.picker.segment")),
@@ -293,7 +293,7 @@ impl PickerStyle for SegmentedPickerStyle {
                 let button = Button::new(
                     Text::new(label.clone())
                         .into_view()
-                        .fixed_size_axes(true, false),
+                        .frame_with(|o| o.width(Length::Ideal)),
                     move || choose.select(index),
                 )
                 .style(segment)
@@ -319,7 +319,7 @@ impl PickerStyle for SegmentedPickerStyle {
                 ThemeColor::Outline,
                 Shape::rounded_rectangle(length_here("classic.radius.picker.track")),
             )
-            .fixed_size_axes(false, true);
+            .frame_with(|o| o.height(Length::Ideal));
 
         crate::accessibility::with_accessibility(
             track,

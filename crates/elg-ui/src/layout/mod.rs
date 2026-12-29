@@ -2,6 +2,7 @@
 
 pub(crate) mod container;
 pub(crate) mod fits;
+pub(crate) mod frame;
 pub(crate) mod geometry;
 pub(crate) mod layout_value;
 pub(crate) mod matched_geometry;

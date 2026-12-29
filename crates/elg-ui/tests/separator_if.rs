@@ -7,7 +7,7 @@ use elg_geometry::{ProposedSize, Rect, Size};
 use elg_paint::ShapeStyle;
 use elg_reactive::State;
 use elg_render::display::{Command, RectCommand};
-use elg_ui::{EventExt, HStack, If, IntoView, LayoutExt, Separator, Spacer, Text, VStack};
+use elg_ui::{EventExt, HStack, If, IntoView, LayoutExt, Length, Separator, Spacer, Text, VStack};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -56,7 +56,7 @@ fn a_vertical_separator_is_as_tall_as_offered_and_the_inset_leaves_both_ends_cle
 fn a_separator_is_as_thick_where_nothing_is_offered_across_it() {
     // As in a stack that scrolls.
     let window = Window::sized(
-        Separator::horizontal().fixed_size_axes(false, true),
+        Separator::horizontal().frame_with(|o| o.height(Length::Ideal)),
         80.0,
         50.0,
     );
@@ -66,7 +66,7 @@ fn a_separator_is_as_thick_where_nothing_is_offered_across_it() {
     let window = Window::sized(
         Separator::vertical()
             .thickness(2.0)
-            .fixed_size_axes(true, false),
+            .frame_with(|o| o.width(Length::Ideal)),
         80.0,
         50.0,
     );

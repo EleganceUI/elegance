@@ -6,7 +6,7 @@ use crate::environment::prop::{IntoProp, Prop};
 use crate::ext::BasicView;
 use crate::ext::LayoutExt;
 use crate::graphics::shapes::Shape;
-use crate::layout::modifiers::FlexibleFrameOptions;
+use crate::layout::frame::Length;
 use crate::styles::theme::ThemeColor;
 use crate::tree::ElementId;
 use crate::view::update::{update_only_child, watch_owned_children};
@@ -102,24 +102,14 @@ impl Separator {
 
         match self.axis {
             Axis::Horizontal => line
-                .frame_flexible(
-                    FlexibleFrameOptions::default()
-                        .max_width(f32::INFINITY)
-                        .min_height(thickness)
-                        .max_height(thickness),
-                )
+                .frame_with(|o| o.width(Length::Fill).height(thickness))
                 .padding_insets(EdgeInsets {
                     leading: inset,
                     trailing: inset,
                     ..EdgeInsets::default()
                 }),
             Axis::Vertical => line
-                .frame_flexible(
-                    FlexibleFrameOptions::default()
-                        .min_width(thickness)
-                        .max_width(thickness)
-                        .max_height(f32::INFINITY),
-                )
+                .frame_with(|o| o.width(thickness).height(Length::Fill))
                 .padding_insets(EdgeInsets {
                     top: inset,
                     bottom: inset,

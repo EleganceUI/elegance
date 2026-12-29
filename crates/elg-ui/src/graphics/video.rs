@@ -14,6 +14,7 @@ use crate::ext::{AccessibilityExt, LayoutExt, StyleExt, TextExt};
 use crate::graphics::image::Image;
 use crate::graphics::shapes::Capsule;
 use crate::layout::Layout;
+use crate::layout::frame::Length;
 use crate::stacks::HStack;
 use crate::text::Text;
 use crate::text::font::{Font, Weight};
@@ -481,7 +482,7 @@ impl IntoView for VideoControls {
         })
         .font(Font::platform(12.0, Weight::Regular))
         .into_view()
-        .fixed_size_axes(true, true);
+        .frame_with(|o| o.width(Length::Ideal).height(Length::Ideal));
         let for_value = player.clone();
         let scrubber = Slider::new(player.progress_binding())
             .into_view()

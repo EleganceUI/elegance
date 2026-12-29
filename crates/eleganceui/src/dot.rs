@@ -39,9 +39,9 @@ use elg_platform::{AccessRole, Key, LiveRegion, PointerButton, TitleBar};
 use elg_ui::{
     ColorScheme, ContentMode, CoordinateSpace, DragActivation, DragAxis, FloatingAlignment,
     FloatingBoundary, FloatingEdge, FloatingOverflow, Font, GesturePriority, ImageInterpolation,
-    ImageRenderingMode, LayoutAxes, MatchedGeometryProperties, PointerStyle, Prop, ScrollAxes,
-    ScrollFit, ScrollSnapBehavior, StrokePaintOrder, TabPlacement, TextAlignment, ThemeBlur,
-    ThemeColor, TruncationMode, Weight, WindowControlsStyle,
+    ImageRenderingMode, LayoutAxes, Length, MatchedGeometryProperties, PointerStyle, Prop,
+    ScrollAxes, ScrollFit, ScrollSnapBehavior, StrokePaintOrder, TabPlacement, TextAlignment,
+    ThemeBlur, ThemeColor, TruncationMode, Weight, WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -225,10 +225,8 @@ dots! {
     }
     paging { ScrollSnapBehavior => ScrollSnapBehavior::Paging }
     view_aligned { ScrollSnapBehavior => ScrollSnapBehavior::ViewAligned }
-    ideal { ScrollFit => ScrollFit::Ideal }
-    hug { ScrollFit => ScrollFit::Hug }
-    // Also a number, so a length: `.frame(max_width: .infinity)`.
-    infinity { f32 => f32::INFINITY }
+    ideal { ScrollFit => ScrollFit::Ideal, Length => Length::Ideal }
+    hug { ScrollFit => ScrollFit::Hug, Length => Length::Hug }
 
     // The pixel formats of a frame of video.
     bgra { PixelFormat => PixelFormat::Bgra }
@@ -259,7 +257,11 @@ dots! {
     tail { TruncationMode => TruncationMode::Tail }
 
     fit { ContentMode => ContentMode::Fit }
-    fill { ContentMode => ContentMode::Fill, ScrollFit => ScrollFit::Fill }
+    fill {
+        ContentMode => ContentMode::Fill,
+        ScrollFit => ScrollFit::Fill,
+        Length => Length::Fill,
+    }
     nearest { ImageInterpolation => ImageInterpolation::Nearest }
     original { ImageRenderingMode => ImageRenderingMode::Original }
     template { ImageRenderingMode => ImageRenderingMode::Template }
@@ -525,7 +527,7 @@ dots! {
 
     // Existing blanket and reactive conversions, without new From implementations.
     namespaces {
-        Prop<f32> => [f32, ThemeBlur],
+        Prop<f32> => [ThemeBlur],
         Prop<Color> => [Color, ThemeColor],
         Prop<ShapeStyle> => [Color, ThemeColor],
         Prop<Font> => [Font],
@@ -539,11 +541,28 @@ dots! {
     }
 }
 
-/// `.infinity` is a length too, where a number is taken: `.frame(max_width: .infinity)`.
-impl elg_ui::Number for infinity {
-    fn to_f32(self) -> f32 {
-        f32::INFINITY
+/// The names of a [`Length`], of which `.fraction(0.5)` takes a value.
+#[derive(Clone)]
+pub struct LengthNames {
+    pub fill: fill,
+    pub hug: hug,
+    pub ideal: ideal,
+    pub fraction: fn(f32) -> Length,
+}
+
+impl Default for LengthNames {
+    fn default() -> Self {
+        Self {
+            fill: Dot::NEW,
+            hug: Dot::NEW,
+            ideal: Dot::NEW,
+            fraction: Length::Fraction,
+        }
     }
+}
+
+impl DotValues for Prop<Length> {
+    type Values = LengthNames;
 }
 
 #[cfg(feature = "webview")]

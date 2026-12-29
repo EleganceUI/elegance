@@ -10,6 +10,45 @@
 - **Virtualized lazy stacks:** `LazyVStack` and `LazyHStack` mount only visible `ForEach` items (plus overscan) inside a `ScrollView`, with optional `StackSeparators`.
 - **Custom layouts:** Implement `ContainerLayout` (or `CachedLayout`) and wrap children with `container(...)` / `cached_container(...)`, reading per-child metadata passed via `.layout_value::<K>(...)`.
 
+## How Large a View Is (`.frame`)
+
+`.frame` gives a view a `width`, a `height`, or both. Each is a number of points or a `Length`:
+
+- **`.fill`:** all that is offered.
+- **`.hug`:** as long as the view would like to be, and no longer than there is room.
+- **`.ideal`:** as long as the view would like to be, also where there is less room.
+- **`.fraction(0.5)`:** that part of what is offered, and in a scroll view, along the axis that scrolls, of what shows of it.
+
+A side without one is as long as the view makes itself in the room that it is offered.
+
+`min_width`, `max_width`, `min_height` and `max_height` are limits, and only that: they make nothing fill. `ideal_width` and `ideal_height` take the place of what the view itself would like. `alignment` says where a view sits in a frame that is larger than it. All of them follow state.
+
+```rust
+use eleganceui::prelude::*;
+
+#[component]
+fn Results(rows: State<Vec<String>>, wide: State<f32>) -> impl IntoView {
+    elg! {
+        VStack(spacing: 8) {
+            // All of the width, up to 600 points.
+            Text("Results").frame(width: .fill, max_width: 600, alignment: .leading)
+
+            // As high as its rows, and from 280 points on it scrolls.
+            ScrollView {
+                ForEach(rows, id: |row| row.clone()) { row in
+                    Text(row.clone())
+                }
+            }
+            .frame(height: .hug, max_height: 280)
+
+            Rectangle().fill(.accent).frame(width: wide, height: 4)
+        }
+    }
+}
+```
+
+In Rust the lengths are `Length::Fill`, `Length::Hug`, `Length::Ideal` and `Length::Fraction(0.5)`: `.frame(Length::Fill, 40)`, `.frame_with(|f| f.width(Length::Fill).max_width(600))`.
+
 ## Scrolling & Snap Behavior (`ScrollView`)
 
 `ScrollView` supports vertical, horizontal, or two-axis scrolling (`ScrollAxes::Vertical`, `Horizontal`, `Both`), programmatic scroll control (`ScrollPosition`), metrics observation, and view-aligned snapping (`ScrollSnapBehavior::ViewAligned` + `.scroll_target()` on child views).
@@ -38,7 +77,7 @@ elg! {
 - **`.on_geometry_change(space, action)` & `.coordinate_space(name)` (`LayoutExt`):** Observe logical `Rect` changes across resizes, layout moves, and scrolling without inserting a sizing wrapper.
 - **`.on_size_change(action)` (`LayoutExt`):** Observes laid-out size in device pixels (useful for backing buffers and `GpuImageView`).
 - **`ViewThatFits`:** Picks the first candidate view that fits within the offered space.
-- **Relative sizing:** `.relative_frame(...)` and `.container_relative_frame(...)` (`LayoutExt`).
+- **`.container_relative_frame(axes)` (`LayoutExt`):** As long as what shows of the scroll view it is in, or a share of its columns: `.container_relative_frame(.horizontal, count: 3, spacing: 12)`.
 
 ## Split Views (`HSplitView`, `VSplitView`)
 
@@ -61,11 +100,11 @@ fn Workspace() -> impl IntoView {
     elg! {
         HSplitView {
             Text("Sidebar")
-                .frame(min_width: 140, max_width: 360)
+                .frame(width: .fill, min_width: 140, max_width: 360)
                 .pane_size(sidebar_width)
                 .pane_visible(sidebar_open)
             Text("Editor")
-                .frame(min_width: 240, max_width: .infinity, max_height: .infinity)
+                .frame(width: .fill, height: .fill, min_width: 240)
         }
     }
 }

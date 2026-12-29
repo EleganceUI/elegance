@@ -8,7 +8,7 @@ use elg_reactive::State;
 use elg_ui::{
     AccessNode, AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind, Button,
     EnvironmentExt, EventExt, ForEach, HStack, If, IntoView, KeyKind, LayoutExt, LazyVStack,
-    PlainRowStyle, PointerKind, RowConfiguration, RowSelectedKey, RowStyle, ScrollPosition,
+    Length, PlainRowStyle, PointerKind, RowConfiguration, RowSelectedKey, RowStyle, ScrollPosition,
     ScrollView, SelectionController, StyleExt, Text, TextArea, TextField, TextInputEvent,
     TextSelection, VStack, View, build_accessibility_tree, perform_access_request,
 };
@@ -623,11 +623,7 @@ fn golden_rows(chosen: Option<i32>) -> Window {
         LazyVStack::new(ForEach::new(
             State::new(vec![1, 2, 3]),
             |item| *item,
-            |item| {
-                elg_ui::Text::new(format!("Row {item}")).frame_flexible(
-                    elg_ui::FlexibleFrameOptions::default().max_width(f32::INFINITY),
-                )
-            },
+            |item| elg_ui::Text::new(format!("Row {item}")).frame_with(|o| o.width(Length::Fill)),
         ))
         .spacing(0.0)
         .selection(selected)

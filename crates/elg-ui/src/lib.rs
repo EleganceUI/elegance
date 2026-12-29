@@ -200,14 +200,15 @@ pub use graphics::video::{CameraView, GpuImageView, VideoControls, VideoFeedView
 pub use keymap::{KeyBinding, KeyContext, KeySequence, Keymap, KeymapError};
 pub use layout::container::{CachedLayout, ContainerLayout, cached_container, container};
 pub use layout::fits::ViewThatFits;
+pub use layout::frame::{FrameOptions, Length};
 pub use layout::geometry::{CoordinateSpace, GeometryProxy, GeometryReader};
 pub use layout::layout_value::LayoutKey;
 pub use layout::matched_geometry::{
     MatchedGeometryOptions, MatchedGeometryProperties, Namespace, NamespaceId,
 };
 pub use layout::modifiers::{
-    AspectRatioOptions, ContainerRelativeFrameOptions, ContentMode, FlexibleFrameOptions,
-    FrameOptions, LayoutAxes, LayoutChild, LayoutModifier, PaddingOptions, RelativeFrameOptions,
+    AspectRatioOptions, ContainerRelativeFrameOptions, ContentMode, LayoutAxes, LayoutChild,
+    LayoutModifier, PaddingOptions,
 };
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position, aligned_position_in};
 pub use menus::menu::{

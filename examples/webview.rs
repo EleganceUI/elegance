@@ -81,7 +81,7 @@ fn WebViewBrowser() -> impl IntoView {
 
                 TextField("URL", address)
                     .on_submit(move || web.load_url(address.get()))
-                    .frame(max_width: .infinity)
+                    .frame(width: .fill)
 
                 Button("IPC Demo", move || {
                     web.load_html(INLINE_IPC_HTML, None);
@@ -121,7 +121,7 @@ fn WebViewBrowser() -> impl IntoView {
                 .on_message(move |payload| {
                     last_message.set(payload.to_owned());
                 })
-                .frame(max_width: .infinity, max_height: .infinity)
+                .frame(width: .fill, height: .fill)
 
             Separator()
 
@@ -135,7 +135,7 @@ fn WebViewBrowser() -> impl IntoView {
                     }
                 })
                 .foreground_style(.secondary)
-                .frame(max_width: .infinity, alignment: .leading)
+                .frame(width: .fill, alignment: .leading)
 
                 Text("IPC: {last_message}")
                     .foreground_style(.secondary)

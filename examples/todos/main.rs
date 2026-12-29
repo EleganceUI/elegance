@@ -44,7 +44,7 @@ fn TodoRow(id: i64, title: String, todos: State<Vec<Todo>>) -> impl IntoView {
                 .accessibility_label("Delete")
         }
         .padding(horizontal: 16, vertical: 10)
-        .frame(max_width: .infinity, alignment: .leading)
+        .frame(width: .fill, alignment: .leading)
         .background(Prop::from_environment(move |env| {
             ShapeStyle::Color(if hovered.get() {
                 env.color(ThemeColor::Outline).with_opacity(0.35)
@@ -136,7 +136,7 @@ fn TodoApp() -> impl IntoView {
                 .foreground_style(.secondary)
         }
         .padding(24)
-        .frame(max_width: .infinity, max_height: .infinity, alignment: .top_leading)
+        .frame(width: .fill, height: .fill, alignment: .top_leading)
     }
 }
 

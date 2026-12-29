@@ -54,7 +54,7 @@ fn a_split_view_has_panes_of_the_widths_that_their_frames_say() {
     let view = elg! {
         HSplitView(dividers: |o| o.thickness(0)) {
             Rectangle()
-                .frame(min_width: 100, ideal_width: 150, max_width: 200)
+                .frame(width: .fill, min_width: 100, ideal_width: 150, max_width: 200)
                 .pane_visible(shown)
             Rectangle().layout_priority(1)
         }

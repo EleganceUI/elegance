@@ -109,7 +109,7 @@ impl Component for Card {
                 rows
             }
             .padding(16)
-            .frame(max_width: .infinity, alignment: .leading)
+            .frame(width: .fill, alignment: .leading)
             .background_in(.surface, RoundedRectangle(12))
         };
         match self.highlight {

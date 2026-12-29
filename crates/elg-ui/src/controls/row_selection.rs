@@ -14,7 +14,7 @@ use crate::events::{
 use crate::ext::ModifierFn;
 use crate::ext::{EnvironmentExt, LayoutExt, StyleExt, TextExt};
 use crate::graphics::shapes::Shape;
-use crate::layout::modifiers::FlexibleFrameOptions;
+use crate::layout::frame::{FrameOptions, Length};
 use crate::scroll::ScrollInfoKey;
 use crate::styles::theme::{ForegroundKey, ThemeColor, TintKey};
 use crate::tree::{ElementId, WeakTreeRef};
@@ -1077,19 +1077,15 @@ impl RowStyle for HighlightRowStyle {
                 Color::CLEAR
             }
         });
-        let across = match axis {
-            Axis::Vertical => FlexibleFrameOptions::default()
-                .max_width(f32::INFINITY)
-                .alignment(Alignment::LEADING),
-            Axis::Horizontal => FlexibleFrameOptions::default()
-                .max_height(f32::INFINITY)
-                .alignment(Alignment::TOP_LEADING),
+        let across = |frame: FrameOptions| match axis {
+            Axis::Vertical => frame.width(Length::Fill).alignment(Alignment::LEADING),
+            Axis::Horizontal => frame.height(Length::Fill).alignment(Alignment::TOP_LEADING),
         };
 
         row.content()
             .foreground_style(text)
             .padding_insets(self.padding)
-            .frame_flexible(across)
+            .frame_with(across)
             .background_in(fill, Shape::rounded_rectangle(radius))
             .border_in(ring, 2.0, Shape::rounded_rectangle(radius))
     }

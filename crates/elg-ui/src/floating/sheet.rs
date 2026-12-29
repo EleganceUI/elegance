@@ -13,7 +13,7 @@ use crate::floating::{
     FloatingBoundary, FloatingDismiss, FloatingOptions, FloatingPlacement, PopupMotion,
 };
 use crate::graphics::shapes::{Rectangle, Shape, ShapeExt};
-use crate::layout::modifiers::FlexibleFrameOptions;
+use crate::layout::frame::Length;
 use crate::stacks::ZStack;
 use crate::styles::theme::ThemeColor;
 use crate::view::{IntoView, View};
@@ -168,11 +168,7 @@ pub(crate) fn modal_scrim_layout(
 ) -> View {
     let scrim = Rectangle
         .fill(scrim_color)
-        .frame_flexible(
-            FlexibleFrameOptions::default()
-                .max_width(f32::INFINITY)
-                .max_height(f32::INFINITY),
-        )
+        .frame_with(|o| o.width(Length::Fill).height(Length::Fill))
         .on_pointer(move |event| {
             if event.kind == PointerKind::Down && dismiss_on_scrim {
                 dismiss();
@@ -187,11 +183,7 @@ pub(crate) fn modal_scrim_layout(
         .child(scrim)
         .child(card.padding(24.0))
         .into_view()
-        .frame_flexible(
-            FlexibleFrameOptions::default()
-                .max_width(f32::INFINITY)
-                .max_height(f32::INFINITY),
-        );
+        .frame_with(|o| o.width(Length::Fill).height(Length::Fill));
 
     with_accessibility(
         overlay,

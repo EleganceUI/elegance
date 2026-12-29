@@ -8,7 +8,7 @@ use crate::environment::EnvironmentValues;
 use crate::environment::prop::Prop;
 use crate::ext::{AccessibilityExt, EventExt, LayoutExt, StyleExt, TextExt};
 use crate::graphics::shapes::{Rectangle, Shape, ShapeExt};
-use crate::layout::modifiers::FlexibleFrameOptions;
+use crate::layout::frame::Length;
 use crate::stacks::HStack;
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::text::Text;
@@ -174,18 +174,14 @@ fn padded_label(tab: &TabConfiguration, selected: ThemeColor, padding: EdgeInset
         .label()
         .font(Font::platform(13.0, Weight::Medium))
         .foreground_style(foreground)
-        .fixed_size_axes(true, false)
+        .frame_with(|o| o.width(Length::Ideal))
         .padding_insets(padding);
 
     if tab.placement().is_horizontal() {
         return label;
     }
 
-    label.frame_flexible(
-        FlexibleFrameOptions::default()
-            .max_width(f32::INFINITY)
-            .alignment(Alignment::LEADING),
-    )
+    label.frame_with(|o| o.width(Length::Fill).alignment(Alignment::LEADING))
 }
 
 /// The fill of a tab that is not selected: none, and a little of the outline's colour while it is hovered or pressed.
@@ -231,20 +227,15 @@ impl TabStyle for UnderlineTabStyle {
         let fill = Prop::from_environment(move |environment: &EnvironmentValues| {
             ShapeStyle::Color(resting_fill(&state, environment))
         });
-        let thin = FlexibleFrameOptions::default();
-        let thin = if tab.placement().is_horizontal() {
-            thin.max_width(f32::INFINITY)
-                .min_height(2.0)
-                .max_height(2.0)
+        let line = Rectangle.fill(line);
+        let line = if tab.placement().is_horizontal() {
+            line.frame(Length::Fill, 2.0)
         } else {
-            thin.min_width(2.0).max_width(2.0).max_height(f32::INFINITY)
+            line.frame(2.0, Length::Fill)
         };
 
         padded_label(&tab, ThemeColor::Primary, EdgeInsets::symmetric(12.0, 8.0))
-            .overlay_aligned(
-                Rectangle.fill(line).frame_flexible(thin),
-                content_edge(tab.placement()),
-            )
+            .overlay_aligned(line, content_edge(tab.placement()))
             .background_in(fill, Shape::rounded_rectangle(6.0))
             .pointer_style(enabled_cursor(tab.state.enabled.clone()))
     }

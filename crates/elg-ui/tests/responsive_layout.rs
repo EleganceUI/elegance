@@ -14,8 +14,9 @@ use elg_reactive::{State, flush_effects};
 use elg_render::display::Command;
 use elg_ui::{
     AnimationExt, Component, CoordinateSpace, EnvironmentValues, GeometryReader, HStack, If,
-    IntoView, LayoutAxes, LayoutExt, Mount, Rectangle, ScrollAxes, ScrollPosition, ScrollView,
-    ShapeExt, StyleExt, Text, TreeRef, VStack, ViewThatFits, build_accessibility_tree, build_frame,
+    IntoView, LayoutAxes, LayoutExt, Length, Mount, Rectangle, ScrollAxes, ScrollPosition,
+    ScrollView, ShapeExt, StyleExt, Text, TreeRef, VStack, ViewThatFits, build_accessibility_tree,
+    build_frame,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -94,7 +95,7 @@ fn reactive_flexible_frame_updates_bounds_and_animates_smoothly() {
 
     let max_w = State::new(60.0_f32);
     let mut window = Window::sized(
-        square().frame_with(move |o| o.max_width(max_w).height(30.0)),
+        square().frame_with(move |o| o.width(Length::Fill).max_width(max_w).height(30.0)),
         300.0,
         100.0,
     );
@@ -277,11 +278,11 @@ fn geometry_reader_settles_on_first_pass_and_updates_reactively_without_remounti
 }
 
 #[test]
-fn relative_frame_and_container_relative_frame_work_in_stacks_and_scroll_views() {
+fn fractions_and_container_relative_frames_work_in_stacks_and_scroll_views() {
     let fraction = State::new(0.5_f32);
-    let relative = square().relative_frame_with(move |o| {
-        o.width(fraction)
-            .height(0.25)
+    let relative = square().frame_with(move |o| {
+        o.width(move || Length::Fraction(fraction.get()))
+            .height(Length::Fraction(0.25))
             .alignment(Alignment::TOP_LEADING)
     });
 

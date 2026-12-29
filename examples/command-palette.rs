@@ -151,7 +151,7 @@ fn Palette(open: State<bool>, notes: State<Vec<Note>>) -> impl IntoView {
                         Image(command.icon).accessibility_hidden(true)
                         Text(command.title)
                     }
-                    .frame(max_width: .infinity, alignment: .leading)
+                    .frame(width: .fill, alignment: .leading)
                     .padding(vertical: 4)
                 }
             }
@@ -194,7 +194,7 @@ fn Notes(open: State<bool>, notes: State<Vec<Note>>, keymap: Keymap) -> impl Int
                 ForEach(notes, id: |note| note.id) { note in
                     Text(note.name.clone())
                         .padding(horizontal: 12, vertical: 8)
-                        .frame(max_width: .infinity, alignment: .leading)
+                        .frame(width: .fill, alignment: .leading)
                         .background_in(.surface, RoundedRectangle(8))
                         .transition(Transition::opacity())
                 }
@@ -203,7 +203,7 @@ fn Notes(open: State<bool>, notes: State<Vec<Note>>, keymap: Keymap) -> impl Int
                 }
             }
             .padding(20)
-            .frame(max_width: .infinity, max_height: .infinity, alignment: .top_leading)
+            .frame(width: .fill, height: .fill, alignment: .top_leading)
 
             if open.get() {
                 ZStack(alignment: .top) {

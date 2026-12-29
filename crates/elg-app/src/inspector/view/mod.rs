@@ -13,8 +13,8 @@ use elg_geometry::Alignment;
 use elg_platform::Key;
 use elg_ui::{
     AccessibilityExt, Button, EventExt, Font, HSplitView, HStack, If, Image, IntoProp, IntoView,
-    KeyEvent, KeyKind, LayoutExt, PlainButtonStyle, Prop, Rectangle, Separator, Shape, Spacer,
-    StyleExt, Text, TextExt, ThemeColor, VStack, View, Weight,
+    KeyEvent, KeyKind, LayoutExt, Length, PlainButtonStyle, Prop, Rectangle, Separator, Shape,
+    Spacer, StyleExt, Text, TextExt, ThemeColor, VStack, View, Weight,
 };
 use std::rc::Rc;
 
@@ -217,7 +217,7 @@ fn inspector_tab(model: &Rc<Model>) -> View {
         .pane(tree::tree_pane(model))
         .pane(detail_pane(model))
         .into_view()
-        .frame_with(|o| o.max_width(f32::INFINITY).max_height(f32::INFINITY))
+        .frame_with(|o| o.width(Length::Fill).height(Length::Fill))
 }
 
 fn detail_pane(model: &Rc<Model>) -> View {
@@ -257,10 +257,11 @@ fn detail_pane(model: &Rc<Model>) -> View {
         .into_view()
         .background_in(ThemeColor::Surface, Shape::rounded_rectangle(8.0))
         .frame_with(|o| {
-            o.min_width(220)
+            o.width(Length::Fill)
+                .min_width(220)
                 .ideal_width(320)
                 .max_width(480)
-                .max_height(f32::INFINITY)
+                .height(Length::Fill)
                 .alignment(Alignment::TOP_LEADING)
         })
 }

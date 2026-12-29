@@ -95,7 +95,7 @@ fn TaskList() -> impl IntoView {
                     ForEach(items, id: |item| item.clone()) { item in
                         Text(item)
                             .padding(horizontal: 12, vertical: 8)
-                            .frame(max_width: .infinity, alignment: .leading)
+                            .frame(width: .fill, alignment: .leading)
                             .background_in(.surface, RoundedRectangle(8))
                             .transition(Transition::opacity())
                     }

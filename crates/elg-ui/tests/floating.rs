@@ -7,8 +7,8 @@ use elg_platform::Key;
 use elg_reactive::{Binding, State};
 use elg_ui::{EventExt, LayoutExt, OverlayExt, StyleExt};
 use elg_ui::{
-    FloatingBoundary, FloatingDismiss, FloatingOptions, FloatingOverflow, IntoView, Prop, ShapeExt,
-    View, ZStack, window_layer,
+    FloatingBoundary, FloatingDismiss, FloatingOptions, FloatingOverflow, IntoView, ShapeExt, View,
+    ZStack, window_layer,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -1070,12 +1070,7 @@ fn what_moves_in_floating_content_glides_when_the_pointer_moves_before_the_frame
 
 /// Something of 80 by the height that `high` says, that floats below a view of 50 by 20 at the height that `at` says.
 fn below_what_moves(at: State<f32>, high: State<f32>, overflow: FloatingOverflow) -> Window {
-    let size = Prop::from_fn(move || elg_geometry::Size::new(80.0, high.get()));
-    let content = move || {
-        square()
-            .frame_size(size.clone(), elg_geometry::Alignment::CENTER)
-            .into_view()
-    };
+    let content = move || square().frame(80.0, high);
     let anchor =
         square()
             .frame(50.0, 20.0)

@@ -147,7 +147,7 @@ fn TaskCard(task: Task, tasks: State<Vec<Task>>) -> impl IntoView {
             }
         }
         .padding(12)
-        .frame(max_width: .infinity, alignment: .leading)
+        .frame(width: .fill, alignment: .leading)
         .background_in(.surface_raised, RoundedRectangle(8))
         .border_in(
             move || if targeted.get() { ThemeColor::Accent } else { ThemeColor::Outline },
@@ -212,7 +212,7 @@ fn Column(stage: Stage, tasks: State<Vec<Task>>) -> impl IntoView {
             }
         }
         .padding(12)
-        .frame(max_width: .infinity, max_height: .infinity, alignment: .top_leading)
+        .frame(width: .fill, height: .fill, alignment: .top_leading)
         .background_in(.surface, RoundedRectangle(12))
         .border_in(
             move || if targeted.get() { ThemeColor::Accent } else { ThemeColor::Outline },

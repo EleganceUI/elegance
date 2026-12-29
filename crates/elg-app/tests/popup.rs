@@ -13,7 +13,7 @@ use elg_paint::Color;
 use elg_platform::Event;
 use elg_reactive::{State, effect};
 use elg_ui::FloatingOverflow;
-use elg_ui::{EventExt, LayoutExt, OverlayExt, StyleExt};
+use elg_ui::{EventExt, LayoutExt, Length, OverlayExt, StyleExt};
 use elg_ui::{FloatingOptions, IntoView, PopupMotion, Rectangle, ShapeExt, ZStack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -978,12 +978,11 @@ fn ends_of_a_popover_that_moves_down(overflow: FloatingOverflow) -> (f32, f32) {
             move |options| options.padded(false).overflow(overflow),
         )
         .offset(0.0, move || at.get())
-        .frame_flexible(
-            elg_ui::FlexibleFrameOptions::default()
-                .max_width(f32::INFINITY)
-                .max_height(f32::INFINITY)
-                .alignment(elg_geometry::Alignment::TOP),
-        );
+        .frame_with(|o| {
+            o.width(Length::Fill)
+                .height(Length::Fill)
+                .alignment(elg_geometry::Alignment::TOP)
+        });
 
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(4));

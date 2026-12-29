@@ -4,18 +4,18 @@ use crate::environment::environment_ext::environment_value;
 use crate::environment::system::{LayoutDirectionKey, SafeAreaInsetsKey};
 use crate::events::callback;
 use crate::ext::ModifierFn;
+use crate::layout::frame::{FrameOptions, Framed, Length};
 use crate::layout::geometry::{
     CoordinateSpace, CoordinateSpaceNode, DerivedGeometryObserved, GeometryProxy,
     RectGeometryObserved,
 };
 use crate::layout::modifiers::{
-    AspectRatioOptions, ContainerRelativeFrameOptions, ContainerRelativeFramed, FixedSizeModifier,
-    FlexibleFrameOptions, FlexibleFramed, FrameOptions, Framed, LayoutAxes, Padded, PaddingOptions,
-    RelativeFrameOptions, RelativeFramed, SizedFrame, layout_modified, sized_by_ratio,
+    AspectRatioOptions, ContainerRelativeFrameOptions, ContainerRelativeFramed, LayoutAxes, Padded,
+    PaddingOptions, sized_by_ratio,
 };
 use crate::layout::size_observer::Observed;
 use crate::{ContentMode, IntoProp, Number, Prop, View};
-use elg_geometry::{Alignment, EdgeInsets, Edges, PixelSize, Rect, Size};
+use elg_geometry::{EdgeInsets, Edges, PixelSize, Rect};
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -98,65 +98,17 @@ pub trait LayoutExt<Out = Self>: Sized {
         ))
     }
 
-    /// A frame of fixed (or reactive) dimensions, with the content aligned in it.
-    fn frame(self, width: impl IntoProp<f32>, height: impl IntoProp<f32>) -> Out {
+    /// A frame that is this wide and this high, with the view in the middle of it: `.frame(240, 80)`,
+    /// `.frame(.fill, .hug)`. A length is a number or one of [`Length`], and follows state.
+    fn frame(self, width: impl IntoProp<Length>, height: impl IntoProp<Length>) -> Out {
         self.frame_with(|options| options.width(width).height(height))
     }
 
-    /// A frame of one fixed size that follows state, like [`frame`](Self::frame) but laid out
-    /// again whenever the size changes: a panel or a window that is resized by dragging. The content
-    /// is offered that size and sits in the frame at `alignment`. A size that is not finite or is
-    /// negative is taken as 0.
-    fn frame_size(self, size: impl IntoProp<Size>, alignment: impl Into<Alignment>) -> Out {
-        let size = size.into_prop();
-        let alignment = alignment.into();
-
-        self.add_layout(move |content| {
-            View::new(SizedFrame {
-                content,
-                size,
-                alignment,
-            })
-        })
-    }
-
-    /// A frame with `options`.
+    /// A frame with `options`: `.frame(width: .fill, max_width: 600, alignment: .leading)` in `elg!`.
     fn frame_with(self, options: impl FnOnce(FrameOptions) -> FrameOptions) -> Out {
         let options = options(FrameOptions::default());
 
-        if options.is_flexible() {
-            return self.frame_flexible(options.flexible());
-        }
-
-        self.add_layout(move |content| {
-            View::new(Framed {
-                content,
-                width: options.width,
-                height: options.height,
-                alignment: options.alignment,
-            })
-        })
-    }
-
-    /// A frame whose size is a range.
-    fn frame_flexible(self, options: FlexibleFrameOptions) -> Out {
-        self.add_layout(move |content| View::new(FlexibleFramed { content, options }))
-    }
-
-    /// Sizes the view as fractions of its container's offered width and height, aligned at centre.
-    fn relative_frame(self, width: impl IntoProp<f32>, height: impl IntoProp<f32>) -> Out {
-        self.relative_frame_with(|options| options.width(width).height(height))
-    }
-
-    /// Sizes the view relative to its container as `options` say:
-    /// `.relative_frame(width: 0.5, alignment: .leading)`.
-    fn relative_frame_with(
-        self,
-        options: impl FnOnce(RelativeFrameOptions) -> RelativeFrameOptions,
-    ) -> Out {
-        let options = options(RelativeFrameOptions::default());
-
-        self.add_layout(move |content| View::new(RelativeFramed { content, options }))
+        self.add_layout(move |content| View::new(Framed { content, options }))
     }
 
     /// Sizes the view along `axes` to match its enclosing container (or scroll viewport).
@@ -182,19 +134,6 @@ pub trait LayoutExt<Out = Self>: Sized {
                 options,
             })
         })
-    }
-
-    /// Proposes nothing on either axis, so the view takes its ideal size.
-    fn fixed_size(self) -> Out {
-        self.fixed_size_axes(true, true)
-    }
-
-    /// Offers nothing on the chosen axes, so the view takes its ideal size there.
-    fn fixed_size_axes(self, horizontal: bool, vertical: bool) -> Out {
-        self.add_layout(layout_modified(FixedSizeModifier {
-            horizontal,
-            vertical,
-        }))
     }
 
     /// Sizes the view at an aspect ratio: width divided by height, or with `None` that of the

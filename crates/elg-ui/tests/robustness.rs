@@ -5,9 +5,9 @@ use elg_core::{AppCode, Error, ErrorKind};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_reactive::{State, effect, flush_effects};
 use elg_ui::{
-    ElementId, ElementKind, EnvironmentValues, FlexibleFrameOptions, Group, HStack, IntoView,
-    Layout, LayoutChild, LayoutExt, LayoutModifier, LowerContext, ModifierExt, Mount, Placement,
-    Rectangle, Spacer, TreeRef, VStack, View, ViewNode,
+    ElementId, ElementKind, EnvironmentValues, Group, HStack, IntoView, Layout, LayoutChild,
+    LayoutExt, LayoutModifier, LowerContext, ModifierExt, Mount, Placement, Rectangle, Spacer,
+    TreeRef, VStack, View, ViewNode,
 };
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -29,7 +29,7 @@ fn fixed(width: f32, height: f32) -> View {
 }
 
 fn at_least(width: f32) -> View {
-    Rectangle.frame_flexible(FlexibleFrameOptions::default().min_width(width))
+    Rectangle.frame_with(|o| o.min_width(width))
 }
 
 fn usage_error(payload: &Box<dyn std::any::Any + Send>) -> &Error {

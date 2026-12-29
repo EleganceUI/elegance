@@ -12,9 +12,9 @@ use elg_paint::{Color, UnitPoint};
 use elg_reactive::State;
 use elg_render::display::Command;
 use elg_ui::{
-    ContentMode, EnvironmentExt, FlexibleFrameOptions, If, Image, ImageInterpolation, ImageLimits,
-    ImageRenderingMode, IntoView, LayoutExt, ReducedMotionKey, StyleExt, TextExt, decode_image,
-    probe_image, set_max_texture_side, when,
+    ContentMode, EnvironmentExt, If, Image, ImageInterpolation, ImageLimits, ImageRenderingMode,
+    IntoView, LayoutExt, Length, ReducedMotionKey, StyleExt, TextExt, decode_image, probe_image,
+    set_max_texture_side, when,
 };
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -40,7 +40,10 @@ fn png(width: u32, height: u32) -> Vec<u8> {
 }
 
 fn size_of(view: impl IntoView) -> Size {
-    let window = Window::fill(view.into_view().fixed_size_axes(true, true));
+    let window = Window::fill(
+        view.into_view()
+            .frame_with(|o| o.width(Length::Ideal).height(Length::Ideal)),
+    );
 
     window.tree.frame(window.root).expect("placed").size()
 }
@@ -87,7 +90,7 @@ fn a_picture_has_its_size_at_once_divided_by_its_scale_and_is_drawn_when_it_is_d
     let mut window = Window::fill(
         Image::data(png(64, 32))
             .into_view()
-            .fixed_size_axes(true, true),
+            .frame_with(|o| o.width(Length::Ideal).height(Length::Ideal)),
     );
 
     assert!(
@@ -139,7 +142,7 @@ fn a_resizable_picture_takes_what_is_proposed_and_keeps_its_shape_with_an_aspect
             .resizable()
             .into_view()
             .aspect_ratio_with(|o| o.mode(ContentMode::Fill))
-            .frame_flexible(FlexibleFrameOptions::default()),
+            .frame_with(|o| o),
     );
 
     assert!(filling.tree.frame(filling.root).is_some());
@@ -206,7 +209,7 @@ fn a_picture_longer_than_the_side_is_scaled_down_as_it_is_decoded_and_keeps_its_
         Image::data(png(64, 32))
             .max_side(16)
             .into_view()
-            .fixed_size_axes(true, true),
+            .frame_with(|o| o.width(Length::Ideal).height(Length::Ideal)),
     );
     let images = drawn(&mut window);
 
@@ -255,7 +258,7 @@ fn the_same_source_is_decoded_once_for_all_the_views_that_show_it() {
             .child(Image::data(data.clone()))
             .child(Image::data(data))
             .into_view()
-            .fixed_size_axes(true, true),
+            .frame_with(|o| o.width(Length::Ideal).height(Length::Ideal)),
     );
     let images = drawn(&mut window);
 
@@ -509,7 +512,7 @@ fn crop_updates_natural_size_and_uv_and_rejects_empty_or_invalid_rects() {
         Image::data(png(80, 40))
             .crop(uv)
             .into_view()
-            .fixed_size_axes(true, true),
+            .frame_with(|o| o.width(Length::Ideal).height(Length::Ideal)),
     );
 
     let cmds = drawn(&mut window);

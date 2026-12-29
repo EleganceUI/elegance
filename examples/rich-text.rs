@@ -148,7 +148,7 @@ fn RichText() -> impl IntoView {
                 })
         }
         .padding(24)
-        .frame(max_width: .infinity, max_height: .infinity, alignment: .top_leading)
+        .frame(width: .fill, height: .fill, alignment: .top_leading)
     }
 }
 

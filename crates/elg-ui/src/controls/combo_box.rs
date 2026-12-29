@@ -13,7 +13,7 @@ use crate::ext::BasicView;
 use crate::ext::{EventExt, LayoutExt, OverlayExt, StyleExt, TextExt};
 use crate::floating::{FloatingAlignment, FloatingBoundary, FloatingEdge, FloatingOverflow};
 use crate::graphics::shapes::{PathShapeOptions, Shape};
-use crate::layout::modifiers::FlexibleFrameOptions;
+use crate::layout::frame::Length;
 use crate::scroll::ScrollView;
 use crate::stacks::{HStack, VStack};
 use crate::styles::theme::{ThemeColor, TintKey};
@@ -505,12 +505,13 @@ impl ViewNode for ComboBoxNode {
                             .padding(4.0),
                     )
                     .into_view()
-                    .frame_flexible(
-                        FlexibleFrameOptions::default()
+                    .frame_with(|o| {
+                        o.width(Length::Fill)
                             .min_width(w)
                             .max_width(w.max(280.0))
-                            .max_height(max_height),
-                    )
+                            .height(Length::Fill)
+                            .max_height(max_height)
+                    })
                 },
                 |options| {
                     options
@@ -602,11 +603,7 @@ impl ButtonStyle for ComboOptionStyle {
             .font(Font::platform(13.0, Weight::Regular))
             .foreground_style(ThemeColor::Primary)
             .padding_insets(EdgeInsets::symmetric(8.0, 5.0))
-            .frame_flexible(
-                FlexibleFrameOptions::default()
-                    .max_width(f32::INFINITY)
-                    .alignment(Alignment::LEADING),
-            )
+            .frame_with(|o| o.width(Length::Fill).alignment(Alignment::LEADING))
             .background_in(bg, Shape::rounded_rectangle(5.0))
             .pointer_style(PointerStyle::Pointer)
     }

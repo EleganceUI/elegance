@@ -351,13 +351,7 @@ fn external_launchers_and_url_links_route_through_the_desktop_backend() {
 
     h.app.desktop_backend(fake.clone());
 
-    let link = Link::url(
-        Rectangle.frame_size(
-            elg_geometry::Size::new(200.0, 60.0),
-            elg_geometry::Alignment::CENTER,
-        ),
-        "https://eleganceui.dev",
-    );
+    let link = Link::url(Rectangle.frame(200.0, 60.0), "https://eleganceui.dev");
 
     struct ClickDrivingView {
         inner: ViewContent,

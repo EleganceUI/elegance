@@ -3,6 +3,7 @@
 use crate::environment::EnvironmentValues;
 use crate::events::focus_ring::FocusRingStyle;
 use crate::events::{HoverDelay, PointerStyle};
+use crate::layout::frame::Length;
 use crate::styles::theme::{ColorScheme, Theme, ThemeColor};
 use crate::styles::tokens::{ShadowToken, TokenSet};
 use crate::text::font::{Font, Weight};
@@ -487,6 +488,50 @@ macro_rules! number_props {
 }
 
 number_props!(f64, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+
+// A length: a number of points, also one that state holds, or what it goes by.
+macro_rules! length_props {
+    ($($t:ty),*) => {$(
+        impl IntoProp<Length> for $t {
+            fn into_prop(self) -> Prop<Length> {
+                Prop::Value(self.into())
+            }
+        }
+    )*};
+}
+
+length_props!(f32, f64, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+
+macro_rules! reactive_length_props {
+    ($($t:ident),*) => {$(
+        impl IntoProp<Length> for $t<f32> {
+            fn into_prop(self) -> Prop<Length> {
+                Prop::from_fn(move || self.get().into())
+            }
+        }
+    )*};
+}
+
+reactive_length_props!(State, Computed, Binding, Signal);
+
+impl IntoProp<Length> for Prop<f32> {
+    fn into_prop(self) -> Prop<Length> {
+        match self {
+            Prop::Value(points) => Prop::Value(points.into()),
+            Prop::Reactive(function) => Prop::from_fn(move || function().into()),
+            Prop::FromEnvironment(function) => {
+                Prop::from_environment(move |environment| function(environment).into())
+            }
+        }
+    }
+}
+
+/// A closure that returns a number or a [`Length`].
+impl<F: Fn() -> R + 'static, R: Into<Length>> IntoProp<Length> for F {
+    fn into_prop(self) -> Prop<Length> {
+        Prop::from_fn(move || self().into())
+    }
+}
 
 macro_rules! double_props {
     ($($t:ty),*) => {$(

@@ -8,10 +8,9 @@ use elg_paint::ShapeStyle;
 use elg_platform::PointerButton;
 use elg_reactive::{Binding, State};
 use elg_render::display::{Clip, Command};
-use elg_ui::FlexibleFrameOptions;
 use elg_ui::{
-    EventExt, HSplitView, If, IntoView, LayoutExt, Placement, PointerKind, SplitViewOptions,
-    StyleExt, Text, VSplitView, View,
+    EventExt, HSplitView, If, IntoView, LayoutExt, Length, Placement, PointerKind,
+    SplitViewOptions, StyleExt, Text, VSplitView, View,
 };
 
 fn near(a: f32, b: f32) -> bool {
@@ -24,11 +23,9 @@ fn rect_near(rect: Rect, x: f32, y: f32, width: f32, height: f32) -> bool {
 
 /// A text that fills the room it is given.
 fn side(name: &str) -> View {
-    Text::new(name.to_owned()).into_view().frame_flexible(
-        FlexibleFrameOptions::default()
-            .max_width(f32::INFINITY)
-            .max_height(f32::INFINITY),
-    )
+    Text::new(name.to_owned())
+        .into_view()
+        .frame_with(|o| o.width(Length::Fill).height(Length::Fill))
 }
 
 fn clips(window: &Window) -> Vec<Clip> {
@@ -189,14 +186,8 @@ fn dragging_a_divider_moves_it_and_only_the_two_panes_next_to_it_change() {
 fn a_divider_cannot_be_dragged_past_what_the_panes_can_be() {
     let mut window = Window::sized(
         HSplitView::new()
-            .pane(
-                square().frame_flexible(
-                    FlexibleFrameOptions::default()
-                        .min_width(20.0)
-                        .max_width(60.0),
-                ),
-            )
-            .pane(square().frame_flexible(FlexibleFrameOptions::default().min_width(20.0)))
+            .pane(square().frame_with(|o| o.width(Length::Fill).min_width(20.0).max_width(60.0)))
+            .pane(square().frame_with(|o| o.min_width(20.0)))
             .into_view()
             .frame(200.0, 50.0),
         200.0,
@@ -255,12 +246,7 @@ fn a_pane_that_is_cut_off_takes_no_press_from_the_one_beside_it() {
     let (left, right) = (State::new(0), State::new(0));
     let pane = |count: State<i32>| {
         square()
-            .frame_flexible(
-                FlexibleFrameOptions::default()
-                    .min_width(200.0)
-                    .max_width(f32::INFINITY)
-                    .max_height(f32::INFINITY),
-            )
+            .frame_with(|o| o.width(Length::Fill).min_width(200.0).height(Length::Fill))
             .on_click(move |_| count.set(count.peek() + 1))
     };
     let mut window = Window::sized(
@@ -604,11 +590,7 @@ fn dragging_a_divider_writes_the_sizes_of_the_panes_next_to_it_as_they_can_be() 
     let sizes = [100.0, 100.0, 100.0].map(|size| State::new(Some(size)));
     let pane = |index: usize| {
         side("Pane")
-            .frame_flexible(
-                FlexibleFrameOptions::default()
-                    .min_width(60.0)
-                    .max_width(f32::INFINITY),
-            )
+            .frame_with(|o| o.width(Length::Fill).min_width(60.0))
             .pane_size(sizes[index])
     };
     let mut window = Window::sized(
@@ -716,24 +698,24 @@ fn heights(window: &Window) -> Vec<f32> {
 
 /// A horizontal pane with fixed min, ideal, and max widths.
 fn h_pane(name: &str, min: f32, ideal: f32, max: f32) -> View {
-    side(name).frame_flexible(
-        FlexibleFrameOptions::default()
+    side(name).frame_with(|o| {
+        o.width(Length::Fill)
             .min_width(min)
             .ideal_width(ideal)
             .max_width(max)
-            .max_height(f32::INFINITY),
-    )
+            .height(Length::Fill)
+    })
 }
 
 /// A vertical pane with fixed min, ideal, and max heights.
 fn v_pane(name: &str, min: f32, ideal: f32, max: f32) -> View {
-    side(name).frame_flexible(
-        FlexibleFrameOptions::default()
+    side(name).frame_with(|o| {
+        o.height(Length::Fill)
             .min_height(min)
             .ideal_height(ideal)
             .max_height(max)
-            .max_width(f32::INFINITY),
-    )
+            .width(Length::Fill)
+    })
 }
 
 /// Presses the divider after the top pane, moves it vertically by `offset`, and lets go.

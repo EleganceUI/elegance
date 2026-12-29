@@ -95,7 +95,7 @@ fn DropZone(title: String, accent: Color, status: State<String>) -> impl IntoVie
             })
             .foreground_style(.secondary)
         }
-        .frame(max_width: f32::INFINITY, height: 140.0)
+        .frame(width: .fill, height: 140.0)
         .padding(16)
         .background(move || {
             if hovering.get() {

@@ -42,7 +42,7 @@ fn profile_card_dark() -> impl IntoView {
     elg! {
         ProfileCard(name: "Grace Hopper", role: "Rear admiral")
             .padding(24)
-            .frame(max_width: .infinity, max_height: .infinity)
+            .frame(width: .fill, height: .fill)
             .background(.background)
             .color_scheme(.dark)
     }

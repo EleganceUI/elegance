@@ -6,8 +6,8 @@ use elg_geometry::Alignment;
 use elg_paint::Color;
 use elg_reactive::Computed;
 use elg_ui::{
-    Font, ForEach, HStack, IntoView, LayoutExt, ScrollView, Shape, Spacer, Text, ThemeColor,
-    VStack, View, Weight,
+    Font, ForEach, HStack, IntoView, LayoutExt, Length, ScrollView, Shape, Spacer, Text,
+    ThemeColor, VStack, View, Weight,
 };
 use std::rc::Rc;
 
@@ -101,5 +101,5 @@ pub(super) fn properties_panel(model: &Rc<Model>) -> View {
 
     ScrollView::new(body)
         .into_view()
-        .frame_with(|o| o.max_width(f32::INFINITY).max_height(f32::INFINITY))
+        .frame_with(|o| o.width(Length::Fill).height(Length::Fill))
 }

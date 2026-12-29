@@ -10,6 +10,7 @@ use crate::events::handlers::keeps_focus_on_press;
 use crate::ext::BasicView;
 use crate::ext::{EventExt, LayoutExt, OverlayExt, Placement};
 use crate::keymap::{KeySequence, Keymap};
+use crate::layout::frame::Length;
 use crate::menus::menu::{Menu, MenuItem, Submenu};
 use crate::menus::menu_bar_style::{
     DefaultMenuBarStyle, MenuBarConfiguration, MenuBarStyle, MenuBarTitleConfiguration,
@@ -1022,11 +1023,7 @@ impl MenuBar {
             .child(self.view(false))
             .child(
                 content
-                    .frame_flexible(
-                        crate::layout::modifiers::FlexibleFrameOptions::default()
-                            .max_width(f32::INFINITY)
-                            .max_height(f32::INFINITY),
-                    )
+                    .frame_with(|o| o.width(Length::Fill).height(Length::Fill))
                     .layout_value::<WindowContentKey>(()),
             )
             .into_view()
