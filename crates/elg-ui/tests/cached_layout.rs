@@ -8,7 +8,7 @@ use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_reactive::State;
 use elg_ui::{
     CachedLayout, EnvironmentValues, ForEach, If, IntoView, Layout, LayoutChild, LayoutExt, Mount,
-    Prop, TreeRef, View, cached_container,
+    TreeRef, View, cached_container,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -96,10 +96,11 @@ impl CachedLayout for Row {
 fn wide(width: impl Into<Wide>) -> View {
     let width = width.into();
 
-    square().frame_size(
-        Prop::from_fn(move || Size::new(width.get(), 10.0)),
-        elg_geometry::Alignment::TOP_LEADING,
-    )
+    square().frame_with(|o| {
+        o.width(move || width.get())
+            .height(10.0)
+            .alignment(elg_geometry::Alignment::TOP_LEADING)
+    })
 }
 
 #[derive(Clone, Copy)]

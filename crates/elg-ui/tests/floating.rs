@@ -7,8 +7,8 @@ use elg_platform::Key;
 use elg_reactive::{Binding, State};
 use elg_ui::{EventExt, LayoutExt, OverlayExt, StyleExt};
 use elg_ui::{
-    FloatingBoundary, FloatingDismiss, FloatingOptions, FloatingOverflow, IntoView, Prop, ShapeExt,
-    View, ZStack, window_layer,
+    FloatingBoundary, FloatingDismiss, FloatingOptions, FloatingOverflow, IntoView, ShapeExt, View,
+    ZStack, window_layer,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -672,8 +672,7 @@ fn scrolls_only_beside_the_menu(window: &mut Window, offset: State<f32>) {
 #[test]
 fn what_is_behind_a_menu_scrolls_and_the_menu_stays_open() {
     let (mut window, offset) = over_a_list(|_| {
-        elg_ui::MenuButton::new("File", || elg_ui::MenuItem::new("New", || {}).into_view())
-            .into_view()
+        common::menu_button("File", || elg_ui::MenuItem::new("New", || {}).into_view()).into_view()
     });
 
     layout(&mut window);
@@ -1071,12 +1070,7 @@ fn what_moves_in_floating_content_glides_when_the_pointer_moves_before_the_frame
 
 /// Something of 80 by the height that `high` says, that floats below a view of 50 by 20 at the height that `at` says.
 fn below_what_moves(at: State<f32>, high: State<f32>, overflow: FloatingOverflow) -> Window {
-    let size = Prop::from_fn(move || elg_geometry::Size::new(80.0, high.get()));
-    let content = move || {
-        square()
-            .frame_size(size.clone(), elg_geometry::Alignment::CENTER)
-            .into_view()
-    };
+    let content = move || square().frame(80.0, high);
     let anchor =
         square()
             .frame(50.0, 20.0)
@@ -1144,4 +1138,53 @@ fn what_may_flip_leaves_its_view_free_as_it_grows() {
 
     high.set(120.0);
     assert_eq!(floats_at(&mut window), (80.0, 120.0));
+}
+
+#[test]
+fn a_popover_has_the_size_that_it_is_given_with_the_space_around_it_on_top() {
+    let most = State::new(90.0);
+    let shown = |padded: bool, content: fn() -> View| {
+        let mut window = layered(square().frame(50.0, 20.0).popover_with(
+            State::new(true),
+            content,
+            move |options| {
+                options
+                    .boundary(FloatingBoundary::Window)
+                    .padded(padded)
+                    .min_width(120)
+                    .max_width(200)
+                    .max_height(most)
+            },
+        ));
+
+        layout(&mut window);
+
+        window
+    };
+    let size = |window: &Window| {
+        let panel = window.floats_at();
+
+        (panel.width, panel.height)
+    };
+
+    let small = || square().frame(40.0, 30.0);
+    let large = || {
+        square().frame_with(|o| {
+            o.width(elg_ui::Length::Fill)
+                .ideal_width(300.0)
+                .height(400.0)
+        })
+    };
+
+    assert_eq!(size(&shown(false, small)), (120.0, 30.0));
+    assert_eq!(size(&shown(true, small)), (144.0, 54.0));
+
+    let mut window = shown(false, large);
+
+    assert_eq!(size(&window), (200.0, 90.0));
+
+    // It follows state while it is open.
+    most.set(140.0);
+    layout(&mut window);
+    assert_eq!(size(&window), (200.0, 140.0));
 }

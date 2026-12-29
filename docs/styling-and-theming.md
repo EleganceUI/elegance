@@ -56,10 +56,9 @@ Every styleable control follows one uniform extension contract:
    - **Per-control**: Call the concrete control's inherent `.style(...)` builder (for example
      `Button("Save", save).style(BorderedButtonStyle)` or `TextField("Name", name).style(PlainTextFieldStyle)`).
      Because `.style(...)` is an inherent method returning `Self`, misplaced styles fail at compile
-     time and control builders can be chained in any order. On `MenuButton`, use `.button_style(...)`
-     for the trigger button and `.menu_style(...)` for the popup menu.
+     time and control builders can be chained in any order.
    - **Per-overlay / per-selection**: Pass `.style(...)` on `AlertOptions`, `PopoverOptions`,
-     `SheetOptions`, `TooltipOptions`, or `ContextMenuOptions`, and `.row_style(...)` on
+     `SheetOptions`, `TooltipOptions`, `MenuOptions`, or `ContextMenuOptions`, and `.row_style(...)` on
      `SelectionOptions`.
    - **Subtree-wide**: Apply `.control_style(...)` (from `EnvironmentExt`) on any view subtree.
      Pass any built-in style struct directly (for example `.control_style(BorderedButtonStyle)` or
@@ -73,7 +72,7 @@ Every styleable control follows one uniform extension contract:
 
 | Control / Surface | Style Trait | Configuration Type(s) | Direct Setter | Subtree Key (`ControlStyle` / `.environment`) |
 |---|---|---|---|---|
-| `Button` | `ButtonStyle` | `ButtonConfiguration` | `Button::style` / `MenuButton::button_style` | `AnyButtonStyle` / `ButtonStyleKey` |
+| `Button` | `ButtonStyle` | `ButtonConfiguration` | `Button::style` | `AnyButtonStyle` / `ButtonStyleKey` |
 | `Checkbox` | `CheckboxStyle` | `CheckboxConfiguration` | `Checkbox::style` | `AnyCheckboxStyle` / `CheckboxStyleKey` |
 | `ColorPicker` | `ColorPickerStyle` | `ColorPickerConfiguration` | `ColorPicker::style` | `AnyColorPickerStyle` / `ColorPickerStyleKey` |
 | `ComboBox` | `ComboBoxStyle` | `ComboBoxConfiguration` | `ComboBox::style` | `AnyComboBoxStyle` / `ComboBoxStyleKey` |
@@ -94,5 +93,5 @@ Every styleable control follows one uniform extension contract:
 | `Popover` | `PopoverStyle` | `PopoverConfiguration` | `PopoverOptions::style` | `AnyPopoverStyle` / `PopoverStyleKey` |
 | `Sheet` | `SheetStyle` | `SheetConfiguration` | `SheetOptions::style` | `AnySheetStyle` / `SheetStyleKey` |
 | `Tooltip` | `TooltipStyle` | `TooltipConfiguration` | `TooltipOptions::style` | `AnyTooltipStyle` / `TooltipStyleKey` |
-| `Menu` / `MenuButton` / context menu | `MenuStyle` | `MenuConfiguration`, `MenuItemConfiguration` | `Menu::style` / `MenuButton::menu_style` / `ContextMenuOptions::style` | `AnyMenuStyle` / `MenuStyleKey` |
+| `Menu` / context menu | `MenuStyle` | `MenuConfiguration`, `MenuItemConfiguration` | `Menu::style` / `MenuOptions::style` / `ContextMenuOptions::style` | `AnyMenuStyle` / `MenuStyleKey` |
 | `MenuBar` / `MenuBarView` | `MenuBarStyle` | `MenuBarConfiguration`, `MenuBarTitleConfiguration` | `App::menu_bar_style` / `MenuBar::set_style` | (app-level) |

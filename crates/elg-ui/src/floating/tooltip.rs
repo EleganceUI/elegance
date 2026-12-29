@@ -3,7 +3,7 @@
 use crate::environment::prop::Number;
 use crate::environment::{Environment, EnvironmentValues};
 use crate::events::event_element::handled;
-use crate::events::{EventHandler, EventResult, HoverDelay, PointerEvent, PointerKind};
+use crate::events::{EventHandler, EventResult, HoverDelay};
 use crate::ext::{LayoutExt, TextExt};
 use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
 use crate::floating::{
@@ -14,7 +14,7 @@ use crate::styles::theme::ThemeColor;
 use crate::text::font::{Font, Weight};
 use crate::tree::ElementId;
 use crate::view::{LowerContext, View, ViewNode};
-use elg_geometry::{EdgeInsets, Point, Rect};
+use elg_geometry::{EdgeInsets, Point};
 use elg_reactive::{State, untrack};
 use std::rc::Rc;
 
@@ -132,13 +132,8 @@ impl EventHandler for TooltipHandler {
         }
     }
 
-    fn pointer(&mut self, event: &PointerEvent, _frame: Rect) -> EventResult {
-        // The press still reaches the view.
-        if event.kind == PointerKind::Down {
-            self.shown.set(false);
-        }
-
-        EventResult::NONE
+    fn hover_ends_on_press(&self) -> bool {
+        true
     }
 
     fn as_any_handler(&self) -> Option<&dyn std::any::Any> {

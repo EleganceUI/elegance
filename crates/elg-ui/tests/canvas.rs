@@ -9,7 +9,7 @@ use elg_geometry::{CornerRadii, FillRule, Path, Point, Rect, Size, StrokeStyle};
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::State;
 use elg_render::display::Command;
-use elg_ui::{GraphicsContext, LayoutExt, canvas};
+use elg_ui::{GraphicsContext, LayoutExt, Length, canvas};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -93,7 +93,8 @@ fn it_takes_what_is_proposed_and_ten_points_where_nothing_is() {
         Size::new(100.0, 100.0)
     );
 
-    let window = Window::fill(canvas(|_| {}).fixed_size_axes(true, true));
+    let window =
+        Window::fill(canvas(|_| {}).frame_with(|o| o.width(Length::Ideal).height(Length::Ideal)));
 
     assert_eq!(
         window.tree.frame(window.root).unwrap().size(),

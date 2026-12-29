@@ -5,8 +5,8 @@ use super::super::model::{AccessRow, Model};
 use elg_geometry::{Alignment, EdgeInsets};
 use elg_paint::Color;
 use elg_ui::{
-    EventExt, Font, ForEach, HStack, IntoView, LayoutExt, LazyVStack, Rectangle, ScrollView, Shape,
-    Spacer, StyleExt, Text, ThemeColor, VStack, View, Weight,
+    EventExt, Font, ForEach, HStack, IntoView, LayoutExt, LazyVStack, Length, Rectangle,
+    ScrollView, Shape, Spacer, StyleExt, Text, ThemeColor, VStack, View, Weight,
 };
 use std::rc::Rc;
 
@@ -85,7 +85,7 @@ pub(super) fn accessibility_tab(model: &Rc<Model>) -> View {
         .line_limit(1)
         .into_view()
         .padding_with(|p| p.horizontal(8).vertical(5))
-        .frame_with(|o| o.max_width(f32::INFINITY).alignment(Alignment::LEADING))
+        .frame_with(|o| o.width(Length::Fill).alignment(Alignment::LEADING))
         .background_in(ThemeColor::Surface, Shape::rounded_rectangle(6.0))
     };
 
@@ -96,11 +96,11 @@ pub(super) fn accessibility_tab(model: &Rc<Model>) -> View {
             list.into_view()
                 .padding(4)
                 .background_in(ThemeColor::Surface, Shape::rounded_rectangle(8.0))
-                .frame_with(|o| o.max_width(f32::INFINITY).max_height(f32::INFINITY)),
+                .frame_with(|o| o.width(Length::Fill).height(Length::Fill)),
         )
         .child(detail)
         .into_view()
-        .frame_with(|o| o.max_width(f32::INFINITY).max_height(f32::INFINITY))
+        .frame_with(|o| o.width(Length::Fill).height(Length::Fill))
 }
 
 fn access_row(model: &Rc<Model>, row: &AccessRow) -> View {

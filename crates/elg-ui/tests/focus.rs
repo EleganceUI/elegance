@@ -6,7 +6,7 @@ mod common;
 
 use common::{Stops, Window, small_square as square};
 use elg_reactive::State;
-use elg_ui::{EventExt, FocusRole, HStack, VStack};
+use elg_ui::{EventExt, FocusRole, HStack, If, VStack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -462,4 +462,27 @@ fn a_view_that_takes_focus_has_the_ring_drawn_around_it_when_focus_came_by_tab_a
     assert_eq!(ring.rect, Rect::new(-5.0, -5.0, 30.0, 30.0));
     assert_eq!(ring.border_width, 2.0);
     assert_eq!(ring.radii.top_left, 0.0, "the square has no round corners");
+}
+
+#[test]
+fn a_view_that_begins_with_focus_has_it_inside_one_that_has_it_already() {
+    let stops = Stops::new();
+    let (open, around, inside) = (State::new(false), State::new(false), State::new(true));
+    let field = stops.stop("field").focused(inside.binding());
+    let mut window = Window::fill(
+        VStack::new()
+            .child(stops.stop("button"))
+            .child(If::new(open, field))
+            .focused(around.binding()),
+    );
+
+    around.set(true);
+    window.frame();
+    assert_eq!(stops.log(), ["+button"]);
+
+    open.set(true);
+    window.frame();
+
+    assert_eq!(stops.log(), ["+button", "-button", "+field"]);
+    assert!(around.peek() && inside.peek());
 }

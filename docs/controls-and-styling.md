@@ -43,13 +43,13 @@ See [Styling & Theming Contract](styling-and-theming.md) for the complete matrix
 - **`Slider` & `RangeSlider`:** Continuous or stepped numeric sliders (`f32` or `RangeInclusive<f32>` / `(f32, f32)`) with keyboard navigation and `.on_editing_changed`.
 - **`Stepper` & `NumberInput`:** Discrete stepping and typed/scrubbed numeric fields (`f64`, `f32`, `i32`) with min/max/step/wrap and custom formatter/parser support.
 - **`Picker`:** Selection among typed options (`SegmentedPickerStyle`, `RadioPickerStyle`, `MenuPickerStyle`).
-- **`ComboBox`:** Editable text field paired with a filterable popup option list.
+- **`ComboBox`:** Editable text field paired with a filterable popup option list, which scrolls over its `max_height` (`240` unless set).
 - **`ColorPicker`:** Swatch button with HSV square, hue/opacity sliders, and hex input.
 - **`Progress`:** Determinate (`0.0..=1.0`) or indeterminate progress indicator (`DefaultProgressStyle`, `LinearProgressStyle`, `CircularProgressStyle` with `.size`, `.line_width`, `.sweep`, `.period`).
 - **`DisclosureGroup`:** Collapsible section (controlled via `Binding<bool>` or uncontrolled); collapsed content is not mounted until expanded.
 - **`TabView`:** A bar of tabs with the content of the selected one, on any side (`TabPlacement`: `Top`, `Bottom`, `Leading`, `Trailing`). Matches tabs by value across updates so the open tab preserves its state, scroll position, and focus when other tabs are added, removed, or reordered. See [Tabs](#tabs-tabview-tabbar).
 - **`TabBar` & `TabItem`:** The bar by itself, with any views in it and in its tabs.
-- **`Table`:** Virtualized multi-column data table with sortable columns, draggable column resizing, and optional row selection.
+- **`Table`:** Virtualized multi-column data table with sortable columns, draggable column resizing, and optional row selection. A `TableColumn` takes the lengths of a frame: `width: 110`, `.fraction(0.25)` of the table or `.fill` (the default, an even share of the rest), with `min_width` and `max_width` as the limits, also of a drag.
 - **`Separator` & `WindowControls`:** Horizontal/vertical dividers and platform-matched custom titlebar buttons (`WindowControlsStyle`).
 
 ## Tabs (`TabView`, `TabBar`)
@@ -92,10 +92,11 @@ fn DocTabs(docs: State<Vec<Doc>>, open: State<u32>) -> impl IntoView {
 
 - **What is in it:** `TabBar` takes any views in any order: tabs, a `ForEach` of them, buttons, fields and spacers. It is as long as what is in it until it runs out of room, and scrolls then; a `Spacer()` makes it as long as it is offered. A button beside the bar, not in it, stays in sight while the tabs scroll.
 - **How long it is:** `fit`, as in a [`ScrollView`](layout-and-navigation.md#scrolling--snap-behavior-scrollview). `TabBar` is `.hug` by default; `.fill` makes it as long as it is offered, for a style with a background or a line under all of the bar. The bar of a `TabView` is `.fill` by default; `.hug` makes it only as long as its tabs.
+- **How wide a tab is:** as wide as what is in it. `min_tab_width: 80` and `max_tab_width: 200`, on a `TabBar` or a `TabView`, are limits for all of its tabs; a label that does not fit ends in an ellipsis.
 - **What is in a tab:** any views. A button in a tab takes the presses on it, and the rest of the tab selects it. With `on_close`, a middle click and the Delete key close a tab too.
 - **Keys:** the arrows, Home and End go from tab to tab.
 - **What it selects:** a `State` or a `Binding`, a query parameter (`nav.query_binding`), or routes: `TabBar { TabItem(to: route) { .. } }` without a selection. See [Tabs & Controls in the URL](layout-and-navigation.md#tabs--controls-in-the-url).
-- **How it looks:** `UnderlineTabStyle` (default), `PillTabStyle`, `CardTabStyle`, or a `TabStyle` of your own. `make_body` draws one tab from its `TabConfiguration` (`is_selected`, `is_hovered`, `is_pressed`, `is_focused`, `is_enabled`, `is_closable`, `close`), and `make_bar` what is around the tabs. A style can be set on the bar, on one tab, or for a subtree with `.control_style(...)`.
+- **How it looks:** `UnderlineTabStyle` (default), `PillTabStyle`, `CardTabStyle`, or a `TabStyle` of your own. `make_body` draws one tab from its `TabConfiguration` (`is_selected`, `is_hovered`, `is_pressed`, `is_focused`, `is_enabled`, `is_closable`, `close`; where `is_limited`, the body has to fill the width it is offered), and `make_bar` what is around the tabs. A style can be set on the bar, on one tab, or for a subtree with `.control_style(...)`.
 
 ## Rich Text (`Text`)
 
@@ -138,7 +139,7 @@ TextArea("Message", draft).format(message_format)
 ## Text Input (`TextField` & `TextArea`)
 
 - **`TextField`:** Single-line (or bounded multi-line via `.line_limit(n)`) input bound to `Binding<String>` with full platform editing shortcuts, IME composition, undo/redo, `.secure(true)`, `.read_only(true)`, `.max_length(n)`, `.selection(Binding<TextSelection>)`, `.on_submit(...)`, `.on_key(...)`, `.on_input_filter(...)`, and `.format(...)` to style parts of the text and show views in the place of others (see [Rich Text](#rich-text-text)).
-- **`TextArea`:** Multi-line scrolling text editor sharing the same editing capabilities and `TextFieldStyle` (`RoundedBorderTextFieldStyle`, `PlainTextFieldStyle`).
+- **`TextArea`:** Multi-line scrolling text editor sharing the same editing capabilities and `TextFieldStyle` (`RoundedBorderTextFieldStyle`, `PlainTextFieldStyle`). It takes the height it is offered; with `TextArea("Message", draft, min_lines: 3).frame(height: .hug, max_height: 200)` it starts at three lines, grows with its text and scrolls from 200 points on. A `TextField` with a `line_limit` takes `min_lines` too.
 
 - **`.popover_at(at, content)`:** Shows a panel at a place in the text, while `at` (a `State<Option<usize>>` with a byte offset) holds one: suggestions for a mention or a command, below its first character. The panel follows the place as the text wraps and scrolls, goes above the line where there is no room below, and the field keeps focus. A press outside, or Escape, sets `at` to `None`. Takes the options of `.popover`, as in `.popover_at(at, content, padded: false)`.
 
@@ -149,9 +150,31 @@ TextArea("Message", draft)
 
 ## Menus & Custom Menu Items
 
-- **`Menu`, `MenuButton`, `MenuItem`, `Submenu`:** Both `MenuItem` and `Submenu` accept any `IntoLabel` view (text, icons, badges, keycaps, avatars, or full `HStack` rows).
+- **`.menu(open, menu)` / `.menu_with(..., |o| ...)`:** Shows a menu near any view while `open` is true, so a button, a shortcut or other code can open it. A press outside, Escape or choosing an item closes it. Takes `edge`, `alignment`, `overflow`, `spacing`, `offset`, `motion` and `style`, as in `.menu(open, menu, alignment: .end)`. To screen readers a `Button` with a menu is a popup button.
+
+```rust
+use eleganceui::prelude::*;
+
+#[component]
+fn FileButton() -> impl IntoView {
+    let open = State::new(false);
+
+    elg! {
+        Button("File", move || open.toggle())
+            .menu(open, || elg! {
+                Menu {
+                    MenuItem("New", || {})
+                    MenuItem("Open…", || {})
+                }
+            })
+    }
+}
+```
+
+- **`Menu(max_height: 300) { .. }`:** the items scroll where they need more, and the arrow keys bring theirs into sight. It is the same for a menu, a submenu and a context menu.
+- **`Menu`, `MenuItem`, `Submenu`:** Both `MenuItem` and `Submenu` accept any `IntoLabel` view (text, icons, badges, keycaps, avatars, or full `HStack` rows).
 - Views inside a custom menu item can read `MenuItemHighlightedKey` and `MenuItemDestructiveKey` from the environment so their colors react to selection and destructive styling.
-- `Menu::style(...)` sets the menu panel style; `MenuButton` exposes both `.button_style(...)` and `.menu_style(...)`; `.context_menu_with(..., |o| o.style(...))` styles individual context menus.
+- `Menu::style(...)` sets the menu panel style; `.menu_with(..., |o| o.style(...))` and `.context_menu_with(..., |o| o.style(...))` style individual menus.
 - **`MenuBar`:** Native screen/window menu bar on macOS and Windows, in-window bar elsewhere (`App::menu_bar`, `MenuBarStyle`).
 
 ## Selectable Lists & Field-Driven Selection (`EventExt`)
@@ -165,6 +188,7 @@ Attach `.selection(binding)` (or `.selection_with(binding, |o| ...)`) to a `VSta
 
 - **`.popover(shown, content)` / `.popover_with(..., |o| ...)`:** Anchored panel with placement edge, alignment, overflow behavior, motion, and per-instance `o.style(...)`.
 - **`.sheet(shown, content)` / `.sheet_with(..., |o| ...)`:** Window-modal dialog over a dimmed scrim with Escape/scrim dismissal and `o.style(...)`.
+- **How large they are:** a popover and a sheet take `width`, `min_width`, `max_width`, `height`, `min_height` and `max_height` for what they show, as `.frame` does: `.sheet(shown, content, width: 420, max_height: 500)`. The space that the style puts around it comes on top.
 - **`.alert(shown, title, message, actions)` / `.alert_with(..., |o| ...)`:** Confirmation/notice dialog with `AlertAction::new`, `cancel`, and `destructive` roles and `o.style(...)`.
 - **`.tooltip(text)` / `.tooltip_with(..., |o| ...)` / `.tooltip_view(...)`:** Delayed hover hint with `o.style(...)`.
 - On desktop platforms with popup window support, popovers, tooltips, and menus open in lightweight popup windows that can extend beyond the parent window bounds; elsewhere (or inside `.floating_container()`) they render in the in-window floating layer.

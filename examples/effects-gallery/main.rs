@@ -47,7 +47,7 @@ fn section(title: &str, content: impl IntoView) -> impl IntoView {
             Text(title).font(.headline)
             { content }
         }
-        .frame(max_width: .infinity, alignment: .leading)
+        .frame(width: .fill, alignment: .leading)
     }
 }
 
@@ -71,14 +71,14 @@ fn materials() -> impl IntoView {
                         Text(m.2)
                             .font(.caption)
                             .padding(10)
-                            .frame(max_width: .infinity, max_height: .infinity)
+                            .frame(width: .fill, height: .fill)
                             .background_in(m.0, RoundedRectangle(12))
                             .backdrop_blur_in(m.1, RoundedRectangle(12), |o| o.saturation(1.8).noise(0.02))
                     }
                 }
                 .padding(14)
             }
-            .frame(max_width: .infinity, height: 140)
+            .frame(width: .fill, height: 140)
             .corner_radius(16)
         },
     )
@@ -91,7 +91,7 @@ fn blur() -> impl IntoView {
         elg! {
             VStack(spacing: 8) {
                 { backdrop() }
-                    .frame(max_width: .infinity, height: 110)
+                    .frame(width: .fill, height: 110)
                     .corner_radius(16)
                     .blur(radius)
                 HStack(spacing: 12) {
@@ -199,7 +199,7 @@ fn shadows() -> impl IntoView {
                 }
             }
             .padding(18)
-            .frame(max_width: .infinity, alignment: .leading)
+            .frame(width: .fill, alignment: .leading)
             .background_in(Color::hex(0xF4F5F8), RoundedRectangle(16))
         },
     )
@@ -386,7 +386,7 @@ fn page(content: impl IntoView) -> impl IntoView {
         ScrollView {
             { content }
                 .padding(24)
-                .frame(max_width: .infinity, alignment: .top_leading)
+                .frame(width: .fill, alignment: .top_leading)
         }
     }
 }

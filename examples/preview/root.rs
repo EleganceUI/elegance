@@ -18,6 +18,6 @@ pub fn Root() -> impl IntoView {
             Button("Clicked {clicks} times", move || clicks += 1)
         }
         .padding(32)
-        .frame(max_width: .infinity, max_height: .infinity, alignment: .top_leading)
+        .frame(width: .fill, height: .fill, alignment: .top_leading)
     }
 }

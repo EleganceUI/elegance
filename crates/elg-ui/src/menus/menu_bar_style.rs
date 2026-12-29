@@ -4,7 +4,7 @@ use crate::controls::button::ButtonConfiguration;
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::Prop;
 use crate::ext::{LayoutExt, StyleExt, TextExt};
-use crate::layout::modifiers::FlexibleFrameOptions;
+use crate::layout::frame::Length;
 use crate::stacks::{HStack, Spacer};
 use crate::styles::theme::ThemeColor;
 use crate::text::font::Font;
@@ -82,7 +82,7 @@ pub trait MenuBarStyle: 'static {
             .child(bar.titles())
             .child(Spacer::new())
             .into_view()
-            .frame_flexible(FlexibleFrameOptions::default().max_width(f32::INFINITY))
+            .frame_with(|o| o.width(Length::Fill))
             .background(ThemeColor::Surface)
     }
 

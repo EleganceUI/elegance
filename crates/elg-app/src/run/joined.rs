@@ -27,7 +27,11 @@ impl Run<'_> {
         // A popup comes after its parent: one that floats near another popup goes where that one goes.
         for index in 0..self.live.len() {
             let live = &self.live[index];
-            let Some(popup) = live.popup.as_ref().filter(|_| !live.closed) else {
+            let Some(popup) = live
+                .popup
+                .as_ref()
+                .filter(|popup| !live.closed && !popup.leaving)
+            else {
                 continue;
             };
             let on_close = popup.on_close.clone();
@@ -94,7 +98,7 @@ impl Run<'_> {
             .is_some_and(|window| window.visible())
     }
 
-    fn set_covered(&mut self, index: usize, covered: bool) {
+    pub(super) fn set_covered(&mut self, index: usize, covered: bool) {
         let _defer = DeferEffects::new();
         let live = &mut self.live[index];
 

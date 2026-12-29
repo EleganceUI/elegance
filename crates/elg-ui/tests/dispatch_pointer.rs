@@ -7,11 +7,11 @@ mod common;
 use common::{Clock, Window, square};
 use elg_geometry::Point;
 use elg_paint::Color;
-use elg_platform::{Modifiers, PointerButton};
+use elg_platform::{Modifiers, PointerButton, PointerSource};
 use elg_reactive::{State, effect, flush_effects};
 use elg_ui::{
-    EventExt, HStack, HoverDelay, LayoutExt, PointerKind, PointerStyle, Rectangle, ShapeExt,
-    Spacer, StyleExt, VStack, View,
+    Button, EventExt, HStack, HoverDelay, LayoutExt, PointerKind, PointerStyle, Rectangle,
+    ShapeExt, Spacer, StyleExt, VStack, View,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -1049,4 +1049,150 @@ fn what_is_over_a_drag_area_takes_the_press() {
     let over = Rectangle.fill(Color::BLACK).frame(60.0, 20.0);
 
     assert_eq!(misplaced_drag_areas(drag_bar().overlay(over)), []);
+}
+
+/// How often a button was pressed, and the handler of double clicks on what `around` makes of it was called, after a
+/// double click in the middle.
+fn double_clicked(around: impl Fn(View) -> View) -> (i32, i32) {
+    let presses = Rc::new(Cell::new(0));
+    let doubles = Rc::new(Cell::new(0));
+    let (pressed, doubled) = (presses.clone(), doubles.clone());
+    let button = Button::new(square(), move || pressed.set(pressed.get() + 1)).padding(0.0);
+    let mut window =
+        Window::new(around(button).on_double_click(move |_| doubled.set(doubled.get() + 1)));
+
+    window.move_to(50.0, 50.0);
+
+    for count in [1, 2] {
+        window.button(PointerKind::Down, 50.0, 50.0, PointerButton::Left, count);
+        window.button(PointerKind::Up, 50.0, 50.0, PointerButton::Left, count);
+    }
+
+    (presses.get(), doubles.get())
+}
+
+#[test]
+fn a_double_click_handler_on_a_control_takes_the_second_click_from_it() {
+    assert_eq!(double_clicked(|button| button), (1, 1));
+}
+
+#[test]
+fn a_double_click_handler_on_a_decorated_control_takes_the_second_click_from_it() {
+    let line = || Rectangle.stroke_border(Color::BLACK, 1.0);
+
+    assert_eq!(double_clicked(|button| button.overlay(line())), (1, 1));
+    assert_eq!(
+        double_clicked(|button| button.background_view(square())),
+        (1, 1)
+    );
+    assert_eq!(double_clicked(|button| button.mask(square())), (1, 1));
+
+    // The control is what decorates something else here, and keeps its clicks.
+    assert_eq!(double_clicked(|button| square().overlay(button)), (2, 0));
+}
+
+#[test]
+fn a_control_among_others_keeps_the_second_click_from_a_handler_around_them() {
+    let presses = Rc::new(Cell::new(0));
+    let doubles = Rc::new(Cell::new(0));
+    let (pressed, doubled) = (presses.clone(), doubles.clone());
+    let row = HStack::new()
+        .spacing(0.0)
+        .child(Button::new(square(), move || pressed.set(pressed.get() + 1)).frame(25.0, 50.0))
+        .child(square().frame(25.0, 50.0))
+        .on_double_click(move |_| doubled.set(doubled.get() + 1));
+    let mut window = Window::new(row);
+
+    window.move_to(30.0, 50.0);
+
+    for count in [1, 2] {
+        window.button(PointerKind::Down, 30.0, 50.0, PointerButton::Left, count);
+        window.button(PointerKind::Up, 30.0, 50.0, PointerButton::Left, count);
+    }
+
+    assert_eq!((presses.get(), doubles.get()), (2, 0));
+}
+
+#[test]
+fn nothing_else_is_hovered_while_a_view_has_the_press() {
+    let (first, second) = (State::new(false), State::new(false));
+    let half = |hovered: State<bool>| square().frame(25.0, 50.0).on_click(|_| {}).hovered(hovered);
+    let mut window = Window::new(
+        HStack::new()
+            .spacing(0.0)
+            .child(half(first))
+            .child(half(second)),
+    );
+
+    window.move_to(30.0, 50.0);
+    window.down(30.0, 50.0);
+    window.move_to(60.0, 50.0);
+
+    assert_eq!((first.peek(), second.peek()), (false, false), "held");
+
+    window.move_to(30.0, 50.0);
+
+    assert_eq!((first.peek(), second.peek()), (true, false), "and back");
+
+    window.move_to(60.0, 50.0);
+    window.up(60.0, 50.0);
+
+    assert_eq!((first.peek(), second.peek()), (false, true), "let go");
+}
+
+#[test]
+fn a_press_that_another_button_gave_to_another_view_is_on_that_view_and_what_is_around_it() {
+    let (first, second) = (State::new(false), State::new(false));
+    let half = |around: State<bool>| {
+        VStack::new()
+            .child(
+                square()
+                    .on_pointer(|event| event.kind == PointerKind::Down)
+                    .frame(25.0, 50.0),
+            )
+            .hovered(around)
+    };
+    let mut window = Window::new(
+        HStack::new()
+            .spacing(0.0)
+            .child(half(first))
+            .child(half(second)),
+    );
+
+    window.move_to(30.0, 50.0);
+    window.down(30.0, 50.0);
+    window.move_to(60.0, 50.0);
+
+    assert_eq!((first.peek(), second.peek()), (false, false), "held");
+
+    window.button(PointerKind::Down, 60.0, 50.0, PointerButton::Right, 1);
+
+    assert_eq!((first.peek(), second.peek()), (false, true), "taken");
+
+    window.move_to(30.0, 50.0);
+
+    assert_eq!((first.peek(), second.peek()), (false, false), "and held");
+}
+
+#[test]
+fn what_a_press_was_carried_over_is_hovered_once_it_is_cancelled() {
+    let (first, second) = (State::new(false), State::new(false));
+    let half = |hovered: State<bool>| square().frame(25.0, 50.0).on_click(|_| {}).hovered(hovered);
+    let mut window = Window::new(
+        HStack::new()
+            .spacing(0.0)
+            .child(half(first))
+            .child(half(second)),
+    );
+
+    window.move_to(30.0, 50.0);
+    window.down(30.0, 50.0);
+    window.move_to(60.0, 50.0);
+    window.events.pointer_cancel(
+        Point::new(60.0, 50.0),
+        PointerButton::Left,
+        PointerSource::Mouse,
+    );
+
+    assert_eq!((first.peek(), second.peek()), (false, true));
 }

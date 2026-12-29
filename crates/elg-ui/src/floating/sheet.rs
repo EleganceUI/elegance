@@ -13,7 +13,7 @@ use crate::floating::{
     FloatingBoundary, FloatingDismiss, FloatingOptions, FloatingPlacement, PopupMotion,
 };
 use crate::graphics::shapes::{Rectangle, Shape, ShapeExt};
-use crate::layout::modifiers::FlexibleFrameOptions;
+use crate::layout::frame::{FrameOptions, Length, framed_content};
 use crate::stacks::ZStack;
 use crate::styles::theme::ThemeColor;
 use crate::view::{IntoView, View};
@@ -30,6 +30,8 @@ pub struct SheetOptions {
     pub dismiss_on_scrim: bool,
     /// Whether pressing Escape closes the sheet (default `true`).
     pub dismiss_on_escape: bool,
+    /// How large the content is, without the space around it.
+    pub frame: FrameOptions,
     /// Whether the default style adds inner padding around the sheet's content (default `true`).
     pub padded: Prop<bool>,
     /// Override color for the backdrop scrim, or `None` for the style default.
@@ -45,6 +47,7 @@ impl Default for SheetOptions {
         Self {
             dismiss_on_scrim: true,
             dismiss_on_escape: true,
+            frame: FrameOptions::default(),
             padded: true.into_prop(),
             scrim: None,
             motion: None,
@@ -97,6 +100,8 @@ impl SheetOptions {
         self
     }
 }
+
+framed_content!(SheetOptions);
 
 /// What a [`SheetStyle`] draws a sheet from.
 #[derive(Clone)]
@@ -168,11 +173,7 @@ pub(crate) fn modal_scrim_layout(
 ) -> View {
     let scrim = Rectangle
         .fill(scrim_color)
-        .frame_flexible(
-            FlexibleFrameOptions::default()
-                .max_width(f32::INFINITY)
-                .max_height(f32::INFINITY),
-        )
+        .frame_with(|o| o.width(Length::Fill).height(Length::Fill))
         .on_pointer(move |event| {
             if event.kind == PointerKind::Down && dismiss_on_scrim {
                 dismiss();
@@ -187,11 +188,7 @@ pub(crate) fn modal_scrim_layout(
         .child(scrim)
         .child(card.padding(24.0))
         .into_view()
-        .frame_flexible(
-            FlexibleFrameOptions::default()
-                .max_width(f32::INFINITY)
-                .max_height(f32::INFINITY),
-        );
+        .frame_with(|o| o.width(Length::Fill).height(Length::Fill));
 
     with_accessibility(
         overlay,
@@ -256,6 +253,7 @@ pub(crate) fn sheet_over(
     options: SheetOptions,
 ) -> impl ModifierFn {
     let padded = options.padded;
+    let frame = options.frame;
     let dismiss_on_scrim = options.dismiss_on_scrim;
     let scrim = options.scrim;
 
@@ -274,7 +272,7 @@ pub(crate) fn sheet_over(
         let dismiss: Rc<dyn Fn()> = Rc::new(move || binding.set(false));
 
         style.0.make_body(SheetConfiguration {
-            content: content(),
+            content: frame.around(content()),
             padded: padded.clone(),
             dismiss_on_scrim,
             scrim,

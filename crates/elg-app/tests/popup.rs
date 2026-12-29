@@ -4,19 +4,20 @@
 mod common;
 
 use common::*;
+use elg_animation::{Animation, Transition};
 use elg_app::{
     AppHandle, Built, FrameRequest, InputEvent, ViewContent, WindowContent, WindowDesc,
     WindowHandle,
 };
 use elg_paint::Color;
 use elg_platform::Event;
-use elg_reactive::State;
+use elg_reactive::{State, effect, on_scope_end};
 use elg_ui::FloatingOverflow;
-use elg_ui::{EventExt, LayoutExt, OverlayExt, StyleExt};
-use elg_ui::{FloatingOptions, IntoView, Rectangle, ShapeExt, ZStack};
+use elg_ui::{EventExt, LayoutExt, Length, OverlayExt, StyleExt};
+use elg_ui::{FloatingOptions, IntoView, PopupMotion, Rectangle, ShapeExt, ZStack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A view's content that lets the test act as the turns of the loop go by.
 struct Scripted {
@@ -136,12 +137,8 @@ fn content_for_the_screen_gets_a_window_by_its_view_and_loses_it_when_it_closes(
     assert!(x < 200.0 && y > 100.0, "{:?}", (x, y));
 }
 
-#[test]
-fn opening_and_closing_a_popup_over_and_over_keeps_no_reactive_state_behind() {
-    if !have_gpu() {
-        return;
-    }
-
+/// How many reactive handles there are, at five moments while a popup is opened and closed thirty-one times.
+fn handles_over_many_popups(view: impl Fn(&State<bool>) -> elg_ui::View) -> Vec<usize> {
     let _one = one_at_a_time();
     let mut h = Harness::new();
 
@@ -187,15 +184,176 @@ fn opening_and_closing_a_popup_over_and_over_keeps_no_reactive_state_behind() {
 
     h.run().expect("the run ends well");
 
-    let counts = counts.borrow();
+    assert_eq!(h.control.popup_windows.borrow().len(), 31);
 
-    // Thirty-one popups were opened and closed; what is held is the same at every check.
+    counts.take()
+}
+
+fn assert_same(counts: &[usize]) {
     assert!(counts.len() >= 5, "{counts:?}");
     assert!(
         counts.windows(2).all(|pair| pair[0] == pair[1]),
         "{counts:?}"
     );
-    assert_eq!(h.control.popup_windows.borrow().len(), 31);
+}
+
+#[test]
+fn opening_and_closing_a_popup_over_and_over_keeps_no_reactive_state_behind() {
+    if !have_gpu() {
+        return;
+    }
+
+    assert_same(&handles_over_many_popups(view));
+}
+
+#[test]
+fn what_the_content_of_a_popup_makes_ends_with_the_popup() {
+    if !have_gpu() {
+        return;
+    }
+
+    let counts = handles_over_many_popups(|shown| {
+        Rectangle
+            .frame(50.0, 20.0)
+            .popover(*shown, || {
+                let width = State::new(80.0_f32);
+
+                effect(move || {
+                    width.get();
+                });
+
+                Rectangle.frame(width, 40.0)
+            })
+            .into_view()
+    });
+
+    assert_same(&counts);
+}
+
+/// How many windows were destroyed two turns after a popup with this motion closed, which was `open_for` so long, and
+/// once the run is over.
+fn destroyed_after_closing(
+    motion: PopupMotion,
+    open_for: Duration,
+    content: impl Fn() -> elg_ui::View + 'static,
+) -> (usize, usize) {
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let shown = State::new(false);
+    let toggle = shown;
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let soon = Rc::new(Cell::new(0));
+    let noted = soon.clone();
+    let closed_at = Cell::new(None);
+    let view = Rectangle
+        .frame(50.0, 20.0)
+        .floating(
+            shown.binding(),
+            content,
+            FloatingOptions {
+                motion: Some(motion),
+                ..FloatingOptions::default()
+            },
+        )
+        .into_view();
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Popups").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(view),
+            turns: 0,
+            act: Box::new(move |turn| {
+                match turn {
+                    2 => toggle.set(true),
+                    6 => {
+                        std::thread::sleep(open_for);
+                        toggle.set(false);
+                        closed_at.set(Some(Instant::now()));
+                    }
+                    8 => noted.set(log.destroyed.borrow().len()),
+                    _ => {}
+                }
+
+                if closed_at
+                    .get()
+                    .is_some_and(|at| turn > 8 && at.elapsed() > Duration::from_secs(1))
+                {
+                    handle.quit();
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    (soon.get(), h.control.destroyed.borrow().len())
+}
+
+#[test]
+fn the_window_of_a_popup_stays_until_its_content_has_gone_with_its_motion() {
+    if !have_gpu() {
+        return;
+    }
+
+    let destroyed = |motion| destroyed_after_closing(motion, Duration::ZERO, blue);
+
+    // The window of the app is destroyed as well, at the end.
+    assert_eq!(destroyed(PopupMotion::none()), (1, 2));
+    assert_eq!(destroyed(fades()), (0, 2));
+}
+
+#[test]
+fn a_popup_that_was_open_for_longer_than_its_motion_takes_goes_with_all_of_it() {
+    if !have_gpu() {
+        return;
+    }
+
+    let open_for = Duration::from_millis(600);
+
+    assert_eq!(destroyed_after_closing(fades(), open_for, blue), (0, 2));
+}
+
+#[test]
+fn what_the_content_of_a_popup_made_is_there_until_the_content_has_gone() {
+    if !have_gpu() {
+        return;
+    }
+
+    let ended = Rc::new(Cell::new(None));
+    let noted = ended.clone();
+    let destroyed = destroyed_after_closing(fades(), Duration::ZERO, move || {
+        let (noted, opened) = (noted.clone(), Instant::now());
+
+        on_scope_end(move || noted.set(Some(opened.elapsed())));
+
+        blue()
+    });
+
+    assert_eq!(destroyed, (0, 2));
+
+    // It ended, and not before the motion was over.
+    let ended = ended.get().expect("the content ended");
+
+    assert!(ended >= Duration::from_millis(250), "{ended:?}");
+}
+
+fn fades() -> PopupMotion {
+    PopupMotion::new(Transition::opacity(), Animation::linear(0.3))
+}
+
+fn blue() -> elg_ui::View {
+    Rectangle
+        .fill(Color::hex(0x0A84FF))
+        .frame(80.0, 40.0)
+        .into_view()
 }
 
 #[test]
@@ -475,19 +633,28 @@ fn a_press_in_the_room_around_a_popups_panel_is_outside_it_and_one_in_the_panel_
 
 /// A menu button in a window of 400 by 300, whose menu has two items that count what they run.
 fn menu_view(chosen: &Rc<std::cell::Cell<u32>>) -> elg_ui::View {
+    menu_view_of(chosen, None)
+}
+
+/// The same, with items that scroll over `max_height`, if there is one.
+fn menu_view_of(chosen: &Rc<std::cell::Cell<u32>>, max_height: Option<f32>) -> elg_ui::View {
     let (first, second) = (chosen.clone(), chosen.clone());
 
-    elg_ui::MenuButton::new("File", move || {
+    menu_button("File", move || {
         let (first, second) = (first.clone(), second.clone());
 
-        elg_ui::Menu::new()
+        let menu = elg_ui::Menu::new()
             .child(elg_ui::MenuItem::new("A", move || {
                 first.set(first.get() + 1)
             }))
             .child(elg_ui::MenuItem::new("B", move || {
                 second.set(second.get() + 10)
-            }))
-            .into_view()
+            }));
+
+        match max_height {
+            Some(height) => menu.max_height(height).into_view(),
+            None => menu.into_view(),
+        }
     })
     .into_view()
 }
@@ -522,6 +689,14 @@ fn pointer(window: elg_platform::WindowId, pressed: bool, at: (f32, f32)) -> Eve
 /// what had been done by the twentieth: what the items ran, and how many windows of popups were made
 /// and destroyed.
 fn with_menu_open(act: impl Fn(&Control) + 'static) -> (u32, usize, usize) {
+    with_menu_open_of(None, act)
+}
+
+/// The same, with items that scroll over `max_height`, if there is one.
+fn with_menu_open_of(
+    max_height: Option<f32>,
+    act: impl Fn(&Control) + 'static,
+) -> (u32, usize, usize) {
     let mut h = Harness::new();
 
     h.control.popups_supported.set(true);
@@ -534,7 +709,7 @@ fn with_menu_open(act: impl Fn(&Control) + 'static) -> (u32, usize, usize) {
     let left: Rc<RefCell<(u32, usize, usize)>> = Rc::default();
     let noted = left.clone();
     let counted = chosen.clone();
-    let view = menu_view(&chosen);
+    let view = menu_view_of(&chosen, max_height);
     let window = elg_platform::WindowId(1);
 
     std::thread::spawn(move || {
@@ -594,6 +769,23 @@ fn a_menu_is_a_popup_that_is_given_the_keys_and_closes_when_an_item_is_chosen() 
     assert_eq!(made, 1, "the menu is a window of its own");
     assert_eq!(chosen, 1);
     assert_eq!(destroyed, 1);
+}
+
+#[test]
+fn the_arrows_go_from_item_to_item_in_a_menu_that_scrolls() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+
+    let (chosen, ..) = with_menu_open_of(Some(30.0), |control| {
+        for pressed in [elg_app::Key::Down, elg_app::Key::Down, elg_app::Key::Enter] {
+            control.send(key(elg_platform::WindowId(1), pressed));
+        }
+    });
+
+    assert_eq!(chosen, 10, "the second item");
 }
 
 #[test]
@@ -872,12 +1064,11 @@ fn ends_of_a_popover_that_moves_down(overflow: FloatingOverflow) -> (f32, f32) {
             move |options| options.padded(false).overflow(overflow),
         )
         .offset(0.0, move || at.get())
-        .frame_flexible(
-            elg_ui::FlexibleFrameOptions::default()
-                .max_width(f32::INFINITY)
-                .max_height(f32::INFINITY)
-                .alignment(elg_geometry::Alignment::TOP),
-        );
+        .frame_with(|o| {
+            o.width(Length::Fill)
+                .height(Length::Fill)
+                .alignment(elg_geometry::Alignment::TOP)
+        });
 
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(4));
@@ -1061,7 +1252,7 @@ fn right_opens_a_submenu_as_a_popup_of_the_menu_and_left_closes_it() {
     let window = elg_platform::WindowId(1);
     let ran = Rc::new(std::cell::Cell::new(0));
     let counted = ran.clone();
-    let view = elg_ui::MenuButton::new("File", move || {
+    let view = menu_button("File", move || {
         let counted = counted.clone();
 
         elg_ui::Menu::new()

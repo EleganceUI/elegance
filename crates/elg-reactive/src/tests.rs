@@ -637,6 +637,35 @@ fn a_tracker_tells_once_that_what_it_read_changed_and_reads_again_when_asked() {
 }
 
 #[test]
+fn a_tracker_that_tracks_more_goes_by_all_that_it_read_until_any_of_it_changes() {
+    let _owner = owner();
+    let (a, b) = (State::new(1), State::new(10));
+    let told = Rc::new(std::cell::Cell::new(0));
+    let sink = told.clone();
+    let tracker = tracker(move || sink.set(sink.get() + 1));
+
+    assert_eq!(tracker.track_also(|| a.get()), 1);
+    assert_eq!(tracker.track_also(|| b.get()), 10);
+
+    a.set(2);
+    flush_effects();
+    assert_eq!(told.get(), 1);
+
+    // It depends on nothing now, also not on the other.
+    b.set(11);
+    flush_effects();
+    assert_eq!(told.get(), 1);
+
+    // A change that it has not told yet is told, whatever it reads until then.
+    tracker.track_also(|| a.get());
+    batch(|| {
+        a.set(3);
+        tracker.track_also(|| b.get());
+    });
+    assert_eq!(told.get(), 2);
+}
+
+#[test]
 fn a_panic_in_what_a_tracker_tracks_goes_on_and_the_tracker_works_after() {
     let _owner = owner();
     let state = State::new(0);

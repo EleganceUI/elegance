@@ -1,15 +1,17 @@
 //! The menu bar of an app: the menus it gives, as items with titles, shortcuts and actions; what
 //! the platform shows of them; and the bar that is drawn in a window where the system has none.
 
+use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle};
 use crate::controls::separator::Separator;
-use crate::environment::prop::{IntoProp, Prop};
+use crate::environment::prop::Prop;
 use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
 use crate::events::callback;
 use crate::events::handlers::keeps_focus_on_press;
 use crate::ext::BasicView;
-use crate::ext::{EventExt, LayoutExt, Placement};
+use crate::ext::{EventExt, LayoutExt, OverlayExt, Placement};
 use crate::keymap::{KeySequence, Keymap};
-use crate::menus::menu::{Menu, MenuButton, MenuButtonOptions, MenuItem, Submenu};
+use crate::layout::frame::Length;
+use crate::menus::menu::{Menu, MenuItem, Submenu};
 use crate::menus::menu_bar_style::{
     DefaultMenuBarStyle, MenuBarConfiguration, MenuBarStyle, MenuBarTitleConfiguration,
     SharedMenuBarStyle,
@@ -41,6 +43,12 @@ impl KeyboardShortcut {
             key,
             modifiers: primary_modifier(),
         }
+    }
+
+    /// What is on each of the keys, for a view that draws them one by one: `⇧`, `⌘` and `Z` with Apple's keys, and
+    /// `Ctrl`, `Shift` and `Z` with the others. [`shortcut_text`] has them as one text.
+    pub fn key_labels(&self) -> Vec<String> {
+        key_labels_for(self, elg_platform::apple_keys())
     }
 
     fn with(key: Key, extra: impl FnOnce(&mut Modifiers)) -> Self {
@@ -381,56 +389,31 @@ pub fn shortcut_text(shortcut: &KeyboardShortcut) -> String {
 
 /// A shortcut as it is written with Apple's keys or the others'.
 fn shortcut_text_for(shortcut: &KeyboardShortcut, apple: bool) -> String {
-    if apple {
-        return apple_shortcut_text(shortcut);
-    }
-
-    let mut text = String::new();
-    let held = &shortcut.modifiers;
-
-    if held.control {
-        text.push_str("Ctrl+");
-    }
-
-    if held.alt {
-        text.push_str("Alt+");
-    }
-
-    if held.shift {
-        text.push_str("Shift+");
-    }
-
-    if held.super_key {
-        text.push_str(if Os::current() == Os::Windows {
-            "Win+"
-        } else {
-            "Super+"
-        });
-    }
-
-    text.push_str(&key_name(shortcut.key));
-
-    text
+    key_labels_for(shortcut, apple).join(if apple { "" } else { "+" })
 }
 
-/// A shortcut with Apple's symbols, in Apple's order: Control, Option, Shift, Command, then the key.
-fn apple_shortcut_text(shortcut: &KeyboardShortcut) -> String {
+/// The keys of a shortcut with Apple's symbols, or with the others' words: the modifiers, in the order that the system
+/// has them in, and then the key.
+fn key_labels_for(shortcut: &KeyboardShortcut, apple: bool) -> Vec<String> {
     let held = &shortcut.modifiers;
-    let marks = [
-        (held.control, '⌃'),
-        (held.alt, '⌥'),
-        (held.shift, '⇧'),
-        (held.super_key, '⌘'),
-    ];
-    let mut text: String = marks
-        .iter()
-        .filter(|(on, _)| *on)
-        .map(|(_, mark)| mark)
-        .collect();
+    let super_key = if Os::current() == Os::Windows {
+        "Win"
+    } else {
+        "Super"
+    };
+    let marks = if apple {
+        ["⌃", "⌥", "⇧", "⌘"]
+    } else {
+        ["Ctrl", "Alt", "Shift", super_key]
+    };
 
-    text.push_str(&key_name(shortcut.key));
-
-    text
+    [held.control, held.alt, held.shift, held.super_key]
+        .into_iter()
+        .zip(marks)
+        .filter(|(is_held, _)| *is_held)
+        .map(|(_, mark)| mark.to_owned())
+        .chain(Some(key_name(shortcut.key)).filter(|name| !name.is_empty()))
+        .collect()
 }
 
 fn keeps(item: &MenuBarItem, macos: bool) -> bool {
@@ -1040,11 +1023,7 @@ impl MenuBar {
             .child(self.view(false))
             .child(
                 content
-                    .frame_flexible(
-                        crate::layout::modifiers::FlexibleFrameOptions::default()
-                            .max_width(f32::INFINITY)
-                            .max_height(f32::INFINITY),
-                    )
+                    .frame_with(|o| o.width(Length::Fill).height(Length::Fill))
                     .layout_value::<WindowContentKey>(()),
             )
             .into_view()
@@ -1141,6 +1120,21 @@ impl IntoView for MenuBarView {
 
 impl BasicView for MenuBarView {}
 
+/// Draws the button of a menu as the style of the bar says, which knows whether the menu is open.
+struct TitleStyle {
+    bar: SharedMenuBarStyle,
+    open: State<bool>,
+}
+
+impl ButtonStyle for TitleStyle {
+    fn make_body(&self, button: ButtonConfiguration) -> View {
+        self.bar.make_title(MenuBarTitleConfiguration {
+            button,
+            open: self.open,
+        })
+    }
+}
+
 /// The bar across the top of a window: a button for each menu, which opens it.
 pub fn menu_bar_view(
     menus: Prop<Vec<MenuItemShown>>,
@@ -1173,20 +1167,15 @@ fn bar_view(
             move |entry: &(usize, MenuItemShown)| {
                 let menu = entry.1.clone();
                 let (command, checked) = (command.clone(), checked.clone());
-                let (submenu, look) = (menu.submenu.clone(), look.clone());
+                let (submenu, bar) = (menu.submenu.clone(), look.clone());
+                let open = State::new(false);
 
-                MenuButton::new(menu.title.clone(), move || {
-                    menu_entries(&submenu, command.clone(), checked.clone())
-                })
-                .options(MenuButtonOptions {
-                    shows_indicator: false.into_prop(),
-                    ..MenuButtonOptions::default()
-                })
-                .look(move |button, open| {
-                    look.make_title(MenuBarTitleConfiguration { button, open })
-                })
-                .into_view()
-                .disabled(!menu.enabled)
+                Button::new(menu.title.clone(), move || open.set(true))
+                    .style(TitleStyle { bar, open })
+                    .menu(open, move || {
+                        menu_entries(&submenu, command.clone(), checked.clone())
+                    })
+                    .disabled(!menu.enabled)
             },
         ))
         .into_view();
@@ -1230,5 +1219,16 @@ mod tests {
             shortcut_text_for(&every, false).replace("Win+", "Super+"),
             "Ctrl+Alt+Shift+Super+F5"
         );
+    }
+
+    #[test]
+    fn the_keys_of_a_shortcut_are_named_one_by_one_and_one_with_no_name_is_left_out() {
+        let zoom = shortcut(Key::Symbol('+'), true, false, true, false);
+        let nameless = shortcut(Key::Unknown, true, false, false, false);
+
+        assert_eq!(key_labels_for(&zoom, true), ["⌃", "⇧", "+"]);
+        assert_eq!(key_labels_for(&zoom, false), ["Ctrl", "Shift", "+"]);
+        assert_eq!(key_labels_for(&nameless, false), ["Ctrl"]);
+        assert_eq!(shortcut_text_for(&nameless, false), "Ctrl");
     }
 }

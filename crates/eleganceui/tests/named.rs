@@ -95,7 +95,7 @@ fn focus_modifiers_take_their_options_by_name() {
 #[test]
 fn a_frame_takes_ranges_by_name_and_fills_what_it_is_offered() {
     let view = elg! {
-        Rectangle().fill(.accent).frame(max_width: .infinity, height: 20)
+        Rectangle().fill(.accent).frame(width: .fill, height: 20)
     };
 
     let frame = laid_out(view.into_view());
@@ -227,7 +227,7 @@ fn responsive_layout_and_geometry_primitives_work_in_elg_dsl() {
                 .on_geometry_change(.window, move |rect| observed.set(rect))
             Rectangle()
                 .fill(.secondary)
-                .relative_frame(width: 0.5, height: 0.25, alignment: .leading)
+                .frame(width: .fraction(0.5), height: .fraction(0.25), alignment: .leading)
                 .corner_radius(8)
             Rectangle()
                 .fill(.tertiary)

@@ -11,7 +11,7 @@ use crate::events::callback;
 use crate::ext::BasicView;
 use crate::ext::{EnvironmentExt, LayoutExt, StyleExt, TextExt};
 use crate::graphics::shapes::{Rectangle, ShapeExt};
-use crate::layout::modifiers::FlexibleFrameOptions;
+use crate::layout::frame::Length;
 use crate::router::{Routable, RouteTarget, RouterKey, UrlPath};
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::text::InTextKey;
@@ -523,12 +523,9 @@ impl LinkStyle for DefaultLinkStyle {
                 }));
         }
 
-        let line = Rectangle.fill(underline).frame_flexible(
-            FlexibleFrameOptions::default()
-                .max_width(f32::INFINITY)
-                .min_height(1.0)
-                .max_height(1.0),
-        );
+        let line = Rectangle
+            .fill(underline)
+            .frame_with(|o| o.width(Length::Fill).height(1.0));
 
         link.label()
             .foreground_style(foreground)

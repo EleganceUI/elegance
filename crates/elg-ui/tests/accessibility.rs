@@ -8,8 +8,8 @@ use elg_reactive::State;
 use elg_ui::{
     AccessNode, AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind,
     AccessibilityExt, Button, Checkbox, EventExt, If, IntoView, LayoutExt, LiveRegion, NumberInput,
-    Progress, ScrollView, Separator, Slider, Text, TextField, Toggle, ToggleState, VStack,
-    build_accessibility_tree, perform_access_request,
+    OverlayExt, Progress, ScrollView, Separator, Slider, Text, TextField, Toggle, ToggleState,
+    VStack, build_accessibility_tree, perform_access_request,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -383,9 +383,33 @@ fn a_node_is_where_it_is_drawn_when_a_scroll_view_moved_what_is_in_it() {
 }
 
 #[test]
-fn a_menu_button_is_a_popup_button_that_can_be_clicked() {
+fn what_is_no_button_is_the_same_with_a_menu() {
+    let menu = || elg_ui::Menu::new().child(elg_ui::MenuItem::new("A", || {}));
+    let words = || {
+        elg_ui::HStack::new()
+            .child(elg_ui::Text::new("One"))
+            .child(elg_ui::Text::new("Two"))
+    };
+    let said = |view: elg_ui::View| {
+        let window = Window::sized(elg_ui::window_layer(view), 100.0, 100.0);
+
+        tree_of(&window)
+            .nodes
+            .iter()
+            .map(|node| (node.info.role, node.info.label.clone()))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        said(words().menu(elg_reactive::State::new(false), menu)),
+        said(words().into_view())
+    );
+}
+
+#[test]
+fn a_button_with_a_menu_is_a_popup_button_that_can_be_clicked() {
     let mut window = Window::sized(
-        elg_ui::window_layer(elg_ui::MenuButton::new("File", || {
+        elg_ui::window_layer(common::menu_button("File", || {
             elg_ui::Menu::new()
                 .child(elg_ui::MenuItem::new("A", || {}))
                 .into_view()

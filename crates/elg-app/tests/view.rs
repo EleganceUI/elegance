@@ -14,7 +14,7 @@ use elg_platform::{Cursor, Event, WindowId};
 use elg_reactive::State;
 use elg_render::display::{Command, Scene};
 use elg_ui::{
-    EventExt, GeometryReader, If, IntoView, LayoutExt, PointerStyle, Rectangle, ShapeExt,
+    EventExt, GeometryReader, If, IntoView, LayoutExt, Length, PointerStyle, Rectangle, ShapeExt,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -697,7 +697,7 @@ fn on_geometry_change_responsive_breakpoint_settles_on_first_frame_and_resize_wi
     let view = If::new(compact, Rectangle.fill(compact_color).frame(80.0, 40.0))
         .otherwise(Rectangle.fill(wide_color).frame(240.0, 40.0))
         .into_view()
-        .frame_with(|o| o.max_width(f32::INFINITY).max_height(f32::INFINITY))
+        .frame_with(|o| o.width(Length::Fill).height(Length::Fill))
         .on_geometry_change_of(
             |geo| geo.size().width < 400.0,
             move |is_compact| compact.set(is_compact),

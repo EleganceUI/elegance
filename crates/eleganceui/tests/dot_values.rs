@@ -34,8 +34,7 @@ fn edges_of_a_padding_are_a_dot_value() {
 #[test]
 fn alignments_of_an_overlay_and_a_frame_are_dot_values() {
     let overlay = elg! { Rectangle().frame(40, 20).overlay_aligned(Text("x"), .top_leading) };
-    let framed =
-        elg! { Rectangle().frame(10, 10).frame_size(Size::new(50.0, 50.0), .bottom_trailing) };
+    let framed = elg! { Rectangle().frame(10, 10).frame(width: 50, height: 50, alignment: .bottom_trailing) };
 
     assert_eq!(size_of(overlay.into_view()), (40.0, 20.0));
     assert_eq!(size_of(framed.into_view()), (50.0, 50.0));

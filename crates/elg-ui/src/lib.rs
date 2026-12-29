@@ -92,7 +92,7 @@ pub use controls::stepper::{
 };
 pub use controls::table::{
     AnyTableStyle, DefaultTableStyle, SortOrder, Table, TableColumn, TableConfiguration, TableSort,
-    TableStyle, TableStyleKey, TableWidth,
+    TableStyle, TableStyleKey,
 };
 pub use controls::tabs::{
     AnyTabStyle, CardTabStyle, PillTabStyle, Tab, TabBar, TabBarConfiguration, TabConfiguration,
@@ -150,7 +150,7 @@ pub use floating::popover::{
     AnyPopoverStyle, DefaultPopoverStyle, PlainPopoverStyle, PopoverConfiguration, PopoverOptions,
     PopoverStyle, PopoverStyleKey,
 };
-pub use floating::popup_host::{PopupHost, PopupHostKey, PopupRequest};
+pub use floating::popup_host::{PopupExit, PopupHost, PopupHostKey, PopupRequest};
 pub use floating::sheet::{
     AnySheetStyle, DefaultSheetStyle, PlainSheetStyle, SheetConfiguration, SheetOptions,
     SheetStyle, SheetStyleKey,
@@ -200,20 +200,21 @@ pub use graphics::video::{CameraView, GpuImageView, VideoControls, VideoFeedView
 pub use keymap::{KeyBinding, KeyContext, KeySequence, Keymap, KeymapError};
 pub use layout::container::{CachedLayout, ContainerLayout, cached_container, container};
 pub use layout::fits::ViewThatFits;
+pub use layout::frame::{FrameOptions, Length};
 pub use layout::geometry::{CoordinateSpace, GeometryProxy, GeometryReader};
 pub use layout::layout_value::LayoutKey;
 pub use layout::matched_geometry::{
     MatchedGeometryOptions, MatchedGeometryProperties, Namespace, NamespaceId,
 };
 pub use layout::modifiers::{
-    AspectRatioOptions, ContainerRelativeFrameOptions, ContentMode, FlexibleFrameOptions,
-    FrameOptions, LayoutAxes, LayoutChild, LayoutModifier, PaddingOptions, RelativeFrameOptions,
+    AspectRatioOptions, ContainerRelativeFrameOptions, ContentMode, LayoutAxes, LayoutChild,
+    LayoutModifier, PaddingOptions,
 };
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position, aligned_position_in};
 pub use menus::menu::{
-    AnyMenuStyle, ContextMenuOptions, DefaultMenuStyle, Menu, MenuButton, MenuButtonOptions,
-    MenuConfiguration, MenuItem, MenuItemConfiguration, MenuItemDestructiveKey,
-    MenuItemHighlightedKey, MenuStyle, MenuStyleKey, PlainMenuStyle, Submenu,
+    AnyMenuStyle, ContextMenuOptions, DefaultMenuStyle, Menu, MenuConfiguration, MenuItem,
+    MenuItemConfiguration, MenuItemDestructiveKey, MenuItemHighlightedKey, MenuOptions, MenuStyle,
+    MenuStyleKey, PlainMenuStyle, Submenu,
 };
 pub use menus::menu_bar::{
     KeyboardShortcut, MenuBar, MenuBarItem, MenuBarKey, MenuBarPlacement, MenuBarView,
@@ -234,7 +235,7 @@ pub use scroll::{
     ScrollAxes, ScrollFit, ScrollMetrics, ScrollPhase, ScrollPosition, ScrollSnapBehavior,
     ScrollSnapRequest, ScrollView,
 };
-pub use split::{HSplitView, SplitViewOptions, VSplitView};
+pub use split::{HSplitView, PaneSize, PaneSizeOptions, SplitViewOptions, VSplitView};
 pub use stacks::flow::{HFlow, HFlowLayout, VFlow, VFlowLayout};
 pub use stacks::grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolve_grid_tracks};
 pub use stacks::grid_view::{Grid, GridCell, GridRow, HGrid, VGrid};
@@ -276,6 +277,7 @@ pub use view::branch::If;
 pub use view::children::Children;
 pub use view::foreach::{ForEach, IntoItemKey, ItemKey};
 pub use view::lifecycle::{ObservedValue, OnChangeOptions};
+pub use view::matched::Match;
 pub use view::task::{BackgroundFuture, TaskContext, TaskHandle, TaskToken};
 pub use view::transition::{AnimationValue, Watch};
 pub use view::view_modifier::{

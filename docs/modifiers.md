@@ -117,10 +117,9 @@ fn members() -> View {
 
 - `.padding(length)` / `.padding_edges(edges, length)` / `.padding_insets(insets)` / `.padding_with(|p| ...)`
   In `elg!`: `.padding(16)`, `.padding(horizontal: 12, vertical: 8)`, `.padding(top: 4, leading: 8)`.
-- `.frame(width, height)` / `.frame_size(size)` / `.frame_flexible(options)` / `.frame_with(|f| ...)`
-  In `elg!`: `.frame(width: 240)`, `.frame(max_width: .infinity, alignment: .leading)`.
-- `.relative_frame(...)` / `.container_relative_frame(...)`: sizes relative to parent or enclosing scroll/container bounds.
-- `.fixed_size()` / `.fixed_size_axes(axes)`: opts out of parent size compression along one or both axes.
+- `.frame(width, height)` / `.frame_with(|f| ...)`: how large a view is, as [How Large a View Is](layout-and-navigation.md#how-large-a-view-is-frame) says.
+  In `elg!`: `.frame(width: 240)`, `.frame(width: .fill, alignment: .leading)`, `.frame(height: .hug, max_height: 280)`.
+- `.container_relative_frame(...)`: a share of the columns or rows of a scroll view or container.
 - `.aspect_ratio(ratio, mode)` / `.aspect_ratio_with(...)`: constrains width/height ratio (`ContentMode::Fit` or `Fill`).
 - `.safe_area_padding(...)` / `.ignores_safe_area(...)`: respects or extends past display safe area insets.
 - `.on_size_change(action)`: observes laid-out size in device pixels.
@@ -194,6 +193,7 @@ fn members() -> View {
 ## Overlays, Popups & Menus (`OverlayExt`)
 
 - `.popover(is_presented, content)` / `.popover_with(..., |o| ...)`
+- `.menu(is_presented, menu)` / `.menu_with(..., |o| ...)`
 - `.sheet(is_presented, content)` / `.sheet_with(..., |o| ...)`
 - `.alert(is_presented, title, message, actions)` / `.alert_with(..., |o| ...)`
 - `.tooltip(text)` / `.tooltip_with(text, |o| ...)` / `.tooltip_view(content, |o| ...)`
@@ -215,7 +215,7 @@ fn members() -> View {
 Every component has these, one that derives nothing included. On a component they stay around the modifiers that follow, so a `.padding(...)` after a `.layout_value(...)` does not hide it from the parent. Single modifiers, chosen with `#[ext(only(...))]`, are written before them.
 
 - `.grid_cell_columns(n)` / `.grid_cell_alignment(align)` / `.grid_column_alignment(align)`: the cell of a `Grid`.
-- `.pane_size(binding)` / `.pane_visible(binding)`: split-view pane sizing and drag-to-close visibility.
+- `.pane_size(binding, min: .., max: ..)` / `.pane_visible(binding)`: split-view pane sizing within limits, and drag-to-close visibility.
 - `.scroll_target()`: snap boundary for `ScrollSnapBehavior::ViewAligned`.
 - `.layout_priority(priority)`: higher priority children are offered space first in stacks.
 - `.layout_value::<K>(value)`: passes custom data to a `ContainerLayout`.
@@ -239,7 +239,7 @@ Every component has these, one that derives nothing included. On a component the
 - `.modifier(view_modifier)`: a `ViewModifier` of your own.
 - `.modifiers(view_modifiers)`: a `ViewModifiers`, which is modifiers as a value.
 - `.apply(|view| ...)`: inline transformation helper in a modifier chain.
-- `.layout_modifier(modifier)`: a `LayoutModifier`, which takes part in layout.
+- `.layout_modifier(modifier)`: a `LayoutModifier`, which takes part in layout. When state that it read changes, the view is laid out again.
 - `.decoration_modifier(m)` / `.effect_modifier(m)` / `.event_modifier(m)`: one that adds a second view, changes how the view is drawn and hit, or handles its events.
 
 A modifier with a name of its own, for every view, is a trait of your app that is implemented for all `V: IntoView`: its methods begin with `self.into_view()` and return a `View`.

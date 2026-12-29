@@ -50,6 +50,33 @@ fn Badge(text: String, #[prop(default)] compact: bool) -> impl IntoView {
 }
 ```
 
+A prop that is a closure is an `impl Fn(..)`, and callers pass any closure:
+
+```rust
+use eleganceui::prelude::*;
+
+#[component]
+fn MemberRow(
+    name: String,
+    on_rename: impl Fn(String),
+    #[prop(default)] on_remove: impl Fn(),
+) -> impl IntoView {
+    elg! {
+        HStack {
+            Text(name.clone())
+            Button("Capitalize", move || on_rename(name.to_uppercase()))
+            Button("Remove", on_remove)
+        }
+    }
+}
+
+fn row(name: State<String>) -> impl IntoView {
+    elg! { MemberRow(name: name.get(), on_rename: move |new| name.set(new)) }
+}
+```
+
+The component keeps the closure, so the body gets one that it can clone, call as often as it likes and hand on to other components. One with `#[prop(default)]` does nothing where it is not given; an `Option<impl Fn()>` is `None` there, and is set with the closure itself.
+
 Modifiers used *on* a component are the ones it derives: `#[derive(ViewExt)]` under `#[component]` for all, `#[derive(LayoutExt, EventExt)]` for some. See [Modifiers of Your Components](modifiers.md#modifiers-of-your-components).
 
 ### Components as Structs (`#[component(constructor)]`)

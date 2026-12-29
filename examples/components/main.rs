@@ -5,8 +5,7 @@
 // - components/badge.rs:   required and defaulted props, a reactive `Prop<T>`, and an enum whose
 //                          variants are leading-dot names (`#[derive(DotValues)]`)
 // - components/avatar.rs:  a numeric default and an `Option` prop
-// - components/action.rs:  a prop type of your own, with `From` so closures can be passed
-// - components/member.rs:  a component made of other components, with a callback prop
+// - components/member.rs:  a component made of other components, with a closure as a prop
 // - components/setting.rs: a `Binding` prop that changes its parent's state
 // - components/card.rs:    a struct component that takes children, with builder methods, and
 //                          a modifier only cards have (`.highlighted(color: .accent)`)

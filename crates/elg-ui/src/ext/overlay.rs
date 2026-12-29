@@ -7,7 +7,7 @@ use crate::floating::floating_view::{FloatingKind, floating};
 use crate::floating::popover::{PopoverOptions, popover_near};
 use crate::floating::sheet::{SheetOptions, sheet_over};
 use crate::floating::tooltip::{TooltipNode, TooltipOptions};
-use crate::menus::menu::{ContextMenuNode, ContextMenuOptions};
+use crate::menus::menu::{ContextMenuNode, ContextMenuOptions, MenuOptions, menu_near};
 use crate::{FloatingOptions, IntoBinding, IntoProp, IntoView, Prop, Text, View};
 use std::rc::Rc;
 
@@ -40,6 +40,32 @@ pub trait OverlayExt<Out = Self>: Sized {
         let options = options(PopoverOptions::default());
 
         self.add_overlay(move |anchor| popover_near(anchor, is_presented, content, options, None))
+    }
+
+    /// Shows `menu` near this view while `is_presented` is true, below it or above it where there is no room:
+    /// `Button("File", move || open.toggle()).menu(open, || elg! { Menu { .. } })`. A press outside it, Escape, or
+    /// choosing an item sets `is_presented` to false. The menu is made each time it opens. To screen readers a button
+    /// is one that opens a menu.
+    fn menu<V: IntoView>(
+        self,
+        is_presented: impl IntoBinding<bool>,
+        menu: impl Fn() -> V + 'static,
+    ) -> Out {
+        self.menu_with(is_presented, menu, |options| options)
+    }
+
+    /// The same, with the options that `options` sets on the defaults: `.menu(open, menu, alignment: .end)` in `elg!`.
+    fn menu_with<V: IntoView>(
+        self,
+        is_presented: impl IntoBinding<bool>,
+        menu: impl Fn() -> V + 'static,
+        options: impl FnOnce(MenuOptions) -> MenuOptions,
+    ) -> Out {
+        let is_presented = is_presented.into_binding();
+        let menu = Rc::new(move || menu().into_view());
+        let options = options(MenuOptions::default());
+
+        self.add_overlay(move |anchor| menu_near(anchor, is_presented, menu, options))
     }
 
     /// Presents `content` as a window-modal sheet while `is_presented` is true.

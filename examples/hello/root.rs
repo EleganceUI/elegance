@@ -14,6 +14,6 @@ pub fn Root() -> impl IntoView {
             HelloWorld(msg: "You did it!")
         }
         .padding(32)
-        .frame(max_width: .infinity, max_height: .infinity)
+        .frame(width: .fill, height: .fill)
     }
 }

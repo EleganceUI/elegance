@@ -106,7 +106,7 @@ pub trait ElementKind: Any {
         &mut self,
         layout: &mut Layout<'_>,
         element: ElementId,
-    ) -> Option<elg_reactive::Binding<Option<f32>>> {
+    ) -> Option<crate::PaneSize> {
         self.wrapped_child(layout, element)
             .and_then(|child| layout.pane_size(child))
     }

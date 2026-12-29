@@ -1508,6 +1508,84 @@ fn scroll_to_caret_reveals_active_caret_inside_enclosing_scroll_views() {
 }
 
 #[test]
+fn a_text_is_as_high_as_its_least_lines_and_grows_from_there() {
+    let least = State::new(3usize);
+    let content = text("");
+    let height = |view: View| {
+        // Hugged, as the height that is offered would be all of it for an area.
+        let mut window = Window::sized(
+            view.frame_with(|o| o.height(elg_ui::Length::Hug).max_height(150.0)),
+            200.0,
+            300.0,
+        );
+
+        move || {
+            window.frame();
+            window.relayout();
+
+            window.tree.frame(window.root).unwrap().height
+        }
+    };
+    let lines = |lines: f32| lines * 20.43;
+    let mut one = height(TextField::new("", text("")).into_view());
+    let around = one() - lines(1.0);
+    let mut field = height(
+        TextField::new("", content)
+            .line_limit(5usize)
+            .min_lines(least)
+            .into_view(),
+    );
+    let mut area = height(TextArea::new("", content).min_lines(least).into_view());
+    let mut check = |field_lines: f32, area_height: f32| {
+        let (field, area) = (field(), area());
+
+        assert!((field - around - lines(field_lines)).abs() < 1.0, "{field}");
+        assert!((area - area_height).abs() < 1.0, "{area}");
+    };
+
+    check(3.0, around + lines(3.0));
+
+    content.set("a\nb".to_owned());
+    check(3.0, around + lines(3.0));
+
+    content.set("a\nb\nc\nd".to_owned());
+    check(4.0, around + lines(4.0));
+
+    content.set("a\n".repeat(20));
+    check(5.0, 150.0);
+
+    // It follows state.
+    content.set(String::new());
+    least.set(2);
+    check(2.0, around + lines(2.0));
+
+    // No more than the field grows to.
+    let mut short = height(
+        TextField::new("", content)
+            .line_limit(2usize)
+            .min_lines(5usize)
+            .into_view(),
+    );
+
+    for text in ["", "a\nb\nc\nd"] {
+        content.set(text.to_owned());
+
+        let short = short();
+
+        assert!((short - around - lines(2.0)).abs() < 1.0, "{short}");
+    }
+
+    // The least lines are there in less room as well.
+    let squeezed = Window::sized(
+        TextArea::new("", content).min_lines(4usize).into_view(),
+        200.0,
+        10.0,
+    );
+
+    assert!(squeezed.tree.frame(squeezed.root).unwrap().height >= lines(4.0));
+}
+
+#[test]
 fn a_field_of_several_lines_is_told_as_one() {
     for (lines, role) in [(1, AccessRole::TextField), (4, AccessRole::TextArea)] {
         let field = TextField::new("Note", text("")).line_limit(lines);

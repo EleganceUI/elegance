@@ -7,8 +7,8 @@ use elg_geometry::{Alignment, CornerRadii, EdgeInsets, Rect};
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{Binding, Computed};
 use elg_ui::{
-    Checkbox, Font, HStack, InspectRow, IntoView, LayoutExt, ScrollView, Separator, Spacer, Text,
-    ThemeColor, VStack, View, Weight, ZStack, canvas,
+    Checkbox, Font, HStack, InspectRow, IntoView, LayoutExt, Length, ScrollView, Separator, Spacer,
+    Text, ThemeColor, VStack, View, Weight, ZStack, canvas,
 };
 use std::rc::Rc;
 
@@ -59,7 +59,7 @@ pub(super) fn layout_panel(model: &Rc<Model>) -> View {
 
     ScrollView::new(body)
         .into_view()
-        .frame_with(|o| o.max_width(f32::INFINITY).max_height(f32::INFINITY))
+        .frame_with(|o| o.width(Length::Fill).height(Length::Fill))
 }
 
 /// Visual Box Model diagram modeled after Firefox DevTools: border rim, purple padding band with
@@ -157,7 +157,7 @@ fn box_model_diagram(selected: Computed<Option<InspectRow>>) -> View {
                 .child(
                     content_size
                         .into_view()
-                        .frame_with(|o| o.max_width(f32::INFINITY).height(44)),
+                        .frame_with(|o| o.width(Length::Fill).height(44)),
                 )
                 .child(pad_trailing.into_view().frame_with(|o| o.width(48))),
         )
@@ -170,7 +170,7 @@ fn box_model_diagram(selected: Computed<Option<InspectRow>>) -> View {
         .child(bg_canvas)
         .child(labels)
         .into_view()
-        .frame_with(|o| o.max_width(f32::INFINITY).alignment(Alignment::CENTER))
+        .frame_with(|o| o.width(Length::Fill).alignment(Alignment::CENTER))
 }
 
 fn padding_of(selected: &Computed<Option<InspectRow>>) -> EdgeInsets {

@@ -268,12 +268,12 @@ impl ViewNode for TabItemNode {
             Self::select(&bar, &tab),
             Self::options(&bar, &tab, context.environment()),
             |state| {
-                style.0.make_body(TabConfiguration::new(
+                bar.limited(style.0.make_body(TabConfiguration::new(
                     label.view(),
                     state,
                     bar.clone(),
                     tab.clone(),
-                ))
+                )))
             },
         );
 

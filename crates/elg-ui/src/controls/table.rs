@@ -13,7 +13,8 @@ use crate::ext::BasicView;
 use crate::ext::{EventExt, LayoutExt, StyleExt, TextExt};
 use crate::graphics::shapes::{Rectangle, Shape, ShapeExt};
 use crate::layout::container::{ContainerLayout, container};
-use crate::layout::modifiers::{FlexibleFrameOptions, LayoutChild};
+use crate::layout::frame::Length;
+use crate::layout::modifiers::LayoutChild;
 use crate::layout::{Layout, aligned_position_in};
 use crate::scroll::ScrollView;
 use crate::stacks::lazy::{LazyVStack, StackSeparators};
@@ -62,20 +63,58 @@ pub struct TableSort {
     pub order: SortOrder,
 }
 
-/// How a [`TableColumn`] sizes horizontally within a [`Table`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum TableWidth {
-    /// Exact pixel/point width (resizable by the user when resizing is enabled).
-    Fixed(f32),
-    /// Proportional share of remaining space, with an optional minimum width.
-    Flex(f32),
-    /// Minimum width that also takes a `1.0` proportional share of remaining space.
-    Min(f32),
+/// The least width of a column that says none.
+const LEAST_COLUMN: f32 = 48.0;
+
+/// How wide a column is, as it was given.
+#[derive(Clone, PartialEq)]
+struct ColumnSize {
+    width: Prop<Length>,
+    min: Prop<f32>,
+    max: Option<Prop<f32>>,
 }
 
-impl Default for TableWidth {
-    fn default() -> Self {
-        Self::Flex(1.0)
+impl ColumnSize {
+    fn read(&self, environment: &EnvironmentValues) -> ColumnLengths {
+        let min = self.min.get(environment);
+        let max = self.max.as_ref().map(|max| max.get(environment));
+
+        ColumnLengths {
+            width: self.width.get(environment),
+            min: if min.is_finite() {
+                min.max(24.0)
+            } else {
+                LEAST_COLUMN
+            },
+            max: max.filter(|max| !max.is_nan()).unwrap_or(f32::INFINITY),
+        }
+    }
+}
+
+/// How wide a column is now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ColumnLengths {
+    width: Length,
+    min: f32,
+    max: f32,
+}
+
+impl ColumnLengths {
+    /// `width` within the limits. A least width above the largest one wins.
+    fn limited(&self, width: f32) -> f32 {
+        width.min(self.max).max(self.min)
+    }
+
+    /// The width where the table is `available` wide, and `None` for a column that fills what the others leave.
+    fn known(&self, available: f32) -> Option<f32> {
+        let finite = |width: f32| if width.is_finite() { width } else { 0.0 };
+
+        match self.width {
+            Length::Points(points) => Some(self.limited(finite(points))),
+            Length::Fraction(part) => Some(self.limited(finite(available * part))),
+            Length::Hug | Length::Ideal => Some(self.limited(0.0)),
+            Length::Fill => None,
+        }
     }
 }
 
@@ -88,8 +127,7 @@ type CellBuilder<T> = Rc<dyn Fn(&T) -> View>;
 /// One column specification of a [`Table`].
 pub struct TableColumn<T: 'static> {
     title: String,
-    width: TableWidth,
-    min_width: f32,
+    size: ColumnSize,
     alignment: HorizontalAlignment,
     resizable: bool,
     comparator: Option<RowComparator<T>>,
@@ -101,8 +139,11 @@ impl<T: 'static> TableColumn<T> {
     pub fn new<V: IntoView>(title: impl Into<String>, cell: impl Fn(&T) -> V + 'static) -> Self {
         Self {
             title: title.into(),
-            width: TableWidth::Flex(1.0),
-            min_width: 48.0,
+            size: ColumnSize {
+                width: Prop::Value(Length::Fill),
+                min: Prop::Value(LEAST_COLUMN),
+                max: None,
+            },
             alignment: HorizontalAlignment::Leading,
             resizable: true,
             comparator: None,
@@ -110,17 +151,25 @@ impl<T: 'static> TableColumn<T> {
         }
     }
 
-    /// Sets the initial width rule of this column.
-    pub fn width(mut self, width: TableWidth) -> Self {
-        self.width = width;
+    /// How wide the column is until it is dragged: a number, `.fraction(0.5)` of the table, or `.fill`, the default,
+    /// for an even share of what the other columns leave. `.hug` and `.ideal` come to its least width: a table does not
+    /// make the rows that are out of sight, so nothing says how wide they would like to be.
+    pub fn width(mut self, width: impl IntoProp<Length>) -> Self {
+        self.size.width = width.into_prop();
 
         self
     }
 
-    /// Sets the minimum width when resizing or shrinking (defaults to `48.0`).
-    pub fn min_width(mut self, width: impl Number) -> Self {
-        let w = width.to_f32();
-        self.min_width = if w.is_finite() { w.max(24.0) } else { 48.0 };
+    /// No less wide than this, also when it is dragged: `48` unless set, and at least `24`.
+    pub fn min_width(mut self, width: impl IntoProp<f32>) -> Self {
+        self.size.min = width.into_prop();
+
+        self
+    }
+
+    /// No wider than this, also when it is dragged.
+    pub fn max_width(mut self, width: impl IntoProp<f32>) -> Self {
+        self.size.max = Some(width.into_prop());
 
         self
     }
@@ -249,8 +298,7 @@ impl<T: Clone + PartialEq + 'static> Table<T> {
             if let Some(node) = view.downcast_node::<TableColumnNode<T>>() {
                 self.columns.push(TableColumn {
                     title: node.column.title.clone(),
-                    width: node.column.width,
-                    min_width: node.column.min_width,
+                    size: node.column.size.clone(),
                     alignment: node.column.alignment,
                     resizable: node.column.resizable,
                     comparator: node.column.comparator.clone(),
@@ -308,93 +356,59 @@ impl<T: Clone + PartialEq + 'static> Table<T> {
 /// Column sizing specification shared between header and rows.
 #[derive(Clone)]
 struct ColumnLayoutSpec {
-    width: Cell<TableWidth>,
-    min_width: Cell<f32>,
+    lengths: Cell<ColumnLengths>,
     alignment: HorizontalAlignment,
+    /// The width that the column was dragged to.
     override_width: State<Option<f32>>,
+    /// The width that the column was last laid out with, which a drag starts from.
+    laid_out: Cell<f32>,
 }
 
-/// Computes concrete pixel widths for each column given `available_width`.
+/// The widths of the columns where the table is `available_width` wide. Those that fill share evenly what the others
+/// leave, each within its limits.
 fn resolve_column_widths(specs: &[ColumnLayoutSpec], available_width: f32) -> Vec<f32> {
     let available = if available_width.is_finite() {
         available_width.max(0.0)
     } else {
         0.0
     };
-    let mut fixed_total = 0.0_f32;
-    let mut flex_total = 0.0_f32;
+    let mut widths: Vec<Option<f32>> = specs
+        .iter()
+        .map(|spec| {
+            let lengths = spec.lengths.get();
 
-    for spec in specs {
-        let min_width = spec.min_width.get();
-
-        if let Some(w) = spec.override_width.get() {
-            fixed_total += w.max(min_width);
-        } else {
-            match spec.width.get() {
-                TableWidth::Fixed(w) => {
-                    let w = if w.is_finite() { w } else { min_width };
-                    fixed_total += w.max(min_width);
-                }
-                TableWidth::Flex(weight) => {
-                    let w = if weight.is_finite() && weight > 0.0 {
-                        weight
-                    } else {
-                        1.0
-                    };
-                    flex_total += w;
-                }
-                TableWidth::Min(_) => {
-                    flex_total += 1.0;
-                }
+            match spec.override_width.get() {
+                Some(dragged) => Some(lengths.limited(dragged)),
+                None => lengths.known(available),
             }
+        })
+        .collect();
+    let mut room = available - widths.iter().flatten().sum::<f32>();
+    let mut filling: Vec<usize> = (0..specs.len())
+        .filter(|index| widths[*index].is_none())
+        .collect();
+
+    while !filling.is_empty() {
+        let share = room.max(0.0) / filling.len() as f32;
+        let limited = |index: usize| specs[index].lengths.get().limited(share);
+        let over: f32 = filling.iter().map(|index| limited(*index) - share).sum();
+        // Where the limits come to more than there is, the columns at their least width are settled first, and where
+        // they come to less, those at their largest: the others share what that leaves.
+        let (settled, rest): (Vec<usize>, Vec<usize>) = filling.into_iter().partition(|index| {
+            let by = limited(*index) - share;
+
+            over == 0.0 || by * over > 0.0
+        });
+
+        for index in settled {
+            widths[index] = Some(limited(index));
+            room -= limited(index);
         }
+
+        filling = rest;
     }
 
-    let remaining = (available - fixed_total).max(0.0);
-    let mut widths = Vec::with_capacity(specs.len());
-
-    for spec in specs {
-        let min_width = spec.min_width.get();
-        let w = if let Some(override_w) = spec.override_width.get() {
-            override_w.max(min_width)
-        } else {
-            match spec.width.get() {
-                TableWidth::Fixed(w) => {
-                    let w = if w.is_finite() { w } else { min_width };
-                    w.max(min_width)
-                }
-                TableWidth::Flex(weight) => {
-                    let weight = if weight.is_finite() && weight > 0.0 {
-                        weight
-                    } else {
-                        1.0
-                    };
-                    let share = if flex_total > 0.0 {
-                        remaining * (weight / flex_total)
-                    } else {
-                        min_width
-                    };
-                    share.max(min_width)
-                }
-                TableWidth::Min(min) => {
-                    let min = if min.is_finite() {
-                        min.max(min_width)
-                    } else {
-                        min_width
-                    };
-                    let share = if flex_total > 0.0 {
-                        remaining / flex_total
-                    } else {
-                        min
-                    };
-                    share.max(min)
-                }
-            }
-        };
-        widths.push(w);
-    }
-
-    widths
+    widths.into_iter().flatten().collect()
 }
 
 /// Arranges one row (either header or data row) strictly according to the shared column widths.
@@ -449,6 +463,10 @@ impl ContainerLayout for TableRowLayout {
     ) {
         let widths = resolve_column_widths(&self.specs, bounds.width);
         let mut x = bounds.x;
+
+        for (spec, width) in self.specs.iter().zip(&widths) {
+            spec.laid_out.set(*width);
+        }
 
         for ((child, &w), spec) in children.iter().zip(&widths).zip(self.specs.iter()) {
             let cell_proposal = ProposedSize {
@@ -566,11 +584,7 @@ impl ButtonStyle for HeaderButtonStyle {
         button
             .label()
             .padding_insets(EdgeInsets::symmetric(10.0, 6.0))
-            .frame_flexible(
-                FlexibleFrameOptions::default()
-                    .max_width(f32::INFINITY)
-                    .max_height(f32::INFINITY),
-            )
+            .frame_with(|o| o.width(Length::Fill).height(Length::Fill))
             .background(bg)
             .pointer_style(PointerStyle::Pointer)
     }
@@ -614,6 +628,8 @@ struct TableNode<T: Clone + PartialEq + 'static> {
 
 struct TableShared {
     specs: Rc<Vec<ColumnLayoutSpec>>,
+    /// The sizes of the columns, and the environment that they are read in.
+    sizes: State<(Vec<ColumnSize>, EnvironmentValues)>,
     titles: Vec<State<String>>,
     sort: Cell<Binding<Option<TableSort>>>,
     sort_version: State<u64>,
@@ -630,9 +646,32 @@ impl TableShared {
     fn sort_set(&self, next: Option<TableSort>) {
         self.sort.get().set(next);
     }
+
+    /// Takes the sizes of the columns as they are now, and lays the rows out again if one changed. A tracked read.
+    fn follow_sizes(&self) {
+        let (sizes, environment) = self.sizes.get();
+        let mut changed = false;
+
+        for (size, spec) in sizes.iter().zip(self.specs.iter()) {
+            let lengths = size.read(&environment);
+
+            changed |= spec.lengths.replace(lengths) != lengths;
+        }
+
+        if changed {
+            self.layout_version.set(self.layout_version.peek() + 1);
+        }
+    }
 }
 
 impl<T: Clone + PartialEq + 'static> TableNode<T> {
+    fn sizes(&self) -> Vec<ColumnSize> {
+        self.columns
+            .iter()
+            .map(|column| column.size.clone())
+            .collect()
+    }
+
     fn build_stack_view(&self, shared: &Rc<TableShared>) -> View {
         let items = self.items.clone();
         let columns = self.columns.clone();
@@ -708,11 +747,15 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
         let specs: Rc<Vec<ColumnLayoutSpec>> = Rc::new(
             self.columns
                 .iter()
-                .map(|col| ColumnLayoutSpec {
-                    width: Cell::new(col.width),
-                    min_width: Cell::new(col.min_width),
-                    alignment: col.alignment,
-                    override_width: State::new(None),
+                .map(|col| {
+                    let lengths = untrack(|| col.size.read(context.environment()));
+
+                    ColumnLayoutSpec {
+                        lengths: Cell::new(lengths),
+                        alignment: col.alignment,
+                        override_width: State::new(None),
+                        laid_out: Cell::new(lengths.min),
+                    }
                 })
                 .collect(),
         );
@@ -725,6 +768,7 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
         let rows_slot = ViewSlot::new(View::empty());
         let shared = Rc::new(TableShared {
             specs: specs.clone(),
+            sizes: State::new((self.sizes(), context.environment().clone())),
             titles: titles.clone(),
             sort: Cell::new(sort),
             sort_version,
@@ -733,6 +777,10 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
         });
 
         rows_slot.update(&self.build_stack_view(&shared));
+
+        let following = shared.clone();
+
+        effect(move || following.follow_sizes());
 
         // Build sticky header cells with sort indicator and optional resize grip.
         let mut header_cells = Vec::with_capacity(self.columns.len());
@@ -800,11 +848,7 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
             } else {
                 label_row
                     .padding_insets(EdgeInsets::symmetric(10.0, 6.0))
-                    .frame_flexible(
-                        FlexibleFrameOptions::default()
-                            .max_width(f32::INFINITY)
-                            .max_height(f32::INFINITY),
-                    )
+                    .frame_with(|o| o.width(Length::Fill).height(Length::Fill))
             };
 
             let cell = if col.resizable && col_idx + 1 < self.columns.len() {
@@ -819,15 +863,11 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
                     .fill(ThemeColor::Outline)
                     .frame(1.0, 16.0)
                     .padding_insets(EdgeInsets::symmetric(3.0, 0.0))
+                    // All of it can be grabbed, not just the line.
+                    .content_shape(Shape::rectangle())
                     .pointer_style(PointerStyle::ResizeHorizontal)
                     .on_pointer(move |event| {
-                        let min_w = specs_drag[col_idx].min_width.get();
-                        let default_w = match specs_drag[col_idx].width.get() {
-                            TableWidth::Fixed(w) | TableWidth::Min(w) if w.is_finite() => {
-                                w.max(min_w)
-                            }
-                            _ => 160.0_f32.max(min_w),
-                        };
+                        let spec = &specs_drag[col_idx];
 
                         if event.kind == PointerKind::Cancel {
                             touch.cancel();
@@ -845,7 +885,7 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
                                 }
                                 dragging.set(true);
                                 start_x.set(event.window_location.x);
-                                start_w.set(untrack(|| override_w.get()).unwrap_or(default_w));
+                                start_w.set(spec.laid_out.get());
                                 true
                             }
                             PointerKind::Move => {
@@ -855,8 +895,7 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
                                     AxisDragUpdate::Locked(start, ()) => {
                                         dragging.set(true);
                                         start_x.set(start.x);
-                                        start_w
-                                            .set(untrack(|| override_w.get()).unwrap_or(default_w));
+                                        start_w.set(spec.laid_out.get());
                                     }
                                     AxisDragUpdate::Idle => {}
                                 }
@@ -864,7 +903,10 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
                                     return false;
                                 }
                                 let delta = event.window_location.x - untrack(|| start_x.get());
-                                let next = (untrack(|| start_w.get()) + delta).max(min_w);
+                                let next = spec
+                                    .lengths
+                                    .get()
+                                    .limited(untrack(|| start_w.get()) + delta);
                                 override_w.set(Some(next));
                                 true
                             }
@@ -898,12 +940,11 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
 
         let body = ScrollView::new(rows_slot.view())
             .into_view()
-            .frame_flexible(
-                FlexibleFrameOptions::default()
-                    .max_width(f32::INFINITY)
-                    .max_height(f32::INFINITY)
-                    .alignment(Alignment::TOP_LEADING),
-            );
+            .frame_with(|o| {
+                o.width(Length::Fill)
+                    .height(Length::Fill)
+                    .alignment(Alignment::TOP_LEADING)
+            });
 
         let id = style
             .0
@@ -959,28 +1000,16 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
             return false;
         };
 
-        let mut layout_changed = false;
-
-        for ((col, spec), title) in self
-            .columns
-            .iter()
-            .zip(shared.specs.iter())
-            .zip(shared.titles.iter())
-        {
-            if spec.width.replace(col.width) != col.width
-                || spec.min_width.replace(col.min_width) != col.min_width
-            {
-                layout_changed = true;
-            }
-
+        for (col, title) in self.columns.iter().zip(shared.titles.iter()) {
             if untrack(|| title.get()) != col.title {
                 title.set(col.title.clone());
             }
         }
 
-        if layout_changed {
-            shared.layout_version.set(shared.layout_version.peek() + 1);
-        }
+        // Told as a change in any case: a size can be read from the environment, which does not say what changed in it.
+        shared
+            .sizes
+            .update(|sizes| *sizes = (self.sizes(), context.environment().clone()));
 
         if let Some(binding) = self.sort {
             shared.sort.set(binding);
@@ -1001,12 +1030,9 @@ pub struct DefaultTableStyle;
 impl TableStyle for DefaultTableStyle {
     fn make_body(&self, table: TableConfiguration) -> View {
         let shape = Shape::rounded_rectangle(8.0);
-        let divider = Rectangle.fill(ThemeColor::Outline).frame_flexible(
-            FlexibleFrameOptions::default()
-                .max_width(f32::INFINITY)
-                .min_height(1.0)
-                .max_height(1.0),
-        );
+        let divider = Rectangle
+            .fill(ThemeColor::Outline)
+            .frame_with(|o| o.width(Length::Fill).height(1.0));
 
         VStack::new()
             .alignment(HorizontalAlignment::Leading)

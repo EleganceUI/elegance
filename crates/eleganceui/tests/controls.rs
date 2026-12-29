@@ -69,7 +69,7 @@ fn controls_take_a_label_and_a_binding_or_just_the_binding() {
             Progress()
             Progress(0.25)
             TextField("Name", name)
-            TextArea("Notes", name)
+            TextArea("Notes", name, min_lines: 3)
             Picker(choice, vec![(1, "One"), (2, "Two")])
             Label("Star", Image::system("star"))
             Image("star")
@@ -82,16 +82,21 @@ fn controls_take_a_label_and_a_binding_or_just_the_binding() {
 }
 
 #[test]
-fn menus_are_made_of_items_and_a_button_that_opens_them() {
-    let view = elg! {
-        MenuButton("File", || {
-            elg! {
-                Menu {
-                    MenuItem("New", || {})
-                    Submenu("Recent", || elg! { Menu { MenuItem("One", || {}) } })
-                }
+fn menus_are_made_of_items_and_open_near_a_view() {
+    let open = State::new(false);
+    let file = || {
+        elg! {
+            Menu(max_height: 300) {
+                MenuItem("New", || {})
+                Submenu("Recent", || elg! { Menu { MenuItem("One", || {}) } })
             }
-        })
+        }
+    };
+    let view = elg! {
+        HStack {
+            Button("File", move || open.toggle()).menu(open, file)
+            Text("File").menu(open, file, edge: .top, alignment: .end, style: PlainMenuStyle)
+        }
     };
 
     let _ = view.into_view();
@@ -171,7 +176,7 @@ fn split_views_take_their_panes_from_the_block_and_a_navigation_split_view_its_c
     let shown = State::new(true);
     let sized = elg! {
         HSplitView {
-            Rectangle().frame(50, 20).pane_size(width).pane_visible(shown)
+            Rectangle().frame(50, 20).pane_size(width, min: 40, max: 120).pane_visible(shown)
             Rectangle().frame(50, 20)
         }
     };
@@ -455,7 +460,7 @@ fn core_flow_controls_and_modal_overlays_work_in_the_dsl() {
             DisclosureGroup("Details", expanded) {
                 Text("Expanded body")
             }
-            TabView(tab, placement: .top, fit: .hug) {
+            TabView(tab, placement: .top, fit: .hug, max_tab_width: 200) {
                 Tab(Section::General, "General") {
                     Text("General tab")
                 }
@@ -464,7 +469,7 @@ fn core_flow_controls_and_modal_overlays_work_in_the_dsl() {
                 }
                 Button("+", move || {})
             }
-            TabBar(tab, spacing: 4, placement: .top, fit: .fill) {
+            TabBar(tab, spacing: 4, placement: .top, fit: .fill, min_tab_width: 60) {
                 TabItem(Section::General, on_close: move || {}) {
                     Image("star")
                     Text("General")
@@ -477,7 +482,7 @@ fn core_flow_controls_and_modal_overlays_work_in_the_dsl() {
                 Button("+", move || {})
             }
         }
-        .sheet(show_sheet, || Text("Sheet body"))
+        .sheet(show_sheet, || Text("Sheet body"), width: 420, max_height: 300)
         .alert(show_alert, "Confirm", "Continue?", [AlertAction::cancel("Cancel")])
     };
 
@@ -510,11 +515,12 @@ fn range_slider_combo_box_color_picker_and_table_work_in_the_dsl() {
     let view = elg! {
         VStack(spacing: 8) {
             RangeSlider(interval).min(0.0).max(100.0).step(5.0).min_distance(10.0)
-            ComboBox("Font", font, ["Inter", "JetBrains Mono"])
+            ComboBox("Font", font, ["Inter", "JetBrains Mono"], max_height: 200)
             ColorPicker("Tint", tint)
             Table(rows, |e: &Entry| e.id) {
                 TableColumn("Name", |e: &Entry| Text(e.name.clone()))
-                    .width(TableWidth::Flex(1.0))
+                    .width(.fill)
+                    .max_width(300)
                     .sort_by(|a, b| a.name.cmp(&b.name))
             }
             .frame(height: 120)

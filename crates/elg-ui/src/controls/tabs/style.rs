@@ -8,7 +8,7 @@ use crate::environment::EnvironmentValues;
 use crate::environment::prop::Prop;
 use crate::ext::{AccessibilityExt, EventExt, LayoutExt, StyleExt, TextExt};
 use crate::graphics::shapes::{Rectangle, Shape, ShapeExt};
-use crate::layout::modifiers::FlexibleFrameOptions;
+use crate::layout::frame::Length;
 use crate::stacks::HStack;
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::text::Text;
@@ -77,6 +77,12 @@ impl TabConfiguration {
     /// The side of the content that the bar is on.
     pub fn placement(&self) -> TabPlacement {
         self.bar.placement
+    }
+
+    /// Whether the bar says how wide its tabs can be. The body is offered the width that the tab comes to then, and
+    /// has to fill it; what it is drawn from has its own width otherwise.
+    pub fn is_limited(&self) -> bool {
+        self.bar.limits_tabs()
     }
 
     /// Selects the tab, as a press on it does.
@@ -156,7 +162,7 @@ crate::environment::define_style_key! {
 }
 
 /// The label in the font and colour of the built-in styles, as wide as it is, with `padding` around it; of tabs that
-/// are one below the other it takes the width of the bar.
+/// are one below the other it takes the width of the bar, and of those with limits the width that they come to.
 fn padded_label(tab: &TabConfiguration, selected: ThemeColor, padding: EdgeInsets) -> View {
     let state = tab.clone();
     let foreground = Prop::from_environment(move |environment: &EnvironmentValues| {
@@ -173,19 +179,31 @@ fn padded_label(tab: &TabConfiguration, selected: ThemeColor, padding: EdgeInset
     let label = tab
         .label()
         .font(Font::platform(13.0, Weight::Medium))
-        .foreground_style(foreground)
-        .fixed_size_axes(true, false)
+        .foreground_style(foreground);
+    let is_horizontal = tab.placement().is_horizontal();
+
+    if tab.is_limited() {
+        let alignment = if is_horizontal {
+            Alignment::CENTER
+        } else {
+            Alignment::LEADING
+        };
+
+        return label
+            .line_limit(1)
+            .frame_with(|o| o.width(Length::Fill).alignment(alignment))
+            .padding_insets(padding);
+    }
+
+    let label = label
+        .frame_with(|o| o.width(Length::Ideal))
         .padding_insets(padding);
 
-    if tab.placement().is_horizontal() {
+    if is_horizontal {
         return label;
     }
 
-    label.frame_flexible(
-        FlexibleFrameOptions::default()
-            .max_width(f32::INFINITY)
-            .alignment(Alignment::LEADING),
-    )
+    label.frame_with(|o| o.width(Length::Fill).alignment(Alignment::LEADING))
 }
 
 /// The fill of a tab that is not selected: none, and a little of the outline's colour while it is hovered or pressed.
@@ -231,20 +249,15 @@ impl TabStyle for UnderlineTabStyle {
         let fill = Prop::from_environment(move |environment: &EnvironmentValues| {
             ShapeStyle::Color(resting_fill(&state, environment))
         });
-        let thin = FlexibleFrameOptions::default();
-        let thin = if tab.placement().is_horizontal() {
-            thin.max_width(f32::INFINITY)
-                .min_height(2.0)
-                .max_height(2.0)
+        let line = Rectangle.fill(line);
+        let line = if tab.placement().is_horizontal() {
+            line.frame(Length::Fill, 2.0)
         } else {
-            thin.min_width(2.0).max_width(2.0).max_height(f32::INFINITY)
+            line.frame(2.0, Length::Fill)
         };
 
         padded_label(&tab, ThemeColor::Primary, EdgeInsets::symmetric(12.0, 8.0))
-            .overlay_aligned(
-                Rectangle.fill(line).frame_flexible(thin),
-                content_edge(tab.placement()),
-            )
+            .overlay_aligned(line, content_edge(tab.placement()))
             .background_in(fill, Shape::rounded_rectangle(6.0))
             .pointer_style(enabled_cursor(tab.state.enabled.clone()))
     }

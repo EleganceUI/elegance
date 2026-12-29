@@ -4,7 +4,7 @@
 use elg_core::AppCode;
 use elg_geometry::{Alignment, Point, ProposedSize, Rect, Size};
 use elg_ui::{
-    ElementId, EnvironmentValues, IntoView, Layout, LayoutChild, LayoutExt, LayoutModifier,
+    ElementId, EnvironmentValues, IntoView, Layout, LayoutChild, LayoutExt, LayoutModifier, Length,
     ModifierExt, Mount, Rectangle, TreeRef, View,
 };
 use std::cell::{Cell, RefCell};
@@ -220,7 +220,7 @@ fn a_modifier_that_panics_has_no_size_and_is_reported_once_until_something_insid
 #[test]
 fn a_frame_with_a_range_on_one_axis_and_a_length_on_the_other_is_a_flexible_frame() {
     let tree = TreeRef::new();
-    let view = Rectangle.frame_with(|options| options.max_width(f32::INFINITY).height(30.0));
+    let view = Rectangle.frame_with(|options| options.width(Length::Fill).height(30.0));
     let mounted = mount(&tree, &view);
     let root = mounted.root();
 

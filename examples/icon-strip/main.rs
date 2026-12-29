@@ -49,7 +49,7 @@ fn IconStrip(selected: State<i64>) -> impl IntoView {
             Spacer()
         }
         .padding(8)
-        .frame(width: 56, max_height: .infinity)
+        .frame(width: 56, height: .fill)
         .background(.surface)
     }
 }
@@ -84,7 +84,7 @@ impl ViewModifier for HoverLabel {
                     .padding(horizontal: 8, vertical: 5)
                     .background_in(.surface_raised, RoundedRectangle(5))
             }
-                .fixed_size()
+                .frame(.ideal, .ideal)
                 .opacity(move || if hovered.get() { 1.0 } else { 0.0 })
                 // Hidden, it waits 12 points to the left; shown, it slides into place.
                 .offset(move || if hovered.get() { 0.0 } else { -12.0 }, 0)
@@ -161,7 +161,7 @@ fn Detail(selected: State<i64>) -> impl IntoView {
                 _ => EmptyView(),
             }
         }
-        .frame(max_width: .infinity, max_height: .infinity, alignment: .top_leading)
+        .frame(width: .fill, height: .fill, alignment: .top_leading)
     }
 }
 
@@ -211,7 +211,7 @@ fn Shell() -> impl IntoView {
     elg! {
         HStack(spacing: 0) {
             IconStrip(selected: selected).z_index(1) // its hover labels draw over the page
-            Rectangle().fill(.outline).frame(width: 1, max_height: .infinity)
+            Rectangle().fill(.outline).frame(width: 1, height: .fill)
             Detail(selected: selected)
         }
     }

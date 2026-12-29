@@ -4,14 +4,14 @@
 mod common;
 
 use common::Window;
-use elg_geometry::{Rect, Size};
+use elg_geometry::{Alignment, Rect, Size};
 use elg_platform::{Key, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
     AccessRole, AccessibilityExt, AnyMenuStyle, ElementId, EnvironmentExt, EventExt, HStack,
-    IntoView, KeyEvent, KeyKind, LayoutExt, Menu, MenuButton, MenuItem, MenuItemDestructiveKey,
+    IntoView, KeyEvent, KeyKind, LayoutExt, Menu, MenuItem, MenuItemDestructiveKey,
     MenuItemHighlightedKey, OverlayExt, PointerKind, Prop, Rectangle, ShapeExt, Spacer, Submenu,
-    Text, View, build_accessibility_tree, window_layer,
+    Text, View, ZStack, build_accessibility_tree, window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -69,7 +69,7 @@ struct Opened {
 fn with_menu_button() -> Opened {
     let log: Rc<RefCell<Vec<&'static str>>> = Rc::default();
     let (open, delete, inner) = (log.clone(), log.clone(), log.clone());
-    let button = MenuButton::new("File", move || {
+    let button = common::menu_button("File", move || {
         let (open, delete, inner) = (open.clone(), delete.clone(), inner.clone());
 
         Menu::new()
@@ -106,6 +106,65 @@ fn with_menu_button() -> Opened {
     layout(&mut window);
 
     Opened { window, log }
+}
+
+#[test]
+fn a_press_on_the_button_of_an_open_menu_closes_it() {
+    let Opened { mut window, log } = with_menu_button();
+
+    window.click(20.0, 15.0);
+    layout(&mut window);
+    assert_eq!(rows(&window).len(), 3);
+
+    window.click(20.0, 15.0);
+    layout(&mut window);
+    assert!(rows(&window).is_empty(), "it is not opened again");
+
+    window.click(20.0, 15.0);
+    layout(&mut window);
+    assert_eq!(rows(&window).len(), 3);
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn a_menu_opens_and_closes_with_its_state_near_any_view() {
+    let open = State::new(false);
+    let marked = Rectangle.frame(40.0, 20.0).menu_with(
+        open,
+        || Menu::new().child(MenuItem::new("Open", || {})),
+        |options| options.spacing(10.0).style(elg_ui::PlainMenuStyle),
+    );
+    let mut window = Window::sized(
+        window_layer(
+            ZStack::new()
+                .alignment(Alignment::TOP_LEADING)
+                .child(common::square().frame(400.0, 300.0))
+                .child(marked),
+        ),
+        400.0,
+        300.0,
+    );
+
+    layout(&mut window);
+    assert!(rows(&window).is_empty());
+
+    open.set(true);
+    layout(&mut window);
+
+    let shown = rows(&window);
+
+    assert_eq!(shown.len(), 1);
+    assert_eq!((shown[0].1.x, shown[0].1.y), (0.0, 30.0), "10 below it");
+
+    // Choosing an item writes to it.
+    click_row(&mut window, 0);
+    assert!(!open.peek() && rows(&window).is_empty());
+
+    open.set(true);
+    layout(&mut window);
+    open.set(false);
+    layout(&mut window);
+    assert!(rows(&window).is_empty());
 }
 
 #[test]
@@ -251,7 +310,7 @@ fn what_had_focus_gets_it_back_when_the_menus_close() {
     let mut window = Window::sized(
         window_layer(
             elg_ui::VStack::new()
-                .child(MenuButton::new("File", move || {
+                .child(common::menu_button("File", move || {
                     let first = first.clone();
 
                     Menu::new()
@@ -288,7 +347,7 @@ fn a_disabled_item_is_skipped_by_the_arrows_and_does_not_run() {
     let log: Rc<RefCell<Vec<&'static str>>> = Rc::default();
     let (first, second) = (log.clone(), log.clone());
     let mut window = Window::sized(
-        window_layer(MenuButton::new("File", move || {
+        window_layer(common::menu_button("File", move || {
             let (first, second) = (first.clone(), second.clone());
 
             Menu::new()
@@ -506,7 +565,7 @@ fn the_panel_of_the_default_style_has_the_rows_the_goldens_have() {
 #[test]
 fn a_key_that_is_nothing_to_a_menu_is_not_heard_by_the_app_while_a_menu_is_open() {
     let mut window = Window::sized(
-        window_layer(MenuButton::new("File", || {
+        window_layer(common::menu_button("File", || {
             Menu::new().child(MenuItem::new("A", || {})).into_view()
         })),
         400.0,
@@ -547,13 +606,13 @@ fn a_menu_takes_its_motion_from_the_menu_style() {
 
     elg_animation::set_frame_time(100.0);
 
+    let open = State::new(false);
     let mut window = Window::sized(
-        window_layer(
-            MenuButton::new("File", || {
-                Menu::new().child(MenuItem::new("A", || {})).into_view()
-            })
-            .menu_style(Fading),
-        ),
+        window_layer(Text::new("File").menu_with(
+            open,
+            || Menu::new().child(MenuItem::new("A", || {})),
+            |options| options.style(Fading),
+        )),
         400.0,
         300.0,
     );
@@ -561,7 +620,7 @@ fn a_menu_takes_its_motion_from_the_menu_style() {
     layout(&mut window);
     assert!(!window.tree.paint(window.root, 1.0).animating);
 
-    window.click(20.0, 15.0);
+    open.set(true);
     layout(&mut window);
 
     assert_eq!(rows(&window).len(), 1);
@@ -674,7 +733,7 @@ fn custom_view_menu_items_and_submenus_work_with_pointer_keyboard_disabled_destr
 {
     let log: Rc<RefCell<Vec<&'static str>>> = Rc::default();
     let (run, disabled_act, delete, inner) = (log.clone(), log.clone(), log.clone(), log.clone());
-    let button = MenuButton::new("Actions", move || {
+    let button = common::menu_button("Actions", move || {
         let (run, disabled_act, delete, inner) = (
             run.clone(),
             disabled_act.clone(),
@@ -801,7 +860,7 @@ fn views_inside_menu_items_and_submenus_read_highlighted_and_destructive_from_en
         submenu_state.clone(),
         child_highlighted.clone(),
     );
-    let button = MenuButton::new("File", move || {
+    let button = common::menu_button("File", move || {
         let (n, d, dis, sub, child) = (
             n.clone(),
             d.clone(),
@@ -916,7 +975,7 @@ fn views_inside_menu_items_and_submenus_read_highlighted_and_destructive_from_en
 #[test]
 fn a_menu_sizes_to_its_widest_custom_view_item_and_custom_row_spacers_fill_the_width() {
     let red = elg_paint::Color::new(1.0, 0.0, 0.0, 1.0);
-    let button = MenuButton::new("Wide", move || {
+    let button = common::menu_button("Wide", move || {
         Menu::new()
             .child(MenuItem::new("Short", || {}))
             .child(MenuItem::new(Rectangle.frame(280.0, 36.0), || {}))
@@ -988,8 +1047,124 @@ fn a_menu_sizes_to_its_widest_custom_view_item_and_custom_row_spacers_fill_the_w
 }
 
 #[test]
+fn a_menu_over_its_largest_height_scrolls_and_the_arrows_bring_their_item_into_sight() {
+    let chosen = Rc::new(Cell::new(None));
+    let choose = chosen.clone();
+    let most = State::new(100.0);
+    let mut window = Window::sized(
+        window_layer(
+            ZStack::new()
+                .alignment(Alignment::TOP_LEADING)
+                .child(common::square().frame(400.0, 300.0))
+                .child(common::menu_button("Many", move || {
+                    let choose = choose.clone();
+
+                    Menu::new()
+                        .children((0..12).map(|index| {
+                            let choose = choose.clone();
+
+                            MenuItem::new(format!("Item {index}"), move || choose.set(Some(index)))
+                        }))
+                        .max_height(most)
+                        .into_view()
+                })),
+        ),
+        400.0,
+        300.0,
+    );
+
+    layout(&mut window);
+    window.click(20.0, 15.0);
+    layout(&mut window);
+
+    let scroll = |window: &Window| {
+        fn find(window: &Window, id: ElementId) -> Option<Rect> {
+            if window.tree.name(id) == Some("ScrollView") {
+                return window.tree.frame(id);
+            }
+
+            window
+                .tree
+                .children(id)
+                .into_iter()
+                .find_map(|child| find(window, child))
+        }
+
+        find(window, window.root).expect("a scroll view")
+    };
+    let shown = scroll(&window);
+    let first = rows(&window)[0].1;
+
+    assert_eq!(shown.height, 100.0);
+    // The rows are as wide as the panel, as those of a menu that does not scroll.
+    assert!(near(first.width, 190.0), "{first:?}");
+
+    // One after the other, and no further than one with each press.
+    for _ in 0..8 {
+        key(&mut window, Key::Down);
+    }
+
+    elg_animation::set_frame_time(5.0);
+    window.tree.paint(window.root, 1.0);
+
+    let row = rows(&window)[7];
+    let shift = window.tree.drawn_shift(row.0);
+
+    assert!(
+        row.1.y + shift.y >= shown.y - 0.5 && row.1.max_y() + shift.y <= shown.max_y() + 0.5,
+        "{:?} moved by {shift:?} is in {shown:?}",
+        row.1
+    );
+
+    most.set(150.0);
+    layout(&mut window);
+    assert_eq!(scroll(&window).height, 150.0);
+
+    key(&mut window, Key::Enter);
+    assert_eq!(chosen.get(), Some(7));
+
+    elg_animation::set_frame_time(0.0);
+}
+
+#[test]
+fn a_menu_under_its_largest_height_is_as_high_as_its_items() {
+    let height = |most: Option<f32>| {
+        let mut window = Window::sized(
+            window_layer(
+                ZStack::new()
+                    .alignment(Alignment::TOP_LEADING)
+                    .child(common::square().frame(400.0, 300.0))
+                    .child(common::menu_button("Few", move || {
+                        let menu = Menu::new()
+                            .child(MenuItem::new("One", || {}))
+                            .child(MenuItem::new("Two", || {}));
+
+                        match most {
+                            Some(most) => menu.max_height(most).into_view(),
+                            None => menu.into_view(),
+                        }
+                    })),
+            ),
+            400.0,
+            300.0,
+        );
+
+        layout(&mut window);
+        window.click(20.0, 15.0);
+        layout(&mut window);
+
+        rows(&window)
+            .into_iter()
+            .map(|row| row.1)
+            .collect::<Vec<Rect>>()
+    };
+
+    assert_eq!(height(Some(200.0)), height(None));
+}
+
+#[test]
 fn a_menu_sizes_to_a_wide_custom_submenu_label() {
-    let button = MenuButton::new("File", || {
+    let button = common::menu_button("File", || {
         Menu::new()
             .child(MenuItem::new("Short", || {}))
             .child(Submenu::new(Rectangle.frame(260.0, 20.0), || {
@@ -1025,7 +1200,7 @@ fn a_menu_sizes_to_a_wide_custom_submenu_label() {
 #[test]
 fn custom_view_menu_items_and_submenus_get_their_accessibility_name_from_inside() {
     let title_state = State::new(String::from("Build"));
-    let button = MenuButton::new("Actions", move || {
+    let button = common::menu_button("Actions", move || {
         Menu::new()
             .child(MenuItem::new(
                 HStack::new()

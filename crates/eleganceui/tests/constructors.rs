@@ -74,6 +74,26 @@ fn an_image_is_made_from_an_icon_name_or_an_asset() {
 }
 
 #[test]
+fn an_icon_takes_a_name_that_follows_state() {
+    let open = State::new(false);
+    let named = State::new("star".to_owned());
+    let written = elg! {
+        HStack(spacing: 0) {
+            Image(move || if open.get() { "caret-down" } else { "caret-right" })
+            Image(named)
+        }
+    };
+    let plain = elg! {
+        HStack(spacing: 0) {
+            Image("caret-right")
+            Image("star")
+        }
+    };
+
+    assert_eq!(size_of(written.into_view()), size_of(plain.into_view()));
+}
+
+#[test]
 fn an_empty_view_and_a_spacer_are_called_without_arguments() {
     let view = elg! {
         HStack(spacing: 0) {

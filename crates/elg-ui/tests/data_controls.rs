@@ -8,9 +8,9 @@ use elg_paint::Color;
 use elg_platform::{Key, Modifiers, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
-    AccessRole, AccessTree, ColorPicker, ComboBox, IntoView, KeyEvent, KeyKind, LayoutExt,
-    PointerKind, RangeSlider, Rectangle, ShapeExt, SortOrder, Table, TableColumn, TableSort,
-    TableWidth, Text, View, ZStack, build_accessibility_tree, window_layer,
+    AccessRole, AccessTree, ColorPicker, ComboBox, ElementId, IntoView, KeyEvent, KeyKind,
+    LayoutExt, Length, PointerKind, RangeSlider, Rectangle, ShapeExt, SortOrder, Table,
+    TableColumn, TableSort, Text, View, ZStack, build_accessibility_tree, window_layer,
 };
 
 fn layered(view: View) -> Window {
@@ -161,6 +161,33 @@ fn the_options_of_a_combo_box_at_the_bottom_do_not_cover_it_as_there_are_more_of
 }
 
 #[test]
+fn the_options_of_a_combo_box_scroll_over_its_largest_height() {
+    let most = State::new(None::<f32>);
+    let value = State::new(String::new());
+    let names = (0..20).map(|index| format!("Font {index}"));
+    let combo = ComboBox::new("Font", value, names);
+    let combo = combo.max_height(move || most.get().unwrap_or(120.0));
+    let mut window = layered(combo.frame(240.0, 30.0));
+
+    step(&mut window);
+    window.events.key(KeyEvent::new(KeyKind::Down, Key::Tab));
+    window.events.key(KeyEvent::new(KeyKind::Down, Key::Down));
+    step(&mut window);
+
+    assert_eq!(window.floats_at().height.round(), 120.0);
+
+    // It follows state while it is open.
+    most.set(Some(280.0));
+    step(&mut window);
+    assert_eq!(window.floats_at().height.round(), 280.0);
+
+    // And is no higher than its options need.
+    value.set("Font 19".to_owned());
+    step(&mut window);
+    assert!(window.floats_at().height < 60.0);
+}
+
+#[test]
 fn color_picker_opens_popover_and_updates_color_from_sv_and_hue_clicks() {
     let color = State::new(Color::rgb(0.0, 0.0, 1.0));
     let picker = ColorPicker::new("Tint", color).frame(200.0, 28.0);
@@ -291,11 +318,10 @@ fn table_sorts_rows_when_clicking_a_sortable_column_header() {
         .row_height(28.0)
         .columns([
             TableColumn::new("Name", |item: &Item| Text::new(item.name.clone()))
-                .width(TableWidth::Flex(1.0))
                 .sort_by(|a, b| a.name.cmp(&b.name))
                 .into_view(),
             TableColumn::new("Score", |item: &Item| Text::new(item.score.to_string()))
-                .width(TableWidth::Fixed(80.0))
+                .width(80)
                 .alignment(HorizontalAlignment::Trailing)
                 .sort_by(|a, b| a.score.cmp(&b.score))
                 .into_view(),
@@ -336,4 +362,107 @@ fn table_sorts_rows_when_clicking_a_sortable_column_header() {
             order: SortOrder::Ascending
         })
     );
+}
+
+/// A table of one row whose cells are ten high and fill their columns.
+fn bars(columns: Vec<TableColumn<u32>>, width: f32) -> Window {
+    let mut table = Table::new(vec![1_u32], |row| *row);
+
+    for column in columns {
+        table = table.column(column);
+    }
+
+    let mut window = Window::sized(table, width, 200.0);
+    step(&mut window);
+
+    window
+}
+
+fn bar() -> TableColumn<u32> {
+    TableColumn::new("", |_| Rectangle.frame(Length::Fill, 10.0))
+}
+
+/// How wide the columns of a table of `bars` are.
+fn column_widths(window: &Window) -> Vec<f32> {
+    fn collect(window: &Window, id: ElementId, found: &mut Vec<f32>) {
+        if let Some(frame) = window.tree.frame(id)
+            && window.tree.name(id) == Some("Shape")
+            && frame.height == 10.0
+        {
+            // With the padding of a cell.
+            found.push((frame.width + 20.0).round());
+        }
+
+        for child in window.tree.children(id) {
+            collect(window, child, found);
+        }
+    }
+
+    let mut found = Vec::new();
+
+    collect(window, window.root, &mut found);
+
+    found
+}
+
+#[test]
+fn columns_have_their_width_and_share_the_rest_within_their_limits() {
+    let widths = |columns: Vec<TableColumn<u32>>| column_widths(&bars(columns, 400.0));
+
+    assert_eq!(widths(vec![bar(), bar()]), [200.0, 200.0]);
+    assert_eq!(
+        widths(vec![bar().width(100), bar(), bar()]),
+        [100.0, 150.0, 150.0]
+    );
+    assert_eq!(
+        widths(vec![bar().width(Length::Fraction(0.25)), bar()]),
+        [100.0, 300.0]
+    );
+
+    // What one cannot take or has to have goes to or comes from the others.
+    assert_eq!(widths(vec![bar().max_width(100), bar()]), [100.0, 300.0]);
+    assert_eq!(widths(vec![bar().min_width(300), bar()]), [300.0, 100.0]);
+    assert_eq!(
+        widths(vec![bar().min_width(200), bar().max_width(80), bar()]),
+        [200.0, 80.0, 120.0]
+    );
+
+    // The limits count for a width as well, and the least one wins.
+    assert_eq!(widths(vec![bar().width(300).max_width(90)]), [90.0]);
+    assert_eq!(
+        widths(vec![bar().width(10).min_width(120).max_width(90)]),
+        [120.0]
+    );
+    assert_eq!(widths(vec![bar().width(Length::Hug)]), [48.0]);
+}
+
+#[test]
+fn a_column_follows_state_and_is_dragged_from_where_it_is_within_its_limits() {
+    let most = State::new(300.0);
+    let mut window = bars(vec![bar().min_width(100).max_width(most), bar()], 400.0);
+
+    assert_eq!(column_widths(&window), [200.0, 200.0]);
+
+    let drag = |window: &mut Window, by: f32| {
+        let grip = column_widths(window)[0] - 3.0;
+
+        window.move_to(grip, 16.0);
+        window.down(grip, 16.0);
+        window.move_to(grip + by, 16.0);
+        window.up(grip + by, 16.0);
+        step(window);
+    };
+
+    drag(&mut window, 40.0);
+    assert_eq!(column_widths(&window), [240.0, 160.0]);
+
+    drag(&mut window, 200.0);
+    assert_eq!(column_widths(&window), [300.0, 100.0]);
+
+    most.set(150.0);
+    step(&mut window);
+    assert_eq!(column_widths(&window), [150.0, 250.0]);
+
+    drag(&mut window, -300.0);
+    assert_eq!(column_widths(&window), [100.0, 300.0]);
 }

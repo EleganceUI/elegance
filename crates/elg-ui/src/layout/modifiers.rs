@@ -2,9 +2,11 @@
 //! the whole has, and where the view goes.
 
 use crate::environment::prop::Number;
-use crate::environment::prop::{IntoProp, Prop};
+use crate::environment::prop::Prop;
 use crate::ext::ModifierFn;
 use crate::graphics::paint::DisplayList;
+use crate::layout::frame::room_on;
+use crate::layout::reads::{Reads, insert_reading};
 use crate::layout::{Layout, aligned_position, aligned_position_in};
 use crate::scroll::{ScrollInfo, ScrollInfoKey};
 use crate::tree::{Change, ElementId, ElementKind};
@@ -100,8 +102,8 @@ impl LayoutChild {
 /// Takes part in layout, wrapping one view (padding, frame, ...).
 ///
 /// What a modifier answers is kept for each proposal until the layout of the view or of something
-/// inside it is invalidated, so it must depend on nothing but the proposal and what it asks of its
-/// content.
+/// inside it is invalidated, or until any state that the modifier read changes. So it must depend on
+/// nothing but the proposal, state, and what it asks of its content.
 pub trait LayoutModifier: 'static {
     /// The name that a tool that shows the tree gives the view of this modifier: that of its type,
     /// without its path and the word "Modifier" it ends with.
@@ -144,7 +146,7 @@ pub trait LayoutModifier: 'static {
     }
 
     /// The size that the modified view keeps as a pane of a split view, which otherwise is its content's.
-    fn pane_size(&self) -> Option<Binding<Option<f32>>> {
+    fn pane_size(&self) -> Option<crate::PaneSize> {
         None
     }
 
@@ -175,6 +177,8 @@ pub trait LayoutModifier: 'static {
 /// content is not placed until the layout of it or of something inside it is invalidated.
 struct LayoutModifierElement {
     modifier: Rc<dyn LayoutModifier>,
+    /// What the modifier reads: the view is laid out again when that changes.
+    reads: Reads,
     failed: bool,
 }
 
@@ -206,7 +210,9 @@ impl ElementKind for LayoutModifierElement {
         let mut size = Size::default();
 
         self.failed = !run_app_code(AppCode::Layout, || {
-            size = self.modifier.size_that_fits(layout, proposal, content);
+            size = self
+                .reads
+                .read(|| self.modifier.size_that_fits(layout, proposal, content));
         });
 
         if self.failed { Size::default() } else { size }
@@ -228,12 +234,14 @@ impl ElementKind for LayoutModifierElement {
         }
 
         self.failed = !run_app_code(AppCode::Layout, || {
-            self.modifier.place(layout, bounds, proposal, content);
+            self.reads
+                .read(|| self.modifier.place(layout, bounds, proposal, content));
         });
     }
 
     fn layout_invalidated(&mut self) {
         self.failed = false;
+        self.reads.begin_anew();
     }
 
     fn text_baseline(
@@ -251,21 +259,21 @@ impl ElementKind for LayoutModifierElement {
         let mut baseline = None;
 
         self.failed = !run_app_code(AppCode::Layout, || {
-            baseline = self.modifier.text_baseline(layout, proposal, content, last);
+            baseline = self
+                .reads
+                .read(|| self.modifier.text_baseline(layout, proposal, content, last));
         });
 
         if self.failed { None } else { baseline }
     }
 
-    fn pane_size(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-    ) -> Option<Binding<Option<f32>>> {
+    fn pane_size(&mut self, layout: &mut Layout<'_>, id: ElementId) -> Option<crate::PaneSize> {
         let mut own = None;
 
         // Its answer is app code: a panic is reported and counts as none.
-        run_app_code(AppCode::Layout, || own = self.modifier.pane_size());
+        run_app_code(AppCode::Layout, || {
+            own = self.reads.read(|| self.modifier.pane_size());
+        });
 
         own.or_else(|| {
             Self::content(layout, id).and_then(|content| layout.pane_size(content.element()))
@@ -276,7 +284,9 @@ impl ElementKind for LayoutModifierElement {
         let mut own = None;
 
         // Its answer is app code: a panic is reported and counts as none.
-        run_app_code(AppCode::Layout, || own = self.modifier.pane_visible());
+        run_app_code(AppCode::Layout, || {
+            own = self.reads.read(|| self.modifier.pane_visible());
+        });
 
         own.or_else(|| {
             Self::content(layout, id).and_then(|content| layout.pane_visible(content.element()))
@@ -287,7 +297,9 @@ impl ElementKind for LayoutModifierElement {
         let mut own = None;
 
         // Its answer is app code: a panic is reported and counts as none.
-        run_app_code(AppCode::Layout, || own = self.modifier.layout_priority());
+        run_app_code(AppCode::Layout, || {
+            own = self.reads.read(|| self.modifier.layout_priority());
+        });
 
         match own {
             Some(priority) => priority,
@@ -309,7 +321,9 @@ impl ElementKind for LayoutModifierElement {
         let mut own = None;
 
         // Its answer is app code: a panic is reported and counts as none.
-        run_app_code(AppCode::Layout, || own = self.modifier.grid_cell());
+        run_app_code(AppCode::Layout, || {
+            own = self.reads.read(|| self.modifier.grid_cell());
+        });
 
         let inner = Self::content(layout, id)
             .map_or_else(Default::default, |content| content.grid_cell(layout));
@@ -401,90 +415,11 @@ impl ViewNode for Modified {
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let id = context.tree().insert(LayoutModifierElement {
+        let id = insert_reading(context, |reads| LayoutModifierElement {
             modifier: self.modifier.clone(),
+            reads,
             failed: false,
         });
-
-        crate::view::update::watch_owned_children(context, id);
-
-        let content = self.content.lower_owned(context);
-
-        context.tree().attach(id, content);
-
-        id
-    }
-}
-
-/// A frame of one fixed size that follows state: the size is read where the view is laid out, and
-/// the view is laid out again when it changes.
-pub(crate) struct SizedFrame {
-    pub(crate) content: View,
-    pub(crate) size: Prop<Size>,
-    pub(crate) alignment: Alignment,
-}
-
-impl ViewNode for SizedFrame {
-    fn same_as(&self, other: &dyn ViewNode) -> bool {
-        other
-            .as_any()
-            .and_then(|other| other.downcast_ref::<SizedFrame>())
-            .is_some_and(|other| {
-                self.size == other.size
-                    && self.alignment == other.alignment
-                    && self.content.same_as(&other.content)
-            })
-    }
-
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-    fn update(
-        &self,
-        old: &dyn ViewNode,
-        id: ElementId,
-        _depth: usize,
-        context: &LowerContext,
-    ) -> bool {
-        old.as_any()
-            .and_then(|old| old.downcast_ref::<SizedFrame>())
-            .filter(|old| old.alignment == self.alignment)
-            .is_some_and(|old| {
-                context.rebind::<LayoutModifierElement, Size>(id, "size", self.size.clone())
-                    && update_only_child(&self.content, &old.content, id, context)
-            })
-    }
-
-    fn lower(&self, context: &LowerContext) -> ElementId {
-        let id = context.tree().insert(LayoutModifierElement {
-            modifier: Rc::new(FrameModifier::default()),
-            failed: false,
-        });
-        let alignment = self.alignment;
-
-        context.bind_as(
-            id,
-            "size",
-            self.size.clone(),
-            move |element: &mut LayoutModifierElement, size| {
-                let length = |length: f32| {
-                    if length.is_finite() {
-                        length.max(0.0)
-                    } else {
-                        0.0
-                    }
-                };
-                let options = ResolvedFrame {
-                    width: Some(length(size.width)),
-                    height: Some(length(size.height)),
-                    alignment,
-                };
-
-                element.modifier = Rc::new(FrameModifier { options });
-
-                Change::Layout
-            },
-        );
 
         crate::view::update::watch_owned_children(context, id);
 
@@ -684,1036 +619,6 @@ impl ViewNode for Padded {
     }
 }
 
-/// What a frame of fixed dimensions is made of: set dimensions are the frame's and what the content
-/// is offered, unset ones follow the content. The content is aligned in it. Dimensions accept
-/// static numbers or reactive props (`State<f32>`, closures, `Prop<f32>`).
-///
-/// A range on an axis, from a minimum, an ideal or a maximum length, makes it a flexible frame
-/// (see [`FlexibleFrameOptions`]) in which a set width or height is both bounds of that axis.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct FrameOptions {
-    pub width: Option<Prop<f32>>,
-    pub height: Option<Prop<f32>>,
-    pub alignment: Alignment,
-    pub min_width: Option<Prop<f32>>,
-    pub ideal_width: Option<Prop<f32>>,
-    pub max_width: Option<Prop<f32>>,
-    pub min_height: Option<Prop<f32>>,
-    pub ideal_height: Option<Prop<f32>>,
-    pub max_height: Option<Prop<f32>>,
-}
-
-#[crate::dot_helpers]
-impl FrameOptions {
-    pub fn width(mut self, width: impl IntoProp<f32>) -> Self {
-        self.width = Some(width.into_prop());
-
-        self
-    }
-
-    pub fn height(mut self, height: impl IntoProp<f32>) -> Self {
-        self.height = Some(height.into_prop());
-
-        self
-    }
-
-    pub fn alignment(mut self, alignment: impl Into<Alignment>) -> Self {
-        self.alignment = alignment.into();
-
-        self
-    }
-
-    /// At least this wide.
-    pub fn min_width(mut self, width: impl IntoProp<f32>) -> Self {
-        self.min_width = Some(width.into_prop());
-
-        self
-    }
-
-    /// The width taken where nothing is offered.
-    pub fn ideal_width(mut self, width: impl IntoProp<f32>) -> Self {
-        self.ideal_width = Some(width.into_prop());
-
-        self
-    }
-
-    /// At most this wide; `.infinity` fills what is offered.
-    pub fn max_width(mut self, width: impl IntoProp<f32>) -> Self {
-        self.max_width = Some(width.into_prop());
-
-        self
-    }
-
-    pub fn min_height(mut self, height: impl IntoProp<f32>) -> Self {
-        self.min_height = Some(height.into_prop());
-
-        self
-    }
-
-    pub fn ideal_height(mut self, height: impl IntoProp<f32>) -> Self {
-        self.ideal_height = Some(height.into_prop());
-
-        self
-    }
-
-    pub fn max_height(mut self, height: impl IntoProp<f32>) -> Self {
-        self.max_height = Some(height.into_prop());
-
-        self
-    }
-
-    /// Whether any length is a range.
-    pub(crate) fn is_flexible(&self) -> bool {
-        [
-            &self.min_width,
-            &self.ideal_width,
-            &self.max_width,
-            &self.min_height,
-            &self.ideal_height,
-            &self.max_height,
-        ]
-        .iter()
-        .any(|slot| slot.is_some())
-    }
-
-    /// The same as a flexible frame, in which a set width or height is the only length of its axis.
-    pub(crate) fn flexible(self) -> FlexibleFrameOptions {
-        let (width, height) = (self.width, self.height);
-
-        FlexibleFrameOptions {
-            min_width: width.clone().or(self.min_width),
-            ideal_width: width.clone().or(self.ideal_width),
-            max_width: width.or(self.max_width),
-            min_height: height.clone().or(self.min_height),
-            ideal_height: height.clone().or(self.ideal_height),
-            max_height: height.or(self.max_height),
-            alignment: self.alignment,
-        }
-    }
-}
-
-/// Converts an optional reactive length into a reactive optional length for binding.
-fn option_prop(prop: &Option<Prop<f32>>) -> Prop<Option<f32>> {
-    match prop {
-        None => Prop::Value(None),
-        Some(Prop::Value(v)) => Prop::Value(Some(*v)),
-        Some(Prop::Reactive(function)) => {
-            let function = function.clone();
-            Prop::from_fn(move || Some(function()))
-        }
-        Some(Prop::FromEnvironment(function)) => {
-            let function = function.clone();
-            Prop::from_environment(move |environment| Some(function(environment)))
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-struct ResolvedFrame {
-    width: Option<f32>,
-    height: Option<f32>,
-    alignment: Alignment,
-}
-
-#[derive(Default, PartialEq)]
-struct FrameModifier {
-    options: ResolvedFrame,
-}
-
-fn finite_non_negative(value: Option<f32>) -> Option<f32> {
-    value.filter(|v| v.is_finite()).map(|v| v.max(0.0))
-}
-
-fn non_nan_non_negative(value: Option<f32>) -> Option<f32> {
-    value.filter(|v| !v.is_nan()).map(|v| v.max(0.0))
-}
-
-impl FrameModifier {
-    fn width(&self) -> Option<f32> {
-        finite_non_negative(self.options.width)
-    }
-
-    fn height(&self) -> Option<f32> {
-        finite_non_negative(self.options.height)
-    }
-
-    fn content_proposal(&self, proposal: ProposedSize) -> ProposedSize {
-        ProposedSize {
-            width: self.width().or(proposal.width),
-            height: self.height().or(proposal.height),
-        }
-    }
-}
-
-impl LayoutModifier for FrameModifier {
-    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
-        if let Some(w) = self.width() {
-            out.property("width", format!("{w:.0}"));
-        }
-        if let Some(h) = self.height() {
-            out.property("height", format!("{h:.0}"));
-        }
-        out.property("alignment", format!("{:?}", self.options.alignment));
-    }
-
-    fn same_as(&self, other: &dyn std::any::Any) -> bool {
-        crate::view::same_value(self, other)
-    }
-
-    fn size_that_fits(
-        &self,
-        layout: &mut Layout<'_>,
-        proposal: ProposedSize,
-        content: LayoutChild,
-    ) -> Size {
-        let size = content.size_that_fits(layout, self.content_proposal(proposal));
-
-        Size::new(
-            self.width().unwrap_or(size.width),
-            self.height().unwrap_or(size.height),
-        )
-    }
-
-    fn place(
-        &self,
-        layout: &mut Layout<'_>,
-        bounds: Rect,
-        proposal: ProposedSize,
-        content: LayoutChild,
-    ) {
-        let offer = self.content_proposal(proposal);
-        let size = content.size_that_fits(layout, offer);
-        let direction = layout.layout_direction();
-
-        content.place(
-            layout,
-            aligned_position_in(bounds, size, self.options.alignment, direction),
-            offer,
-        );
-    }
-
-    fn text_baseline(
-        &self,
-        layout: &mut Layout<'_>,
-        proposal: ProposedSize,
-        content: LayoutChild,
-        last: bool,
-    ) -> Option<f32> {
-        let offer = self.content_proposal(proposal);
-        let child_size = content.size_that_fits(layout, offer);
-        let own_size = Size::new(
-            self.width().unwrap_or(child_size.width),
-            self.height().unwrap_or(child_size.height),
-        );
-        let pos = aligned_position(
-            Rect::new(0.0, 0.0, own_size.width, own_size.height),
-            child_size,
-            self.options.alignment,
-        );
-
-        content
-            .text_baseline(layout, offer, last)
-            .map(|y| pos.y + y)
-    }
-}
-
-struct FixedFrameElement {
-    options: ResolvedFrame,
-}
-
-impl FixedFrameElement {
-    fn content(layout: &Layout<'_>, id: ElementId) -> Option<LayoutChild> {
-        layout.children(id).first().copied().map(LayoutChild)
-    }
-
-    fn modifier(&self) -> FrameModifier {
-        FrameModifier {
-            options: self.options,
-        }
-    }
-}
-
-impl ElementKind for FixedFrameElement {
-    fn name(&self) -> &'static str {
-        "Frame"
-    }
-
-    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
-        self.modifier().inspect(out);
-    }
-
-    fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
-        let Some(content) = Self::content(layout, id) else {
-            return Size::default();
-        };
-
-        self.modifier().size_that_fits(layout, proposal, content)
-    }
-
-    fn arrange(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-        bounds: Rect,
-        proposal: ProposedSize,
-    ) {
-        if let Some(content) = Self::content(layout, id) {
-            self.modifier().place(layout, bounds, proposal, content);
-        }
-    }
-
-    fn text_baseline(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-        proposal: ProposedSize,
-        last: bool,
-    ) -> Option<f32> {
-        let content = Self::content(layout, id)?;
-
-        self.modifier()
-            .text_baseline(layout, proposal, content, last)
-    }
-
-    fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
-        Self::content(layout, id).map_or(0.0, |content| content.layout_priority(layout))
-    }
-
-    fn pane_size(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-    ) -> Option<Binding<Option<f32>>> {
-        Self::content(layout, id).and_then(|content| layout.pane_size(content.element()))
-    }
-
-    fn pane_visible(&mut self, layout: &mut Layout<'_>, id: ElementId) -> Option<Binding<bool>> {
-        Self::content(layout, id).and_then(|content| layout.pane_visible(content.element()))
-    }
-
-    fn grid_cell(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-    ) -> crate::stacks::grid_view::GridCell {
-        Self::content(layout, id).map_or_else(Default::default, |content| content.grid_cell(layout))
-    }
-
-    fn is_spacer(&mut self, layout: &mut Layout<'_>, id: ElementId) -> bool {
-        Self::content(layout, id).is_some_and(|content| content.is_spacer(layout))
-    }
-
-    fn z_index(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
-        layout
-            .children(id)
-            .first()
-            .map_or(0.0, |&content| layout.z_index(content))
-    }
-
-    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
-        if let Some(&content) = layout.children(id).first() {
-            layout.paint(content, list);
-        }
-    }
-
-    fn hit(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-        point: Point,
-        path: &mut Vec<ElementId>,
-    ) -> bool {
-        layout
-            .children(id)
-            .first()
-            .is_some_and(|&content| layout.hit_test(content, point, path))
-    }
-}
-
-pub(crate) struct Framed {
-    pub(crate) content: View,
-    pub(crate) width: Option<Prop<f32>>,
-    pub(crate) height: Option<Prop<f32>>,
-    pub(crate) alignment: Alignment,
-}
-
-impl ViewNode for Framed {
-    fn same_as(&self, other: &dyn ViewNode) -> bool {
-        other
-            .as_any()
-            .and_then(|other| other.downcast_ref::<Framed>())
-            .is_some_and(|other| {
-                self.width == other.width
-                    && self.height == other.height
-                    && self.alignment == other.alignment
-                    && self.content.same_as(&other.content)
-            })
-    }
-
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn lower(&self, context: &LowerContext) -> ElementId {
-        let id = context.tree().insert(FixedFrameElement {
-            options: ResolvedFrame {
-                width: None,
-                height: None,
-                alignment: self.alignment,
-            },
-        });
-
-        context.bind_as(
-            id,
-            "width",
-            option_prop(&self.width),
-            |element: &mut FixedFrameElement, width| {
-                let width = finite_non_negative(width);
-
-                if element.options.width == width {
-                    return Change::None;
-                }
-
-                element.options.width = width;
-
-                Change::Layout
-            },
-        );
-        context.bind_as(
-            id,
-            "height",
-            option_prop(&self.height),
-            |element: &mut FixedFrameElement, height| {
-                let height = finite_non_negative(height);
-
-                if element.options.height == height {
-                    return Change::None;
-                }
-
-                element.options.height = height;
-
-                Change::Layout
-            },
-        );
-
-        crate::view::update::watch_owned_children(context, id);
-
-        let content = self.content.lower_owned(context);
-
-        context.tree().attach(id, content);
-
-        id
-    }
-
-    fn update(
-        &self,
-        old: &dyn ViewNode,
-        id: ElementId,
-        _depth: usize,
-        context: &LowerContext,
-    ) -> bool {
-        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Framed>()) else {
-            return false;
-        };
-
-        if self.alignment != old.alignment {
-            let alignment = self.alignment;
-
-            if context
-                .tree()
-                .update_kind::<FixedFrameElement>(id, |element| {
-                    element.options.alignment = alignment;
-
-                    Change::Layout
-                })
-                .is_none()
-            {
-                return false;
-            }
-        }
-
-        let mut ok = true;
-
-        if self.width != old.width || self.width.as_ref().is_some_and(Prop::needs_environment) {
-            ok &= context.rebind::<FixedFrameElement, Option<f32>>(
-                id,
-                "width",
-                option_prop(&self.width),
-            );
-        }
-
-        if self.height != old.height || self.height.as_ref().is_some_and(Prop::needs_environment) {
-            ok &= context.rebind::<FixedFrameElement, Option<f32>>(
-                id,
-                "height",
-                option_prop(&self.height),
-            );
-        }
-
-        ok && update_only_child(&self.content, &old.content, id, context)
-    }
-}
-
-/// A frame whose size is a range: the offer clamped to the bounds, and a bound that is not set
-/// taken from the content. The content is offered the clamped offer, or the ideal length where
-/// there is no offer, and is aligned in the frame. Each bound accepts a static number or reactive
-/// prop.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct FlexibleFrameOptions {
-    pub min_width: Option<Prop<f32>>,
-    pub ideal_width: Option<Prop<f32>>,
-    pub max_width: Option<Prop<f32>>,
-    pub min_height: Option<Prop<f32>>,
-    pub ideal_height: Option<Prop<f32>>,
-    pub max_height: Option<Prop<f32>>,
-    pub alignment: Alignment,
-}
-
-#[crate::dot_helpers]
-impl FlexibleFrameOptions {
-    pub fn min_width(mut self, width: impl IntoProp<f32>) -> Self {
-        self.min_width = Some(width.into_prop());
-
-        self
-    }
-
-    pub fn ideal_width(mut self, width: impl IntoProp<f32>) -> Self {
-        self.ideal_width = Some(width.into_prop());
-
-        self
-    }
-
-    pub fn max_width(mut self, width: impl IntoProp<f32>) -> Self {
-        self.max_width = Some(width.into_prop());
-
-        self
-    }
-
-    pub fn min_height(mut self, height: impl IntoProp<f32>) -> Self {
-        self.min_height = Some(height.into_prop());
-
-        self
-    }
-
-    pub fn ideal_height(mut self, height: impl IntoProp<f32>) -> Self {
-        self.ideal_height = Some(height.into_prop());
-
-        self
-    }
-
-    pub fn max_height(mut self, height: impl IntoProp<f32>) -> Self {
-        self.max_height = Some(height.into_prop());
-
-        self
-    }
-
-    pub fn alignment(mut self, alignment: impl Into<Alignment>) -> Self {
-        self.alignment = alignment.into();
-
-        self
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-struct ResolvedFlexibleFrame {
-    min_width: Option<f32>,
-    ideal_width: Option<f32>,
-    max_width: Option<f32>,
-    min_height: Option<f32>,
-    ideal_height: Option<f32>,
-    max_height: Option<f32>,
-    alignment: Alignment,
-}
-
-/// The offer a flexible frame passes on on one axis: clamped into the bounds, and where nothing is
-/// offered the ideal length, or the only one that bounds which meet leave.
-fn clamp_proposal(
-    proposed: Option<f32>,
-    min: Option<f32>,
-    ideal: Option<f32>,
-    max: Option<f32>,
-) -> Option<f32> {
-    let min = finite_non_negative(min);
-    let ideal = finite_non_negative(ideal);
-    let max = non_nan_non_negative(max);
-    let Some(mut length) = proposed.filter(|v| !v.is_nan()) else {
-        return ideal.or(min.filter(|_| min == max));
-    };
-
-    if let Some(min) = min {
-        length = length.max(min);
-    }
-
-    if let Some(max) = max {
-        length = length.min(max);
-    }
-
-    Some(length)
-}
-
-/// A flexible frame's own length on one axis: the offer, or the ideal length, or the content's,
-/// clamped into the bounds. A bound that is not set is the content's, so a frame with only a
-/// maximum fills the offer up to it and one with only a minimum is at least that.
-fn resolve_length(
-    proposed: Option<f32>,
-    min: Option<f32>,
-    ideal: Option<f32>,
-    max: Option<f32>,
-    content: f32,
-) -> f32 {
-    let min = finite_non_negative(min);
-    let ideal = finite_non_negative(ideal);
-    let max = non_nan_non_negative(max);
-    let proposed = proposed.filter(|v| !v.is_nan());
-    let content = if content.is_finite() {
-        content.max(0.0)
-    } else {
-        0.0
-    };
-    let target = proposed.unwrap_or_else(|| ideal.unwrap_or(content));
-
-    if min.is_none() && max.is_none() {
-        return if proposed.is_some() { content } else { target };
-    }
-
-    let low = min.unwrap_or_else(|| content.min(target));
-    let high = max.unwrap_or_else(|| content.max(low));
-    let length = low.max(target.min(high));
-
-    // A maximum is a limit, also for content that is larger: the bound taken from the content
-    // is not allowed to go over it. A minimum above the maximum still wins.
-    match (min, max) {
-        (None, Some(max)) => length.min(max),
-        _ => length,
-    }
-}
-
-#[derive(PartialEq)]
-struct FlexibleFrameModifier {
-    options: ResolvedFlexibleFrame,
-}
-
-impl FlexibleFrameModifier {
-    fn content_proposal(&self, proposal: ProposedSize) -> ProposedSize {
-        let o = &self.options;
-
-        ProposedSize {
-            width: clamp_proposal(proposal.width, o.min_width, o.ideal_width, o.max_width),
-            height: clamp_proposal(proposal.height, o.min_height, o.ideal_height, o.max_height),
-        }
-    }
-}
-
-impl LayoutModifier for FlexibleFrameModifier {
-    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
-        let o = &self.options;
-        if let Some(v) = o.min_width {
-            out.property("min width", format!("{v:.0}"));
-        }
-        if let Some(v) = o.ideal_width {
-            out.property("ideal width", format!("{v:.0}"));
-        }
-        if let Some(v) = o.max_width {
-            out.property("max width", format!("{v:.0}"));
-        }
-        if let Some(v) = o.min_height {
-            out.property("min height", format!("{v:.0}"));
-        }
-        if let Some(v) = o.ideal_height {
-            out.property("ideal height", format!("{v:.0}"));
-        }
-        if let Some(v) = o.max_height {
-            out.property("max height", format!("{v:.0}"));
-        }
-        out.property("alignment", format!("{:?}", o.alignment));
-    }
-
-    fn same_as(&self, other: &dyn std::any::Any) -> bool {
-        crate::view::same_value(self, other)
-    }
-
-    fn size_that_fits(
-        &self,
-        layout: &mut Layout<'_>,
-        proposal: ProposedSize,
-        content: LayoutChild,
-    ) -> Size {
-        let o = &self.options;
-        let size = content.size_that_fits(layout, self.content_proposal(proposal));
-
-        Size::new(
-            resolve_length(
-                proposal.width,
-                o.min_width,
-                o.ideal_width,
-                o.max_width,
-                size.width,
-            ),
-            resolve_length(
-                proposal.height,
-                o.min_height,
-                o.ideal_height,
-                o.max_height,
-                size.height,
-            ),
-        )
-    }
-
-    fn place(
-        &self,
-        layout: &mut Layout<'_>,
-        bounds: Rect,
-        proposal: ProposedSize,
-        content: LayoutChild,
-    ) {
-        let offer = self.content_proposal(proposal);
-        let size = content.size_that_fits(layout, offer);
-        let direction = layout.layout_direction();
-
-        content.place(
-            layout,
-            aligned_position_in(bounds, size, self.options.alignment, direction),
-            offer,
-        );
-    }
-
-    fn text_baseline(
-        &self,
-        layout: &mut Layout<'_>,
-        proposal: ProposedSize,
-        content: LayoutChild,
-        last: bool,
-    ) -> Option<f32> {
-        let offer = self.content_proposal(proposal);
-        let child_size = content.size_that_fits(layout, offer);
-        let own_size = self.size_that_fits(layout, proposal, content);
-        let pos = aligned_position(
-            Rect::new(0.0, 0.0, own_size.width, own_size.height),
-            child_size,
-            self.options.alignment,
-        );
-
-        content
-            .text_baseline(layout, offer, last)
-            .map(|y| pos.y + y)
-    }
-}
-
-struct FlexibleFrameElement {
-    options: ResolvedFlexibleFrame,
-}
-
-impl FlexibleFrameElement {
-    fn content(layout: &Layout<'_>, id: ElementId) -> Option<LayoutChild> {
-        layout.children(id).first().copied().map(LayoutChild)
-    }
-
-    fn modifier(&self) -> FlexibleFrameModifier {
-        FlexibleFrameModifier {
-            options: self.options,
-        }
-    }
-}
-
-impl ElementKind for FlexibleFrameElement {
-    fn name(&self) -> &'static str {
-        "FlexibleFrame"
-    }
-
-    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
-        self.modifier().inspect(out);
-    }
-
-    fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
-        let Some(content) = Self::content(layout, id) else {
-            return Size::default();
-        };
-
-        self.modifier().size_that_fits(layout, proposal, content)
-    }
-
-    fn arrange(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-        bounds: Rect,
-        proposal: ProposedSize,
-    ) {
-        if let Some(content) = Self::content(layout, id) {
-            self.modifier().place(layout, bounds, proposal, content);
-        }
-    }
-
-    fn text_baseline(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-        proposal: ProposedSize,
-        last: bool,
-    ) -> Option<f32> {
-        let content = Self::content(layout, id)?;
-
-        self.modifier()
-            .text_baseline(layout, proposal, content, last)
-    }
-
-    fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
-        Self::content(layout, id).map_or(0.0, |content| content.layout_priority(layout))
-    }
-
-    fn pane_size(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-    ) -> Option<Binding<Option<f32>>> {
-        Self::content(layout, id).and_then(|content| layout.pane_size(content.element()))
-    }
-
-    fn pane_visible(&mut self, layout: &mut Layout<'_>, id: ElementId) -> Option<Binding<bool>> {
-        Self::content(layout, id).and_then(|content| layout.pane_visible(content.element()))
-    }
-
-    fn grid_cell(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-    ) -> crate::stacks::grid_view::GridCell {
-        Self::content(layout, id).map_or_else(Default::default, |content| content.grid_cell(layout))
-    }
-
-    fn is_spacer(&mut self, layout: &mut Layout<'_>, id: ElementId) -> bool {
-        Self::content(layout, id).is_some_and(|content| content.is_spacer(layout))
-    }
-
-    fn z_index(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
-        layout
-            .children(id)
-            .first()
-            .map_or(0.0, |&content| layout.z_index(content))
-    }
-
-    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
-        if let Some(&content) = layout.children(id).first() {
-            layout.paint(content, list);
-        }
-    }
-
-    fn hit(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-        point: Point,
-        path: &mut Vec<ElementId>,
-    ) -> bool {
-        layout
-            .children(id)
-            .first()
-            .is_some_and(|&content| layout.hit_test(content, point, path))
-    }
-}
-
-pub(crate) struct FlexibleFramed {
-    pub(crate) content: View,
-    pub(crate) options: FlexibleFrameOptions,
-}
-
-impl ViewNode for FlexibleFramed {
-    fn same_as(&self, other: &dyn ViewNode) -> bool {
-        other
-            .as_any()
-            .and_then(|other| other.downcast_ref::<FlexibleFramed>())
-            .is_some_and(|other| {
-                self.options == other.options && self.content.same_as(&other.content)
-            })
-    }
-
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn lower(&self, context: &LowerContext) -> ElementId {
-        let id = context.tree().insert(FlexibleFrameElement {
-            options: ResolvedFlexibleFrame {
-                alignment: self.options.alignment,
-                ..ResolvedFlexibleFrame::default()
-            },
-        });
-
-        let bind_finite =
-            |name: &'static str,
-             prop: &Option<Prop<f32>>,
-             slot: fn(&mut ResolvedFlexibleFrame) -> &mut Option<f32>| {
-                context.bind_as(
-                    id,
-                    name,
-                    option_prop(prop),
-                    move |element: &mut FlexibleFrameElement, value| {
-                        let clean = finite_non_negative(value);
-                        let target = slot(&mut element.options);
-
-                        if *target == clean {
-                            return Change::None;
-                        }
-
-                        *target = clean;
-
-                        Change::Layout
-                    },
-                );
-            };
-
-        let bind_max =
-            |name: &'static str,
-             prop: &Option<Prop<f32>>,
-             slot: fn(&mut ResolvedFlexibleFrame) -> &mut Option<f32>| {
-                context.bind_as(
-                    id,
-                    name,
-                    option_prop(prop),
-                    move |element: &mut FlexibleFrameElement, value| {
-                        let clean = non_nan_non_negative(value);
-                        let target = slot(&mut element.options);
-
-                        if *target == clean {
-                            return Change::None;
-                        }
-
-                        *target = clean;
-
-                        Change::Layout
-                    },
-                );
-            };
-
-        bind_finite("min_width", &self.options.min_width, |o| &mut o.min_width);
-        bind_finite("ideal_width", &self.options.ideal_width, |o| {
-            &mut o.ideal_width
-        });
-        bind_max("max_width", &self.options.max_width, |o| &mut o.max_width);
-        bind_finite("min_height", &self.options.min_height, |o| {
-            &mut o.min_height
-        });
-        bind_finite("ideal_height", &self.options.ideal_height, |o| {
-            &mut o.ideal_height
-        });
-        bind_max("max_height", &self.options.max_height, |o| {
-            &mut o.max_height
-        });
-
-        crate::view::update::watch_owned_children(context, id);
-
-        let content = self.content.lower_owned(context);
-
-        context.tree().attach(id, content);
-
-        id
-    }
-
-    fn update(
-        &self,
-        old: &dyn ViewNode,
-        id: ElementId,
-        _depth: usize,
-        context: &LowerContext,
-    ) -> bool {
-        let Some(old) = old
-            .as_any()
-            .and_then(|old| old.downcast_ref::<FlexibleFramed>())
-        else {
-            return false;
-        };
-
-        if self.options.alignment != old.options.alignment {
-            let alignment = self.options.alignment;
-
-            if context
-                .tree()
-                .update_kind::<FlexibleFrameElement>(id, |element| {
-                    element.options.alignment = alignment;
-
-                    Change::Layout
-                })
-                .is_none()
-            {
-                return false;
-            }
-        }
-
-        type SlotPair<'a> = (&'static str, &'a Option<Prop<f32>>, &'a Option<Prop<f32>>);
-
-        let mut ok = true;
-        let slots: [SlotPair<'_>; 6] = [
-            ("min_width", &self.options.min_width, &old.options.min_width),
-            (
-                "ideal_width",
-                &self.options.ideal_width,
-                &old.options.ideal_width,
-            ),
-            ("max_width", &self.options.max_width, &old.options.max_width),
-            (
-                "min_height",
-                &self.options.min_height,
-                &old.options.min_height,
-            ),
-            (
-                "ideal_height",
-                &self.options.ideal_height,
-                &old.options.ideal_height,
-            ),
-            (
-                "max_height",
-                &self.options.max_height,
-                &old.options.max_height,
-            ),
-        ];
-
-        for (name, next, prev) in slots {
-            if next != prev || next.as_ref().is_some_and(Prop::needs_environment) {
-                ok &= context.rebind::<FlexibleFrameElement, Option<f32>>(
-                    id,
-                    name,
-                    option_prop(next),
-                );
-            }
-        }
-
-        ok && update_only_child(&self.content, &old.content, id, context)
-    }
-}
-
-/// Options for fractional sizing relative to the offered container size:
-/// `.relative_frame(width: 0.5, alignment: .leading)`.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct RelativeFrameOptions {
-    /// Fraction of the container's offered width (e.g. `0.5` for 50%).
-    pub width: Option<Prop<f32>>,
-    /// Fraction of the container's offered height (e.g. `0.5` for 50%).
-    pub height: Option<Prop<f32>>,
-    /// Alignment of the content inside the computed frame.
-    pub alignment: Alignment,
-}
-
-#[crate::dot_helpers]
-impl RelativeFrameOptions {
-    pub fn width(mut self, fraction: impl IntoProp<f32>) -> Self {
-        self.width = Some(fraction.into_prop());
-
-        self
-    }
-
-    pub fn height(mut self, fraction: impl IntoProp<f32>) -> Self {
-        self.height = Some(fraction.into_prop());
-
-        self
-    }
-
-    pub fn alignment(mut self, alignment: impl Into<Alignment>) -> Self {
-        self.alignment = alignment.into();
-
-        self
-    }
-}
-
 /// Options for dividing a container (or scroll viewport) along axes into equal columns or rows:
 /// `.container_relative_frame(.horizontal, count: 3, span: 1, spacing: 12)`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1766,49 +671,13 @@ impl ContainerRelativeFrameOptions {
     }
 }
 
-/// Container length available on one axis: finite proposal if offered, else the enclosing scroll
-/// view's viewport dimension when that axis is unconstrained.
-fn container_axis_length(
-    proposed: Option<f32>,
-    scroll_info: Option<&Rc<dyn ScrollInfo>>,
-    axis: Axis,
-) -> Option<f32> {
-    if let Some(length) = proposed.filter(|v| !v.is_nan()) {
-        return Some(length.max(0.0));
-    }
-
-    let viewport = scroll_info?.visible_rect();
-    let len = match axis {
-        Axis::Horizontal => viewport.width,
-        Axis::Vertical => viewport.height,
-    };
-
-    (len.is_finite() && len > 0.0).then_some(len)
-}
-
-fn scaled_axis_length(
-    proposed: Option<f32>,
-    fraction: Option<f32>,
-    scroll_info: Option<&Rc<dyn ScrollInfo>>,
-    axis: Axis,
-) -> Option<f32> {
-    let fraction = finite_non_negative(fraction)?;
-    let base = container_axis_length(proposed, scroll_info, axis)?;
-
-    if base.is_infinite() {
-        return Some(if fraction == 0.0 { 0.0 } else { f32::INFINITY });
-    }
-
-    Some((base * fraction).max(0.0))
-}
-
 fn divided_axis_length(
     proposed: Option<f32>,
     options: ContainerRelativeFrameOptions,
     scroll_info: Option<&Rc<dyn ScrollInfo>>,
     axis: Axis,
 ) -> Option<f32> {
-    let base = container_axis_length(proposed, scroll_info, axis)?;
+    let base = room_on(axis, proposed, scroll_info)?;
 
     if base.is_infinite() {
         return Some(f32::INFINITY);
@@ -1827,20 +696,9 @@ fn divided_axis_length(
     Some((unit * span + (span - 1.0) * spacing).max(0.0))
 }
 
-enum RelativeMode {
-    Fraction {
-        width: Option<f32>,
-        height: Option<f32>,
-    },
-    Divided {
-        axes: LayoutAxes,
-        options: ContainerRelativeFrameOptions,
-    },
-}
-
 struct RelativeFrameElement {
-    mode: RelativeMode,
-    alignment: Alignment,
+    axes: LayoutAxes,
+    options: ContainerRelativeFrameOptions,
     scroll_info: Option<Rc<dyn ScrollInfo>>,
     watched_id: Option<ElementId>,
 }
@@ -1861,20 +719,16 @@ impl RelativeFrameElement {
     fn resolved_dims(&self, proposal: ProposedSize) -> (Option<f32>, Option<f32>) {
         let info = self.scroll_info.as_ref();
 
-        match self.mode {
-            RelativeMode::Fraction { width, height } => (
-                scaled_axis_length(proposal.width, width, info, Axis::Horizontal),
-                scaled_axis_length(proposal.height, height, info, Axis::Vertical),
-            ),
-            RelativeMode::Divided { axes, options } => (
-                axes.contains_horizontal()
-                    .then(|| divided_axis_length(proposal.width, options, info, Axis::Horizontal))
-                    .flatten(),
-                axes.contains_vertical()
-                    .then(|| divided_axis_length(proposal.height, options, info, Axis::Vertical))
-                    .flatten(),
-            ),
-        }
+        (
+            self.axes
+                .contains_horizontal()
+                .then(|| divided_axis_length(proposal.width, self.options, info, Axis::Horizontal))
+                .flatten(),
+            self.axes
+                .contains_vertical()
+                .then(|| divided_axis_length(proposal.height, self.options, info, Axis::Vertical))
+                .flatten(),
+        )
     }
 
     fn content_proposal(&self, proposal: ProposedSize) -> ProposedSize {
@@ -1889,30 +743,15 @@ impl RelativeFrameElement {
 
 impl ElementKind for RelativeFrameElement {
     fn name(&self) -> &'static str {
-        match self.mode {
-            RelativeMode::Fraction { .. } => "RelativeFrame",
-            RelativeMode::Divided { .. } => "ContainerRelativeFrame",
-        }
+        "ContainerRelativeFrame"
     }
 
     fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
-        match self.mode {
-            RelativeMode::Fraction { width, height } => {
-                if let Some(w) = width {
-                    out.property("width fraction", format!("{w:.2}"));
-                }
-                if let Some(h) = height {
-                    out.property("height fraction", format!("{h:.2}"));
-                }
-            }
-            RelativeMode::Divided { axes, options } => {
-                out.property("axes", format!("{axes:?}"));
-                out.property("count", options.count);
-                out.property("span", options.span);
-                out.property("spacing", format!("{:.0}", options.spacing));
-            }
-        }
-        out.property("alignment", format!("{:?}", self.alignment));
+        out.property("axes", format!("{:?}", self.axes));
+        out.property("count", self.options.count);
+        out.property("span", self.options.span);
+        out.property("spacing", format!("{:.0}", self.options.spacing));
+        out.property("alignment", format!("{:?}", self.options.alignment));
     }
 
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
@@ -1943,7 +782,7 @@ impl ElementKind for RelativeFrameElement {
 
             content.place(
                 layout,
-                aligned_position_in(bounds, size, self.alignment, direction),
+                aligned_position_in(bounds, size, self.options.alignment, direction),
                 offer,
             );
         }
@@ -1970,7 +809,7 @@ impl ElementKind for RelativeFrameElement {
         let pos = aligned_position(
             Rect::new(0.0, 0.0, own_size.width, own_size.height),
             child_size,
-            self.alignment,
+            self.options.alignment,
         );
 
         content
@@ -1982,11 +821,7 @@ impl ElementKind for RelativeFrameElement {
         Self::content(layout, id).map_or(0.0, |content| content.layout_priority(layout))
     }
 
-    fn pane_size(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-    ) -> Option<Binding<Option<f32>>> {
+    fn pane_size(&mut self, layout: &mut Layout<'_>, id: ElementId) -> Option<crate::PaneSize> {
         Self::content(layout, id).and_then(|content| layout.pane_size(content.element()))
     }
 
@@ -2033,160 +868,6 @@ impl ElementKind for RelativeFrameElement {
     }
 }
 
-pub(crate) struct RelativeFramed {
-    pub(crate) content: View,
-    pub(crate) options: RelativeFrameOptions,
-}
-
-impl ViewNode for RelativeFramed {
-    fn same_as(&self, other: &dyn ViewNode) -> bool {
-        other
-            .as_any()
-            .and_then(|other| other.downcast_ref::<RelativeFramed>())
-            .is_some_and(|other| {
-                self.options == other.options && self.content.same_as(&other.content)
-            })
-    }
-
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn lower(&self, context: &LowerContext) -> ElementId {
-        let scroll_info = untrack(|| context.environment().get::<ScrollInfoKey>());
-        let id = context.tree().insert(RelativeFrameElement {
-            mode: RelativeMode::Fraction {
-                width: None,
-                height: None,
-            },
-            alignment: self.options.alignment,
-            scroll_info: scroll_info.clone(),
-            watched_id: None,
-        });
-
-        if let Some(info) = &scroll_info {
-            info.watch(id);
-            context
-                .tree()
-                .with_kind_mut(id, |element: &mut RelativeFrameElement| {
-                    element.watched_id = Some(id);
-                });
-        }
-
-        context.bind_as(
-            id,
-            "width",
-            option_prop(&self.options.width),
-            |element: &mut RelativeFrameElement, value| {
-                let clean = finite_non_negative(value);
-
-                if let RelativeMode::Fraction { width, .. } = &mut element.mode {
-                    if *width == clean {
-                        return Change::None;
-                    }
-
-                    *width = clean;
-
-                    return Change::Layout;
-                }
-
-                Change::None
-            },
-        );
-        context.bind_as(
-            id,
-            "height",
-            option_prop(&self.options.height),
-            |element: &mut RelativeFrameElement, value| {
-                let clean = finite_non_negative(value);
-
-                if let RelativeMode::Fraction { height, .. } = &mut element.mode {
-                    if *height == clean {
-                        return Change::None;
-                    }
-
-                    *height = clean;
-
-                    return Change::Layout;
-                }
-
-                Change::None
-            },
-        );
-
-        crate::view::update::watch_owned_children(context, id);
-
-        let content = self.content.lower_owned(context);
-
-        context.tree().attach(id, content);
-
-        id
-    }
-
-    fn update(
-        &self,
-        old: &dyn ViewNode,
-        id: ElementId,
-        _depth: usize,
-        context: &LowerContext,
-    ) -> bool {
-        let Some(old) = old
-            .as_any()
-            .and_then(|old| old.downcast_ref::<RelativeFramed>())
-        else {
-            return false;
-        };
-
-        if self.options.alignment != old.options.alignment {
-            let alignment = self.options.alignment;
-
-            if context
-                .tree()
-                .update_kind::<RelativeFrameElement>(id, |element| {
-                    element.alignment = alignment;
-
-                    Change::Layout
-                })
-                .is_none()
-            {
-                return false;
-            }
-        }
-
-        let mut ok = true;
-
-        if self.options.width != old.options.width
-            || self
-                .options
-                .width
-                .as_ref()
-                .is_some_and(Prop::needs_environment)
-        {
-            ok &= context.rebind::<RelativeFrameElement, Option<f32>>(
-                id,
-                "width",
-                option_prop(&self.options.width),
-            );
-        }
-
-        if self.options.height != old.options.height
-            || self
-                .options
-                .height
-                .as_ref()
-                .is_some_and(Prop::needs_environment)
-        {
-            ok &= context.rebind::<RelativeFrameElement, Option<f32>>(
-                id,
-                "height",
-                option_prop(&self.options.height),
-            );
-        }
-
-        ok && update_only_child(&self.content, &old.content, id, context)
-    }
-}
-
 pub(crate) struct ContainerRelativeFramed {
     pub(crate) content: View,
     pub(crate) axes: LayoutAxes,
@@ -2212,11 +893,8 @@ impl ViewNode for ContainerRelativeFramed {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let scroll_info = untrack(|| context.environment().get::<ScrollInfoKey>());
         let id = context.tree().insert(RelativeFrameElement {
-            mode: RelativeMode::Divided {
-                axes: self.axes,
-                options: self.options,
-            },
-            alignment: self.options.alignment,
+            axes: self.axes,
+            options: self.options,
             scroll_info: scroll_info.clone(),
             watched_id: None,
         });
@@ -2260,8 +938,8 @@ impl ViewNode for ContainerRelativeFramed {
             if context
                 .tree()
                 .update_kind::<RelativeFrameElement>(id, |element| {
-                    element.mode = RelativeMode::Divided { axes, options };
-                    element.alignment = options.alignment;
+                    element.axes = axes;
+                    element.options = options;
 
                     Change::Layout
                 })
@@ -2272,65 +950,6 @@ impl ViewNode for ContainerRelativeFramed {
         }
 
         update_only_child(&self.content, &old.content, id, context)
-    }
-}
-
-/// Offers nothing on the axes it fixes, so the content takes its ideal size there.
-#[derive(PartialEq)]
-pub(crate) struct FixedSizeModifier {
-    pub(crate) horizontal: bool,
-    pub(crate) vertical: bool,
-}
-
-impl FixedSizeModifier {
-    fn content_proposal(&self, proposal: ProposedSize) -> ProposedSize {
-        ProposedSize {
-            width: if self.horizontal {
-                None
-            } else {
-                proposal.width
-            },
-            height: if self.vertical { None } else { proposal.height },
-        }
-    }
-}
-
-impl LayoutModifier for FixedSizeModifier {
-    fn same_as(&self, other: &dyn std::any::Any) -> bool {
-        crate::view::same_value(self, other)
-    }
-
-    fn size_that_fits(
-        &self,
-        layout: &mut Layout<'_>,
-        proposal: ProposedSize,
-        content: LayoutChild,
-    ) -> Size {
-        content.size_that_fits(layout, self.content_proposal(proposal))
-    }
-
-    fn place(
-        &self,
-        layout: &mut Layout<'_>,
-        bounds: Rect,
-        proposal: ProposedSize,
-        content: LayoutChild,
-    ) {
-        content.place(
-            layout,
-            Point::new(bounds.x, bounds.y),
-            self.content_proposal(proposal),
-        );
-    }
-
-    fn text_baseline(
-        &self,
-        layout: &mut Layout<'_>,
-        proposal: ProposedSize,
-        content: LayoutChild,
-        last: bool,
-    ) -> Option<f32> {
-        content.text_baseline(layout, self.content_proposal(proposal), last)
     }
 }
 

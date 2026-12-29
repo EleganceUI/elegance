@@ -408,14 +408,13 @@ fn TableTab() -> impl IntoView {
 
             Table(rows, |r: &FileRow| r.id, sort: sort, selection: selected, row_height: 30) {
                 TableColumn("Name", |r: &FileRow| Text(r.name.clone()))
-                    .width(TableWidth::Flex(2.0))
                     .min_width(120)
                     .sort_by(|a, b| a.name.cmp(&b.name))
                 TableColumn("Kind", |r: &FileRow| Text(r.kind.clone()).foreground_style(.secondary))
-                    .width(TableWidth::Fixed(110.0))
+                    .width(110)
                     .sort_by(|a, b| a.kind.cmp(&b.kind))
                 TableColumn("Size", |r: &FileRow| Text(r.size_label.clone()).foreground_style(.secondary))
-                    .width(TableWidth::Fixed(100.0))
+                    .width(100)
                     .alignment(.trailing)
                     .sort_by(|a, b| a.bytes.cmp(&b.bytes))
             }

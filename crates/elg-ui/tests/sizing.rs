@@ -1,11 +1,15 @@
-//! Flexible frames, fixed sizes and aspect ratios. No C++ test pins their numbers; these follow
-//! from the formulas of the C++ code, worked by hand in the comments.
+//! Frames and aspect ratios. No C++ test pins the numbers of the ratios; these follow from the formulas of the C++
+//! code, worked by hand in the comments.
 
+mod common;
+
+use common::{Window, square};
 use elg_core::{Error, ErrorKind};
 use elg_geometry::{Alignment, Point, ProposedSize, Rect, Size};
+use elg_reactive::State;
 use elg_ui::{
-    ContentMode, ElementId, ElementKind, EnvironmentValues, FlexibleFrameOptions, IntoView, Layout,
-    LayoutExt, LowerContext, Mount, Rectangle, TreeRef, View, ViewNode,
+    ContentMode, ElementId, ElementKind, EnvironmentValues, Layout, LayoutExt, Length,
+    LowerContext, Mount, Rectangle, ScrollView, TreeRef, VStack, View, ViewNode,
 };
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -74,116 +78,262 @@ fn recorder(width: f32, height: f32) -> (View, Rc<RefCell<Vec<ProposedSize>>>) {
     (view, seen)
 }
 
-fn width_range(min: Option<f32>, ideal: Option<f32>, max: Option<f32>) -> FlexibleFrameOptions {
-    let mut options = FlexibleFrameOptions::default();
+/// The width of `view` where `offered` is offered, and what its content was offered last.
+fn width_in(
+    view: &View,
+    seen: &Rc<RefCell<Vec<ProposedSize>>>,
+    offered: Option<f32>,
+) -> (f32, Option<f32>) {
+    let width = size_of(view, offer(offered, Some(50.0))).width;
 
-    if let Some(min) = min {
-        options = options.min_width(min);
-    }
-    if let Some(ideal) = ideal {
-        options = options.ideal_width(ideal);
-    }
-    if let Some(max) = max {
-        options = options.max_width(max);
-    }
-
-    options
+    (width, seen.borrow().last().expect("it was asked").width)
 }
 
 #[test]
-fn a_frame_with_only_a_maximum_fills_the_offer_up_to_it() {
-    let filling = Rectangle.frame_flexible(width_range(None, None, Some(INFINITY)));
+fn a_frame_without_lengths_is_as_large_as_its_content() {
+    let (content, seen) = recorder(70.0, 20.0);
+    let view = content.frame_with(|o| o);
 
-    // The content is offered 100 and takes it, and the frame is the content's.
-    assert_eq!(size_of(&filling, both(100.0, 50.0)), Size::new(100.0, 50.0));
-
-    // Nothing offered: the content's ideal 10, kept by the frame.
-    assert_eq!(size_of(&filling, ProposedSize::unspecified()).width, 10.0);
-
-    // An unbounded offer comes through.
-    assert_eq!(size_of(&filling, ProposedSize::infinite()).width, INFINITY);
-
-    // A maximum below the offer is the limit: the content is offered 40, and the frame is 40.
-    let capped = Rectangle.frame_flexible(width_range(None, None, Some(40.0)));
-
-    assert_eq!(size_of(&capped, both(100.0, 50.0)).width, 40.0);
+    assert_eq!(width_in(&view, &seen, Some(100.0)), (70.0, Some(100.0)));
+    assert_eq!(width_in(&view, &seen, Some(50.0)), (70.0, Some(50.0)));
+    assert_eq!(width_in(&view, &seen, None), (70.0, None));
 }
 
 #[test]
-fn a_frame_with_a_minimum_is_at_least_that() {
-    let at_least = Rectangle.frame_flexible(width_range(Some(100.0), None, None));
+fn a_length_in_points_is_the_one_of_the_frame_and_what_its_content_is_offered() {
+    let (content, seen) = recorder(70.0, 20.0);
+    let view = content.frame(40, 30.0);
 
-    // Offered 50, the content is offered 100, and the frame is 100.
-    assert_eq!(size_of(&at_least, both(50.0, 50.0)).width, 100.0);
-
-    // Offered more, it takes what the content takes of it.
-    assert_eq!(size_of(&at_least, both(150.0, 50.0)).width, 150.0);
-}
-
-#[test]
-fn a_frame_with_only_an_ideal_length_uses_it_where_nothing_is_offered() {
-    let ideal = Rectangle.frame_flexible(width_range(None, Some(30.0), None));
-
-    assert_eq!(size_of(&ideal, ProposedSize::unspecified()).width, 30.0);
-
-    // Offered something it is the content's size, which took the offer.
-    assert_eq!(size_of(&ideal, both(50.0, 50.0)).width, 50.0);
-}
-
-#[test]
-fn a_flexible_frame_aligns_its_content() {
-    let tree = TreeRef::new();
-    let view = Rectangle.frame(20.0, 20.0).frame_flexible(
-        FlexibleFrameOptions::default()
-            .max_width(INFINITY)
-            .max_height(INFINITY)
-            .alignment(Alignment::BOTTOM_TRAILING),
+    assert_eq!(size_of(&view, both(100.0, 100.0)), Size::new(40.0, 30.0));
+    assert_eq!(seen.borrow().last(), Some(&both(40.0, 30.0)));
+    assert_eq!(
+        size_of(&view, ProposedSize::unspecified()),
+        Size::new(40.0, 30.0)
     );
+
+    // Less than nothing is nothing, and what is no number is no length.
+    let (content, seen) = recorder(70.0, 20.0);
+    let view = content.frame(f32::NAN, -5.0);
+
+    assert_eq!(size_of(&view, both(100.0, 100.0)), Size::new(70.0, 0.0));
+    assert_eq!(seen.borrow().last(), Some(&both(100.0, 0.0)));
+}
+
+#[test]
+fn a_frame_that_fills_has_what_is_offered_up_to_its_limit() {
+    let (content, seen) = recorder(10.0, 10.0);
+    let filling = content.frame_with(|o| o.width(Length::Fill));
+
+    assert_eq!(width_in(&filling, &seen, Some(100.0)), (100.0, Some(100.0)));
+    assert_eq!(width_in(&filling, &seen, Some(5.0)), (5.0, Some(5.0)));
+    assert_eq!(width_in(&filling, &seen, None), (10.0, None));
+    assert_eq!(width_in(&filling, &seen, Some(INFINITY)).0, INFINITY);
+
+    let (content, seen) = recorder(10.0, 10.0);
+    let limited = content.frame_with(|o| o.width(Length::Fill).min_width(20).max_width(60));
+
+    assert_eq!(width_in(&limited, &seen, Some(100.0)), (60.0, Some(60.0)));
+    assert_eq!(width_in(&limited, &seen, Some(40.0)), (40.0, Some(40.0)));
+    assert_eq!(width_in(&limited, &seen, Some(5.0)), (20.0, Some(20.0)));
+    assert_eq!(width_in(&limited, &seen, None), (20.0, Some(20.0)));
+}
+
+#[test]
+fn limits_alone_do_not_fill() {
+    let (content, seen) = recorder(30.0, 10.0);
+    let limited = content.frame_with(|o| o.min_width(20).max_width(60));
+
+    // The content is offered no more than it can have, and has what it takes of that.
+    assert_eq!(width_in(&limited, &seen, Some(100.0)), (30.0, Some(60.0)));
+    assert_eq!(width_in(&limited, &seen, Some(5.0)), (30.0, Some(20.0)));
+    assert_eq!(width_in(&limited, &seen, None), (30.0, None));
+
+    let (content, seen) = recorder(10.0, 10.0);
+    let at_least = content.frame_with(|o| o.min_width(20));
+
+    assert_eq!(width_in(&at_least, &seen, Some(100.0)), (20.0, Some(100.0)));
+    assert_eq!(width_in(&at_least, &seen, None), (20.0, Some(20.0)));
+
+    // Content that is too long is not longer than the limit, and is told so where nothing is offered.
+    let (content, seen) = recorder(90.0, 10.0);
+    let at_most = content.frame_with(|o| o.max_width(60));
+
+    assert_eq!(width_in(&at_most, &seen, Some(100.0)), (60.0, Some(60.0)));
+    assert_eq!(width_in(&at_most, &seen, None), (60.0, Some(60.0)));
+
+    // Of two limits that cannot both be kept it is the least length.
+    let (content, _) = recorder(90.0, 10.0);
+    let crossed = content.frame_with(|o| o.min_width(80).max_width(20));
+
+    assert_eq!(size_of(&crossed, both(50.0, 50.0)).width, 80.0);
+}
+
+#[test]
+fn limits_are_kept_by_a_length_in_points() {
+    let wide = Rectangle.frame_with(|o| o.width(500).max_width(200));
+    let narrow = Rectangle.frame_with(|o| o.width(50).min_width(80));
+
+    assert_eq!(size_of(&wide, both(1000.0, 10.0)).width, 200.0);
+    assert_eq!(size_of(&narrow, both(1000.0, 10.0)).width, 80.0);
+}
+
+#[test]
+fn a_frame_that_hugs_is_as_long_as_its_content_would_like_and_no_longer_than_there_is_room() {
+    let (content, seen) = recorder(70.0, 10.0);
+    let hugging = content.frame_with(|o| o.width(Length::Hug));
+
+    assert_eq!(width_in(&hugging, &seen, Some(100.0)), (70.0, None));
+    assert_eq!(width_in(&hugging, &seen, Some(50.0)), (50.0, Some(50.0)));
+    assert_eq!(width_in(&hugging, &seen, None), (70.0, None));
+
+    let limited = |ideal: f32| {
+        let (content, seen) = recorder(ideal, 10.0);
+
+        (
+            content.frame_with(|o| o.width(Length::Hug).min_width(40).max_width(60)),
+            seen,
+        )
+    };
+    let (long, seen) = limited(70.0);
+
+    assert_eq!(width_in(&long, &seen, Some(100.0)), (60.0, Some(60.0)));
+    assert_eq!(width_in(&long, &seen, None), (60.0, Some(60.0)));
+
+    let (short, seen) = limited(10.0);
+
+    assert_eq!(width_in(&short, &seen, Some(100.0)), (40.0, Some(40.0)));
+
+    // What fills whatever it is offered does not when it is hugged: a rectangle would like 10 by 10.
+    let square = Rectangle.frame(Length::Hug, Length::Hug);
+
+    assert_eq!(size_of(&square, both(100.0, 90.0)), Size::new(10.0, 10.0));
+}
+
+#[test]
+fn a_list_that_hugs_is_as_high_as_its_rows_until_it_scrolls() {
+    let list = |rows: usize| {
+        let rows = VStack::new()
+            .spacing(0.0)
+            .children((0..rows).map(|_| Rectangle.frame(50.0, 20.0)));
+
+        ScrollView::new(rows).frame_with(|o| o.height(Length::Hug).max_height(100))
+    };
+
+    assert_eq!(size_of(&list(3), both(50.0, 400.0)).height, 60.0);
+    assert_eq!(size_of(&list(9), both(50.0, 400.0)).height, 100.0);
+    assert_eq!(size_of(&list(9), both(50.0, 70.0)).height, 70.0);
+    assert_eq!(size_of(&list(9), offer(Some(50.0), None)).height, 100.0);
+}
+
+#[test]
+fn an_ideal_length_is_that_of_the_content_whatever_is_offered() {
+    let (content, seen) = recorder(70.0, 10.0);
+    let ideal = content.frame_with(|o| o.width(Length::Ideal));
+
+    assert_eq!(width_in(&ideal, &seen, Some(100.0)), (70.0, None));
+    assert_eq!(width_in(&ideal, &seen, Some(50.0)), (70.0, None));
+
+    // On one axis it leaves the other as it is.
+    let wide = Rectangle.frame_with(|o| o.width(Length::Ideal));
+
+    assert_eq!(size_of(&wide, both(100.0, 90.0)), Size::new(10.0, 90.0));
+
+    // The width decides how high the content would like to be.
+    let (content, seen) = recorder(70.0, 10.0);
+    let limited = content.frame_with(|o| {
+        o.width(Length::Ideal)
+            .max_width(40)
+            .height(Length::Ideal)
+            .max_height(8)
+    });
+
+    assert_eq!(size_of(&limited, both(100.0, 100.0)), Size::new(40.0, 8.0));
+    assert_eq!(seen.borrow().last(), Some(&both(40.0, 8.0)));
+    assert!(seen.borrow().contains(&offer(Some(40.0), None)));
+}
+
+#[test]
+fn an_ideal_length_that_is_given_takes_the_place_of_the_contents() {
+    let (content, seen) = recorder(70.0, 10.0);
+    let view = content.frame_with(|o| o.ideal_width(30));
+
+    // Offered something it is the content that decides.
+    assert_eq!(width_in(&view, &seen, None), (30.0, Some(30.0)));
+    assert_eq!(width_in(&view, &seen, Some(50.0)), (70.0, Some(50.0)));
+
+    let of = |length: Length| Rectangle.frame_with(|o| o.width(length).ideal_width(30));
+
+    assert_eq!(size_of(&of(Length::Ideal), both(20.0, 9.0)).width, 30.0);
+    assert_eq!(size_of(&of(Length::Hug), both(20.0, 9.0)).width, 20.0);
+    assert_eq!(size_of(&of(Length::Hug), both(50.0, 9.0)).width, 30.0);
+    assert_eq!(size_of(&of(Length::Fill), both(50.0, 9.0)).width, 50.0);
+    assert_eq!(size_of(&of(Length::Fill), offer(None, None)).width, 30.0);
+}
+
+#[test]
+fn a_fraction_is_a_part_of_what_is_offered() {
+    let (content, seen) = recorder(70.0, 10.0);
+    let half = content.frame_with(|o| o.width(Length::Fraction(0.5)).max_width(80));
+
+    assert_eq!(width_in(&half, &seen, Some(100.0)), (50.0, Some(50.0)));
+    assert_eq!(width_in(&half, &seen, Some(400.0)), (80.0, Some(80.0)));
+
+    // A part of nothing in particular is as long as the content.
+    let (content, _) = recorder(70.0, 10.0);
+    let half = content.frame_with(|o| o.width(Length::Fraction(0.5)));
+
+    assert_eq!(size_of(&half, ProposedSize::unspecified()).width, 70.0);
+}
+
+#[test]
+fn a_frame_aligns_its_content() {
+    let tree = TreeRef::new();
+    let view = Rectangle.frame(20.0, 20.0).frame_with(|o| {
+        o.width(Length::Fill)
+            .height(Length::Fill)
+            .alignment(Alignment::BOTTOM_TRAILING)
+    });
     let mounted = mount(&tree, &view);
     let root = mounted.root();
 
     tree.place(root, Point::default(), both(100.0, 80.0));
 
-    let content = tree.children(tree.children(root)[0])[0];
+    let content = tree.children(root)[0];
 
     assert_eq!(tree.frame(root), Some(Rect::new(0.0, 0.0, 100.0, 80.0)));
     assert_eq!(tree.frame(content), Some(Rect::new(80.0, 60.0, 20.0, 20.0)));
 }
 
 #[test]
-fn a_fixed_size_offers_nothing_on_the_axes_it_fixes() {
-    let both_axes = Rectangle.fixed_size_axes(true, true);
-
-    assert_eq!(
-        size_of(&both_axes, both(100.0, 100.0)),
-        Size::new(10.0, 10.0)
+fn a_frame_follows_the_state_of_each_of_its_lengths() {
+    let (width, most) = (State::new(Length::Fill), State::new(60.0_f32));
+    let high = State::new(20.0_f32);
+    let mut window = Window::sized(
+        square().frame_with(|o| o.width(width).max_width(most).height(high)),
+        100.0,
+        100.0,
     );
+    let mut size = || {
+        window.frame();
+        window.relayout();
 
-    let width_only = Rectangle.fixed_size_axes(true, false);
+        window.tree.frame(window.root).expect("placed").size()
+    };
 
-    assert_eq!(
-        size_of(&width_only, both(100.0, 90.0)),
-        Size::new(10.0, 90.0)
-    );
+    assert_eq!(size(), Size::new(60.0, 20.0));
 
-    let neither = Rectangle.fixed_size_axes(false, false);
+    most.set(80.0);
+    assert_eq!(size(), Size::new(80.0, 20.0));
 
-    assert_eq!(size_of(&neither, both(100.0, 90.0)), Size::new(100.0, 90.0));
+    width.set(Length::Hug);
+    assert_eq!(size(), Size::new(10.0, 20.0));
 
-    // Placed in a larger frame it sits at the frame's alignment, at its ideal size.
-    let tree = TreeRef::new();
-    let framed = Rectangle.fixed_size_axes(true, true).frame(100.0, 100.0);
-    let mounted = mount(&tree, &framed);
+    width.set(Length::Points(30.0));
+    high.set(40.0);
+    assert_eq!(size(), Size::new(30.0, 40.0));
 
-    tree.place(
-        mounted.root(),
-        Point::default(),
-        ProposedSize::unspecified(),
-    );
-
-    let content = tree.children(tree.children(mounted.root())[0])[0];
-
-    assert_eq!(tree.frame(content), Some(Rect::new(45.0, 45.0, 10.0, 10.0)));
+    width.set(Length::Fraction(0.25));
+    assert_eq!(size(), Size::new(25.0, 40.0));
 }
 
 #[test]
@@ -281,84 +431,42 @@ fn an_aspect_ratio_that_is_not_positive_and_finite_is_refused() {
 }
 
 #[test]
-fn fixed_dimensions_and_ranges_compose() {
-    // A frame of 50 by 50 inside a flexible one that is allowed to grow keeps the content's size.
-    let view = Rectangle
-        .frame_with(|o| o.width(50.0).height(50.0).alignment(Alignment::CENTER))
-        .frame_flexible(
-            FlexibleFrameOptions::default()
-                .max_width(INFINITY)
-                .max_height(INFINITY),
-        );
+fn a_frame_makes_a_length_of_whatever_it_is_offered_and_its_content_says() {
+    let sizes = |view: &View, width: f32| size_of(view, both(width, 10.0)).width;
 
-    assert_eq!(size_of(&view, both(200.0, 100.0)), Size::new(200.0, 100.0));
-    assert_eq!(
-        size_of(&view.clone().into_view(), ProposedSize::unspecified()),
-        Size::new(50.0, 50.0)
-    );
-}
+    // Less than nothing is nothing, and not a number is no offer.
+    for length in [Length::Fill, Length::Hug] {
+        let (content, _) = recorder(30.0, 10.0);
+        let view = content.frame_with(|o| o.width(length));
 
-#[test]
-fn a_flexible_frame_offers_the_content_what_it_clamps_the_offer_to() {
-    // Nothing offered: the ideal length.
-    let (content, seen) = recorder(70.0, 70.0);
-    let view = content.frame_flexible(width_range(None, Some(30.0), None));
+        assert_eq!(sizes(&view, -20.0), 0.0, "{length:?}");
+        assert_eq!(sizes(&view, -INFINITY), 0.0, "{length:?}");
+        assert_eq!(sizes(&view, f32::NAN), 30.0, "{length:?}");
+    }
 
-    size_of(&view, ProposedSize::unspecified());
+    let (content, seen) = recorder(30.0, 10.0);
 
-    assert_eq!(seen.borrow().last().map(|p| p.width), Some(Some(30.0)));
+    sizes(&content.frame_with(|o| o.min_height(5.0)), -INFINITY);
+    assert_eq!(seen.borrow()[0].width, Some(0.0));
 
-    // Also nothing offered: bounds that meet leave only one length.
-    let (content, seen) = recorder(70.0, 70.0);
-    let view = content.frame_flexible(width_range(Some(20.0), None, Some(20.0)));
+    // The same goes for what the content says.
+    for odd in [f32::NAN, -INFINITY, -5.0] {
+        let (content, _) = recorder(odd, 10.0);
 
-    size_of(&view, ProposedSize::unspecified());
+        assert_eq!(sizes(&content.frame_with(|o| o.height(10.0)), 50.0), 0.0);
+    }
 
-    assert_eq!(seen.borrow().last().map(|p| p.width), Some(Some(20.0)));
+    // Many times what there is has an end, and all of what has none does not.
+    let part = |part: f32, width: f32| {
+        let (content, _) = recorder(30.0, 10.0);
 
-    // Offered less than the minimum, it is offered the minimum; more than the maximum, the maximum.
-    let (content, seen) = recorder(70.0, 70.0);
-    let view = content.frame_flexible(width_range(Some(100.0), None, None));
+        sizes(
+            &content.frame_with(|o| o.width(Length::Fraction(part))),
+            width,
+        )
+    };
 
-    size_of(&view, both(50.0, 50.0));
-
-    assert_eq!(seen.borrow().last().map(|p| p.width), Some(Some(100.0)));
-
-    let (content, seen) = recorder(70.0, 70.0);
-    let view = content.frame_flexible(width_range(None, None, Some(40.0)));
-
-    size_of(&view, both(90.0, 50.0));
-
-    assert_eq!(seen.borrow().last().map(|p| p.width), Some(Some(40.0)));
-}
-
-#[test]
-fn a_flexible_frame_with_only_an_ideal_length_is_the_size_of_content_that_ignores_the_offer() {
-    // The content is 70 wide whatever it is offered: offered 50, the frame is 70, and offered
-    // nothing it is the ideal length, 30, whatever the content is.
-    let (content, _) = recorder(70.0, 70.0);
-    let view = content.frame_flexible(width_range(None, Some(30.0), None));
-
-    assert_eq!(size_of(&view, both(50.0, 50.0)).width, 70.0);
-    assert_eq!(size_of(&view, ProposedSize::unspecified()).width, 30.0);
-}
-
-#[test]
-fn a_maximum_limits_the_frame_even_when_the_content_is_larger() {
-    let (content, _) = recorder(70.0, 70.0);
-    let view = content.frame_flexible(width_range(None, None, Some(20.0)));
-
-    assert_eq!(size_of(&view, both(50.0, 50.0)).width, 20.0);
-
-    // Room for it: the content's size, as there is no minimum to go by.
-    let (content, _) = recorder(10.0, 10.0);
-    let view = content.frame_flexible(width_range(None, None, Some(200.0)));
-
-    assert_eq!(size_of(&view, both(150.0, 50.0)).width, 150.0);
-
-    // A minimum above the maximum is the minimum.
-    let (content, _) = recorder(70.0, 70.0);
-    let view = content.frame_flexible(width_range(Some(80.0), None, Some(20.0)));
-
-    assert_eq!(size_of(&view, both(50.0, 50.0)).width, 80.0);
+    assert!(part(f32::MAX, 100.0).is_finite());
+    assert_eq!(part(0.5, INFINITY), INFINITY);
+    assert_eq!(part(0.0, INFINITY), 0.0);
 }

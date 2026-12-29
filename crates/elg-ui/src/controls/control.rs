@@ -124,6 +124,10 @@ impl ControlHandler {
 }
 
 impl EventHandler for ControlHandler {
+    fn yields_double_click(&self) -> bool {
+        true
+    }
+
     fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
         if event.kind == PointerKind::Cancel {
             self.down = false;

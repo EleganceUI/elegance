@@ -107,6 +107,12 @@ impl Tracker {
     pub fn track<R>(&self, f: impl FnOnce() -> R) -> R {
         with_runtime(|rt| rt.run_reading(self.id, f))
     }
+
+    /// Runs `f` and returns what it returns, and depends on what it reads as well as on what it read before: for what
+    /// is worked out in several steps that are all kept.
+    pub fn track_also<R>(&self, f: impl FnOnce() -> R) -> R {
+        with_runtime(|rt| rt.run_reading_also(self.id, f))
+    }
 }
 
 /// Whether what is read now is tracked: an effect, a computed value or a [`Tracker`] is running, and this is not in

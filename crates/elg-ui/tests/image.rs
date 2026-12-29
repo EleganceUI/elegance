@@ -4,11 +4,16 @@ mod common;
 
 use common::Window;
 use elg_core::{Error, ErrorKind};
+use elg_geometry::{ProposedSize, Rect, Size};
+use elg_reactive::State;
+use elg_render::display::Command;
 use elg_ui::{
-    Font, IconFont, IconNames, IconSetOptions, IconVariant, Image, IntoView, Label, TextExt,
-    register_icon_set,
+    Font, IconFont, IconNames, IconSetOptions, IconVariant, Image, IntoView, Label, Layout,
+    LayoutChild, LayoutExt, LayoutModifier, ModifierExt, StyleExt, TextExt, register_icon_set,
 };
+use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::rc::Rc;
 
 /// What `f` panics with, which is an error.
 fn error_of(f: impl FnOnce()) -> Error {
@@ -238,7 +243,7 @@ fn registering_from_several_threads_at_once_works() {
     }
 
     for i in 0..8 {
-        let _ = Image::system(&format!("test-thread-{i}.a"));
+        let _ = Image::system(format!("test-thread-{i}.a"));
     }
 }
 
@@ -272,4 +277,80 @@ fn an_icon_is_a_glyph_that_takes_the_size_of_the_font_and_a_label_has_a_gap_and_
     let width = alone.tree.frame(alone.root).expect("placed").width;
 
     assert!(text.width > width + 6.0, "{text:?} {width}");
+}
+
+/// The glyphs that a window draws.
+fn glyphs(window: &Window) -> Vec<u32> {
+    window
+        .tree
+        .paint(window.root, 1.0)
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Glyphs(run) => Some(run.glyphs.iter().map(|glyph| glyph.glyph)),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+#[test]
+fn the_name_of_an_icon_follows_state() {
+    let open = State::new(false);
+    let name = move || {
+        if open.get() {
+            "caret-down"
+        } else {
+            "caret-right"
+        }
+    };
+    let mut window = Window::fill(Image::system(name));
+    let mut shows = |icon: &str| {
+        window.frame();
+        window.relayout();
+
+        glyphs(&window) == glyphs(&Window::fill(Image::system(icon)))
+    };
+
+    assert!(shows("caret-right") && !shows("caret-down"));
+
+    open.set(true);
+
+    assert!(shows("caret-down") && !shows("caret-right"));
+}
+
+/// Notes the first and the last baseline of its content.
+struct Baselines(Rc<Cell<[Option<f32>; 2]>>);
+
+impl LayoutModifier for Baselines {
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) -> Size {
+        self.0
+            .set([false, true].map(|last| content.text_baseline(layout, proposal, last)));
+
+        content.size_that_fits(layout, proposal)
+    }
+
+    fn place(&self, _: &mut Layout<'_>, _: Rect, _: ProposedSize, _: LayoutChild) {}
+}
+
+#[test]
+fn an_icon_that_changes_has_the_baseline_of_one_that_does_not_also_with_modifiers() {
+    let name = State::new("heart");
+    let baseline = |icon: Image| {
+        let found = Rc::new(Cell::new([None; 2]));
+        let icon = icon.into_view().opacity(0.5).padding(3.0);
+
+        Window::fill(icon.layout_modifier(Baselines(found.clone())));
+
+        found.get()
+    };
+    let still = baseline(Image::system("heart"));
+
+    assert!(still[0].is_some_and(|baseline| baseline > 3.0), "{still:?}");
+    assert_eq!(baseline(Image::system(move || name.get())), still);
 }

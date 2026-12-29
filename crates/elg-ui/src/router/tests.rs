@@ -12,7 +12,7 @@ use crate::tree::{ElementId, TreeRef, frame::build_frame};
 use crate::view::{Component, IntoView, Mount, View};
 use crate::window::window_host::{WindowHost, WindowKey, WindowRef};
 use elg_animation::{Animation, LayoutAnimationScope, Transition, set_frame_time, with_animation};
-use elg_geometry::{Alignment, Edges, Point, Size};
+use elg_geometry::{Edges, Point, Size};
 use elg_paint::Color;
 use elg_platform::{
     HistoryBackend, HistoryMode, InputEvent, Key, MemoryHistory, Modifiers, PointerButton,
@@ -326,14 +326,11 @@ impl Component for WorkspaceShell {
             .child(
                 ScrollView::new(
                     VStack::new()
-                        .child(
-                            Text::new("tall")
-                                .frame_size(Size::new(200.0, 1000.0), Alignment::CENTER),
-                        )
+                        .child(Text::new("tall").frame(200.0, 1000.0))
                         .child(Slot::new()),
                 )
                 .position(pos)
-                .frame_size(Size::new(300.0, 200.0), Alignment::CENTER),
+                .frame(300.0, 200.0),
             )
     }
 
@@ -988,13 +985,11 @@ impl LinkStyle for ActiveObservingLinkStyle {
         let url_seen = self.url_seen.clone();
         let cfg = link.clone();
 
-        link.label()
-            .frame_size(Size::new(120.0, 30.0), Alignment::CENTER)
-            .opacity(move || {
-                active_seen.set(cfg.is_active());
-                *url_seen.borrow_mut() = cfg.url();
-                1.0
-            })
+        link.label().frame(120.0, 30.0).opacity(move || {
+            active_seen.set(cfg.is_active());
+            *url_seen.borrow_mut() = cfg.url();
+            1.0
+        })
     }
 }
 
@@ -1027,7 +1022,7 @@ fn link_to_navigates_tracks_active_state_exposes_a11y_url_and_handles_modifier_c
                         active_seen: style_active.clone(),
                         url_seen: style_url.clone(),
                     })
-                    .frame_size(Size::new(120.0, 30.0), Alignment::CENTER),
+                    .frame(120.0, 30.0),
                 )
                 .into_view()
         })
@@ -1135,7 +1130,7 @@ fn keyboard_shortcuts_mouse_back_forward_and_deep_links_drive_router() {
             let nav = Environment::<RouterKey>::new().get();
             *nav_capture.borrow_mut() = Some(nav);
             Text::new(route.to_url().path())
-                .frame_size(Size::new(200.0, 200.0), Alignment::CENTER)
+                .frame(200.0, 200.0)
                 .into_view()
         })
         .into_view();

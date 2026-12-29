@@ -8,9 +8,9 @@ use elg_reactive::State;
 use elg_ui::{
     AccessNode, AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind, Button,
     EnvironmentExt, EventExt, ForEach, HStack, If, IntoView, KeyKind, LayoutExt, LazyVStack,
-    PlainRowStyle, PointerKind, RowConfiguration, RowSelectedKey, RowStyle, ScrollPosition,
-    ScrollView, SelectionController, StyleExt, Text, TextArea, TextField, TextInputEvent,
-    TextSelection, VStack, View, build_accessibility_tree, perform_access_request,
+    Length, Match, PlainRowStyle, PointerKind, RowConfiguration, RowSelectedKey, RowStyle,
+    ScrollPosition, ScrollView, SelectionController, StyleExt, Text, TextArea, TextField,
+    TextInputEvent, TextSelection, VStack, View, build_accessibility_tree, perform_access_request,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
@@ -623,11 +623,7 @@ fn golden_rows(chosen: Option<i32>) -> Window {
         LazyVStack::new(ForEach::new(
             State::new(vec![1, 2, 3]),
             |item| *item,
-            |item| {
-                elg_ui::Text::new(format!("Row {item}")).frame_flexible(
-                    elg_ui::FlexibleFrameOptions::default().max_width(f32::INFINITY),
-                )
-            },
+            |item| elg_ui::Text::new(format!("Row {item}")).frame_with(|o| o.width(Length::Fill)),
         ))
         .spacing(0.0)
         .selection(selected)
@@ -1191,4 +1187,39 @@ fn a_text_area_drives_a_selectable_list_while_keeping_focus_and_caret() {
     assert_eq!(caret.get(), TextSelection::caret(3));
     assert_eq!(chosen.get(), Some(20));
     assert_eq!(*activated.borrow(), [20]);
+}
+
+#[test]
+fn the_rows_of_a_list_in_an_arm_of_a_match_are_selected() {
+    let (chosen, which) = (State::new(None::<i32>), State::new(0));
+    let arms = Match::new(
+        move || which.get(),
+        |which| {
+            VStack::new()
+                .spacing(0.0)
+                .child(square().frame(100.0, 20.0))
+                .child(match which {
+                    0 => list(&[10, 20]),
+                    _ => list(&[30, 40]),
+                })
+        },
+    );
+    let mut window = Window::fill(
+        VStack::new()
+            .spacing(0.0)
+            .child(arms)
+            .selection_with(chosen, |options| options),
+    );
+
+    // The arm is not a row, and neither is what is beside the list in it.
+    click(&mut window, 0, Modifiers::default(), 1);
+    assert_eq!(chosen.get(), None);
+
+    click(&mut window, 2, Modifiers::default(), 1);
+    assert_eq!(chosen.get(), Some(20));
+
+    which.set(1);
+    flush(&mut window);
+    click(&mut window, 1, Modifiers::default(), 1);
+    assert_eq!(chosen.get(), Some(30));
 }

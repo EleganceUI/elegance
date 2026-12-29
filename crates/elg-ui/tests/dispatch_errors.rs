@@ -5,9 +5,8 @@ mod common;
 
 use common::{Window, square};
 use elg_core::{AppCode, ErrorAction, begin_app_errors, end_app_errors, handle_app_errors};
-use elg_ui::PointerKind;
-use elg_ui::{EventExt, LayoutExt};
-use std::cell::RefCell;
+use elg_ui::{EventExt, HStack, LayoutExt, PointerKind, View};
+use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
@@ -179,6 +178,43 @@ fn a_press_that_begins_while_an_earlier_one_has_no_release_stops_when_hover_pani
     window.down(30.0, 10.0);
 
     assert!(log.borrow().is_empty(), "{log:?}");
+
+    end_app_errors();
+}
+
+#[test]
+fn a_handler_of_hover_that_panics_as_a_press_ends_leaves_the_moves_after_it() {
+    begin_app_errors();
+
+    let moves = Rc::new(Cell::new(0));
+    let moved = moves.clone();
+    let half = |view: View| view.frame(25.0, 50.0);
+    let mut window = Window::new(
+        HStack::new()
+            .spacing(0.0)
+            .child(half(square().on_click(|_| {})))
+            .child(half(
+                square().on_hover_change(|_| panic!("a hover went wrong")),
+            ))
+            .on_pointer(move |event| {
+                moved.set(moved.get() + i32::from(event.kind == PointerKind::Hover));
+
+                false
+            }),
+    );
+
+    window.move_to(30.0, 50.0);
+    window.down(30.0, 50.0);
+    window.move_to(60.0, 50.0);
+    window.up(60.0, 50.0);
+
+    assert_eq!(reports().len(), 1, "the hover panicked");
+
+    let before = moves.get();
+
+    window.move_to(62.0, 50.0);
+
+    assert_eq!(moves.get(), before + 1);
 
     end_app_errors();
 }

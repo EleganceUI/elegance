@@ -22,6 +22,7 @@ pub struct WindowDesc {
     pub height: i32,
     pub resizable: bool,
     pub min_size: Option<Size>,
+    pub max_size: Option<Size>,
     /// Initial outer-frame position of the window in platform coordinates, when supported by the
     /// windowing system (ignored on Wayland and Web). None lets the system place the window.
     pub position: Option<(i32, i32)>,
@@ -56,6 +57,7 @@ impl Default for WindowDesc {
             height: 720,
             resizable: true,
             min_size: None,
+            max_size: None,
             position: None,
             fullscreen: false,
             title_bar: TitleBar::System,
@@ -137,8 +139,17 @@ impl WindowDesc {
         self
     }
 
+    /// The smallest the user can make the window.
     pub fn min_size(mut self, width: f32, height: f32) -> Self {
         self.min_size = Some(Size::new(width, height));
+
+        self
+    }
+
+    /// The largest the user can make the window; `f32::INFINITY` is no limit on that axis, as is what is not a number. One
+    /// below the [`min_size`](Self::min_size) is that.
+    pub fn max_size(mut self, width: f32, height: f32) -> Self {
+        self.max_size = Some(Size::new(width, height));
 
         self
     }
@@ -173,6 +184,21 @@ impl WindowDesc {
                 (size.width.is_finite() && size.height.is_finite())
                     .then(|| (size.width.max(0.0), size.height.max(0.0)))
             }),
+            max_size: self.max_size.and_then(|size| {
+                let finite = |length: f32| if length.is_finite() { length } else { 0.0 };
+                let least = self.min_size.unwrap_or_default();
+                let least = Size::new(finite(least.width), finite(least.height));
+                let width = longest(size.width, least.width);
+                let height = longest(size.height, least.height);
+
+                // The window system is asked for a limit where there is one, and then for one on both axes.
+                (width.is_some() || height.is_some()).then(|| {
+                    (
+                        width.unwrap_or(NO_LIMIT.max(least.width)),
+                        height.unwrap_or(NO_LIMIT.max(least.height)),
+                    )
+                })
+            }),
             position: self.position,
             resizable: self.resizable,
             fullscreen: self.fullscreen,
@@ -186,6 +212,16 @@ impl WindowDesc {
             }),
         }
     }
+}
+
+/// A window system counts in whole numbers of pixels, so no limit is one that no display comes to.
+const NO_LIMIT: f32 = 100_000.0;
+
+/// How long a side of a window can be made that is at least `least`; none where there is no limit.
+fn longest(length: f32, least: f32) -> Option<f32> {
+    let is_limit = !length.is_nan() && length < NO_LIMIT;
+
+    is_limit.then(|| length.max(least).max(1.0))
 }
 
 /// What a window asks of its content for one frame.
@@ -952,6 +988,55 @@ mod opacity_tests {
                 .transparent
         );
         assert!(!WindowDesc::new("a").opacity(2.0).for_platform().transparent);
+    }
+
+    #[test]
+    fn the_largest_size_of_a_window_is_not_below_its_least_and_can_leave_an_axis_free() {
+        let most = |desc: WindowDesc| desc.for_platform().max_size;
+        let window = || WindowDesc::new("a");
+
+        assert_eq!(most(window()), None);
+        assert_eq!(most(window().max_size(900.0, 700.0)), Some((900.0, 700.0)));
+        assert_eq!(
+            most(window().min_size(400.0, 300.0).max_size(200.0, 500.0)),
+            Some((400.0, 500.0))
+        );
+
+        let (width, height) = most(window().max_size(480.0, f32::INFINITY)).unwrap();
+
+        assert_eq!(width, 480.0);
+        assert!(height.is_finite() && height > 50_000.0);
+        assert_eq!(most(window().max_size(-1.0, 0.0)), Some((1.0, 1.0)));
+
+        // No limit on either is none to ask for, and less than nothing is the least there can be.
+        assert_eq!(most(window().max_size(f32::INFINITY, f32::INFINITY)), None);
+        assert_eq!(most(window().max_size(f32::NAN, f32::NAN)), None);
+        assert_eq!(
+            most(
+                window()
+                    .min_size(400.0, 300.0)
+                    .max_size(f32::NEG_INFINITY, 500.0)
+            ),
+            Some((400.0, 500.0))
+        );
+
+        // It is not below the least size, however large that is.
+        assert_eq!(
+            most(
+                window()
+                    .min_size(200_000.0, 300.0)
+                    .max_size(f32::INFINITY, 500.0)
+            ),
+            Some((200_000.0, 500.0))
+        );
+        assert_eq!(
+            most(
+                window()
+                    .min_size(200_000.0, 300.0)
+                    .max_size(150_000.0, 500.0)
+            ),
+            Some((200_000.0, 500.0))
+        );
     }
 
     #[test]

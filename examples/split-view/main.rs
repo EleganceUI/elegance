@@ -58,7 +58,7 @@ impl LinkStyle for SidebarLinkStyle {
 
         elg! {
             HStack { { label } }
-                .frame(max_width: .infinity, alignment: .leading)
+                .frame(width: .fill, alignment: .leading)
                 .padding(horizontal: 10, vertical: 7)
                 .foreground_style(move || if marked.is_active() { ThemeColor::Accent } else { ThemeColor::Primary })
                 .background_in(
@@ -100,7 +100,7 @@ fn Shell() -> impl IntoView {
     elg! {
         HSplitView {
             Sidebar()
-                .frame(min_width: 160, ideal_width: 200, max_width: 300, max_height: .infinity)
+                .frame(width: .fill, min_width: 160, ideal_width: 200, max_width: 300, height: .fill)
                 .background(.surface)
                 .pane_visible(sidebar_visible)
             VStack(alignment: .leading, spacing: 0) {
@@ -129,8 +129,7 @@ fn GamePage(id: i64) -> impl IntoView {
                 // Without this, spare room goes to the last pane, whatever size that was given.
                 .layout_priority(1)
             Notes()
-                .frame(min_height: 80, max_height: 260)
-                .pane_size(notes_height)
+                .pane_size(notes_height, min: 80, max: 260)
                 .pane_visible(notes_visible)
         }
     }
@@ -145,7 +144,7 @@ fn Notes() -> impl IntoView {
         VStack(alignment: .leading, spacing: 8) {
             Text("Notes").font(.headline)
             TextArea("Write a note...", notes)
-                .frame(max_width: .infinity, max_height: .infinity)
+                .frame(width: .fill, height: .fill)
         }
         .padding(16)
     }
@@ -167,7 +166,7 @@ fn GameInfo(id: i64, notes_visible: State<bool>) -> impl IntoView {
             .style(BorderedButtonStyle)
         }
         .padding(horizontal: 24, vertical: 8)
-        .frame(max_width: .infinity, max_height: .infinity, alignment: .top_leading)
+        .frame(width: .fill, height: .fill, alignment: .top_leading)
     }
 }
 

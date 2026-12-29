@@ -45,6 +45,12 @@ pub(crate) struct ClickHandler {
 }
 
 impl EventHandler for ClickHandler {
+    fn takes_double_click(&self, event: &PointerEvent) -> bool {
+        let count = self.options.count;
+
+        count > 1 && event.button == self.options.button && event.click_count.is_multiple_of(count)
+    }
+
     fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
         if event.kind == PointerKind::Cancel {
             self.pressed = false;
@@ -914,10 +920,23 @@ fn follow_focus(context: &LowerContext, id: ElementId, shared: Rc<FocusedShared>
 
     // The focus manager has the new focus before it says so, so the write that a change of focus
     // makes finds nothing to do here.
+    let is_made = Cell::new(false);
+
     effect(move || {
         shared.swapped.get();
 
         let wanted = shared.binding.get().get();
+
+        // The element is not in the one around it yet as this runs first. What follows focus there would take focus
+        // that comes here for focus that left it: it comes with the next run, when the element is in its place.
+        if !is_made.replace(true) {
+            if wanted {
+                shared.swapped.update(|swapped| *swapped += 1);
+            }
+
+            return;
+        }
+
         let within = focus.contains_focus(id);
 
         if wanted == within {

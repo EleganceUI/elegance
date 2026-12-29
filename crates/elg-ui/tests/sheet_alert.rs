@@ -160,3 +160,49 @@ fn an_alert_ignores_scrim_clicks_and_dismisses_on_escape_and_action() {
     assert!(!presented.get());
     assert!(!confirmed.get());
 }
+
+#[test]
+fn a_sheet_is_as_large_as_it_is_told() {
+    let presented = State::new(true);
+    let clicks = Rc::new(Cell::new(0));
+    let counted = clicks.clone();
+    let content = Rectangle.frame(400.0, 300.0).sheet_with(
+        presented,
+        move || {
+            let clicks = counted.clone();
+
+            Rectangle
+                .fill(Color::WHITE)
+                .on_click(move |_| clicks.set(clicks.get() + 1))
+        },
+        |options| {
+            options
+                .motion(PopupMotion::none())
+                .padded(false)
+                .width(200)
+                .height(400)
+                .max_height(100)
+        },
+    );
+    let mut window = layered(content);
+
+    step(&mut window);
+
+    // In the middle of 400 by 300, 200 wide and 100 high: just inside each of its sides.
+    for (x, y) in [
+        (102.0, 150.0),
+        (298.0, 150.0),
+        (200.0, 102.0),
+        (200.0, 198.0),
+    ] {
+        click(&mut window, x, y);
+        step(&mut window);
+    }
+
+    assert_eq!(clicks.get(), 4);
+    assert!(presented.get());
+
+    click(&mut window, 200.0, 98.0);
+    step(&mut window);
+    assert!(!presented.get());
+}

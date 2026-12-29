@@ -5,6 +5,7 @@ pub(crate) mod children;
 pub(crate) mod foreach;
 pub(crate) mod identity;
 pub(crate) mod lifecycle;
+pub(crate) mod matched;
 pub(crate) mod task;
 pub(crate) mod transition;
 pub(crate) mod update;
@@ -246,11 +247,11 @@ pub trait ViewNode {
 ///
 /// | What it is for | Modifiers | Trait |
 /// |---|---|---|
-/// | Padding, frames, safe areas, the size and geometry it has | `.padding`, `.frame`, `.frame_flexible`, `.relative_frame`, `.container_relative_frame`, `.fixed_size`, `.aspect_ratio`, `.safe_area_padding`, `.ignores_safe_area`, `.on_size_change`, `.on_geometry_change`, `.coordinate_space` | [`crate::LayoutExt`] |
+/// | Padding, frames, safe areas, the size and geometry it has | `.padding`, `.frame`, `.container_relative_frame`, `.aspect_ratio`, `.safe_area_padding`, `.ignores_safe_area`, `.on_size_change`, `.on_geometry_change`, `.coordinate_space` | [`crate::LayoutExt`] |
 /// | Backgrounds, borders, clips, shadows, filters, transforms | `.background`, `.background_in`, `.background_view`, `.overlay`, `.border`, `.hairline_border`, `.outline`, `.mask`, `.backdrop_blur`, `.opacity`, `.corner_radius`, `.clip_shape`, `.clipped`, `.shadow`, `.inner_shadow`, `.blur`, `.offset`, `.rotation_effect`, `.scale_effect`, `.blend_mode`, `.allows_hit_testing`, `.content_shape`, `.tint`, `.redacted` | [`crate::StyleExt`] |
 /// | Fonts and typography | `.font`, `.font_weight`, `.foreground_style`, `.italic`, `.monospaced_digits`, `.line_spacing`, `.line_height`, `.line_limit`, `.tracking`, `.underline`, `.strikethrough`, `.text_shadow`, `.text_stroke` | [`crate::TextExt`] |
 /// | Pointer, keys, gestures, focus, drag and drop, selection | `.on_click`, `.on_double_click`, `.on_activate`, `.on_hover_change`, `.hovered`, `.on_pointer`, `.on_key`, `.on_command`, `.on_scroll`, `.on_drag`, `.on_long_press`, `.on_magnify`, `.on_rotate`, `.disabled`, `.pointer_style`, `.window_drag_area`, `.focused`, `.focusable`, `.focus_scope`, `.focus_trap`, `.focus_visible`, `.focus_ring`, `.draggable`, `.drop_destination`, `.on_drop`, `.selection` | [`crate::EventExt`] |
-/// | Overlays and menus | `.popover`, `.sheet`, `.alert`, `.tooltip`, `.context_menu`, `.floating`, `.floating_container` | [`crate::OverlayExt`] |
+/// | Overlays and menus | `.popover`, `.sheet`, `.alert`, `.tooltip`, `.menu`, `.context_menu`, `.floating`, `.floating_container` | [`crate::OverlayExt`] |
 /// | Animations and keyframes | `.animation`, `.animates_layout`, `.keyframe_animator`, `.matched_geometry` | [`crate::AnimationExt`] |
 /// | Theme, tokens, control styles, links, environment | `.control_style`, `.theme`, `.color_scheme`, `.tokens`, `.environment`, `.reduced_motion`, `.layout_direction`, `.open_url_handler`, `.open_in_new_window_handler` | [`crate::EnvironmentExt`] |
 /// | What runs as it appears or changes, and tasks | `.on_appear`, `.on_disappear`, `.on_change`, `.task`, `.task_id` | [`crate::LifecycleExt`] |

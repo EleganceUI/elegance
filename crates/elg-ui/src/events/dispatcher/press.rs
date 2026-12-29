@@ -157,6 +157,13 @@ impl EventDispatcher {
             }
         }
 
+        // As after a release, what the press was carried over is hovered now.
+        if source != PointerSource::Touch && self.pointer_inside && !self.in_press() {
+            let path = self.path_at(location);
+
+            redraw |= self.hover_after_press(&path, false);
+        }
+
         redraw
     }
 
@@ -172,6 +179,14 @@ impl EventDispatcher {
 
         let hits = self.tree.hit_test(self.root, event.location);
         let path = self.targets(&hits);
+
+        let captor = self.captured.as_ref().map(EventTarget::id);
+        let begins_press = self.begins_press(event.button);
+
+        if event.kind == PointerKind::Down && begins_press {
+            self.pressed_on = path.iter().map(EventTarget::id).collect();
+        }
+
         let mut redraw = if is_touch {
             self.pointer_inside = false;
 
@@ -235,6 +250,11 @@ impl EventDispatcher {
                 self.gesture_button = None;
             }
 
+            // What the press was carried over is hovered now.
+            if !is_touch && !self.in_press() {
+                redraw |= self.hover_after_press(&path, false);
+            }
+
             return redraw;
         }
 
@@ -243,12 +263,29 @@ impl EventDispatcher {
             return redraw;
         }
 
+        if event.kind == PointerKind::Down {
+            redraw |= self.end_hovers_on_press();
+        }
+
         if !is_touch {
             redraw |= self.clear_selection_outside(&path);
             redraw |= self.focus_press(&path, hits.last().copied());
         }
 
         redraw |= self.bubble(&path, &event);
+
+        // Another button gave the press to another view: that is what it is on now.
+        if event.kind == PointerKind::Down
+            && !begins_press
+            && self.captured.as_ref().map(EventTarget::id) != captor
+        {
+            self.pressed_on = path.iter().map(EventTarget::id).collect();
+
+            if !is_touch {
+                redraw |= self.hover_after_press(&path, true);
+                redraw |= self.end_hovers_on_press();
+            }
+        }
 
         if event.kind == PointerKind::Down
             && (self.gesture_button.is_none()
@@ -274,7 +311,7 @@ impl EventDispatcher {
             };
 
             for target in order {
-                if target.phase() != phase {
+                if target.phase() != phase || self.leaves_double_click(target, path, event) {
                     continue;
                 }
 
@@ -317,6 +354,50 @@ impl EventDispatcher {
         }
 
         redraw
+    }
+
+    /// Whether a press of `button` begins one, and is not another button in one that lasts. The release of an earlier
+    /// press of the same button never came.
+    fn begins_press(&self, button: PointerButton) -> bool {
+        !self.in_press()
+            || self.captured_button == Some(button)
+            || self.gesture_button == Some(button)
+    }
+
+    /// Whether the press is the second click that a handler on nothing but `control` waits for, as that of
+    /// `on_double_click` on a button is, also on one that is decorated. A handler around more than the control is not
+    /// asked: the clicks on one of the controls in a row are not those on the row.
+    fn leaves_double_click(
+        &self,
+        control: &EventTarget,
+        path: &[EventTarget],
+        event: &PointerEvent,
+    ) -> bool {
+        if event.kind != PointerKind::Down
+            || event.click_count < 2
+            || !control.yields_double_click()
+        {
+            return false;
+        }
+
+        let mut inside = control.id();
+
+        while let Some(around) = self.tree.parent(inside) {
+            if self.tree.content_of(around) != Some(inside) {
+                return false;
+            }
+
+            if path
+                .iter()
+                .any(|target| target.id() == around && target.takes_double_click(event))
+            {
+                return true;
+            }
+
+            inside = around;
+        }
+
+        false
     }
 
     /// A press anywhere but in the window's selected text, with any button, ends its selection

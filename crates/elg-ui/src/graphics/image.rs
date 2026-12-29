@@ -8,7 +8,7 @@ use crate::events::contains;
 use crate::ext::BasicView;
 use crate::ext::StyleExt;
 use crate::graphics::effects::AnchorOptions;
-use crate::graphics::icons::resolve;
+use crate::graphics::icons::{ResolvedIcon, resolve};
 use crate::graphics::paint::DisplayList;
 use crate::graphics::raster::{
     DecodedFrame, DecodedImage, ImageAsset, ImageLimits, ImageLoopCount, ImageSource, load_asset,
@@ -22,6 +22,7 @@ use crate::styles::theme::ForegroundKey;
 use crate::text::font::{Font, FontKey};
 use crate::text::{Text, TextAlignment};
 use crate::tree::{Change, ElementId, ElementKind};
+use crate::view::matched::Match;
 use crate::view::{IntoView, View};
 use crate::view::{LowerContext, ViewNode};
 use elg_animation::frame_time;
@@ -48,10 +49,7 @@ const FRAME_EPSILON: f64 = 1e-6;
 
 /// What an image is of.
 enum Kind {
-    Icon {
-        family: String,
-        layers: Vec<(String, f32)>,
-    },
+    Icon(Prop<String>),
     Raster {
         source: ImageSource,
         scale: f32,
@@ -72,7 +70,7 @@ enum Kind {
 ///
 /// An icon is named as `phosphor.heart`, or `heart` in the default set, with a variant at the end:
 /// `heart.fill`. It takes the size and weight of the font around it, and the foreground colour,
-/// and sits on the baseline of the text next to it.
+/// and sits on the baseline of the text next to it. Its name may follow state.
 ///
 /// A picture is PNG (including animated APNG), JPEG, GIF (including animated GIF), BMP, TIFF, ICO
 /// or WebP (including animated WebP), upright by its EXIF orientation. It is as large as its pixels
@@ -84,19 +82,21 @@ pub struct Image {
 
 #[crate::dot_helpers]
 impl Image {
-    /// The icon of the name.
+    /// The icon of the name, which may follow state:
+    /// `Image::system(move || if open.get() { "caret-down" } else { "caret-right" })`.
     ///
     /// Panics with a usage error when there is no such icon or set; the message has the names
     /// that are nearest to it.
-    pub fn system(name: &str) -> Self {
-        match resolve(name) {
-            Ok(icon) => Self {
-                kind: Kind::Icon {
-                    family: icon.family,
-                    layers: icon.layers,
-                },
-            },
-            Err(error) => throw_usage(error.to_string()),
+    pub fn system(name: impl IntoProp<String>) -> Self {
+        let name = name.into_prop();
+
+        // A plain name that is wrong is told of where it is written.
+        if let Some(name) = name.static_value() {
+            icon_of(name);
+        }
+
+        Self {
+            kind: Kind::Icon(name),
         }
     }
 
@@ -204,7 +204,7 @@ impl Image {
                 let updated = svg.clone().resizable();
                 *svg = updated;
             }
-            Kind::Icon { .. } => throw_usage(
+            Kind::Icon(_) => throw_usage(
                 "resizable() applies to Images of files, data, and SVGs (icons size with .font())",
             ),
         }
@@ -314,6 +314,63 @@ impl Image {
     }
 }
 
+/// The font and the glyphs of the icon of a name.
+fn icon_of(name: &str) -> ResolvedIcon {
+    resolve(name).unwrap_or_else(|error| throw_usage(error.to_string()))
+}
+
+/// The icon of a name. A two-tone icon is its layers on each other, each at its own opacity.
+fn icon_view(name: &str) -> View {
+    let ResolvedIcon { family, layers } = icon_of(name);
+
+    match layers.as_slice() {
+        [(glyph, opacity)] => icon_layer(&family, glyph, *opacity),
+        layers => ZStack::new()
+            .children(
+                layers
+                    .iter()
+                    .map(|(glyph, opacity)| icon_layer(&family, glyph, *opacity)),
+            )
+            .into_view(),
+    }
+}
+
+/// An icon whose name changes.
+struct ChangingIcon(Prop<String>);
+
+impl ChangingIcon {
+    fn shown(&self, context: &LowerContext) -> Match<String> {
+        let (name, environment) = (self.0.clone(), context.environment().clone());
+
+        Match::new(move || name.get(&environment), |name| icon_view(name))
+    }
+}
+
+impl ViewNode for ChangingIcon {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        self.shown(context).lower(context)
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Self>()) else {
+            return false;
+        };
+
+        self.shown(context)
+            .update(&old.shown(context), id, depth, context)
+    }
+}
+
 /// A layer of an icon: one glyph, in its font, in the size and weight of the environment.
 fn icon_layer(family: &str, glyph: &str, opacity: f32) -> View {
     let family = family.to_owned();
@@ -340,16 +397,9 @@ fn icon_layer(family: &str, glyph: &str, opacity: f32) -> View {
 impl IntoView for Image {
     fn into_view(self) -> View {
         match self.kind {
-            // A two-tone icon is its layers on each other, each at its own opacity.
-            Kind::Icon { family, layers } => match layers.as_slice() {
-                [(glyph, opacity)] => icon_layer(&family, glyph, *opacity),
-                layers => ZStack::new()
-                    .children(
-                        layers
-                            .iter()
-                            .map(|(glyph, opacity)| icon_layer(&family, glyph, *opacity)),
-                    )
-                    .into_view(),
+            Kind::Icon(name) => match name.static_value() {
+                Some(name) => icon_view(name),
+                None => View::new(ChangingIcon(name)),
             },
             Kind::Raster {
                 source,

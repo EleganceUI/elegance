@@ -207,6 +207,20 @@ impl EnvironmentKey for MenuLevelKey {
     }
 }
 
+/// Whether the views below are in a menu itself, and not in a popover or a sheet that was opened from one. Such a view
+/// still has the [level](MenuLevelKey) of the menu: a menu that is opened from there is one deeper, and does not close it.
+pub(crate) struct InMenuKey;
+
+impl EnvironmentKey for InMenuKey {
+    type Value = bool;
+
+    const NAME: &'static str = "elg.in_menu";
+
+    fn default_value(_: &EnvironmentValues) -> bool {
+        false
+    }
+}
+
 impl FloatingLayer {
     /// Places the panel of `element` by the side that it is on since it opened, which `place` can choose.
     fn on_its_side(

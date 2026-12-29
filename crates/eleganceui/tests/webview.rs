@@ -81,7 +81,7 @@ fn declarative_webview_in_elg_tracks_reactive_url_and_controller_commands() {
                         DownloadDecision::Cancel
                     }
                 })
-                .frame(max_width: .infinity, max_height: .infinity)
+                .frame(width: .fill, height: .fill)
         }
     };
 
@@ -296,7 +296,7 @@ fn modal_sheet_hides_underlying_webview_and_restores_visibility_on_dismiss() {
 
     let view = elg! {
         WebView()
-            .frame(max_width: .infinity, max_height: .infinity)
+            .frame(width: .fill, height: .fill)
             .sheet(sheet_open, || elg! {
                 Text("Modal Sheet").padding(24)
             })

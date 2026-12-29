@@ -7,8 +7,8 @@ use elg_geometry::{Alignment, CornerRadii, HorizontalAlignment, Rect, VerticalAl
 use elg_paint::Color;
 use elg_reactive::Binding;
 use elg_ui::{
-    Button, Checkbox, Font, HStack, IntoView, LayoutExt, ScrollView, Shape, Spacer, StyleExt, Text,
-    ThemeColor, VStack, View, Weight, canvas,
+    Button, Checkbox, Font, HStack, IntoView, LayoutExt, Length, ScrollView, Shape, Spacer,
+    StyleExt, Text, ThemeColor, VStack, View, Weight, canvas,
 };
 use std::rc::Rc;
 
@@ -145,7 +145,7 @@ pub(super) fn performance_tab(model: &Rc<Model>) -> View {
 
     ScrollView::new(body)
         .into_view()
-        .frame_with(|o| o.max_width(f32::INFINITY).max_height(f32::INFINITY))
+        .frame_with(|o| o.width(Length::Fill).height(Length::Fill))
 }
 
 fn frame_time_graph(model: &Rc<Model>) -> View {
@@ -203,7 +203,7 @@ fn frame_time_graph(model: &Rc<Model>) -> View {
             ctx.fill_rect(Rect::new(x, y, bar_w, h), color);
         }
     })
-    .frame_with(|o| o.max_width(f32::INFINITY).height(110))
+    .frame_with(|o| o.width(Length::Fill).height(110))
 }
 
 fn pacing_card(model: &Rc<Model>) -> View {
@@ -432,7 +432,7 @@ fn card(title: &'static str, rows: Vec<View>) -> View {
         .child(Spacer::new())
         .into_view()
         .padding(10)
-        .frame_with(|o| o.max_width(f32::INFINITY).alignment(Alignment::TOP_LEADING))
+        .frame_with(|o| o.width(Length::Fill).alignment(Alignment::TOP_LEADING))
         .background_in(ThemeColor::Surface, Shape::rounded_rectangle(8.0))
 }
 

@@ -1,9 +1,9 @@
 // One person on the team: a component built from other components (Avatar, Badge), with a
-// callback prop (`on_remove`) the parent uses to change its list.
+// closure as a prop (`on_remove`), which the parent uses to change its list.
 
 use eleganceui::prelude::*;
 
-use super::{Action, Avatar, Badge, Density, Tone};
+use super::{Avatar, Badge, Density, Tone};
 
 #[derive(Clone, Copy, Debug, PartialEq, DotValues)]
 pub enum Role {
@@ -34,7 +34,7 @@ impl Member {
 pub fn MemberRow(
     member: Member,
     #[prop(default = .comfortable)] density: Density,
-    on_remove: Action,
+    on_remove: impl Fn(),
 ) -> impl IntoView {
     let (role, tone) = match member.role {
         Role::Owner => ("Owner", Tone::Accent),
@@ -53,7 +53,7 @@ pub fn MemberRow(
             Text(member.name.clone())
             Spacer()
             Badge(text: role, tone: tone)
-            Button(Image("trash"), move || on_remove.run())
+            Button(Image("trash"), on_remove)
                 .style(PlainButtonStyle)
                 .foreground_style(.danger)
                 .disabled(!removable)

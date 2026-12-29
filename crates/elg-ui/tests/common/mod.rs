@@ -4,10 +4,11 @@
 use elg_geometry::Rect;
 use elg_paint::Color;
 use elg_platform::{Key, Modifiers, PointerButton};
+use elg_reactive::State;
 use elg_test::{TestWindow, TestWindowOptions};
 use elg_ui::{
-    EnvironmentValues, EventExt, EventHandler, EventResult, IntoView, KeyEvent, KeyKind, LayoutExt,
-    PointerKind, Rectangle, ShapeExt, View, ZStack,
+    Button, EnvironmentValues, EventExt, EventHandler, EventResult, IntoLabel, IntoView, KeyEvent,
+    KeyKind, LayoutExt, OverlayExt, PointerKind, Rectangle, ShapeExt, View, ZStack,
 };
 use std::cell::{Cell, RefCell};
 use std::ops::{Deref, DerefMut};
@@ -49,6 +50,13 @@ pub fn square() -> View {
 /// A 20 by 20 square, which is what a focus stop is made of.
 pub fn small_square() -> View {
     Rectangle.fill(black()).frame(20.0, 20.0).into_view()
+}
+
+/// A button that opens and closes `menu`.
+pub fn menu_button(title: impl IntoLabel, menu: impl Fn() -> View + 'static) -> View {
+    let open = State::new(false);
+
+    Button::new(title, move || open.toggle()).menu(open, menu)
 }
 
 impl Window {

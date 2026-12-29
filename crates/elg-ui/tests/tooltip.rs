@@ -149,3 +149,66 @@ fn a_tooltip_is_a_panel_below_its_view_in_the_style_of_the_environment() {
     assert!(matches!(layer.children[0], Command::Rect(_)));
     assert!(matches!(layer.children.last(), Some(Command::Rect(_))));
 }
+
+/// A button with a tooltip, whose own handler takes the press.
+fn button_with_tooltip(delay: f64) -> (Window, Rc<Cell<u32>>) {
+    let built = Rc::new(Cell::new(0));
+    let made = built.clone();
+    let button = Button::new(square().frame(50.0, 20.0), || {}).tooltip_view(
+        move || {
+            made.set(made.get() + 1);
+
+            square().frame(80.0, 40.0).into_view()
+        },
+        move |_| options(delay),
+    );
+
+    let view = elg_ui::ZStack::new()
+        .alignment(elg_geometry::Alignment::TOP_LEADING)
+        .child(square().frame(400.0, 300.0))
+        .child(button);
+
+    (Window::sized(window_layer(view), 400.0, 300.0), built)
+}
+
+#[test]
+fn a_tooltip_that_waits_does_not_come_after_a_press() {
+    let clock = Clock::start();
+    let (mut window, built) = button_with_tooltip(0.6);
+
+    window.click(10.0, 10.0);
+    clock.advance(0.7);
+    window.events.tick();
+    layout(&mut window);
+
+    assert_eq!(built.get(), 0, "the press ended the wait");
+
+    // The pointer comes back, and rests.
+    window.move_to(300.0, 200.0);
+    window.events.tick();
+    window.move_to(10.0, 10.0);
+    clock.advance(0.7);
+    window.events.tick();
+    layout(&mut window);
+
+    assert_eq!(built.get(), 1);
+}
+
+#[test]
+fn a_press_hides_the_tooltip_of_a_view_that_takes_it() {
+    let clock = Clock::start();
+    let (mut window, built) = button_with_tooltip(0.6);
+
+    window.move_to(10.0, 10.0);
+    clock.advance(0.7);
+    window.events.tick();
+    layout(&mut window);
+
+    assert_eq!(built.get(), 1);
+    assert_eq!(window.tree.children(window.root).len(), 2);
+
+    window.click(10.0, 10.0);
+    layout(&mut window);
+
+    assert_eq!(window.tree.children(window.root).len(), 1);
+}

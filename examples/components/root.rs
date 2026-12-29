@@ -118,7 +118,7 @@ pub fn Root() -> impl IntoView {
                 .outlined(color: .outline, radius: 10, width: 1)
             }
             .padding(24)
-            .frame(max_width: .infinity, alignment: .leading)
+            .frame(width: .fill, alignment: .leading)
         }
     }
 }

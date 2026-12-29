@@ -12,8 +12,8 @@ use elg_ui::{
     AccessRole, AccessTree, Button, Checkbox, ColorPicker, ComboBox, DisclosureGroup, ElementId,
     EventExt, ForEach, IntoView, KeyEvent, KeyKind, LayoutExt, Link, NumberInput, Picker,
     PointerKind, Progress, Prop, RangeSlider, Rectangle, Separator, ShapeExt, Slider, Stepper, Tab,
-    TabView, Table, TableColumn, TableWidth, Text, TextArea, TextField, TextInputEvent,
-    TextSelection, Toggle, VStack, View, ZStack, build_accessibility_tree, window_layer,
+    TabView, Table, TableColumn, Text, TextArea, TextField, TextInputEvent, TextSelection, Toggle,
+    VStack, View, ZStack, build_accessibility_tree, window_layer,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -1172,7 +1172,7 @@ fn table_preserves_uncontrolled_sort_and_column_resize_across_updates() {
                 TableColumn::new(if v == 0 { "Name" } else { "Full Name" }, |r: &Row| {
                     Text::new(r.name)
                 })
-                .width(TableWidth::Fixed(140.0))
+                .width(140)
                 .sort_by(|a, b| a.name.cmp(b.name)),
             )
             .column(TableColumn::new("ID", |r: &Row| {

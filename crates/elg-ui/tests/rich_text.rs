@@ -11,7 +11,7 @@ use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, GlyphRun, RectCommand};
 use elg_ui::{
     AccessNode, AccessRole, AccessTree, EnvironmentValues, EventExt, Font, HStack, IntoView,
-    LayoutExt, LifecycleExt, Link, LinkConfiguration, LinkStyle, Mount, PlainLinkStyle,
+    LayoutExt, Length, LifecycleExt, Link, LinkConfiguration, LinkStyle, Mount, PlainLinkStyle,
     PointerStyle, ShapeExt, Text, TextExt, TextFormat, ThemeColor, TreeRef, View, Weight,
     build_accessibility_tree,
 };
@@ -362,7 +362,7 @@ fn a_link_wraps_with_the_words_around_it_and_is_pressed_on_each_line_and_not_bet
     let mut window = Window::sized(
         text.into_view()
             .on_click(move |_| outer.borrow_mut().push("around"))
-            .frame_flexible(elg_ui::FlexibleFrameOptions::default().max_width(width)),
+            .frame_with(|o| o.width(Length::Fill).max_width(width)),
         width,
         100.0,
     );

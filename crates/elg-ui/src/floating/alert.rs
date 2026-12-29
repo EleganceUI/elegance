@@ -14,7 +14,7 @@ use crate::floating::{
     FloatingBoundary, FloatingDismiss, FloatingOptions, FloatingPlacement, PopupMotion,
 };
 use crate::graphics::shapes::Shape;
-use crate::layout::modifiers::FlexibleFrameOptions;
+use crate::layout::frame::Length;
 use crate::stacks::{HStack, Spacer, VStack};
 use crate::styles::theme::ThemeColor;
 use crate::text::Text;
@@ -302,11 +302,7 @@ impl AlertStyle for DefaultAlertStyle {
             .child(action_row)
             .into_view()
             .padding(20.0)
-            .frame_flexible(
-                FlexibleFrameOptions::default()
-                    .min_width(300.0)
-                    .max_width(420.0),
-            )
+            .frame_with(|o| o.width(Length::Fill).min_width(300.0).max_width(420.0))
             .clip_shape(shape.clone())
             .background_in(ThemeColor::Surface, shape.clone())
             .overlay(shape.stroke_border(ThemeColor::Outline, 1.0))

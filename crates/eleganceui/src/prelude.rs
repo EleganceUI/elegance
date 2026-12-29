@@ -77,7 +77,7 @@ pub use elg_geometry::*;
 pub use elg_paint::*;
 pub use elg_platform::{
     GesturePhase, HistoryBackend, HistoryDirection, HistoryEvent, HistoryMode, HistorySubscription,
-    Key, MemoryHistory, Modifiers, PointerButton, PointerSource,
+    Key, MemoryHistory, Modifiers, PointerButton, PointerSource, apple_keys, primary_modifier,
 };
 pub use elg_reactive::*;
 pub use elg_ui::*;

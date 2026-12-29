@@ -306,14 +306,14 @@ impl Shared {
             .with_visible(false)
             .with_fullscreen(desc.fullscreen.then_some(Fullscreen::Borderless(None)));
 
-        if let Some((width, height)) = desc.min_size
-            && width.is_finite()
-            && height.is_finite()
-        {
-            attributes = attributes.with_min_inner_size(LogicalSize::new(
-                f64::from(width.max(0.0)),
-                f64::from(height.max(0.0)),
-            ));
+        let (least, largest) = size_limits(desc);
+
+        if let Some(least) = least {
+            attributes = attributes.with_min_inner_size(least);
+        }
+
+        if let Some(largest) = largest {
+            attributes = attributes.with_max_inner_size(largest);
         }
 
         if let Some(position) = desc.position {
@@ -743,5 +743,46 @@ impl ApplicationHandler<Wake> for Handler {
         };
 
         shared.events.borrow_mut().extend(mapped);
+    }
+}
+
+/// The least and the largest size of a window, where it has them. The largest is not below the least on either axis, for
+/// which winit panics on Windows.
+fn size_limits(desc: &WindowDesc) -> (Option<LogicalSize<f64>>, Option<LogicalSize<f64>>) {
+    let finite =
+        |size: Option<(f32, f32)>| size.filter(|size| size.0.is_finite() && size.1.is_finite());
+    let least = finite(desc.min_size).map(|(width, height)| (width.max(0.0), height.max(0.0)));
+    let (width, height) = least.unwrap_or_default();
+    let largest = finite(desc.max_size).map(|size| (size.0.max(width), size.1.max(height)));
+    let size = |(width, height): (f32, f32)| LogicalSize::new(f64::from(width), f64::from(height));
+
+    (
+        least.map(size),
+        largest.map(|(width, height)| size((width.max(1.0), height.max(1.0)))),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_largest_size_of_a_window_is_not_below_its_least() {
+        let limits = |least, largest| {
+            size_limits(&WindowDesc {
+                min_size: least,
+                max_size: largest,
+                ..WindowDesc::default()
+            })
+        };
+        let size = |width, height| Some(LogicalSize::new(width, height));
+
+        assert_eq!(limits(None, None), (None, None));
+        assert_eq!(
+            limits(Some((400.0, 300.0)), Some((200.0, 500.0))),
+            (size(400.0, 300.0), size(400.0, 500.0))
+        );
+        assert_eq!(limits(None, Some((-5.0, 0.0))), (None, size(1.0, 1.0)));
+        assert_eq!(limits(None, Some((f32::NAN, 500.0))), (None, None));
     }
 }

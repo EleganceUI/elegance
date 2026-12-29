@@ -5,9 +5,8 @@
 use elg_core::AppCode;
 use elg_geometry::{HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment};
 use elg_ui::{
-    ContainerLayout, EnvironmentValues, FlexibleFrameOptions, HStack, IntoView, Layout,
-    LayoutChild, LayoutExt, Mount, Placement, Rectangle, Spacer, TreeRef, VStack, View, ZStack,
-    container,
+    ContainerLayout, EnvironmentValues, HStack, IntoView, Layout, LayoutChild, LayoutExt, Length,
+    Mount, Placement, Rectangle, Spacer, TreeRef, VStack, View, ZStack, container,
 };
 
 const INFINITY: f32 = f32::INFINITY;
@@ -48,7 +47,7 @@ fn fixed(width: f32, height: f32) -> View {
 }
 
 fn at_least(width: f32) -> View {
-    Rectangle.frame_flexible(FlexibleFrameOptions::default().min_width(width))
+    Rectangle.frame_with(|o| o.min_width(width))
 }
 
 #[test]
@@ -239,7 +238,7 @@ fn a_spacer_outside_a_stack_expands_both_ways_and_has_the_length_it_is_given() {
 fn the_least_flexible_children_are_sized_first() {
     // The first can take at most 30, and the second anything: in 100 the first takes 30 and the
     // second the remaining 70, where equal shares would have given 50 and 50.
-    let limited = Rectangle.frame_flexible(FlexibleFrameOptions::default().max_width(30.0));
+    let limited = Rectangle.frame_with(|o| o.width(Length::Fill).max_width(30.0));
 
     for limited_first in [true, false] {
         let (first, second) = if limited_first {
@@ -312,11 +311,7 @@ fn a_higher_layout_priority_is_given_room_first() {
     // A modifier that has no priority of its own passes on that of what it holds.
     let passed = HStack::new()
         .spacing(0.0)
-        .child(
-            at_least(20.0)
-                .layout_priority(1.0)
-                .fixed_size_axes(false, false),
-        )
+        .child(at_least(20.0).layout_priority(1.0).frame_with(|o| o))
         .child(at_least(20.0))
         .into_view();
     let widths: Vec<f32> = frames_of(&passed, both(100.0, 10.0))

@@ -167,7 +167,8 @@ pub trait EventExt<Out = Self>: Sized {
         ))
     }
 
-    /// Runs `action` on the second click, and lets the first one go on to the views outside.
+    /// Runs `action` on the second click, and lets the first one go on to the views outside. On a control, such as a
+    /// button, the first click is the control's, and the second is not.
     fn on_double_click(self, action: impl FnMut(&ClickEvent) + 'static) -> Out {
         self.on_click_with(action, |options| options.count(2))
     }

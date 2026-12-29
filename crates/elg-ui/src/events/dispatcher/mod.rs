@@ -42,6 +42,8 @@ struct Hover {
     reported: bool,
     /// When to tell it `over`.
     due: Option<f64>,
+    /// A press ended it, until the pointer has left.
+    ended: bool,
 }
 
 /// A gesture that recognizes alongside whatever has the press: it never takes it, and once it
@@ -108,6 +110,8 @@ pub struct EventDispatcher {
     dropping: DropSession,
     /// The in-app drag session that is active in this window, if any.
     in_app_drag: Option<in_app_drag::InAppDragSession>,
+    /// What the pointer was on when the press began.
+    pressed_on: Vec<ElementId>,
 }
 
 /// What is dragged over the window from outside, and the view it would land on.
@@ -169,6 +173,7 @@ impl EventDispatcher {
             copied: None,
             dropping: DropSession::default(),
             in_app_drag: None,
+            pressed_on: Vec::new(),
         }
     }
 

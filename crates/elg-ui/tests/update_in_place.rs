@@ -11,8 +11,8 @@ use elg_render::display::Command;
 use elg_ui::{
     AccessRole, AccessibilityExt, AnimationExt, Component, ContainerLayout, Environment,
     EnvironmentExt, EnvironmentKey, EnvironmentValues, EventExt, ForEach, HSplitView, HStack, If,
-    IntoView, Layout, LayoutChild, LayoutExt, LayoutKey, LazyVStack, LifecycleExt, Menu,
-    MenuButton, MenuItem, ModifierExt, Navigator, OverlayExt, Placement, Router, RouterKey,
+    IntoView, Layout, LayoutChild, LayoutExt, LayoutKey, LazyVStack, Length, LifecycleExt, Match,
+    Menu, MenuItem, ModifierExt, Navigator, OverlayExt, Placement, Prop, Router, RouterKey,
     ScrollFit, ScrollPosition, ScrollView, Spacer, StyleExt, Text, TokenSet, UntypedRoute, VStack,
     View, ViewModifier, build_accessibility_tree, canvas, when, window_layer,
 };
@@ -546,7 +546,7 @@ fn scroll_view_and_lazy_stack_preserve_scroll_offset_and_rows_across_updates() {
             |item| *item,
             move |item| {
                 Text::new(move || format!("row-{}-v{v}", item.get()))
-                    .frame_flexible(elg_ui::FlexibleFrameOptions::default().min_height(30.0))
+                    .frame_with(|o| o.min_height(30.0))
             },
         )))
         .position(pos_in.clone())
@@ -595,19 +595,16 @@ fn split_view_preserves_dragged_divider_position_and_active_drag_across_updates(
     let mut window = updatable(version, |v| {
         HSplitView::new()
             .pane(
-                Text::new(if v == 0 { "left-0" } else { "left-1" }).frame_flexible(
-                    elg_ui::FlexibleFrameOptions::default()
+                Text::new(if v == 0 { "left-0" } else { "left-1" }).frame_with(|o| {
+                    o.width(Length::Fill)
                         .min_width(40.0)
                         .ideal_width(100.0)
-                        .max_width(160.0),
-                ),
+                        .max_width(160.0)
+                }),
             )
             .pane(
-                Text::new(if v == 0 { "right-0" } else { "right-1" }).frame_flexible(
-                    elg_ui::FlexibleFrameOptions::default()
-                        .min_width(40.0)
-                        .max_width(f32::INFINITY),
-                ),
+                Text::new(if v == 0 { "right-0" } else { "right-1" })
+                    .frame_with(|o| o.width(Length::Fill).min_width(40.0)),
             )
             .frame(200.0, 100.0)
     });
@@ -782,7 +779,7 @@ fn menu_button_stays_open_and_updates_items_preserving_focus() {
             move |item| {
                 let v = item.1;
 
-                MenuButton::new(format!("menu-{v}"), move || {
+                common::menu_button(format!("menu-{v}"), move || {
                     Menu::new()
                         .child(MenuItem::new(format!("first-{v}"), || {}))
                         .child(MenuItem::new(format!("second-{v}"), || {}))
@@ -1132,4 +1129,30 @@ fn a_scroll_view_that_is_updated_takes_its_new_fit() {
 
     assert_eq!(scroll(&window), id, "it is the same view");
     assert_eq!(content(&window), 100.0);
+}
+
+#[test]
+fn a_match_does_not_go_on_in_what_a_view_around_it_made() {
+    let version = State::new(0_u32);
+    let number =
+        Prop::from_environment(|environment| environment.get::<CustomNumberKey>().to_string());
+
+    // The environment is of no element of its own: with and without one, it is that of the match.
+    let mut window = updatable(version, move |version| {
+        let number = number.clone();
+        let arms = Match::new(|| 1, move |_| Text::new(number.clone()).into_view());
+
+        if version == 0 {
+            arms.environment::<CustomNumberKey>(5)
+        } else {
+            arms.into_view()
+        }
+    });
+
+    refresh(&mut window);
+    assert_eq!(labels(&window), ["5"]);
+
+    version.set(1);
+    refresh(&mut window);
+    assert_eq!(labels(&window), ["0"]);
 }

@@ -15,17 +15,17 @@ pub use style::{
 
 use crate::controls::button::IntoLabel;
 use crate::controls::control::IntoBinding;
-use crate::environment::prop::Number;
+use crate::environment::prop::{IntoProp, Number};
 use crate::ext::{BasicView, LayoutExt, StyleExt};
 use crate::graphics::shapes::{Rectangle, ShapeExt};
-use crate::layout::modifiers::FlexibleFrameOptions;
+use crate::layout::frame::Length;
 use crate::router::RouteTarget;
 use crate::scroll::ScrollFit;
 use crate::stacks::{HStack, VStack};
 use crate::styles::theme::ThemeColor;
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
-use bar::{Bar, TabSelection, bar_view};
+use bar::{Bar, TabLimits, TabSelection, bar_view};
 use elg_geometry::{Alignment, HorizontalAlignment, VerticalAlignment};
 use elg_reactive::{Binding, untrack};
 use pages::pages_view;
@@ -109,6 +109,7 @@ pub struct TabView<T: 'static> {
     selection: Binding<T>,
     placement: TabPlacement,
     spacing: f32,
+    limits: TabLimits,
     fit: ScrollFit,
     items: Vec<View>,
     style: Option<AnyTabStyle>,
@@ -121,6 +122,7 @@ impl<T: PartialEq + Clone + 'static> TabView<T> {
             selection: selection.into_binding(),
             placement: TabPlacement::Top,
             spacing: DEFAULT_TAB_SPACING,
+            limits: TabLimits::default(),
             fit: ScrollFit::Fill,
             items: Vec::new(),
             style: None,
@@ -137,6 +139,20 @@ impl<T: PartialEq + Clone + 'static> TabView<T> {
     /// The gap between what is in the bar.
     pub fn spacing(mut self, spacing: impl Number) -> Self {
         self.spacing = spacing.to_f32();
+
+        self
+    }
+
+    /// No tab is less wide than this (see [`TabBar::min_tab_width`]).
+    pub fn min_tab_width(mut self, width: impl IntoProp<f32>) -> Self {
+        self.limits.min = Some(width.into_prop());
+
+        self
+    }
+
+    /// No tab is wider than this (see [`TabBar::max_tab_width`]).
+    pub fn max_tab_width(mut self, width: impl IntoProp<f32>) -> Self {
+        self.limits.max = Some(width.into_prop());
 
         self
     }
@@ -178,6 +194,7 @@ impl<T: PartialEq + Clone + 'static> IntoView for TabView<T> {
             selection: TabSelection::of(self.selection),
             placement: self.placement,
             spacing: self.spacing,
+            limits: self.limits,
             fit: self.fit,
             items: self.items,
             style: self.style,
@@ -191,6 +208,7 @@ struct TabViewNode {
     selection: TabSelection,
     placement: TabPlacement,
     spacing: f32,
+    limits: TabLimits,
     fit: ScrollFit,
     items: Vec<View>,
     style: Option<AnyTabStyle>,
@@ -210,6 +228,7 @@ impl ViewNode for TabViewNode {
             Some(self.selection.clone()),
             self.placement,
             self.spacing,
+            self.limits.clone(),
             style,
             true,
             context.environment(),
@@ -231,7 +250,11 @@ impl ViewNode for TabViewNode {
         let same_kind = old
             .as_any()
             .and_then(|old| old.downcast_ref::<TabViewNode>())
-            .is_some_and(|old| old.placement == self.placement && old.fit == self.fit);
+            .is_some_and(|old| {
+                old.placement == self.placement
+                    && old.fit == self.fit
+                    && old.limits.like(&self.limits)
+            });
 
         if !same_kind {
             return false;
@@ -249,6 +272,7 @@ impl ViewNode for TabViewNode {
             Some(self.selection.clone()),
             &self.items,
             self.spacing,
+            &self.limits,
             context.environment(),
         );
 
@@ -262,12 +286,11 @@ fn arranged(bar: &Rc<Bar>, items: Vec<View>, fit: ScrollFit) -> View {
     let placement = bar.placement;
     let strip = bar_view(bar, items, fit);
     let content = pages_view(bar)
-        .frame_flexible(
-            FlexibleFrameOptions::default()
-                .max_width(f32::INFINITY)
-                .max_height(f32::INFINITY)
-                .alignment(Alignment::TOP_LEADING),
-        )
+        .frame_with(|o| {
+            o.width(Length::Fill)
+                .height(Length::Fill)
+                .alignment(Alignment::TOP_LEADING)
+        })
         .clipped();
     let divider = bar.style.0.has_divider().then(|| divider(placement));
 
@@ -294,14 +317,11 @@ fn arranged(bar: &Rc<Bar>, items: Vec<View>, fit: ScrollFit) -> View {
 
 /// A hairline along a bar.
 fn divider(placement: TabPlacement) -> View {
-    let line = FlexibleFrameOptions::default();
-    let line = if placement.is_horizontal() {
-        line.max_width(f32::INFINITY)
-            .min_height(1.0)
-            .max_height(1.0)
-    } else {
-        line.min_width(1.0).max_width(1.0).max_height(f32::INFINITY)
-    };
+    let line = Rectangle.fill(ThemeColor::Outline);
 
-    Rectangle.fill(ThemeColor::Outline).frame_flexible(line)
+    if placement.is_horizontal() {
+        line.frame(Length::Fill, 1.0)
+    } else {
+        line.frame(1.0, Length::Fill)
+    }
 }

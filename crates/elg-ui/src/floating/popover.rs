@@ -9,6 +9,7 @@ use crate::floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
     FloatingOverflow, FloatingPlacement, PopupMotion,
 };
+use crate::layout::frame::{FrameOptions, framed_content};
 use crate::view::View;
 use elg_geometry::Point;
 use elg_paint::{Color, Shadow};
@@ -22,6 +23,8 @@ pub struct PopoverOptions {
     /// Below the view, centred on it, and the opposite side when there is no room.
     pub placement: FloatingPlacement,
     pub boundary: FloatingBoundary,
+    /// How large the content is, without the space around it.
+    pub frame: FrameOptions,
     /// Whether the content has space around it.
     pub padded: Prop<bool>,
     /// What it does as it comes and goes; unset, what the style says, and `PopupMotion::none()` for
@@ -40,6 +43,7 @@ impl Default for PopoverOptions {
                 ..FloatingPlacement::default()
             },
             boundary: FloatingBoundary::default(),
+            frame: FrameOptions::default(),
             padded: true.into_prop(),
             motion: None,
             style: None,
@@ -222,6 +226,8 @@ impl PopoverOptions {
     }
 }
 
+framed_content!(PopoverOptions);
+
 /// `view`, with what `content` makes in a panel near it while `is_presented` is true: near the place in it that `at`
 /// holds then, if one is given.
 pub(crate) fn popover_near(
@@ -232,6 +238,7 @@ pub(crate) fn popover_near(
     at: Option<Rc<RefCell<Option<OpenedAt>>>>,
 ) -> View {
     let padded = options.padded;
+    let frame = options.frame;
     let style_override = options.style;
     let style_motion = match &style_override {
         Some(style) => StyleMotion::Fixed(style.0.motion()),
@@ -245,7 +252,7 @@ pub(crate) fn popover_near(
             .unwrap_or_else(|| untrack(|| Environment::<PopoverStyleKey>::new().get()));
 
         style.0.make_body(PopoverConfiguration {
-            content: content(),
+            content: frame.around(content()),
             padded: padded.clone(),
             environment: environment.clone(),
         })
