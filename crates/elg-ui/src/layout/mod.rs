@@ -7,6 +7,7 @@ pub(crate) mod geometry;
 pub(crate) mod layout_value;
 pub(crate) mod matched_geometry;
 pub(crate) mod modifiers;
+pub(crate) mod reads;
 pub(crate) mod size_observer;
 
 use crate::graphics::paint::DisplayList;

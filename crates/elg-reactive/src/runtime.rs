@@ -422,6 +422,11 @@ impl Runtime {
         self.unlink_sources(id);
         self.with_node(id, |n| n.status = Status::Clean);
 
+        self.run_reading_also(id, f)
+    }
+
+    /// Runs `f` with the node as what reads, so that it depends on what `f` reads as well as on what it read before.
+    pub(crate) fn run_reading_also<R>(&self, id: NodeId, f: impl FnOnce() -> R) -> R {
         let previous = self.observer.replace(Some(id));
 
         self.running.set(self.running.get() + 1);

@@ -3,18 +3,20 @@
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::layout::modifiers::LayoutChild;
+use crate::layout::reads::insert_reading;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code};
 use elg_geometry::{Axis, Point, ProposedSize, Rect, Size};
+use elg_reactive::Tracker;
 use std::any::Any;
 use std::rc::Rc;
 
 /// Arranges the children of a view: what size they take together, and where each goes.
 ///
 /// What a layout answers is kept for each proposal until the layout of the view or of something
-/// inside it is invalidated, so it must depend on nothing but the proposal and what it asks of its
-/// children.
+/// inside it is invalidated, or until any state that the layout read changes. So it must depend on
+/// nothing but the proposal, state, and what it asks of its children.
 pub trait ContainerLayout: 'static {
     /// The size the layout takes for `proposal`. Called with different proposals, and may ask the
     /// children as often as it needs: what they answer is kept.
@@ -207,6 +209,8 @@ impl HostFactory for PlainFactory {
 /// children are not placed, until the layout of it or of something inside it is invalidated.
 struct ContainerElement {
     host: Box<dyn Host>,
+    /// What the layout reads: the view is laid out again when that changes.
+    reads: Tracker,
     failed: bool,
 }
 
@@ -237,7 +241,9 @@ impl ElementKind for ContainerElement {
         let mut size = Size::default();
 
         self.failed = !run_app_code(AppCode::Layout, || {
-            size = self.host.size_that_fits(layout, proposal, &children);
+            size = self
+                .reads
+                .track_also(|| self.host.size_that_fits(layout, proposal, &children));
         });
 
         if self.failed { Size::default() } else { size }
@@ -257,8 +263,10 @@ impl ElementKind for ContainerElement {
         let children = children_of(layout, id);
 
         self.failed = !run_app_code(AppCode::Layout, || {
-            self.host
-                .place_children(layout, bounds, proposal, &children);
+            self.reads.track_also(|| {
+                self.host
+                    .place_children(layout, bounds, proposal, &children);
+            });
         });
     }
 
@@ -277,7 +285,9 @@ impl ElementKind for ContainerElement {
         let mut baseline = None;
 
         self.failed = !run_app_code(AppCode::Layout, || {
-            baseline = self.host.text_baseline(layout, proposal, &children, last);
+            baseline = self
+                .reads
+                .track_also(|| self.host.text_baseline(layout, proposal, &children, last));
         });
 
         if self.failed { None } else { baseline }
@@ -358,8 +368,9 @@ impl ViewNode for Container {
         Some(self)
     }
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let id = context.tree().insert(ContainerElement {
+        let id = insert_reading(context, |reads| ContainerElement {
             host: self.layout.host(),
+            reads,
             failed: false,
         });
         let contexts = self.child_contexts(context);
@@ -479,8 +490,8 @@ pub fn container(layout: impl ContainerLayout, children: Vec<View>) -> View {
 /// Each view has one cache. It is made the first time the layout is asked for a size or to place the
 /// children, and is brought up to date ([`update_cache`](Self::update_cache)) when the layout of the
 /// view, or of something inside it, has been invalidated since: a child came, went or changed its
-/// size. It is not refreshed when only the proposal changes, so it must depend on nothing but the
-/// children.
+/// size, or state that the layout read changed. It is not refreshed when only the proposal changes,
+/// so it must depend on nothing but the children and state.
 pub trait CachedLayout: 'static {
     /// What the layout keeps.
     type Cache: 'static;

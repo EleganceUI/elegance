@@ -6,6 +6,7 @@ use crate::environment::prop::Prop;
 use crate::ext::ModifierFn;
 use crate::graphics::paint::DisplayList;
 use crate::layout::frame::room_on;
+use crate::layout::reads::insert_reading;
 use crate::layout::{Layout, aligned_position, aligned_position_in};
 use crate::scroll::{ScrollInfo, ScrollInfoKey};
 use crate::tree::{Change, ElementId, ElementKind};
@@ -13,7 +14,7 @@ use crate::view::update::update_only_child;
 use crate::view::{LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code, throw_usage};
 use elg_geometry::{Alignment, Axis, EdgeInsets, Point, ProposedSize, Rect, Size};
-use elg_reactive::{Binding, untrack};
+use elg_reactive::{Binding, Tracker, untrack};
 use std::rc::Rc;
 
 /// Which axes a responsive layout modifier or container constrains.
@@ -101,8 +102,8 @@ impl LayoutChild {
 /// Takes part in layout, wrapping one view (padding, frame, ...).
 ///
 /// What a modifier answers is kept for each proposal until the layout of the view or of something
-/// inside it is invalidated, so it must depend on nothing but the proposal and what it asks of its
-/// content.
+/// inside it is invalidated, or until any state that the modifier read changes. So it must depend on
+/// nothing but the proposal, state, and what it asks of its content.
 pub trait LayoutModifier: 'static {
     /// The name that a tool that shows the tree gives the view of this modifier: that of its type,
     /// without its path and the word "Modifier" it ends with.
@@ -176,6 +177,8 @@ pub trait LayoutModifier: 'static {
 /// content is not placed until the layout of it or of something inside it is invalidated.
 struct LayoutModifierElement {
     modifier: Rc<dyn LayoutModifier>,
+    /// What the modifier reads: the view is laid out again when that changes.
+    reads: Tracker,
     failed: bool,
 }
 
@@ -207,7 +210,9 @@ impl ElementKind for LayoutModifierElement {
         let mut size = Size::default();
 
         self.failed = !run_app_code(AppCode::Layout, || {
-            size = self.modifier.size_that_fits(layout, proposal, content);
+            size = self
+                .reads
+                .track_also(|| self.modifier.size_that_fits(layout, proposal, content));
         });
 
         if self.failed { Size::default() } else { size }
@@ -229,7 +234,8 @@ impl ElementKind for LayoutModifierElement {
         }
 
         self.failed = !run_app_code(AppCode::Layout, || {
-            self.modifier.place(layout, bounds, proposal, content);
+            self.reads
+                .track_also(|| self.modifier.place(layout, bounds, proposal, content));
         });
     }
 
@@ -252,7 +258,9 @@ impl ElementKind for LayoutModifierElement {
         let mut baseline = None;
 
         self.failed = !run_app_code(AppCode::Layout, || {
-            baseline = self.modifier.text_baseline(layout, proposal, content, last);
+            baseline = self
+                .reads
+                .track_also(|| self.modifier.text_baseline(layout, proposal, content, last));
         });
 
         if self.failed { None } else { baseline }
@@ -262,7 +270,9 @@ impl ElementKind for LayoutModifierElement {
         let mut own = None;
 
         // Its answer is app code: a panic is reported and counts as none.
-        run_app_code(AppCode::Layout, || own = self.modifier.pane_size());
+        run_app_code(AppCode::Layout, || {
+            own = self.reads.track_also(|| self.modifier.pane_size());
+        });
 
         own.or_else(|| {
             Self::content(layout, id).and_then(|content| layout.pane_size(content.element()))
@@ -273,7 +283,9 @@ impl ElementKind for LayoutModifierElement {
         let mut own = None;
 
         // Its answer is app code: a panic is reported and counts as none.
-        run_app_code(AppCode::Layout, || own = self.modifier.pane_visible());
+        run_app_code(AppCode::Layout, || {
+            own = self.reads.track_also(|| self.modifier.pane_visible());
+        });
 
         own.or_else(|| {
             Self::content(layout, id).and_then(|content| layout.pane_visible(content.element()))
@@ -284,7 +296,9 @@ impl ElementKind for LayoutModifierElement {
         let mut own = None;
 
         // Its answer is app code: a panic is reported and counts as none.
-        run_app_code(AppCode::Layout, || own = self.modifier.layout_priority());
+        run_app_code(AppCode::Layout, || {
+            own = self.reads.track_also(|| self.modifier.layout_priority());
+        });
 
         match own {
             Some(priority) => priority,
@@ -306,7 +320,9 @@ impl ElementKind for LayoutModifierElement {
         let mut own = None;
 
         // Its answer is app code: a panic is reported and counts as none.
-        run_app_code(AppCode::Layout, || own = self.modifier.grid_cell());
+        run_app_code(AppCode::Layout, || {
+            own = self.reads.track_also(|| self.modifier.grid_cell());
+        });
 
         let inner = Self::content(layout, id)
             .map_or_else(Default::default, |content| content.grid_cell(layout));
@@ -398,8 +414,9 @@ impl ViewNode for Modified {
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let id = context.tree().insert(LayoutModifierElement {
+        let id = insert_reading(context, |reads| LayoutModifierElement {
             modifier: self.modifier.clone(),
+            reads,
             failed: false,
         });
 

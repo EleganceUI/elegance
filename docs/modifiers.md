@@ -239,7 +239,7 @@ Every component has these, one that derives nothing included. On a component the
 - `.modifier(view_modifier)`: a `ViewModifier` of your own.
 - `.modifiers(view_modifiers)`: a `ViewModifiers`, which is modifiers as a value.
 - `.apply(|view| ...)`: inline transformation helper in a modifier chain.
-- `.layout_modifier(modifier)`: a `LayoutModifier`, which takes part in layout.
+- `.layout_modifier(modifier)`: a `LayoutModifier`, which takes part in layout. When state that it read changes, the view is laid out again.
 - `.decoration_modifier(m)` / `.effect_modifier(m)` / `.event_modifier(m)`: one that adds a second view, changes how the view is drawn and hit, or handles its events.
 
 A modifier with a name of its own, for every view, is a trait of your app that is implemented for all `V: IntoView`: its methods begin with `self.into_view()` and return a `View`.
