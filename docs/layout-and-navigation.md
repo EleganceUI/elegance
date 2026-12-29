@@ -21,7 +21,7 @@
 
 A side without one is as long as the view makes itself in the room that it is offered.
 
-`min_width`, `max_width`, `min_height` and `max_height` are limits, and only that: they make nothing fill. `ideal_width` and `ideal_height` take the place of what the view itself would like. `alignment` says where a view sits in a frame that is larger than it. All of them follow state.
+`min_width`, `max_width`, `min_height` and `max_height` are limits, and only that: they make nothing fill. `ideal_width` and `ideal_height` take the place of what the view itself would like. All of these follow state. `alignment` says where a view sits in a frame that is larger than it, and is fixed.
 
 ```rust
 use eleganceui::prelude::*;
