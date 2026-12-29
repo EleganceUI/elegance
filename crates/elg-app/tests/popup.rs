@@ -11,7 +11,7 @@ use elg_app::{
 };
 use elg_paint::Color;
 use elg_platform::Event;
-use elg_reactive::{State, effect};
+use elg_reactive::{State, effect, on_scope_end};
 use elg_ui::FloatingOverflow;
 use elg_ui::{EventExt, LayoutExt, Length, OverlayExt, StyleExt};
 use elg_ui::{FloatingOptions, IntoView, PopupMotion, Rectangle, ShapeExt, ZStack};
@@ -230,8 +230,13 @@ fn what_the_content_of_a_popup_makes_ends_with_the_popup() {
     assert_same(&counts);
 }
 
-/// How many windows of popups were destroyed two turns after a popup with this motion closed, and once the run is over.
-fn destroyed_after_closing(motion: PopupMotion) -> (usize, usize) {
+/// How many windows were destroyed two turns after a popup with this motion closed, which was `open_for` so long, and
+/// once the run is over.
+fn destroyed_after_closing(
+    motion: PopupMotion,
+    open_for: Duration,
+    content: impl Fn() -> elg_ui::View + 'static,
+) -> (usize, usize) {
     let _one = one_at_a_time();
     let mut h = Harness::new();
 
@@ -249,7 +254,7 @@ fn destroyed_after_closing(motion: PopupMotion) -> (usize, usize) {
         .frame(50.0, 20.0)
         .floating(
             shown.binding(),
-            || Rectangle.fill(Color::hex(0x0A84FF)).frame(80.0, 40.0),
+            content,
             FloatingOptions {
                 motion: Some(motion),
                 ..FloatingOptions::default()
@@ -267,6 +272,7 @@ fn destroyed_after_closing(motion: PopupMotion) -> (usize, usize) {
                 match turn {
                     2 => toggle.set(true),
                     6 => {
+                        std::thread::sleep(open_for);
                         toggle.set(false);
                         closed_at.set(Some(Instant::now()));
                     }
@@ -297,11 +303,46 @@ fn the_window_of_a_popup_stays_until_its_content_has_gone_with_its_motion() {
         return;
     }
 
-    let fades = PopupMotion::new(Transition::opacity(), Animation::linear(0.3));
+    let destroyed = |motion| destroyed_after_closing(motion, Duration::ZERO, blue);
 
     // The window of the app is destroyed as well, at the end.
-    assert_eq!(destroyed_after_closing(PopupMotion::none()), (1, 2));
-    assert_eq!(destroyed_after_closing(fades), (0, 2));
+    assert_eq!(destroyed(PopupMotion::none()), (1, 2));
+    assert_eq!(destroyed(fades()), (0, 2));
+}
+
+#[test]
+fn what_the_content_of_a_popup_made_is_there_until_the_content_has_gone() {
+    if !have_gpu() {
+        return;
+    }
+
+    let ended = Rc::new(Cell::new(None));
+    let noted = ended.clone();
+    let destroyed = destroyed_after_closing(fades(), Duration::ZERO, move || {
+        let (noted, opened) = (noted.clone(), Instant::now());
+
+        on_scope_end(move || noted.set(Some(opened.elapsed())));
+
+        blue()
+    });
+
+    assert_eq!(destroyed, (0, 2));
+
+    // It ended, and not before the motion was over.
+    let ended = ended.get().expect("the content ended");
+
+    assert!(ended >= Duration::from_millis(250), "{ended:?}");
+}
+
+fn fades() -> PopupMotion {
+    PopupMotion::new(Transition::opacity(), Animation::linear(0.3))
+}
+
+fn blue() -> elg_ui::View {
+    Rectangle
+        .fill(Color::hex(0x0A84FF))
+        .frame(80.0, 40.0)
+        .into_view()
 }
 
 #[test]

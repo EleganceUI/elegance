@@ -180,7 +180,6 @@ impl Run<'_> {
         }
 
         popup.leaving = true;
-        popup.scope = None;
         self.set_covered(index, true);
     }
 
