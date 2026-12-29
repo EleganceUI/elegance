@@ -214,6 +214,12 @@ enum Phase {
         target: f64,
         last_time: f64,
     },
+    /// The same speed until an end of `0.0..=max`. The clock starts with the first sample.
+    Drift {
+        pos: f64,
+        vel: f64,
+        last_time: Option<f64>,
+    },
 }
 
 /// 1D scroll momentum and rubber-band snap-back controller.
@@ -248,11 +254,16 @@ impl ScrollMotion {
         matches!(self.phase, Some(Phase::Snap { .. }))
     }
 
+    /// Whether the motion goes on at a steady speed.
+    pub fn is_drifting(&self) -> bool {
+        matches!(self.phase, Some(Phase::Drift { .. }))
+    }
+
     /// The target position when bouncing or snapping, or `None` when coasting freely or idle.
     pub fn target(&self) -> Option<f32> {
         match self.phase {
             Some(Phase::Bounce { target, .. } | Phase::Snap { target, .. }) => Some(target as f32),
-            Some(Phase::Decay { .. }) | None => None,
+            Some(Phase::Decay { .. } | Phase::Drift { .. }) | None => None,
         }
     }
 
@@ -299,12 +310,33 @@ impl ScrollMotion {
         self.position += delta;
 
         match &mut self.phase {
-            Some(Phase::Decay { start_pos, .. }) => *start_pos += delta,
+            Some(Phase::Decay { start_pos: pos, .. } | Phase::Drift { pos, .. }) => *pos += delta,
             Some(Phase::Bounce { pos, target, .. } | Phase::Snap { pos, target, .. }) => {
                 *pos += delta;
                 *target += delta;
             }
             None => {}
+        }
+    }
+
+    /// Goes on from `pos` at `vel` points per second until it is stopped or comes to an end of the content. Of a motion
+    /// that does so already only the speed changes.
+    pub fn drift(&mut self, pos: f32, vel: f32) {
+        if !pos.is_finite() || !vel.is_finite() {
+            return self.stop();
+        }
+
+        self.velocity = f64::from(vel);
+
+        if let Some(Phase::Drift { vel, .. }) = &mut self.phase {
+            *vel = self.velocity;
+        } else {
+            self.position = f64::from(pos);
+            self.phase = Some(Phase::Drift {
+                pos: self.position,
+                vel: self.velocity,
+                last_time: None,
+            });
         }
     }
 
@@ -566,6 +598,28 @@ impl ScrollMotion {
 
                 Some(self.position as f32)
             }
+            Phase::Drift {
+                pos,
+                vel,
+                last_time,
+            } => {
+                let elapsed = last_time.map_or(0.0, |last| (now - last).max(0.0));
+                let next = pos + vel * elapsed;
+
+                self.position = next.clamp(0.0, max);
+
+                if (vel <= 0.0 && next <= 0.0) || (vel >= 0.0 && next >= max) {
+                    self.stop();
+                } else {
+                    self.phase = Some(Phase::Drift {
+                        pos: self.position,
+                        vel,
+                        last_time: Some(now),
+                    });
+                }
+
+                Some(self.position as f32)
+            }
         }
     }
 }
@@ -607,6 +661,25 @@ mod tests {
 
         // Finger paused > 60ms before lifting: velocity must be zero.
         assert_eq!(tracker.velocity(1.20), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_drift_keeps_its_speed_and_ends_where_the_content_does() {
+        let mut motion = ScrollMotion::new();
+
+        motion.drift(100.0, 200.0);
+
+        // The clock starts with the first frame, however long ago the one before it was.
+        assert_eq!(motion.sample(300.0, 50.0), Some(100.0));
+        assert_eq!(motion.sample(300.0, 50.5), Some(200.0));
+
+        // It turns around where it is.
+        motion.drift(0.0, -100.0);
+
+        assert_eq!(motion.sample(300.0, 51.0), Some(150.0));
+        assert!(motion.is_drifting());
+        assert_eq!(motion.sample(300.0, 60.0), Some(0.0));
+        assert!(!motion.is_active());
     }
 
     #[test]

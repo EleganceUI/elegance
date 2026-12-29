@@ -471,6 +471,8 @@ pub struct Tree {
         std::collections::HashMap<ElementId, Vec<Rc<crate::layout::geometry::GeometryObserver>>>,
     /// The elements that asked, in the layout that is going on or was, to be synced.
     pub(crate) pending_syncs: Vec<ElementId>,
+    /// The element that is dragged, which a lazy list keeps though it is scrolled away.
+    pub(crate) held: Option<ElementId>,
     /// Monotonic counter bumped whenever elements are added, removed, or reordered.
     structure_revision: u64,
     /// Monotonic counter bumped whenever an element's placed frame changes.
@@ -1182,6 +1184,11 @@ impl TreeRef {
 
         tree.structure_revision = tree.structure_revision.wrapping_add(1);
         tree.invalidate_layout(parent);
+    }
+
+    /// Says which element is dragged, if any is.
+    pub(crate) fn hold(&self, id: Option<ElementId>) {
+        self.borrow_mut().held = id;
     }
 
     /// Asks, outside a layout, for `id` to be synced after the next one.

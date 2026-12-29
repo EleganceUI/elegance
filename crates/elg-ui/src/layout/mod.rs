@@ -239,6 +239,21 @@ impl<'a> Layout<'a> {
             .unwrap_or_default()
     }
 
+    /// The child of `parent` that is dragged, or that what is dragged is in.
+    pub(crate) fn held_child(&self, parent: ElementId) -> Option<ElementId> {
+        let mut child = self.tree.held?;
+
+        loop {
+            let above = self.parent_of(child)?;
+
+            if above == parent {
+                return Some(child);
+            }
+
+            child = above;
+        }
+    }
+
     /// The children of an element as a layout around them sees them: those it shows now, with
     /// what is flattened (an empty view, which takes no place) replaced by what is inside it.
     pub fn layout_children(&self, id: ElementId) -> Vec<ElementId> {

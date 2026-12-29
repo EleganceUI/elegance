@@ -507,6 +507,17 @@ pub trait EventHandler {
         None
     }
 
+    /// How fast the view scrolls by itself while something is dragged at `at`, in the space that it is laid out in:
+    /// not at all away from its edges, and where it is scrolled to the end.
+    #[doc(hidden)]
+    fn drag_speed(&self, _at: Point) -> Point {
+        Point::default()
+    }
+
+    /// Scrolls the view on at `speed`, in points per second, until this is called again or it comes to the end.
+    #[doc(hidden)]
+    fn drift(&mut self, _speed: Point) {}
+
     /// What the view does as an in-app drop destination, if it is one.
     #[doc(hidden)]
     fn drop_destination_binding(&self) -> Option<crate::events::drag_drop::DropDestinationBinding> {
