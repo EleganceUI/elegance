@@ -43,6 +43,12 @@ impl KeyboardShortcut {
         }
     }
 
+    /// What is on each of the keys, for a view that draws them one by one: `⇧`, `⌘` and `Z` with Apple's keys, and
+    /// `Ctrl`, `Shift` and `Z` with the others. [`shortcut_text`] has them as one text.
+    pub fn key_labels(&self) -> Vec<String> {
+        key_labels_for(self, elg_platform::apple_keys())
+    }
+
     fn with(key: Key, extra: impl FnOnce(&mut Modifiers)) -> Self {
         let mut modifiers = primary_modifier();
 
@@ -381,56 +387,31 @@ pub fn shortcut_text(shortcut: &KeyboardShortcut) -> String {
 
 /// A shortcut as it is written with Apple's keys or the others'.
 fn shortcut_text_for(shortcut: &KeyboardShortcut, apple: bool) -> String {
-    if apple {
-        return apple_shortcut_text(shortcut);
-    }
-
-    let mut text = String::new();
-    let held = &shortcut.modifiers;
-
-    if held.control {
-        text.push_str("Ctrl+");
-    }
-
-    if held.alt {
-        text.push_str("Alt+");
-    }
-
-    if held.shift {
-        text.push_str("Shift+");
-    }
-
-    if held.super_key {
-        text.push_str(if Os::current() == Os::Windows {
-            "Win+"
-        } else {
-            "Super+"
-        });
-    }
-
-    text.push_str(&key_name(shortcut.key));
-
-    text
+    key_labels_for(shortcut, apple).join(if apple { "" } else { "+" })
 }
 
-/// A shortcut with Apple's symbols, in Apple's order: Control, Option, Shift, Command, then the key.
-fn apple_shortcut_text(shortcut: &KeyboardShortcut) -> String {
+/// The keys of a shortcut with Apple's symbols, or with the others' words: the modifiers, in the order that the system
+/// has them in, and then the key.
+fn key_labels_for(shortcut: &KeyboardShortcut, apple: bool) -> Vec<String> {
     let held = &shortcut.modifiers;
-    let marks = [
-        (held.control, '⌃'),
-        (held.alt, '⌥'),
-        (held.shift, '⇧'),
-        (held.super_key, '⌘'),
-    ];
-    let mut text: String = marks
-        .iter()
-        .filter(|(on, _)| *on)
-        .map(|(_, mark)| mark)
-        .collect();
+    let super_key = if Os::current() == Os::Windows {
+        "Win"
+    } else {
+        "Super"
+    };
+    let marks = if apple {
+        ["⌃", "⌥", "⇧", "⌘"]
+    } else {
+        ["Ctrl", "Alt", "Shift", super_key]
+    };
 
-    text.push_str(&key_name(shortcut.key));
-
-    text
+    [held.control, held.alt, held.shift, held.super_key]
+        .into_iter()
+        .zip(marks)
+        .filter(|(is_held, _)| *is_held)
+        .map(|(_, mark)| mark.to_owned())
+        .chain(Some(key_name(shortcut.key)).filter(|name| !name.is_empty()))
+        .collect()
 }
 
 fn keeps(item: &MenuBarItem, macos: bool) -> bool {
@@ -1230,5 +1211,16 @@ mod tests {
             shortcut_text_for(&every, false).replace("Win+", "Super+"),
             "Ctrl+Alt+Shift+Super+F5"
         );
+    }
+
+    #[test]
+    fn the_keys_of_a_shortcut_are_named_one_by_one_and_one_with_no_name_is_left_out() {
+        let zoom = shortcut(Key::Symbol('+'), true, false, true, false);
+        let nameless = shortcut(Key::Unknown, true, false, false, false);
+
+        assert_eq!(key_labels_for(&zoom, true), ["⌃", "⇧", "+"]);
+        assert_eq!(key_labels_for(&zoom, false), ["Ctrl", "Shift", "+"]);
+        assert_eq!(key_labels_for(&nameless, false), ["Ctrl"]);
+        assert_eq!(shortcut_text_for(&nameless, false), "Ctrl");
     }
 }
