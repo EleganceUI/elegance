@@ -129,6 +129,7 @@ pub struct TextField {
     secure: Prop<bool>,
     read_only: Prop<bool>,
     line_limit: Prop<usize>,
+    min_lines: Prop<usize>,
     max_length: Option<Prop<usize>>,
     on_submit: Option<Rc<dyn Fn()>>,
     on_key: Option<KeyFilter>,
@@ -162,6 +163,7 @@ impl TextField {
             secure: Prop::Value(false),
             read_only: Prop::Value(false),
             line_limit: Prop::Value(1),
+            min_lines: Prop::Value(1),
             max_length: None,
             on_submit: None,
             on_key: None,
@@ -207,6 +209,13 @@ impl TextField {
     /// More than 1: the field wraps and grows up to this many lines, and then scrolls.
     pub fn line_limit(mut self, lines: impl IntoProp<usize>) -> Self {
         self.line_limit = lines.into_prop();
+
+        self
+    }
+
+    /// For a field with a `line_limit` over 1: it is at least this many lines high, also where the text has fewer.
+    pub fn min_lines(mut self, lines: impl IntoProp<usize>) -> Self {
+        self.min_lines = lines.into_prop();
 
         self
     }
@@ -349,6 +358,14 @@ impl TextArea {
     /// Binds the caret and selection range (UTF-8 byte offsets) so code can read and control them.
     pub fn selection(mut self, selection: impl IntoBinding<TextSelection>) -> Self {
         self.field = self.field.selection(selection);
+
+        self
+    }
+
+    /// It is at least this many lines high, also where it is offered less or the text has fewer. With
+    /// `.frame(height: .hug, max_height: 200)` it grows with its text from there on.
+    pub fn min_lines(mut self, lines: impl IntoProp<usize>) -> Self {
+        self.field = self.field.min_lines(lines);
 
         self
     }
@@ -823,6 +840,7 @@ impl TextField {
             read_only: self.read_only.clone(),
             read_only_state,
             line_limit: self.line_limit.clone(),
+            min_lines: self.min_lines.clone(),
             max_length: self.max_length.clone(),
             area: self.area,
             format: self.format.clone(),
@@ -993,6 +1011,7 @@ struct Editor {
     read_only: Prop<bool>,
     read_only_state: State<bool>,
     line_limit: Prop<usize>,
+    min_lines: Prop<usize>,
     max_length: Option<Prop<usize>>,
     area: bool,
     format: Option<Format>,
@@ -1213,6 +1232,17 @@ impl ViewNode for Editor {
             },
         );
 
+        context.bind_as(
+            id,
+            "min_lines",
+            self.min_lines.clone(),
+            |element: &mut EditorElement, lines| {
+                element.state.borrow_mut().min_lines = lines;
+
+                Change::Layout
+            },
+        );
+
         if !self.area {
             self.bind_kind(context, id);
         }
@@ -1364,6 +1394,8 @@ impl ViewNode for Editor {
             "max_length",
             max_length_prop(&self.max_length),
         );
+
+        ok &= context.rebind::<EditorElement, usize>(id, "min_lines", self.min_lines.clone());
 
         if !self.area {
             ok &= context.rebind::<EditorElement, bool>(id, "secure", self.secure.clone());

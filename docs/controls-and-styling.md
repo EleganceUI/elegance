@@ -139,7 +139,7 @@ TextArea("Message", draft).format(message_format)
 ## Text Input (`TextField` & `TextArea`)
 
 - **`TextField`:** Single-line (or bounded multi-line via `.line_limit(n)`) input bound to `Binding<String>` with full platform editing shortcuts, IME composition, undo/redo, `.secure(true)`, `.read_only(true)`, `.max_length(n)`, `.selection(Binding<TextSelection>)`, `.on_submit(...)`, `.on_key(...)`, `.on_input_filter(...)`, and `.format(...)` to style parts of the text and show views in the place of others (see [Rich Text](#rich-text-text)).
-- **`TextArea`:** Multi-line scrolling text editor sharing the same editing capabilities and `TextFieldStyle` (`RoundedBorderTextFieldStyle`, `PlainTextFieldStyle`).
+- **`TextArea`:** Multi-line scrolling text editor sharing the same editing capabilities and `TextFieldStyle` (`RoundedBorderTextFieldStyle`, `PlainTextFieldStyle`). It takes the height it is offered; with `TextArea("Message", draft, min_lines: 3).frame(height: .hug, max_height: 200)` it starts at three lines, grows with its text and scrolls from 200 points on. A `TextField` with a `line_limit` takes `min_lines` too.
 
 - **`.popover_at(at, content)`:** Shows a panel at a place in the text, while `at` (a `State<Option<usize>>` with a byte offset) holds one: suggestions for a mention or a command, below its first character. The panel follows the place as the text wraps and scrolls, goes above the line where there is no room below, and the field keeps focus. A press outside, or Escape, sets `at` to `None`. Takes the options of `.popover`, as in `.popover_at(at, content, padded: false)`.
 

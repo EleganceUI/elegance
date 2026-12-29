@@ -104,6 +104,8 @@ pub(crate) struct FieldState {
     pub font: Font,
     /// The height that the app gives the lines, in place of that of the font.
     line_height: Option<LineHeight>,
+    /// How many lines high a text of several lines is at least.
+    pub min_lines: usize,
     pub layout_direction: LayoutDirection,
     pub fonts: Option<Fonts>,
     pub colors: FieldColors,
@@ -159,6 +161,7 @@ impl FieldState {
             placeholder: String::new(),
             font: Font::default(),
             line_height: None,
+            min_lines: 1,
             layout_direction: LayoutDirection::LeftToRight,
             fonts: None,
             colors: FieldColors::default(),
@@ -626,6 +629,18 @@ impl FieldState {
         last.top + last.height
     }
 
+    /// The height of as many lines as there have to be, of which the text has `lines`.
+    fn least_height(&self, lines: usize) -> f32 {
+        if self.min_lines <= 1 {
+            return 0.0;
+        }
+
+        let there = lines.min(self.min_lines);
+        let last = self.line(there - 1);
+
+        last.top + last.height + (self.min_lines - there) as f32 * self.line_height()
+    }
+
     /// The width that lines wrap at in a frame `width` wide, if they do.
     pub fn wrap_for(&self, width: f32) -> Option<f32> {
         self.editor
@@ -796,14 +811,17 @@ impl FieldState {
                 .filter(|h| h.is_finite())
                 .unwrap_or_else(|| self.content_height());
 
-            return Size::new(width, height);
+            return Size::new(width, height.max(self.least_height(lines)));
         }
 
         let shown = lines.clamp(1, self.editor.max_lines());
 
         let last = self.line(shown - 1);
 
-        Size::new(width, last.top + last.height)
+        Size::new(
+            width,
+            (last.top + last.height).max(self.least_height(lines)),
+        )
     }
 
     /// The caret stop of what is shown at `byte`: where it is and on which line, which is the next one where a

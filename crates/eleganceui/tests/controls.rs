@@ -69,7 +69,7 @@ fn controls_take_a_label_and_a_binding_or_just_the_binding() {
             Progress()
             Progress(0.25)
             TextField("Name", name)
-            TextArea("Notes", name)
+            TextArea("Notes", name, min_lines: 3)
             Picker(choice, vec![(1, "One"), (2, "Two")])
             Label("Star", Image::system("star"))
             Image("star")
