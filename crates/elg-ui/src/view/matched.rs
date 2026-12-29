@@ -46,7 +46,9 @@ impl<T: Clone + PartialEq + 'static> Match<T> {
             vec![(number, current)]
         });
 
-        ForEach::new(items, |(number, _)| *number, move |(_, value)| arms(value)).into_view()
+        ForEach::new(items, |(number, _)| *number, move |(_, value)| arms(value))
+            .of_a_choice()
+            .into_view()
     }
 }
 
@@ -80,11 +82,16 @@ impl<T: Clone + PartialEq + 'static> ViewNode for Match<T> {
 
     fn update(
         &self,
-        _old: &dyn ViewNode,
+        old: &dyn ViewNode,
         id: ElementId,
         _depth: usize,
         context: &LowerContext,
     ) -> bool {
+        // A view around a match can have made the same element, with more on it.
+        if !old.as_any().is_some_and(<dyn Any>::is::<Self>) {
+            return false;
+        }
+
         let Some(shown) = context
             .tree()
             .binding(id, "match")

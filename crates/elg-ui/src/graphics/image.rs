@@ -362,7 +362,12 @@ impl ViewNode for ChangingIcon {
         depth: usize,
         context: &LowerContext,
     ) -> bool {
-        self.shown(context).update(old, id, depth, context)
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Self>()) else {
+            return false;
+        };
+
+        self.shown(context)
+            .update(&old.shown(context), id, depth, context)
     }
 }
 

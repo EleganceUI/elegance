@@ -97,6 +97,9 @@ type MakeItems = Rc<dyn Fn(Option<&Rc<dyn Any>>) -> (Items, Option<Rc<dyn Any>>)
 pub struct ForEach {
     make_items: MakeItems,
     signal_type: Option<std::any::TypeId>,
+    /// Whether its one item is one of several that could be there, as the arm of a `match` is. It ends before the next
+    /// one is made, and is no row itself: a selection that waits for rows is for a list in it.
+    is_choice: bool,
 }
 
 impl ForEach {
@@ -107,6 +110,21 @@ impl ForEach {
         reused: Option<&Rc<dyn Any>>,
     ) -> (Items, Option<Rc<dyn Any>>) {
         (self.make_items)(reused)
+    }
+
+    /// The one item is one of several that could be there.
+    pub(crate) fn of_a_choice(mut self) -> Self {
+        self.is_choice = true;
+
+        self
+    }
+
+    /// The selection that its items are the rows of, if it is in a stack that has one.
+    fn own_rows<'a>(
+        &self,
+        context: &'a LowerContext,
+    ) -> Option<&'a Rc<crate::controls::row_selection::RowSelection>> {
+        context.rows().filter(|_| !self.is_choice)
     }
 
     /// The item `TypeId` when built with [`ForEach::signals`], or `None` for [`ForEach::new`].
@@ -151,6 +169,7 @@ impl ForEach {
         Self {
             make_items: Rc::new(move |_| (producer.clone(), None)),
             signal_type: None,
+            is_choice: false,
         }
     }
 
@@ -248,6 +267,7 @@ impl ForEach {
                 (producer, Some(kept_states))
             }),
             signal_type: Some(std::any::TypeId::of::<T>()),
+            is_choice: false,
         }
     }
 }
@@ -444,7 +464,7 @@ impl ViewNode for Fragment {
 
     fn lower(&self, context: &LowerContext) -> ElementId {
         let (mounted, states) = self.list.mount_items_with(None);
-        let claimed_rows = context.rows().cloned();
+        let claimed_rows = self.list.own_rows(context).cloned();
         let row_context = match &claimed_rows {
             Some(_) => context.with_rows(None),
             None => context.clone(),
@@ -491,6 +511,7 @@ impl ViewNode for Fragment {
         let tree = context.tree().clone();
         let ending = children.clone();
         let exiting = exiting.clone();
+        let is_choice = self.list.is_choice;
 
         // Reading the items subscribes this effect; making the views of the items does not.
         effect({
@@ -512,6 +533,7 @@ impl ViewNode for Fragment {
                         &exiting,
                         &list_state,
                         list,
+                        is_choice,
                         force,
                     )
                 });
@@ -558,7 +580,7 @@ impl ViewNode for Fragment {
             return false;
         }
 
-        let same_rows = match (&shared.rows, context.rows()) {
+        let same_rows = match (&shared.rows, self.list.own_rows(context)) {
             (Some(a), Some(b)) => Rc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
@@ -597,6 +619,7 @@ fn set_items(
     exiting: &ExitingChildren,
     state: &ListState,
     items: Vec<ForEachItem>,
+    is_choice: bool,
     force_update: bool,
 ) {
     // The change is animated if what made it was, and the first items are not.
@@ -604,6 +627,22 @@ fn set_items(
 
     state.started.set(true);
     let mut old: Vec<Option<Child>> = shown.borrow_mut().drain(..).map(Some).collect();
+    // Its effects end first, then its elements, which stay while they leave.
+    let end = |child: Child| {
+        drop(child.body);
+
+        exiting.remove_or_exit(tree, child.element, animation.as_deref(), ());
+    };
+
+    if is_choice {
+        for slot in &mut old {
+            if let Some(gone) = slot.take_if(|child| items.iter().all(|item| item.key != child.key))
+            {
+                end(gone);
+            }
+        }
+    }
+
     let mut by_key: std::collections::HashMap<ItemKey, usize> =
         std::collections::HashMap::with_capacity(old.len());
 
@@ -664,12 +703,8 @@ fn set_items(
         }
     }
 
-    // What is not kept ends: its effects first, then its elements, which stay while they leave.
-    for child in old.into_iter().flatten() {
-        drop(child.body);
-
-        exiting.remove_or_exit(tree, child.element, animation.as_deref(), ());
-    }
+    // What is not kept ends.
+    old.into_iter().flatten().for_each(end);
 
     let order: Vec<ElementId> = next.iter().map(|child| child.element).collect();
 
@@ -752,6 +787,32 @@ impl ElementKind for FragmentElement {
         }
 
         size
+    }
+
+    /// That of the first or the last of its children that has one, as in a column.
+    fn text_baseline(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        proposal: ProposedSize,
+        last: bool,
+    ) -> Option<f32> {
+        let mut y = 0.0;
+        let mut found = None;
+
+        for child in self.shown(layout, id) {
+            if let Some(baseline) = layout.text_baseline(child, proposal, last) {
+                found = Some(y + baseline);
+
+                if !last {
+                    break;
+                }
+            }
+
+            y += layout.size_that_fits(child, proposal).height;
+        }
+
+        found
     }
 
     fn arrange(

@@ -11,10 +11,10 @@ use elg_render::display::Command;
 use elg_ui::{
     AccessRole, AccessibilityExt, AnimationExt, Component, ContainerLayout, Environment,
     EnvironmentExt, EnvironmentKey, EnvironmentValues, EventExt, ForEach, HSplitView, HStack, If,
-    IntoView, Layout, LayoutChild, LayoutExt, LayoutKey, LazyVStack, Length, LifecycleExt, Menu,
-    MenuItem, ModifierExt, Navigator, OverlayExt, Placement, Router, RouterKey, ScrollFit,
-    ScrollPosition, ScrollView, Spacer, StyleExt, Text, TokenSet, UntypedRoute, VStack, View,
-    ViewModifier, build_accessibility_tree, canvas, when, window_layer,
+    IntoView, Layout, LayoutChild, LayoutExt, LayoutKey, LazyVStack, Length, LifecycleExt, Match,
+    Menu, MenuItem, ModifierExt, Navigator, OverlayExt, Placement, Prop, Router, RouterKey,
+    ScrollFit, ScrollPosition, ScrollView, Spacer, StyleExt, Text, TokenSet, UntypedRoute, VStack,
+    View, ViewModifier, build_accessibility_tree, canvas, when, window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -1129,4 +1129,30 @@ fn a_scroll_view_that_is_updated_takes_its_new_fit() {
 
     assert_eq!(scroll(&window), id, "it is the same view");
     assert_eq!(content(&window), 100.0);
+}
+
+#[test]
+fn a_match_does_not_go_on_in_what_a_view_around_it_made() {
+    let version = State::new(0_u32);
+    let number =
+        Prop::from_environment(|environment| environment.get::<CustomNumberKey>().to_string());
+
+    // The environment is of no element of its own: with and without one, it is that of the match.
+    let mut window = updatable(version, move |version| {
+        let number = number.clone();
+        let arms = Match::new(|| 1, move |_| Text::new(number.clone()).into_view());
+
+        if version == 0 {
+            arms.environment::<CustomNumberKey>(5)
+        } else {
+            arms.into_view()
+        }
+    });
+
+    refresh(&mut window);
+    assert_eq!(labels(&window), ["5"]);
+
+    version.set(1);
+    refresh(&mut window);
+    assert_eq!(labels(&window), ["0"]);
 }
