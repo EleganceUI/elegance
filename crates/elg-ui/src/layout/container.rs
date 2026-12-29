@@ -3,12 +3,11 @@
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::layout::modifiers::LayoutChild;
-use crate::layout::reads::insert_reading;
+use crate::layout::reads::{Reads, insert_reading};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code};
 use elg_geometry::{Axis, Point, ProposedSize, Rect, Size};
-use elg_reactive::Tracker;
 use std::any::Any;
 use std::rc::Rc;
 
@@ -210,7 +209,7 @@ impl HostFactory for PlainFactory {
 struct ContainerElement {
     host: Box<dyn Host>,
     /// What the layout reads: the view is laid out again when that changes.
-    reads: Tracker,
+    reads: Reads,
     failed: bool,
 }
 
@@ -243,7 +242,7 @@ impl ElementKind for ContainerElement {
         self.failed = !run_app_code(AppCode::Layout, || {
             size = self
                 .reads
-                .track_also(|| self.host.size_that_fits(layout, proposal, &children));
+                .read(|| self.host.size_that_fits(layout, proposal, &children));
         });
 
         if self.failed { Size::default() } else { size }
@@ -263,7 +262,7 @@ impl ElementKind for ContainerElement {
         let children = children_of(layout, id);
 
         self.failed = !run_app_code(AppCode::Layout, || {
-            self.reads.track_also(|| {
+            self.reads.read(|| {
                 self.host
                     .place_children(layout, bounds, proposal, &children);
             });
@@ -287,7 +286,7 @@ impl ElementKind for ContainerElement {
         self.failed = !run_app_code(AppCode::Layout, || {
             baseline = self
                 .reads
-                .track_also(|| self.host.text_baseline(layout, proposal, &children, last));
+                .read(|| self.host.text_baseline(layout, proposal, &children, last));
         });
 
         if self.failed { None } else { baseline }
@@ -295,6 +294,7 @@ impl ElementKind for ContainerElement {
 
     fn layout_invalidated(&mut self) {
         self.failed = false;
+        self.reads.begin_anew();
         self.host.invalidated();
     }
 

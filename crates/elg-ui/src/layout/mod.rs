@@ -16,6 +16,7 @@ use elg_animation::{Animated, Animation, ImplicitAnimation, layout_animation};
 use elg_geometry::{
     Alignment, Axis, LayoutDirection, Point, ProposedSize, Rect, Size, VerticalAlignment,
 };
+use elg_reactive::untrack;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 
@@ -586,11 +587,20 @@ impl<'a> Layout<'a> {
         order.into_iter().map(|(_, child)| child).collect()
     }
 
+    /// Asks the element about its layout. What it reads for that is its own, and not what the layout code around it, which
+    /// asks, goes by.
+    fn ask<R>(
+        &mut self,
+        id: ElementId,
+        about: impl FnOnce(&mut Tree, &mut dyn crate::tree::ElementKind) -> R,
+    ) -> Option<R> {
+        untrack(|| self.tree.with_taken(id, about))
+    }
+
     /// Where the element is in front of or behind the others of its parent.
     pub fn z_index(&mut self, id: ElementId) -> f32 {
         let z = self
-            .tree
-            .with_taken(id, |tree, kind| kind.z_index(&mut Layout::new(tree), id))
+            .ask(id, |tree, kind| kind.z_index(&mut Layout::new(tree), id))
             .unwrap_or(0.0);
 
         if z.is_nan() { 0.0 } else { z }
@@ -599,8 +609,7 @@ impl<'a> Layout<'a> {
     /// How much room a stack gives the element before others: higher first.
     pub fn layout_priority(&mut self, id: ElementId) -> f32 {
         let priority = self
-            .tree
-            .with_taken(id, |tree, kind| {
+            .ask(id, |tree, kind| {
                 kind.layout_priority(&mut Layout::new(tree), id)
             })
             .unwrap_or(0.0);
@@ -612,32 +621,28 @@ impl<'a> Layout<'a> {
     /// The size that the view in `id`'s place keeps as a pane of a split view; see
     /// [`ElementKind::pane_size`](crate::tree::ElementKind::pane_size).
     pub fn pane_size(&mut self, id: ElementId) -> Option<crate::PaneSize> {
-        self.tree
-            .with_taken(id, |tree, kind| kind.pane_size(&mut Layout::new(tree), id))
+        self.ask(id, |tree, kind| kind.pane_size(&mut Layout::new(tree), id))
             .flatten()
     }
 
     /// Whether the view in `id`'s place shows as a pane of a split view; see
     /// [`ElementKind::pane_visible`](crate::tree::ElementKind::pane_visible).
     pub fn pane_visible(&mut self, id: ElementId) -> Option<elg_reactive::Binding<bool>> {
-        self.tree
-            .with_taken(id, |tree, kind| {
-                kind.pane_visible(&mut Layout::new(tree), id)
-            })
-            .flatten()
+        self.ask(id, |tree, kind| {
+            kind.pane_visible(&mut Layout::new(tree), id)
+        })
+        .flatten()
     }
 
     /// What a grid reads of the view in `id`'s place; see [`ElementKind::grid_cell`](crate::tree::ElementKind::grid_cell).
     pub fn grid_cell(&mut self, id: ElementId) -> crate::stacks::grid_view::GridCell {
-        self.tree
-            .with_taken(id, |tree, kind| kind.grid_cell(&mut Layout::new(tree), id))
+        self.ask(id, |tree, kind| kind.grid_cell(&mut Layout::new(tree), id))
             .unwrap_or_default()
     }
 
     /// Whether the element is flexible space.
     pub fn is_spacer(&mut self, id: ElementId) -> bool {
-        self.tree
-            .with_taken(id, |tree, kind| kind.is_spacer(&mut Layout::new(tree), id))
+        self.ask(id, |tree, kind| kind.is_spacer(&mut Layout::new(tree), id))
             .unwrap_or(false)
     }
 
@@ -650,17 +655,16 @@ impl<'a> Layout<'a> {
         last: bool,
     ) -> Option<f32> {
         let direction = self.tree.layout_direction(id);
-        self.tree
-            .with_taken(id, |tree, kind| {
-                kind.text_baseline(
-                    &mut Layout::with_direction(tree, direction),
-                    id,
-                    proposal,
-                    last,
-                )
-            })
-            .flatten()
-            .filter(|y| y.is_finite())
+        self.ask(id, |tree, kind| {
+            kind.text_baseline(
+                &mut Layout::with_direction(tree, direction),
+                id,
+                proposal,
+                last,
+            )
+        })
+        .flatten()
+        .filter(|y| y.is_finite())
     }
 
     /// Reads properties of `id`'s element kind without modifying the tree.
@@ -687,7 +691,7 @@ impl<'a> Layout<'a> {
 
         // An element whose behaviour is out, as it is being measured, has no answer to keep.
         let direction = self.tree.layout_direction(id);
-        let Some(size) = self.tree.with_taken(id, |tree, kind| {
+        let Some(size) = self.ask(id, |tree, kind| {
             kind.measure(&mut Layout::with_direction(tree, direction), id, proposal)
         }) else {
             return Size::default();
@@ -740,7 +744,7 @@ impl<'a> Layout<'a> {
 
         let direction = self.tree.layout_direction(id);
         let arranged = catch_unwind(AssertUnwindSafe(|| {
-            self.tree.with_taken(id, |tree, kind| {
+            self.ask(id, |tree, kind| {
                 kind.arrange(
                     &mut Layout::with_direction(tree, direction),
                     id,

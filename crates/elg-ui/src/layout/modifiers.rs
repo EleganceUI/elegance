@@ -6,7 +6,7 @@ use crate::environment::prop::Prop;
 use crate::ext::ModifierFn;
 use crate::graphics::paint::DisplayList;
 use crate::layout::frame::room_on;
-use crate::layout::reads::insert_reading;
+use crate::layout::reads::{Reads, insert_reading};
 use crate::layout::{Layout, aligned_position, aligned_position_in};
 use crate::scroll::{ScrollInfo, ScrollInfoKey};
 use crate::tree::{Change, ElementId, ElementKind};
@@ -14,7 +14,7 @@ use crate::view::update::update_only_child;
 use crate::view::{LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code, throw_usage};
 use elg_geometry::{Alignment, Axis, EdgeInsets, Point, ProposedSize, Rect, Size};
-use elg_reactive::{Binding, Tracker, untrack};
+use elg_reactive::{Binding, untrack};
 use std::rc::Rc;
 
 /// Which axes a responsive layout modifier or container constrains.
@@ -178,7 +178,7 @@ pub trait LayoutModifier: 'static {
 struct LayoutModifierElement {
     modifier: Rc<dyn LayoutModifier>,
     /// What the modifier reads: the view is laid out again when that changes.
-    reads: Tracker,
+    reads: Reads,
     failed: bool,
 }
 
@@ -212,7 +212,7 @@ impl ElementKind for LayoutModifierElement {
         self.failed = !run_app_code(AppCode::Layout, || {
             size = self
                 .reads
-                .track_also(|| self.modifier.size_that_fits(layout, proposal, content));
+                .read(|| self.modifier.size_that_fits(layout, proposal, content));
         });
 
         if self.failed { Size::default() } else { size }
@@ -235,12 +235,13 @@ impl ElementKind for LayoutModifierElement {
 
         self.failed = !run_app_code(AppCode::Layout, || {
             self.reads
-                .track_also(|| self.modifier.place(layout, bounds, proposal, content));
+                .read(|| self.modifier.place(layout, bounds, proposal, content));
         });
     }
 
     fn layout_invalidated(&mut self) {
         self.failed = false;
+        self.reads.begin_anew();
     }
 
     fn text_baseline(
@@ -260,7 +261,7 @@ impl ElementKind for LayoutModifierElement {
         self.failed = !run_app_code(AppCode::Layout, || {
             baseline = self
                 .reads
-                .track_also(|| self.modifier.text_baseline(layout, proposal, content, last));
+                .read(|| self.modifier.text_baseline(layout, proposal, content, last));
         });
 
         if self.failed { None } else { baseline }
@@ -271,7 +272,7 @@ impl ElementKind for LayoutModifierElement {
 
         // Its answer is app code: a panic is reported and counts as none.
         run_app_code(AppCode::Layout, || {
-            own = self.reads.track_also(|| self.modifier.pane_size());
+            own = self.reads.read(|| self.modifier.pane_size());
         });
 
         own.or_else(|| {
@@ -284,7 +285,7 @@ impl ElementKind for LayoutModifierElement {
 
         // Its answer is app code: a panic is reported and counts as none.
         run_app_code(AppCode::Layout, || {
-            own = self.reads.track_also(|| self.modifier.pane_visible());
+            own = self.reads.read(|| self.modifier.pane_visible());
         });
 
         own.or_else(|| {
@@ -297,7 +298,7 @@ impl ElementKind for LayoutModifierElement {
 
         // Its answer is app code: a panic is reported and counts as none.
         run_app_code(AppCode::Layout, || {
-            own = self.reads.track_also(|| self.modifier.layout_priority());
+            own = self.reads.read(|| self.modifier.layout_priority());
         });
 
         match own {
@@ -321,7 +322,7 @@ impl ElementKind for LayoutModifierElement {
 
         // Its answer is app code: a panic is reported and counts as none.
         run_app_code(AppCode::Layout, || {
-            own = self.reads.track_also(|| self.modifier.grid_cell());
+            own = self.reads.read(|| self.modifier.grid_cell());
         });
 
         let inner = Self::content(layout, id)

@@ -6,9 +6,12 @@ use common::square;
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_reactive::{State, flush_effects};
 use elg_ui::{
-    CachedLayout, ContainerLayout, EnvironmentValues, HStack, IntoView, Layout, LayoutChild,
-    LayoutModifier, ModifierExt, Mount, Rectangle, TreeRef, View, cached_container, container,
+    CachedLayout, ContainerLayout, ElementId, ElementKind, EnvironmentValues, HStack, IntoView,
+    Layout, LayoutChild, LayoutExt, LayoutModifier, LowerContext, ModifierExt, Mount, Rectangle,
+    TreeRef, View, ViewNode, cached_container, container,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 
 fn mount(tree: &TreeRef, view: View) -> Mount {
     Mount::new(tree, &view, EnvironmentValues::new())
@@ -240,4 +243,123 @@ fn a_stack_shares_its_room_again_when_the_priority_that_a_modifier_reads_changes
     priority.set(1.0);
     flush_effects();
     assert_eq!(width(), 100.0);
+}
+
+/// As wide as `wide` or `narrow` says, and counts how often it is asked.
+struct Either {
+    is_wide: Rc<Cell<bool>>,
+    wide: State<f32>,
+    narrow: State<f32>,
+    asked: Rc<Cell<u32>>,
+}
+
+impl ContainerLayout for Either {
+    fn size_that_fits(&self, _: &mut Layout<'_>, _: ProposedSize, _: &[LayoutChild]) -> Size {
+        self.asked.set(self.asked.get() + 1);
+
+        let width = if self.is_wide.get() {
+            self.wide
+        } else {
+            self.narrow
+        };
+
+        Size::new(width.get(), 10.0)
+    }
+
+    fn place_children(&self, _: &mut Layout<'_>, _: Rect, _: ProposedSize, _: &[LayoutChild]) {}
+}
+
+#[test]
+fn a_layout_does_not_go_by_what_it_read_before_it_was_worked_out_anew() {
+    let _owner = elg_reactive::Scope::new();
+    let (wide_state, narrow) = (State::new(50.0), State::new(20.0));
+    let (is_wide, asked) = (Rc::new(Cell::new(true)), Rc::new(Cell::new(0)));
+    let child = State::new(10.0);
+    let tree = TreeRef::new();
+    let mounted = mount(
+        &tree,
+        container(
+            Either {
+                is_wide: is_wide.clone(),
+                wide: wide_state,
+                narrow,
+                asked: asked.clone(),
+            },
+            vec![Rectangle.frame(child, 10.0)],
+        ),
+    );
+    let width = || tree.size_that_fits(mounted.root(), wide(100.0)).width;
+
+    assert_eq!(width(), 50.0);
+
+    // Something else than state has it laid out again, and it reads the other one now.
+    is_wide.set(false);
+    child.set(12.0);
+    flush_effects();
+    assert_eq!(width(), 20.0);
+
+    let before = asked.get();
+
+    wide_state.set(60.0);
+    flush_effects();
+    assert_eq!((width(), asked.get()), (20.0, before));
+
+    narrow.set(25.0);
+    flush_effects();
+    assert_eq!(width(), 25.0);
+}
+
+/// Has the size of its one child, and counts how often it is asked.
+struct Around(Rc<Cell<u32>>);
+
+impl ContainerLayout for Around {
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) -> Size {
+        self.0.set(self.0.get() + 1);
+
+        children[0].size_that_fits(layout, proposal)
+    }
+
+    fn place_children(&self, _: &mut Layout<'_>, _: Rect, _: ProposedSize, _: &[LayoutChild]) {}
+}
+
+/// An element that reads state as it is measured, and follows it in no way.
+struct Reading(State<f32>);
+
+impl ElementKind for Reading {
+    fn name(&self) -> &'static str {
+        "Reading"
+    }
+
+    fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, _: ProposedSize) -> Size {
+        Size::new(self.0.get(), 10.0)
+    }
+}
+
+impl ViewNode for Reading {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        context.tree().insert(Reading(self.0))
+    }
+}
+
+#[test]
+fn what_a_child_reads_is_not_what_the_layout_around_it_goes_by() {
+    let _owner = elg_reactive::Scope::new();
+    let (width, asked) = (State::new(10.0), Rc::new(Cell::new(0)));
+    let tree = TreeRef::new();
+    let mounted = mount(
+        &tree,
+        container(Around(asked.clone()), vec![View::new(Reading(width))]),
+    );
+    let measure = || tree.size_that_fits(mounted.root(), wide(100.0)).width;
+
+    assert_eq!((measure(), asked.get()), (10.0, 1));
+
+    width.set(20.0);
+    flush_effects();
+    assert_eq!((measure(), asked.get()), (10.0, 1));
 }
