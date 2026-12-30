@@ -530,8 +530,9 @@ impl ViewNode for DaysNode {
             // With the mark only if focus was shown before, as after a key opened the popover that this is in.
             let is_shown = focus.ring_visible();
 
+            // Once: what a view that loses focus reads is not what this goes by.
             effect(move || {
-                focus.focus(Some(id), is_shown, false);
+                untrack(|| focus.focus(Some(id), is_shown, false));
             });
         }
 

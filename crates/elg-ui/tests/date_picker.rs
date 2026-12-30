@@ -6,7 +6,7 @@ use common::{Clock, Window};
 use elg_core::{Date, Weekday};
 use elg_geometry::{Alignment, LayoutDirection};
 use elg_platform::{Key, Modifiers};
-use elg_reactive::State;
+use elg_reactive::{Binding, State};
 use elg_ui::{
     AccessNode, CalendarDatePickerStyle, DatePicker, DatePickerConfiguration, DatePickerStyle,
     EnvironmentExt, EventExt, ForEach, IntoView, LayoutExt, Prop, Text, VStack, View, ZStack,
@@ -369,6 +369,32 @@ fn a_picker_that_is_disabled_while_its_calendar_is_open_has_nothing_to_press_the
     window.press_key(Key::Enter);
     assert_eq!(due.get(), Some(date("2026-12-24")));
     assert!(window.find_by_label("January 2027").is_none());
+}
+
+#[test]
+fn a_calendar_takes_focus_once_and_not_when_what_the_view_before_it_reads_changes() {
+    let _clock = clock();
+    let due = State::new(None::<Date>);
+    let (is_inside, read) = (State::new(false), State::new(0));
+    let is_focused = Binding::new(
+        move || is_inside.get(),
+        move |inside| {
+            read.get();
+            is_inside.set(inside);
+        },
+    );
+    let mut window = window(DatePicker::unlabeled(due).into_view().focused(is_focused));
+    let focused = |window: &Window| window.focused_node().unwrap().info.label;
+
+    window.click_by_label("No date");
+    assert_eq!(focused(&window), "December 2026");
+
+    window.press_key(Key::Tab);
+    assert_eq!(focused(&window), "Today");
+
+    read.set(1);
+    window.step();
+    assert_eq!(focused(&window), "Today");
 }
 
 #[test]
