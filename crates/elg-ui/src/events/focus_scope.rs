@@ -17,8 +17,9 @@ use std::rc::Rc;
 pub struct FocusScopeOptions {
     /// Whether Tab / Shift+Tab traversal is trapped inside this scope.
     pub trap: Prop<bool>,
-    /// Whether mounting or activating the scope moves focus inside it when focus is outside.
-    pub auto_focus: bool,
+    /// Whether focus moves inside, if it is outside, as the scope appears and as it starts to trap. Unset, it only does
+    /// as the scope starts to trap.
+    pub auto_focus: Option<bool>,
     /// Whether unmounting or deactivating the scope restores focus to where it was previously.
     pub restore_focus: bool,
     /// Optional handle to bind to this scope for programmatic traversal and restoration.
@@ -29,7 +30,7 @@ impl Default for FocusScopeOptions {
     fn default() -> Self {
         Self {
             trap: false.into_prop(),
-            auto_focus: false,
+            auto_focus: None,
             restore_focus: true,
             handle: None,
         }
@@ -49,9 +50,10 @@ impl FocusScopeOptions {
         self
     }
 
-    /// Whether mounting or activating the scope moves focus inside it when focus is outside.
+    /// Whether focus moves inside, if it is outside, as the scope appears and as it starts to trap. By default it only
+    /// does as the scope starts to trap.
     pub fn auto_focus(mut self, auto_focus: bool) -> Self {
-        self.auto_focus = auto_focus;
+        self.auto_focus = Some(auto_focus);
 
         self
     }
@@ -71,56 +73,7 @@ impl FocusScopeOptions {
     }
 }
 
-/// Configuration for [`EventExt::focus_trap_with`](crate::EventExt::focus_trap_with).
-#[derive(Clone)]
-pub struct FocusTrapOptions {
-    /// Whether activating the trap moves focus inside it when focus is outside (default `true`).
-    pub auto_focus: bool,
-    /// Whether deactivating or unmounting the trap restores previous focus (default `true`).
-    pub restore_focus: bool,
-    /// Optional handle to bind to this trap scope for programmatic traversal and restoration.
-    pub handle: Option<FocusHandle>,
-}
-
-impl Default for FocusTrapOptions {
-    fn default() -> Self {
-        Self {
-            auto_focus: true,
-            restore_focus: true,
-            handle: None,
-        }
-    }
-}
-
-#[crate::dot_helpers]
-impl FocusTrapOptions {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Whether activating the trap moves focus inside it when focus is outside.
-    pub fn auto_focus(mut self, auto_focus: bool) -> Self {
-        self.auto_focus = auto_focus;
-
-        self
-    }
-
-    /// Whether deactivating or unmounting the trap restores previous focus.
-    pub fn restore_focus(mut self, restore_focus: bool) -> Self {
-        self.restore_focus = restore_focus;
-
-        self
-    }
-
-    /// Binds `handle` to this trap scope so callers can traverse or restore focus programmatically.
-    pub fn handle(mut self, handle: FocusHandle) -> Self {
-        self.handle = Some(handle);
-
-        self
-    }
-}
-
-/// Pass-through element marking the subtree root of a focus scope or focus trap.
+/// Pass-through element marking the subtree root of a focus scope.
 struct FocusScopeElement {
     trapping: bool,
 }
@@ -186,7 +139,7 @@ struct FocusScopeShared {
     id: ElementId,
     trap: RefCell<Prop<bool>>,
     environment: RefCell<EnvironmentValues>,
-    auto_focus: Cell<bool>,
+    auto_focus: Cell<Option<bool>>,
     restore_focus: Cell<bool>,
     trap_token: Cell<Option<u64>>,
     saved: RefCell<Option<SavedFocus>>,
@@ -229,7 +182,7 @@ impl FocusScopeShared {
                 });
             }
 
-            if self.auto_focus.get() {
+            if self.auto_focus.get().unwrap_or(true) {
                 focus.move_into(self.id, before.shows());
             } else if !focus.contains_focus(self.id) {
                 focus.focus(None, false, false);
@@ -244,7 +197,7 @@ impl FocusScopeShared {
             let saved = self.saved.borrow_mut().take();
 
             focus.pop_trap(token, self.id, self.restore_focus.get(), saved.as_ref());
-        } else if initial && self.auto_focus.get() {
+        } else if initial && self.auto_focus.get() == Some(true) {
             let shows = self.saved.borrow().as_ref().is_some_and(SavedFocus::shows);
 
             focus.move_into(self.id, shows);

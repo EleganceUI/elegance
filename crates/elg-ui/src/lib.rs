@@ -122,7 +122,7 @@ pub use events::focus::{
     FocusHandle, FocusKey, FocusManager, FocusScopeKey, FocusVisibleKey, SavedFocus, TextInputState,
 };
 pub use events::focus_ring::{FocusRingKey, FocusRingStyle, FocusRingTokens};
-pub use events::focus_scope::{FocusScopeOptions, FocusTrapOptions};
+pub use events::focus_scope::FocusScopeOptions;
 pub use events::gestures::{
     DragAxis, DragEvent, DragGesture, DragOptions, Gesture, LongPressGesture, LongPressOptions,
     MagnifyGesture, PhasedGesture, RotateGesture, TwoFingerDoubleTapGesture,

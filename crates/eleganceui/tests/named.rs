@@ -85,8 +85,7 @@ fn focus_modifiers_take_their_options_by_name() {
                 .focus_visible(visible)
                 .focus_ring(color: Color::rgb(1.0, 0.0, 0.0), width: 3.0, offset: 2.0, corner_radius: 6.0)
         }
-        .focus_scope(trap: open, auto_focus: true, restore_focus: true, handle: handle.clone())
-        .focus_trap(open, auto_focus: false, restore_focus: true, handle: handle)
+        .focus_scope(trap: open, auto_focus: false, restore_focus: true, handle: handle)
     };
 
     let _ = view.into_view();

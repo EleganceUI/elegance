@@ -170,7 +170,7 @@ fn Palette(open: State<bool>, notes: State<Vec<Note>>) -> impl IntoView {
             selected.set(commands.first().map(Command::key));
         })
         .on_key_press(Key::Escape, move || open.set(false))
-        .focus_trap_with(true, |options| options.auto_focus(true).restore_focus(true))
+        .focus_scope_with(|options| options.trap(true))
     }
 }
 

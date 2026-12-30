@@ -132,7 +132,6 @@ use eleganceui::prelude::*;
     on_two_finger_double_tap,
     disabled,
     focus_scope,
-    focus_trap,
     focus_visible,
     focus_ring,
     draggable,
