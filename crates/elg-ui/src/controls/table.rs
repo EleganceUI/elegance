@@ -2,7 +2,7 @@
 //! column resizing, shared column widths across header and rows, and optional row selection.
 
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
-use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle};
+use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle, IntoLabel};
 use crate::controls::control::IntoBinding;
 use crate::controls::row_selection::Selection;
 use crate::environment::EnvironmentValues;
@@ -126,7 +126,7 @@ type CellBuilder<T> = Rc<dyn Fn(&T) -> View>;
 
 /// One column specification of a [`Table`].
 pub struct TableColumn<T: 'static> {
-    title: String,
+    title: View,
     size: ColumnSize,
     alignment: HorizontalAlignment,
     resizable: bool,
@@ -136,9 +136,10 @@ pub struct TableColumn<T: 'static> {
 
 #[crate::dot_helpers]
 impl<T: 'static> TableColumn<T> {
-    pub fn new<V: IntoView>(title: impl Into<String>, cell: impl Fn(&T) -> V + 'static) -> Self {
+    /// A column with a title, or any view in its header, and `cell` for each row.
+    pub fn new<V: IntoView>(title: impl IntoLabel, cell: impl Fn(&T) -> V + 'static) -> Self {
         Self {
-            title: title.into(),
+            title: title.into_label(),
             size: ColumnSize {
                 width: Prop::Value(Length::Fill),
                 min: Prop::Value(LEAST_COLUMN),
@@ -630,7 +631,7 @@ struct TableShared {
     specs: Rc<Vec<ColumnLayoutSpec>>,
     /// The sizes of the columns, and the environment that they are read in.
     sizes: State<(Vec<ColumnSize>, EnvironmentValues)>,
-    titles: Vec<State<String>>,
+    titles: Vec<ViewSlot>,
     sort: Cell<Binding<Option<TableSort>>>,
     sort_version: State<u64>,
     layout_version: State<u64>,
@@ -759,10 +760,10 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
                 })
                 .collect(),
         );
-        let titles: Vec<State<String>> = self
+        let titles: Vec<ViewSlot> = self
             .columns
             .iter()
-            .map(|col| State::new(col.title.clone()))
+            .map(|col| ViewSlot::new(col.title.clone()))
             .collect();
 
         let rows_slot = ViewSlot::new(View::empty());
@@ -785,9 +786,8 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
         // Build sticky header cells with sort indicator and optional resize grip.
         let mut header_cells = Vec::with_capacity(self.columns.len());
         for (col_idx, (col, spec)) in self.columns.iter().zip(specs.iter()).enumerate() {
-            let title_state = titles[col_idx];
-            let title = Text::new(Prop::from_fn(move || title_state.get()))
-                .into_view()
+            let title = titles[col_idx]
+                .view()
                 .font(Font::platform(12.0, Weight::Semibold))
                 .foreground_style(ThemeColor::Secondary);
 
@@ -1001,9 +1001,7 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
         };
 
         for (col, title) in self.columns.iter().zip(shared.titles.iter()) {
-            if untrack(|| title.get()) != col.title {
-                title.set(col.title.clone());
-            }
+            title.update(&col.title);
         }
 
         // Told as a change in any case: a size can be read from the environment, which does not say what changed in it.

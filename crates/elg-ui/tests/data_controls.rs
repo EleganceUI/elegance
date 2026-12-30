@@ -412,6 +412,22 @@ fn bar() -> TableColumn<u32> {
     TableColumn::new("", |_| Rectangle.frame(Length::Fill, 10.0))
 }
 
+#[test]
+fn a_header_can_show_any_view() {
+    let window = bars(
+        vec![TableColumn::new(
+            Rectangle.fill(Color::BLACK).frame(13.0, 13.0),
+            |_: &u32| Text::new("cell"),
+        )],
+        200.0,
+    );
+    let icon = window
+        .shape_of(13.0, 13.0)
+        .expect("the view of the header is shown");
+
+    assert!(icon.y < 32.0, "{icon:?}");
+}
+
 /// How wide the columns of a table of `bars` are.
 fn column_widths(window: &Window) -> Vec<f32> {
     fn collect(window: &Window, id: ElementId, found: &mut Vec<f32>) {

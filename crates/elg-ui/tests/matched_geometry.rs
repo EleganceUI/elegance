@@ -1072,7 +1072,7 @@ impl PickerStyle for GlidingPickerStyle {
             .map(|(index, label)| {
                 let choose = picker.clone();
 
-                Button::new(Text::new(label.clone()), move || choose.select(index))
+                Button::new(label.clone(), move || choose.select(index))
                     .into_view()
                     .padding_insets(EdgeInsets::symmetric(10.0, 6.0))
                     .matched_geometry(index, &ns)

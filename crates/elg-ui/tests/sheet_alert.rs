@@ -162,6 +162,40 @@ fn an_alert_ignores_scrim_clicks_and_dismisses_on_escape_and_action() {
 }
 
 #[test]
+fn a_button_of_an_alert_can_show_any_view() {
+    let presented = State::new(true);
+    let confirmed = Rc::new(Cell::new(false));
+    let flag = confirmed.clone();
+    let content = Rectangle.fill(Color::WHITE).frame(400.0, 300.0).alert_with(
+        presented,
+        "Delete item?",
+        move |options| {
+            let flag = flag.clone();
+
+            options
+                .action(AlertAction::destructive(
+                    Rectangle.fill(Color::BLACK).frame(17.0, 17.0),
+                    move || flag.set(true),
+                ))
+                .motion(PopupMotion::none())
+        },
+    );
+    let mut window = layered(content);
+
+    step(&mut window);
+
+    let icon = window
+        .shape_of(17.0, 17.0)
+        .expect("the view of the button is shown");
+
+    click(&mut window, icon.x + 5.0, icon.y + 5.0);
+    step(&mut window);
+
+    assert!(confirmed.get());
+    assert!(!presented.get());
+}
+
+#[test]
 fn a_sheet_is_as_large_as_it_is_told() {
     let presented = State::new(true);
     let clicks = Rc::new(Cell::new(0));

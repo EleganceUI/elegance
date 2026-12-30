@@ -131,12 +131,12 @@ impl<P: IntoProp<f32>> ElgNew<(P,)> for Progress {
     }
 }
 
-impl<T, B, I, S> ElgNew<(B, I)> for Picker<T>
+impl<T, B, I, L> ElgNew<(B, I)> for Picker<T>
 where
     T: PartialEq + Clone + 'static,
     B: IntoBinding<T>,
-    I: IntoIterator<Item = (T, S)>,
-    S: Into<String>,
+    I: IntoIterator<Item = (T, L)>,
+    L: IntoLabel,
 {
     type Out = Picker<T>;
 
@@ -788,12 +788,12 @@ impl<T: Clone + PartialEq + 'static> ChildrenExt for Table<T> {
 }
 
 /// `TableColumn("Title", |row: &T| ...)` inside a `Table`.
-impl<T: 'static, S: Into<String>, V: IntoView, F: Fn(&T) -> V + 'static> ElgNew<(S, F)>
+impl<T: 'static, L: IntoLabel, V: IntoView, F: Fn(&T) -> V + 'static> ElgNew<(L, F)>
     for TableColumn<T>
 {
     type Out = TableColumn<T>;
 
-    fn elg_new((title, cell): (S, F)) -> TableColumn<T> {
+    fn elg_new((title, cell): (L, F)) -> TableColumn<T> {
         TableColumn::new(title, cell)
     }
 }
