@@ -496,7 +496,11 @@ pub struct DateRangePicker(DatePickerNode);
 #[crate::dot_helpers]
 impl DatePicker {
     pub fn new(label: impl IntoLabel, selection: impl IntoDateBinding) -> Self {
-        Self::unlabeled(selection).labeled(label)
+        let mut picker = Self::unlabeled(selection);
+
+        picker.0.label = Some(label.into_label());
+
+        picker
     }
 
     pub fn unlabeled(selection: impl IntoDateBinding) -> Self {
@@ -518,7 +522,11 @@ impl DatePicker {
 #[crate::dot_helpers]
 impl DateRangePicker {
     pub fn new(label: impl IntoLabel, selection: impl IntoDateRangeBinding) -> Self {
-        Self::unlabeled(selection).labeled(label)
+        let mut picker = Self::unlabeled(selection);
+
+        picker.0.label = Some(label.into_label());
+
+        picker
     }
 
     pub fn unlabeled(selection: impl IntoDateRangeBinding) -> Self {
@@ -567,14 +575,6 @@ macro_rules! date_picker_options {
             /// Overrides the style of this picker.
             pub fn style(mut self, style: impl DatePickerStyle) -> Self {
                 self.0.style = Some(AnyDatePickerStyle::new(style));
-
-                self
-            }
-        }
-
-        impl $picker {
-            fn labeled(mut self, label: impl IntoLabel) -> Self {
-                self.0.label = Some(label.into_label());
 
                 self
             }
