@@ -86,6 +86,12 @@ fn the_axes_of_a_scroll_view_are_a_dot_value() {
 
 #[test]
 fn the_fit_of_a_scroll_view_is_a_dot_value() {
+    let log = elg! {
+        ScrollView(anchor: .bottom, indicators: .always) { Rectangle().frame(10, 400) }
+    };
+
+    assert_eq!(size_of(log.into_view()), (200.0, 300.0));
+
     let ideal = elg! { ScrollView(fit: .ideal) { Rectangle().frame(10, 40) } };
     let fill = elg! { ScrollView(fit: .fill) { Rectangle().frame(10, 40) } };
     let hug = elg! { ScrollView(fit: .hug) { Rectangle().frame(10, 40) } };

@@ -1,7 +1,7 @@
 //! The scroll view: content that is larger than the room it has, shown through it and moved by the
 //! wheel, the keys, the scroll bars, and what takes focus.
 
-use crate::environment::prop::{IntoProp, Prop};
+use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::callback;
 use crate::events::target::{EventBinding, HandlerRef};
@@ -22,7 +22,7 @@ use elg_animation::{
     layout_animation, rubber_band, unrubber_band,
 };
 use elg_geometry::{Axis, CornerRadii, Point, ProposedSize, Rect, Size};
-use elg_paint::{Color, ShapeStyle};
+use elg_paint::{Color, ShapeStyle, UnitPoint};
 use elg_platform::{GesturePhase, Key, PointerButton, PointerSource};
 use elg_reactive::{DeferEffects, State, untrack, without_scope};
 use elg_render::display::{Command, RectCommand, Scroll};
@@ -155,10 +155,10 @@ impl std::fmt::Debug for ScrollSnapBehavior {
 /// What a scroll position was asked to do.
 #[derive(Debug, Clone, PartialEq)]
 enum Request {
-    Top,
+    Start,
     End,
     Offset(Point),
-    /// The item of a list with this key to the top, or only into sight.
+    /// The item of a list with this key to a place in the view.
     Item {
         key: ItemKey,
         to: ItemPlace,
@@ -169,11 +169,53 @@ enum Request {
 /// Where in the view an item is scrolled to.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ItemPlace {
-    Top,
+    At(ScrollToOptions),
     /// Where the view starts this far past the start of the item.
     Past(f32),
-    /// Where it is in sight with the least scrolling.
-    InSight,
+}
+
+/// Where in a scroll view [`ScrollPosition::scroll_to_with`] puts an item, along the axis that the view scrolls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScrollAlignment {
+    /// At the start of the view: the top, or the leading edge of one that scrolls sideways.
+    #[default]
+    Start,
+    /// In the middle.
+    Center,
+    /// At the end of the view.
+    End,
+    /// No further than it takes for the item to be in sight, and nowhere if it is: for a row that was chosen from
+    /// elsewhere, or with the keys. One that is longer than the view goes to the start.
+    Nearest,
+}
+
+/// Where in the view an item goes that [`ScrollPosition::scroll_to_with`] scrolls to.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ScrollToOptions {
+    align: ScrollAlignment,
+    margin: Option<f32>,
+}
+
+#[crate::dot_helpers]
+impl ScrollToOptions {
+    /// Where in the view the item goes; to the start of it by default.
+    pub fn align(mut self, align: impl Into<ScrollAlignment>) -> Self {
+        self.align = align.into();
+
+        self
+    }
+
+    /// How much room is left between the item and the edge of the view that it goes to, such as for a header that
+    /// covers the edge. None by default, and 8 points with [`ScrollAlignment::Nearest`].
+    pub fn margin(mut self, margin: impl Number) -> Self {
+        self.margin = Some(margin.to_f32()).filter(|margin| margin.is_finite());
+
+        self
+    }
+
+    fn margin_or(self, usual: f32) -> f32 {
+        self.margin.unwrap_or(usual)
+    }
 }
 
 /// How far the scroll view is with aiming at an item of a lazy list, which moves as the sizes of the items above it
@@ -313,11 +355,9 @@ impl ScrollInfo for RefCell<ScrollState> {
         } else {
             state.target.x
         };
-        // At the start, items put before the first one come into view and do not push it down.
-        let stays = !state.scrolls(axis)
-            || current <= 0.5
-            // Following the end instead.
-            || is_vertical && state.sticks_to_end && state.pinned;
+        // At the start, items put before the first one come into view and do not push it down. One that is held at its
+        // anchor goes with that instead.
+        let stays = !state.scrolls(axis) || current <= 0.5 || state.goes_with_anchor(axis);
         let state = &mut *state;
         let (cut, target, offset, raw_touch_offset, motion, overscroll) = if is_vertical {
             (
@@ -382,7 +422,7 @@ impl ScrollInfo for RefCell<ScrollState> {
 
             state.request = Some(Request::Item {
                 key: key.clone(),
-                to: ItemPlace::InSight,
+                to: ItemPlace::At(ScrollToOptions::default().align(ScrollAlignment::Nearest)),
                 aim: Aim::START,
             });
             state.glide = Some(Rc::new(reveal_glide()));
@@ -476,9 +516,16 @@ struct Target {
 struct Place {
     /// A view had the position, and was laid out.
     is_known: bool,
-    /// It was scrolled to the end.
-    is_at_end: bool,
+    /// Where it was at its anchor, along each axis.
+    at_anchor: AtAnchor,
     row: Option<RowAtStart>,
+}
+
+/// Whether a scroll view is where its anchor has it, along each axis, so that it goes with that as the content changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct AtAnchor {
+    x: bool,
+    y: bool,
 }
 
 /// The row of a lazy list that a scroll view starts in. The offset alone does not find it again: a list that is made
@@ -520,10 +567,10 @@ impl ScrollPosition {
         Self::default()
     }
 
-    /// Scrolls to the top, keeping the horizontal offset. It is done in the next layout of the scroll
-    /// view; before it is built, in its first.
+    /// Scrolls to the top, keeping the horizontal offset, or to the leading edge in a view that only scrolls sideways.
+    /// It is done in the next layout of the scroll view; before it is built, in its first.
     pub fn scroll_to_top(&self) {
-        self.ask(Request::Top);
+        self.ask(Request::Start);
     }
 
     /// Scrolls the item of a list inside it, which has this key, to the top: of a lazy list, or of a
@@ -531,24 +578,27 @@ impl ScrollPosition {
     /// both ways goes across no further than it takes for an item of a [`ForEach`](crate::ForEach) to be in sight, and
     /// stays where it is for one of a lazy list.
     pub fn scroll_to(&self, key: impl IntoItemKey) {
-        self.ask_for_item(key, ItemPlace::Top);
+        self.scroll_to_with(key, |options| options);
     }
 
-    /// Scrolls no further than it takes for the item with this key to be in sight, and not at all where it is: for the
-    /// row that was chosen from elsewhere, or with the keys. The items are those of [`scroll_to`](Self::scroll_to).
-    pub fn reveal(&self, key: impl IntoItemKey) {
-        self.ask_for_item(key, ItemPlace::InSight);
-    }
-
-    fn ask_for_item(&self, key: impl IntoItemKey, to: ItemPlace) {
+    /// The same, to elsewhere in the view: the middle, the end, or no further than it takes for the item to be in sight.
+    ///
+    /// ```ignore
+    /// scroll.scroll_to_with(row.id, |o| o.align(ScrollAlignment::Nearest));
+    /// ```
+    pub fn scroll_to_with(
+        &self,
+        key: impl IntoItemKey,
+        options: impl FnOnce(ScrollToOptions) -> ScrollToOptions,
+    ) {
         self.ask(Request::Item {
             key: key.into_item_key(),
-            to,
+            to: ItemPlace::At(options(ScrollToOptions::default())),
             aim: Aim::START,
         });
     }
 
-    /// Scrolls to the end, keeping the horizontal offset.
+    /// Scrolls to the end, keeping the horizontal offset, or to the trailing edge in a view that only scrolls sideways.
     pub fn scroll_to_end(&self) {
         self.ask(Request::End);
     }
@@ -630,10 +680,10 @@ impl ScrollPosition {
         state.target = offset;
         state.offset_x.set(offset.x, None);
         state.offset_y.set(offset.y, None);
-        state.pinned = target.place.is_at_end;
+        state.at_anchor = target.place.at_anchor;
 
-        // One that follows the end goes on with that.
-        if target.request.is_some() || state.sticks_to_end && state.pinned {
+        // One that is held at its anchor goes on with that.
+        if target.request.is_some() || state.goes_with_anchor(state.main_axis()) {
             return;
         }
 
@@ -656,8 +706,8 @@ type MetricsCallback = Rc<dyn Fn(&ScrollMetrics)>;
 pub struct ScrollView {
     content: View,
     axes: ScrollAxes,
-    shows_indicators: Prop<bool>,
-    sticks_to_end: Prop<bool>,
+    indicators: Prop<ScrollIndicators>,
+    anchor: Prop<UnitPoint>,
     position: Option<ScrollPosition>,
     snap_behavior: ScrollSnapBehavior,
     on_phase_change: Option<PhaseCallback>,
@@ -679,6 +729,16 @@ pub enum ScrollFit {
     Hug,
 }
 
+/// When the scroll bars of a [`ScrollView`] show, along the axes where there is more than fits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScrollIndicators {
+    /// While it scrolls, or the pointer is over it.
+    #[default]
+    Automatic,
+    Always,
+    Never,
+}
+
 #[crate::dot_helpers]
 impl ScrollView {
     /// A scroll view that scrolls up and down.
@@ -686,8 +746,8 @@ impl ScrollView {
         Self {
             content: content.into_view(),
             axes: ScrollAxes::Vertical,
-            shows_indicators: Prop::Value(true),
-            sticks_to_end: Prop::Value(false),
+            indicators: Prop::Value(ScrollIndicators::Automatic),
+            anchor: Prop::Value(UnitPoint::TOP_LEADING),
             position: None,
             snap_behavior: ScrollSnapBehavior::None,
             on_phase_change: None,
@@ -719,17 +779,19 @@ impl ScrollView {
         self
     }
 
-    /// Whether scroll bars show, while it scrolls or the pointer is over it; they do by default.
-    pub fn shows_indicators(mut self, shows: impl IntoProp<bool>) -> Self {
-        self.shows_indicators = shows.into_prop();
+    /// When the scroll bars show: while it scrolls or the pointer is over it by default.
+    pub fn indicators(mut self, indicators: impl IntoProp<ScrollIndicators>) -> Self {
+        self.indicators = indicators.into_prop();
 
         self
     }
 
-    /// For logs: it starts at the end, and while it is scrolled to the end it stays there as the
-    /// content grows, without animating. Scrolled back, it stays where it is.
-    pub fn sticks_to_end(mut self, sticks: impl IntoProp<bool>) -> Self {
-        self.sticks_to_end = sticks.into_prop();
+    /// Where it starts, and what it holds on to as the content or the view changes size: the bottom for a log or a
+    /// chat, the center for a canvas. By default it is the top leading corner. It stays there without animating, or
+    /// glides with the animation that the size changed in. Scrolled elsewhere, it stays where it is, until it is
+    /// scrolled back.
+    pub fn anchor(mut self, anchor: impl IntoProp<UnitPoint>) -> Self {
+        self.anchor = anchor.into_prop();
 
         self
     }
@@ -778,8 +840,8 @@ impl BasicView for ScrollView {}
 struct ScrollState {
     axes: ScrollAxes,
     fit: ScrollFit,
-    shows_indicators: bool,
-    sticks_to_end: bool,
+    shows_bars: ScrollIndicators,
+    anchor: UnitPoint,
     snap_behavior: ScrollSnapBehavior,
     /// Where it was laid out, and the size of the content then.
     viewport: Rect,
@@ -799,8 +861,7 @@ struct ScrollState {
     offset_y: Animated<f32>,
     /// How opaque the scroll bars are.
     indicators: Animated<f32>,
-    /// It is scrolled to the end, so that a view that sticks to it goes with it.
-    pinned: bool,
+    at_anchor: AtAnchor,
     hovered: bool,
     /// The scroll bar being dragged, and where the press was and the offset then.
     dragging: Option<Axis>,
@@ -855,6 +916,39 @@ impl ScrollState {
         } else {
             Axis::Horizontal
         }
+    }
+
+    /// Where its anchor has it, in content that can be scrolled as far as `max`.
+    fn offset_at_anchor(&self, max: Point) -> Point {
+        let along = |part: f32, max: f32| {
+            if part.is_nan() {
+                0.0
+            } else {
+                part.clamp(0.0, 1.0) * max
+            }
+        };
+
+        Point::new(along(self.anchor.x, max.x), along(self.anchor.y, max.y))
+    }
+
+    /// Notes whether `offset`, where it was moved to, is where its anchor has it.
+    fn note_anchor(&mut self, offset: Point, max: Point) {
+        let anchored = self.offset_at_anchor(max);
+
+        self.at_anchor = AtAnchor {
+            x: (offset.x - anchored.x).abs() <= 0.5,
+            y: (offset.y - anchored.y).abs() <= 0.5,
+        };
+    }
+
+    /// Whether it moves along `axis` as the content changes size, to stay where its anchor has it. At the start there is
+    /// nothing to move for.
+    fn goes_with_anchor(&self, axis: Axis) -> bool {
+        self.scrolls(axis)
+            && match axis {
+                Axis::Horizontal => self.at_anchor.x && self.anchor.x > 0.0,
+                Axis::Vertical => self.at_anchor.y && self.anchor.y > 0.0,
+            }
     }
 
     /// How far the content can be scrolled along each axis.
@@ -939,7 +1033,7 @@ impl ScrollState {
         self.target = clamped;
         self.offset_x.set(clamped.x, None);
         self.offset_y.set(clamped.y, None);
-        self.pinned = clamped.y >= max.y - 0.5;
+        self.note_anchor(clamped, max);
         self.tell_offset();
 
         if self.motion_x.is_active() || self.motion_y.is_active() {
@@ -988,8 +1082,7 @@ impl ScrollState {
         if self.touch_scrolling {
             self.raw_touch_offset = target;
         }
-        // At the end: it follows the end as the content grows.
-        self.pinned = target.y >= max.y - 0.5;
+        self.note_anchor(target, max);
         self.tell_offset();
 
         true
@@ -1085,7 +1178,7 @@ impl ScrollState {
                 let mut target = position.target.borrow_mut();
 
                 target.place.is_known = true;
-                target.place.is_at_end = self.pinned;
+                target.place.at_anchor = self.at_anchor;
 
                 (
                     target.offset,
@@ -1128,6 +1221,15 @@ impl ScrollState {
         }
     }
 
+    /// How opaque the bars are now.
+    fn bars_opacity(&self) -> f32 {
+        match self.shows_bars {
+            ScrollIndicators::Automatic => self.indicators.current().clamp(0.0, 1.0),
+            ScrollIndicators::Always => 1.0,
+            ScrollIndicators::Never => 0.0,
+        }
+    }
+
     fn show_indicators(&mut self) {
         self.indicators.set(1.0, None);
     }
@@ -1157,7 +1259,10 @@ impl ScrollState {
             (viewport.width, self.content_size.width)
         };
 
-        if !self.shows_indicators || !self.scrolls(axis) || content <= view + 0.5 {
+        if self.shows_bars == ScrollIndicators::Never
+            || !self.scrolls(axis)
+            || content <= view + 0.5
+        {
             return None;
         }
 
@@ -1227,7 +1332,7 @@ impl ScrollState {
     /// The scroll bar a point is on, if the bars show.
     fn thumb_at(&self, point: Point, viewport: Rect) -> Option<Axis> {
         // Bars that are hidden do not take clicks from the content.
-        if !self.hovered && self.indicators.current() < 0.05 {
+        if !self.hovered && self.bars_opacity() < 0.05 {
             return None;
         }
 
@@ -1246,9 +1351,13 @@ impl ScrollState {
         else {
             return;
         };
+        let along = |to: Point| match self.main_axis() {
+            Axis::Vertical => Point::new(self.target.x, to.y),
+            Axis::Horizontal => Point::new(to.x, self.target.y),
+        };
         let offset = match request {
-            Request::Top => Point::new(self.target.x, 0.0),
-            Request::End => Point::new(self.target.x, self.max_offset().y),
+            Request::Start => along(Point::default()),
+            Request::End => along(self.max_offset()),
             Request::Offset(offset) => offset,
             Request::Item { .. } => return,
         };
@@ -1259,12 +1368,12 @@ impl ScrollState {
         self.fade_indicators();
     }
 
-    /// The offset nearest to where the view is heading that has `place`, which is in the content, in sight with a margin,
-    /// or its start where it is longer than the view.
-    fn offset_that_shows(&self, place: Rect) -> Point {
+    /// The offset nearest to where the view is heading that has `place`, which is in the content, in sight with `margin`
+    /// around it, or its start where it is longer than the view.
+    fn offset_that_shows(&self, place: Rect, margin: f32) -> Point {
         let fit = |start: f32, length: f32, view: f32, current: f32| {
-            let start = start - REVEAL_MARGIN;
-            let length = length + 2.0 * REVEAL_MARGIN;
+            let start = start - margin;
+            let length = length + 2.0 * margin;
 
             if start < current || length > view {
                 start
@@ -1290,7 +1399,7 @@ impl ScrollState {
     /// The same for an item that is found on the way along another axis: one that is longer than the view stays where it is
     /// as soon as some of it is in sight.
     fn offset_that_finds(&self, place: Rect) -> Point {
-        let shows = self.offset_that_shows(place);
+        let shows = self.offset_that_shows(place, REVEAL_MARGIN);
         let find = |start: f32, length: f32, view: f32, current: f32, shows: f32| {
             let is_seen = start < current + view && start + length > current;
 
@@ -1319,10 +1428,24 @@ impl ScrollState {
         aim: Aim,
         glide: Option<&Animation>,
     ) -> bool {
+        // Where the view starts `past` the start of the item, and `part` of what the item is longer than the view.
+        let view = self.viewport;
+        let from = |past: f32, part: f32| {
+            Point::new(
+                place.x + past + (place.width - view.width) * part,
+                place.y + past + (place.height - view.height) * part,
+            )
+        };
         let wanted = match to {
-            ItemPlace::Top => Point::new(place.x, place.y),
-            ItemPlace::Past(past) => Point::new(place.x + past, place.y + past),
-            ItemPlace::InSight => self.offset_that_shows(place),
+            ItemPlace::Past(past) => from(past, 0.0),
+            ItemPlace::At(options) => match options.align {
+                ScrollAlignment::Start => from(-options.margin_or(0.0), 0.0),
+                ScrollAlignment::Center => from(0.0, 0.5),
+                ScrollAlignment::End => from(options.margin_or(0.0), 1.0),
+                ScrollAlignment::Nearest => {
+                    self.offset_that_shows(place, options.margin_or(REVEAL_MARGIN))
+                }
+            },
         };
         let target = match axis {
             Axis::Vertical => Point::new(across.x, wanted.y),
@@ -1334,7 +1457,10 @@ impl ScrollState {
             self.scroll_to(target, glide)
         };
 
-        if moved || to == ItemPlace::Top {
+        let is_told =
+            matches!(to, ItemPlace::At(options) if options.align != ScrollAlignment::Nearest);
+
+        if moved || is_told {
             self.show_indicators();
             self.fade_indicators();
         }
@@ -1347,7 +1473,7 @@ impl ScrollState {
     fn reveal(&mut self, rect: Rect) -> bool {
         let offset = self.offset();
         let place = rect.translated(offset.x - self.viewport.x, offset.y - self.viewport.y);
-        let target = self.offset_that_shows(place);
+        let target = self.offset_that_shows(place, REVEAL_MARGIN);
         let moved = self.scroll_to(target, Some(&reveal_glide()));
 
         if moved {
@@ -1752,8 +1878,8 @@ impl ViewNode for ScrollView {
         let state: Shared = Rc::new(RefCell::new(ScrollState {
             axes: self.axes,
             fit: self.fit,
-            shows_indicators: true,
-            sticks_to_end: false,
+            shows_bars: ScrollIndicators::Automatic,
+            anchor: UnitPoint::TOP_LEADING,
             snap_behavior: self.snap_behavior.clone(),
             viewport: Rect::default(),
             drawn_viewport: Rect::default(),
@@ -1762,7 +1888,7 @@ impl ViewNode for ScrollView {
             offset_x: Animated::new(0.0),
             offset_y: Animated::new(0.0),
             indicators: Animated::new(0.0),
-            pinned: true,
+            at_anchor: AtAnchor { x: true, y: true },
             hovered: false,
             dragging: None,
             drag_start: Point::default(),
@@ -1808,8 +1934,8 @@ impl ViewNode for ScrollView {
 
             let mut state = state.borrow_mut();
 
-            // Known before the position gives it its place, which is not that of the end for one that is not to be there.
-            state.sticks_to_end = untrack(|| self.sticks_to_end.get(context.environment()));
+            // Known before the position gives it its place, which need not be that of its anchor.
+            state.anchor = untrack(|| self.anchor.get(context.environment()));
             position.resume(&mut state);
         }
 
@@ -1854,10 +1980,10 @@ impl ViewNode for ScrollView {
 
         context.bind_as(
             id,
-            "shows_indicators",
-            self.shows_indicators.clone(),
+            "indicators",
+            self.indicators.clone(),
             |element: &mut ScrollElement, shows| {
-                element.state.borrow_mut().shows_indicators = shows;
+                element.state.borrow_mut().shows_bars = shows;
 
                 Change::Paint
             },
@@ -1865,16 +1991,23 @@ impl ViewNode for ScrollView {
 
         context.bind_as(
             id,
-            "sticks_to_end",
-            self.sticks_to_end.clone(),
-            |element: &mut ScrollElement, sticks| {
+            "anchor",
+            self.anchor.clone(),
+            |element: &mut ScrollElement, anchor| {
                 let mut state = element.state.borrow_mut();
 
-                if state.sticks_to_end == sticks {
+                if state.anchor == anchor {
                     return Change::None;
                 }
 
-                state.sticks_to_end = sticks;
+                state.anchor = anchor;
+
+                // One that is laid out does not go there, unless it is there.
+                if state.viewport != Rect::default() {
+                    let (target, max) = (state.target, state.max_offset());
+
+                    state.note_anchor(target, max);
+                }
 
                 Change::Layout
             },
@@ -2003,13 +2136,12 @@ impl ViewNode for ScrollView {
             }
         }
 
-        let mut ok = context.rebind::<ScrollElement, bool>(
+        let mut ok = context.rebind::<ScrollElement, ScrollIndicators>(
             id,
-            "shows_indicators",
-            self.shows_indicators.clone(),
+            "indicators",
+            self.indicators.clone(),
         );
-        ok &=
-            context.rebind::<ScrollElement, bool>(id, "sticks_to_end", self.sticks_to_end.clone());
+        ok &= context.rebind::<ScrollElement, UnitPoint>(id, "anchor", self.anchor.clone());
 
         if !ok {
             return false;
@@ -2271,18 +2403,34 @@ impl ElementKind for ScrollElement {
                 state.overscroll = Some(overscroll);
             }
 
-            // Following the end, which moved: go with it (unless actively dragging by touch).
-            if !state.touch_scrolling
-                && state.sticks_to_end
-                && state.pinned
-                && state.scrolls(Axis::Vertical)
-                && state.target.y != max.y
-            {
-                state.target.y = max.y;
+            // Where its anchor has it moved: go with it (unless actively dragging by touch).
+            if !state.touch_scrolling {
+                let anchored = state.offset_at_anchor(max);
+                let animation = layout_animation();
+                let go = |target: &mut f32, offset: &mut Animated<f32>, to: f32| {
+                    if *target == to {
+                        return;
+                    }
 
-                match layout_animation() {
-                    Some(animation) => state.offset_y.set(max.y, Some(&animation)),
-                    None => state.offset_y.retarget(max.y),
+                    *target = to;
+
+                    match &animation {
+                        Some(animation) => offset.set(to, Some(animation)),
+                        None => offset.retarget(to),
+                    }
+                };
+                let (goes_x, goes_y) = (
+                    state.goes_with_anchor(Axis::Horizontal),
+                    state.goes_with_anchor(Axis::Vertical),
+                );
+                let state = &mut *state;
+
+                if goes_x {
+                    go(&mut state.target.x, &mut state.offset_x, anchored.x);
+                }
+
+                if goes_y {
+                    go(&mut state.target.y, &mut state.offset_y, anchored.y);
                 }
             }
 
@@ -2410,7 +2558,7 @@ impl ElementKind for ScrollElement {
             list.animating = true;
         }
 
-        let visibility = state.indicators.current().clamp(0.0, 1.0);
+        let visibility = state.bars_opacity();
 
         if visibility <= 0.0 {
             return;
@@ -3287,7 +3435,7 @@ impl EventHandler for ScrollHandler {
                     state.target = clamped;
                     state.offset_x.set(clamped.x, None);
                     state.offset_y.set(clamped.y, None);
-                    state.pinned = clamped.y >= max.y - 0.5;
+                    state.note_anchor(clamped, max);
                     state.sync_observation(now);
 
                     EventResult {

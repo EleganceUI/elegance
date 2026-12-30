@@ -40,8 +40,9 @@ use elg_ui::{
     ColorScheme, ContentMode, CoordinateSpace, DragActivation, DragAxis, FloatingAlignment,
     FloatingBoundary, FloatingEdge, FloatingOverflow, Font, GesturePriority, ImageInterpolation,
     ImageRenderingMode, LayoutAxes, Length, MatchedGeometryProperties, PointerStyle, Prop,
-    ScrollAxes, ScrollFit, ScrollSnapBehavior, StrokePaintOrder, TabPlacement, TextAlignment,
-    ThemeBlur, ThemeColor, TruncationMode, Weight, WindowControlsStyle,
+    ScrollAlignment, ScrollAxes, ScrollFit, ScrollIndicators, ScrollSnapBehavior, StrokePaintOrder,
+    TabPlacement, TextAlignment, ThemeBlur, ThemeColor, TruncationMode, Weight,
+    WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -170,6 +171,7 @@ dots! {
         UnitPoint => UnitPoint::CENTER,
         FloatingAlignment => FloatingAlignment::Center,
         StrokeAlignment => StrokeAlignment::Center,
+        ScrollAlignment => ScrollAlignment::Center,
     }
     trailing {
         HorizontalAlignment => HorizontalAlignment::Trailing,
@@ -235,8 +237,15 @@ dots! {
     i420 { PixelFormat => PixelFormat::I420 }
 
     // Floating content (popovers, menus, tooltips).
-    start { FloatingAlignment => FloatingAlignment::Start }
-    end { FloatingAlignment => FloatingAlignment::End, Key => Key::End }
+    start {
+        FloatingAlignment => FloatingAlignment::Start,
+        ScrollAlignment => ScrollAlignment::Start,
+    }
+    end {
+        FloatingAlignment => FloatingAlignment::End,
+        Key => Key::End,
+        ScrollAlignment => ScrollAlignment::End,
+    }
     clamp { FloatingOverflow => FloatingOverflow::Clamp }
     flip { FloatingOverflow => FloatingOverflow::Flip }
     window {
@@ -262,7 +271,10 @@ dots! {
         ScrollFit => ScrollFit::Fill,
         Length => Length::Fill,
     }
-    nearest { ImageInterpolation => ImageInterpolation::Nearest }
+    nearest {
+        ImageInterpolation => ImageInterpolation::Nearest,
+        ScrollAlignment => ScrollAlignment::Nearest,
+    }
     original { ImageRenderingMode => ImageRenderingMode::Original }
     template { ImageRenderingMode => ImageRenderingMode::Template }
 
@@ -398,7 +410,14 @@ dots! {
     oklch { ColorSpace => ColorSpace::Oklch }
 
     // Pointer shapes and accessibility roles; the names several of them have are in one place.
-    automatic { PointerStyle => PointerStyle::Automatic, WindowControlsStyle => WindowControlsStyle::Automatic, DragActivation => DragActivation::Automatic }
+    automatic {
+        PointerStyle => PointerStyle::Automatic,
+        WindowControlsStyle => WindowControlsStyle::Automatic,
+        DragActivation => DragActivation::Automatic,
+        ScrollIndicators => ScrollIndicators::Automatic,
+    }
+    always { ScrollIndicators => ScrollIndicators::Always }
+    never { ScrollIndicators => ScrollIndicators::Never }
     immediate { DragActivation => DragActivation::Immediate }
     long_press { DragActivation => DragActivation::LongPress }
     traffic_lights { WindowControlsStyle => WindowControlsStyle::TrafficLights }

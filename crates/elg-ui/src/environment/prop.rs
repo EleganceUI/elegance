@@ -4,13 +4,14 @@ use crate::environment::EnvironmentValues;
 use crate::events::focus_ring::FocusRingStyle;
 use crate::events::{HoverDelay, PointerStyle};
 use crate::layout::frame::Length;
+use crate::scroll::ScrollIndicators;
 use crate::styles::theme::{ColorScheme, Theme, ThemeColor};
 use crate::styles::tokens::{ShadowToken, TokenSet};
 use crate::text::font::{Font, Weight};
 use elg_geometry::{BorderWidth, CornerRadii, EdgeInsets, Rect, Size, Transform2D};
 use elg_paint::{
     AngularGradient, BackdropFill, Color, EllipticalGradient, LinearGradient, RadialGradient,
-    Shadow, ShapeStyle, TextShadow, TextStroke,
+    Shadow, ShapeStyle, TextShadow, TextStroke, UnitPoint,
 };
 use elg_platform::LiveRegion;
 use elg_reactive::{Binding, Computed, Signal, State};
@@ -210,6 +211,8 @@ closure_props!(
     Option<f32>,
     BorderWidth,
     LiveRegion,
+    UnitPoint,
+    ScrollIndicators,
 );
 
 /// A closure that returns anything that is text: `Text(move || if on { "on" } else { "off" })`.

@@ -11,8 +11,8 @@ use elg_platform::Key;
 use elg_reactive::{Scope, State, batch, computed, effect};
 use elg_render::display::{Command, RectCommand};
 use elg_ui::{
-    ForEach, LayoutExt, LazyHStack, LazyVStack, Placement, ScrollPosition, ScrollView,
-    StackSeparators, View,
+    ForEach, LayoutExt, LazyHStack, LazyVStack, Placement, ScrollAlignment, ScrollPosition,
+    ScrollView, StackSeparators, View,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -761,7 +761,7 @@ fn a_row_is_brought_into_sight_with_the_least_scrolling_and_stays_where_it_is_in
     );
 
     // Below what shows: at the end of the view, with the room of 8 that a row gets.
-    position.reveal(500);
+    position.scroll_to_with(500, |o| o.align(ScrollAlignment::Nearest));
     settle(&mut window);
 
     let end = 501.0 * 20.0 + 8.0 - 100.0;
@@ -770,14 +770,14 @@ fn a_row_is_brought_into_sight_with_the_least_scrolling_and_stays_where_it_is_in
 
     // One that is in sight, and a key that is not in the list.
     for key in [498, 5000] {
-        position.reveal(key);
+        position.scroll_to_with(key, |o| o.align(ScrollAlignment::Nearest));
         settle(&mut window);
 
         assert!(near(scrolled(&window).y, end), "{key}");
     }
 
     // Above it: at the start of the view.
-    position.reveal(400);
+    position.scroll_to_with(400, |o| o.align(ScrollAlignment::Nearest));
     settle(&mut window);
 
     assert!(near(scrolled(&window).y, 400.0 * 20.0 - 8.0));
@@ -785,11 +785,46 @@ fn a_row_is_brought_into_sight_with_the_least_scrolling_and_stays_where_it_is_in
 }
 
 #[test]
+fn a_row_that_is_not_made_yet_goes_to_the_middle_and_the_end_of_the_view() {
+    // The estimate is 44, and the rows are 80 high: they move as they are made.
+    for (align, start) in [
+        (ScrollAlignment::Center, 60.0),
+        (ScrollAlignment::End, 120.0),
+    ] {
+        let position = ScrollPosition::new();
+        let mut window = Window::sized(
+            ScrollView::new(
+                LazyVStack::new(ForEach::new(
+                    (0..500).collect::<Vec<i32>>(),
+                    |item| *item,
+                    |item| square().frame(if *item == 300 { 10.0 } else { 20.0 }, 80.0),
+                ))
+                .spacing(0.0),
+            )
+            .position(position.clone()),
+            20.0,
+            200.0,
+        );
+
+        position.scroll_to_with(300, |o| o.align(align));
+        settle(&mut window);
+
+        let row = rects(&window)
+            .into_iter()
+            .find(|rect| rect.rect.width == 10.0)
+            .expect("the row is made");
+        let top = row.rect.y - scrolled(&window).y;
+
+        assert!(near(top, start), "{align:?} {top}");
+    }
+}
+
+#[test]
 fn a_row_that_is_longer_than_was_estimated_is_brought_into_sight_before_the_list_is_built() {
     // The estimate is 44: by that the row would be in sight.
     let position = ScrollPosition::new();
 
-    position.reveal(3);
+    position.scroll_to_with(3, |o| o.align(ScrollAlignment::Nearest));
 
     let items: Vec<i32> = (0..100).collect();
     let mut window = Window::sized(
@@ -817,7 +852,7 @@ fn a_row_that_is_longer_than_was_estimated_is_brought_into_sight_before_the_list
 fn a_view_that_a_person_scrolls_is_not_taken_back_to_the_row_that_was_asked_for() {
     let asks: [fn(&ScrollPosition); 2] = [
         |position| position.scroll_to(500),
-        |position| position.reveal(500),
+        |position| position.scroll_to_with(500, |o| o.align(ScrollAlignment::Nearest)),
     ];
 
     for ask in asks {

@@ -236,8 +236,8 @@ pub use router::{
     route_helpers,
 };
 pub use scroll::{
-    ScrollAxes, ScrollFit, ScrollMetrics, ScrollPhase, ScrollPosition, ScrollSnapBehavior,
-    ScrollSnapRequest, ScrollView,
+    ScrollAlignment, ScrollAxes, ScrollFit, ScrollIndicators, ScrollMetrics, ScrollPhase,
+    ScrollPosition, ScrollSnapBehavior, ScrollSnapRequest, ScrollToOptions, ScrollView,
 };
 pub use split::{HSplitView, PaneSize, PaneSizeOptions, SplitViewOptions, VSplitView};
 pub use stacks::flow::{HFlow, HFlowLayout, VFlow, VFlowLayout};
