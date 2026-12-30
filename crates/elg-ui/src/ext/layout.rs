@@ -14,7 +14,7 @@ use crate::layout::modifiers::{
     PaddingOptions, sized_by_ratio,
 };
 use crate::layout::size_observer::Observed;
-use crate::{ContentMode, IntoProp, Number, Prop, View};
+use crate::{ContentMode, IntoProp, Prop, View};
 use elg_geometry::{EdgeInsets, Edges, PixelSize, Rect};
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -137,11 +137,12 @@ pub trait LayoutExt<Out = Self>: Sized {
     }
 
     /// Sizes the view at an aspect ratio: width divided by height, or with `None` that of the
-    /// view's ideal size.
+    /// view's ideal size. It can follow state, and the view glides to its size as that changes in an animation.
     ///
-    /// Panics with a usage error when the ratio is not positive and finite.
-    fn aspect_ratio(self, ratio: impl Number, mode: impl Into<ContentMode>) -> Out {
-        self.add_layout(sized_by_ratio(Some(ratio.to_f32()), mode.into()))
+    /// Panics with a usage error when the ratio is not positive and finite. One that follows state is that of the
+    /// view's ideal size while it is not.
+    fn aspect_ratio(self, ratio: impl IntoProp<f32>, mode: impl Into<ContentMode>) -> Out {
+        self.add_layout(sized_by_ratio(Some(ratio.into_prop()), mode.into()))
     }
 
     /// An aspect ratio as `options` say, where the ratio is the view's own (an image's) unless it is

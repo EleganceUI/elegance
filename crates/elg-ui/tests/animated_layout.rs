@@ -8,7 +8,10 @@ use elg_animation::{
 };
 use elg_geometry::Rect;
 use elg_reactive::State;
-use elg_ui::{AnimationExt, ElementId, ForEach, LayoutExt, VStack};
+use elg_ui::{
+    AnimationExt, ContentMode, ElementId, EnvironmentExt, EnvironmentKey, EnvironmentValues,
+    ForEach, HStack, IntoView, LayoutExt, Length, Prop, Rectangle, VStack, View,
+};
 
 fn list(items: &State<Vec<i32>>) -> Window {
     Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
@@ -381,4 +384,120 @@ fn what_is_leaving_goes_along_with_the_view_around_it_that_moves() {
     assert!((drawn(&window, second).y - 30.0).abs() < 0.01);
 
     set_frame_time(0.0);
+}
+
+/// Where the squares and rectangles of `view` are before, half way through and after a change in an animation.
+fn frames_on_the_way(view: impl Fn(State<bool>) -> View, of: impl Fn(&Window) -> f32) -> [f32; 3] {
+    let on = State::new(false);
+    let mut window = Window::sized(view(on), 100.0, 100.0);
+
+    set_frame_time(100.0);
+    frame(&mut window);
+
+    let before = of(&window);
+
+    with_animation(Animation::linear(1.0), || on.set(true));
+    frame(&mut window);
+    assert_eq!(of(&window), before, "it starts where it was");
+    set_frame_time(100.5);
+
+    let half = of(&window);
+
+    set_frame_time(101.0);
+
+    let after = of(&window);
+
+    // With no animation it is there at once.
+    on.set(false);
+    frame(&mut window);
+    assert_eq!(of(&window), before);
+    set_frame_time(0.0);
+
+    [before, half, after]
+}
+
+#[test]
+fn a_spacing_that_follows_state_is_glided_to() {
+    let second = |window: &Window| {
+        let children = window.tree.children(window.root);
+
+        drawn(window, children[1])
+    };
+    let spacing = |on: State<bool>| Prop::from_fn(move || if on.get() { 40.0 } else { 0.0 });
+    let two = || [square().frame(20.0, 20.0), square().frame(20.0, 20.0)];
+
+    let down = frames_on_the_way(
+        |on| {
+            VStack::new()
+                .spacing(spacing(on))
+                .children(two())
+                .into_view()
+        },
+        |window| second(window).y - drawn(window, window.root).y,
+    );
+    let across = frames_on_the_way(
+        |on| {
+            HStack::new()
+                .spacing(spacing(on))
+                .children(two())
+                .into_view()
+        },
+        |window| second(window).x - drawn(window, window.root).x,
+    );
+
+    assert_eq!(down, [20.0, 40.0, 60.0]);
+    assert_eq!(across, [20.0, 40.0, 60.0]);
+}
+
+#[test]
+fn an_aspect_ratio_that_follows_state_is_glided_to() {
+    let ratio = |on: State<bool>| Prop::from_fn(move || if on.get() { 5.0 } else { 1.0 });
+    let heights = frames_on_the_way(
+        |on| Rectangle.aspect_ratio(ratio(on), ContentMode::Fit),
+        |window| drawn(window, window.root).height,
+    );
+
+    assert_eq!(heights, [100.0, 60.0, 20.0]);
+}
+
+struct Gap;
+
+impl EnvironmentKey for Gap {
+    type Value = f32;
+    const NAME: &'static str = "test.gap";
+
+    fn default_value(_: &EnvironmentValues) -> f32 {
+        1.0
+    }
+}
+
+#[test]
+fn a_spacing_and_a_ratio_can_go_by_the_environment_where_they_are_used() {
+    let gap = || Prop::from_environment(|environment: &EnvironmentValues| environment.get::<Gap>());
+    let size = |gap_set: Option<State<f32>>| {
+        let view = VStack::new()
+            .spacing(gap())
+            .child(square().frame(20.0, 20.0))
+            .child(Rectangle.aspect_ratio(gap(), ContentMode::Fit))
+            .into_view()
+            .frame_with(|o| o.width(Length::Ideal).height(Length::Ideal));
+        let view = match gap_set {
+            Some(gap) => view.environment::<Gap>(gap),
+            None => view,
+        };
+
+        Window::fill(view)
+    };
+    let height = |window: &Window| drawn(window, window.root).height;
+
+    // The rectangle is 10 wide where it is offered nothing.
+    assert_eq!(height(&size(None)), 20.0 + 1.0 + 10.0);
+
+    let gap = State::new(4.0);
+    let mut window = size(Some(gap));
+
+    assert_eq!(height(&window), 20.0 + 4.0 + 2.5);
+    gap.set(5.0);
+    frame(&mut window);
+    assert_eq!(height(&window), 20.0 + 5.0 + 2.0);
 }

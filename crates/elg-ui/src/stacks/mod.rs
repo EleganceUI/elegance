@@ -6,9 +6,9 @@ pub(crate) mod grid_view;
 pub(crate) mod lazy;
 pub(crate) mod section;
 
-use crate::environment::prop::Number;
+use crate::environment::prop::{IntoProp, Number};
 use crate::ext::BasicView;
-use crate::layout::container::{ContainerLayout, container};
+use crate::layout::container::{ContainerLayout, Spaced, SpacedLayout};
 use crate::layout::modifiers::LayoutChild;
 use crate::layout::{DEFAULT_STACK_SPACING, Layout, aligned_position, aligned_position_in};
 use crate::tree::{Change, ElementId, ElementKind};
@@ -409,6 +409,15 @@ pub struct VStackLayout {
     pub spacing: Option<f32>,
 }
 
+impl SpacedLayout for VStackLayout {
+    fn with_spacing(self, spacing: f32) -> Self {
+        Self {
+            spacing: Some(spacing),
+            ..self
+        }
+    }
+}
+
 impl ContainerLayout for VStackLayout {
     fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         let spacing = self.spacing.unwrap_or(DEFAULT_STACK_SPACING);
@@ -510,6 +519,15 @@ pub struct HStackLayout {
     pub alignment: VerticalAlignment,
     /// The gap between children; unset: the default, and none next to a spacer.
     pub spacing: Option<f32>,
+}
+
+impl SpacedLayout for HStackLayout {
+    fn with_spacing(self, spacing: f32) -> Self {
+        Self {
+            spacing: Some(spacing),
+            ..self
+        }
+    }
 }
 
 impl ContainerLayout for HStackLayout {
@@ -815,7 +833,7 @@ impl ContainerLayout for ZStackLayout {
 }
 
 macro_rules! stack_view {
-    ($name:ident, $layout:ident, $alignment:ty, $doc:literal) => {
+    ($name:ident, $layout:ty, $alignment:ty, $doc:literal) => {
         #[doc = $doc]
         #[derive(Default)]
         pub struct $name {
@@ -847,7 +865,7 @@ macro_rules! stack_view {
 
         impl IntoView for $name {
             fn into_view(self) -> View {
-                container(self.layout, self.children)
+                self.layout.view(self.children)
             }
         }
 
@@ -857,13 +875,13 @@ macro_rules! stack_view {
 
 stack_view!(
     VStack,
-    VStackLayout,
+    Spaced<VStackLayout>,
     HorizontalAlignment,
     "Children top to bottom."
 );
 stack_view!(
     HStack,
-    HStackLayout,
+    Spaced<HStackLayout>,
     VerticalAlignment,
     "Children left to right."
 );
@@ -879,15 +897,15 @@ impl VStack {
     /// Where narrower children go across the stack.
     pub fn alignment(mut self, alignment: impl Into<HorizontalAlignment>) -> Self {
         let alignment = alignment.into();
-        self.layout.alignment = alignment;
+        self.layout.layout.alignment = alignment;
 
         self
     }
 
-    /// The gap between children, instead of the default.
-    pub fn spacing(mut self, spacing: impl Number) -> Self {
-        let spacing = spacing.to_f32();
-        self.layout.spacing = Some(spacing);
+    /// The gap between children, instead of the default. It can follow state, and glides as that changes in an
+    /// animation.
+    pub fn spacing(mut self, spacing: impl IntoProp<f32>) -> Self {
+        self.layout.set_spacing(spacing.into_prop());
 
         self
     }
@@ -898,15 +916,15 @@ impl HStack {
     /// Where shorter children go across the stack.
     pub fn alignment(mut self, alignment: impl Into<VerticalAlignment>) -> Self {
         let alignment = alignment.into();
-        self.layout.alignment = alignment;
+        self.layout.layout.alignment = alignment;
 
         self
     }
 
-    /// The gap between children, instead of the default.
-    pub fn spacing(mut self, spacing: impl Number) -> Self {
-        let spacing = spacing.to_f32();
-        self.layout.spacing = Some(spacing);
+    /// The gap between children, instead of the default. It can follow state, and glides as that changes in an
+    /// animation.
+    pub fn spacing(mut self, spacing: impl IntoProp<f32>) -> Self {
+        self.layout.set_spacing(spacing.into_prop());
 
         self
     }

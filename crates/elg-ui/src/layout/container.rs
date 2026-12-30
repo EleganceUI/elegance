@@ -1,5 +1,7 @@
 //! Layouts that arrange any number of children.
 
+use crate::environment::EnvironmentValues;
+use crate::environment::prop::Prop;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::layout::modifiers::LayoutChild;
@@ -8,6 +10,7 @@ use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code};
 use elg_geometry::{Axis, Point, ProposedSize, Rect, Size};
+use elg_reactive::untrack;
 use std::any::Any;
 use std::rc::Rc;
 
@@ -123,7 +126,8 @@ trait Host {
 /// Makes the hosts of a layout, one for each element it is lowered into (a view can be lowered more
 /// than once, and each element has its own cache), and says what lowering needs of the layout.
 trait HostFactory {
-    fn host(&self) -> Box<dyn Host>;
+    /// A host for an element that is lowered in `environment`.
+    fn host(&self, environment: &EnvironmentValues) -> Box<dyn Host>;
 
     fn spacer_axis(&self) -> Option<Axis>;
 
@@ -183,7 +187,7 @@ impl Host for PlainHost {
 }
 
 impl HostFactory for PlainFactory {
-    fn host(&self) -> Box<dyn Host> {
+    fn host(&self, _: &EnvironmentValues) -> Box<dyn Host> {
         Box::new(PlainHost(self.0.clone()))
     }
 
@@ -369,7 +373,7 @@ impl ViewNode for Container {
     }
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = insert_reading(context, |reads| ContainerElement {
-            host: self.layout.host(),
+            host: self.layout.host(context.environment()),
             reads,
             failed: false,
         });
@@ -405,7 +409,7 @@ impl ViewNode for Container {
         }
 
         if !self.layout.same_as(old.layout.as_ref()) {
-            let host = self.layout.host();
+            let host = self.layout.host(context.environment());
 
             context
                 .tree()
@@ -482,6 +486,128 @@ pub fn container(layout: impl ContainerLayout, children: Vec<View>) -> View {
         layout: Rc::new(PlainFactory(layout.clone(), layout)),
         children,
     })
+}
+
+/// A layout with a space between its children that can be given to it.
+pub(crate) trait SpacedLayout: ContainerLayout + Copy {
+    fn with_spacing(self, spacing: f32) -> Self;
+}
+
+/// A layout whose spacing can change: it is read as the children are laid out, which are laid out again as it changes.
+#[derive(Default)]
+pub(crate) struct Spaced<L> {
+    pub(crate) layout: L,
+    /// Unset, the spacing is what the layout says.
+    spacing: Option<Prop<f32>>,
+}
+
+impl<L: SpacedLayout> Spaced<L> {
+    pub(crate) fn set_spacing(&mut self, spacing: Prop<f32>) {
+        self.spacing = Some(spacing);
+    }
+
+    /// A view that arranges `children` with this layout.
+    pub(crate) fn view(self, children: Vec<View>) -> View {
+        let layout = self.layout;
+
+        match self.spacing {
+            None => container(layout, children),
+            Some(Prop::Value(spacing)) => container(layout.with_spacing(spacing), children),
+            Some(spacing) => View::new(Container {
+                layout: Rc::new(SpacedFactory { layout, spacing }),
+                children,
+            }),
+        }
+    }
+}
+
+struct SpacedFactory<L> {
+    layout: L,
+    spacing: Prop<f32>,
+}
+
+struct SpacedHost<L> {
+    layout: L,
+    /// Needs no environment any more.
+    spacing: Prop<f32>,
+}
+
+impl<L: SpacedLayout> SpacedHost<L> {
+    fn now(&self) -> L {
+        match self.spacing.try_get() {
+            Some(spacing) => self.layout.with_spacing(spacing),
+            None => self.layout,
+        }
+    }
+}
+
+impl<L: SpacedLayout> Host for SpacedHost<L> {
+    fn size_that_fits(
+        &mut self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) -> Size {
+        self.now().size_that_fits(layout, proposal, children)
+    }
+
+    fn place_children(
+        &mut self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) {
+        self.now()
+            .place_children(layout, bounds, proposal, children);
+    }
+
+    fn text_baseline(
+        &mut self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+        last: bool,
+    ) -> Option<f32> {
+        self.now().text_baseline(layout, proposal, children, last)
+    }
+
+    fn invalidated(&mut self) {}
+
+    fn inspect_name(&self) -> String {
+        self.layout.inspect_name()
+    }
+
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
+        untrack(|| self.now()).inspect(out);
+    }
+}
+
+impl<L: SpacedLayout> HostFactory for SpacedFactory<L> {
+    fn host(&self, environment: &EnvironmentValues) -> Box<dyn Host> {
+        Box::new(SpacedHost {
+            layout: self.layout,
+            spacing: self.spacing.resolved_in(environment),
+        })
+    }
+
+    fn layout(&self) -> &dyn Any {
+        self
+    }
+
+    fn same_as(&self, other: &dyn HostFactory) -> bool {
+        other.layout().downcast_ref::<Self>().is_some_and(|other| {
+            self.layout.same_as(&other.layout) && self.spacing == other.spacing
+        })
+    }
+
+    fn spacer_axis(&self) -> Option<Axis> {
+        self.layout.spacer_axis()
+    }
+
+    fn has_rows(&self) -> bool {
+        self.layout.has_rows()
+    }
 }
 
 /// A layout with a cache of its own: a value that it makes from its children once and keeps, so that
@@ -670,7 +796,7 @@ impl<L: CachedLayout> HostFactory for CachedFactory<L> {
         self.0.same_as(other.layout())
     }
 
-    fn host(&self) -> Box<dyn Host> {
+    fn host(&self, _: &EnvironmentValues) -> Box<dyn Host> {
         Box::new(CachedHost {
             layout: self.0.clone(),
             cache: None,

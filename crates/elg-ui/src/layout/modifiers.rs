@@ -1,8 +1,7 @@
 //! Modifiers that take part in layout: they wrap one view and decide what it is offered, what size
 //! the whole has, and where the view goes.
 
-use crate::environment::prop::Number;
-use crate::environment::prop::Prop;
+use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::ext::ModifierFn;
 use crate::graphics::paint::DisplayList;
 use crate::layout::frame::room_on;
@@ -371,6 +370,16 @@ struct Modified {
     modifier: Rc<dyn LayoutModifier>,
     /// The modifier as `Any`, for the `same_as` of a modifier of its kind.
     any: Rc<dyn std::any::Any>,
+}
+
+impl Modified {
+    fn new(content: View, modifier: Rc<impl LayoutModifier>) -> Self {
+        Self {
+            content,
+            modifier: modifier.clone(),
+            any: modifier,
+        }
+    }
 }
 
 impl ViewNode for Modified {
@@ -1014,9 +1023,9 @@ impl PaddingOptions {
 }
 
 /// An aspect ratio and what fills the space with it: with no ratio, that of the view's ideal size.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AspectRatioOptions {
-    pub ratio: Option<f32>,
+    pub ratio: Option<Prop<f32>>,
     pub mode: ContentMode,
 }
 
@@ -1032,8 +1041,8 @@ impl Default for AspectRatioOptions {
 #[crate::dot_helpers]
 impl AspectRatioOptions {
     /// Width divided by height.
-    pub fn ratio(mut self, ratio: impl Number) -> Self {
-        self.ratio = Some(ratio.to_f32());
+    pub fn ratio(mut self, ratio: impl IntoProp<f32>) -> Self {
+        self.ratio = Some(ratio.into_prop());
 
         self
     }
@@ -1052,8 +1061,8 @@ pub use elg_render::display::ContentMode;
 /// Offers the content a size at an aspect ratio.
 #[derive(PartialEq)]
 struct AspectRatioModifier {
-    /// Width divided by height; unset: that of the content's ideal size.
-    ratio: Option<f32>,
+    /// Width divided by height; unset: that of the content's ideal size. Needs no environment.
+    ratio: Option<Prop<f32>>,
     mode: ContentMode,
 }
 
@@ -1066,6 +1075,8 @@ impl AspectRatioModifier {
     ) -> ProposedSize {
         let mut ratio = self
             .ratio
+            .as_ref()
+            .and_then(Prop::try_get)
             .filter(|r| r.is_finite() && *r > 0.0)
             .unwrap_or(0.0);
 
@@ -1200,25 +1211,80 @@ impl LayoutModifier for LayoutPriorityModifier {
 }
 
 /// `view` at `ratio`, or at the ratio of its ideal size without one.
-pub(crate) fn sized_by_ratio(ratio: Option<f32>, mode: ContentMode) -> impl ModifierFn {
-    if let Some(ratio) = ratio
+pub(crate) fn sized_by_ratio(ratio: Option<Prop<f32>>, mode: ContentMode) -> impl ModifierFn {
+    if let Some(Prop::Value(ratio)) = ratio
         && !(ratio > 0.0 && ratio.is_finite())
     {
         throw_usage(format!("aspect_ratio({ratio}): the ratio must be positive"));
     }
 
-    layout_modified(AspectRatioModifier { ratio, mode })
+    move |content| {
+        View::new(SizedByRatio {
+            content,
+            ratio,
+            mode,
+        })
+    }
 }
 
 /// The modifier that lays a view out with `modifier`.
 pub(crate) fn layout_modified(modifier: impl LayoutModifier) -> impl ModifierFn {
     let modifier = Rc::new(modifier);
 
-    move |content: View| {
-        View::new(Modified {
-            content,
-            modifier: modifier.clone(),
-            any: modifier,
-        })
+    move |content| View::new(Modified::new(content, modifier))
+}
+
+/// A view at an aspect ratio, which may need the environment that it is lowered in.
+struct SizedByRatio {
+    content: View,
+    ratio: Option<Prop<f32>>,
+    mode: ContentMode,
+}
+
+impl SizedByRatio {
+    fn modified(&self, context: &LowerContext) -> Modified {
+        let ratio = self.ratio.as_ref();
+        let modifier = AspectRatioModifier {
+            ratio: ratio.map(|ratio| ratio.resolved_in(context.environment())),
+            mode: self.mode,
+        };
+
+        Modified::new(self.content.clone(), Rc::new(modifier))
+    }
+}
+
+impl ViewNode for SizedByRatio {
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        other
+            .as_any()
+            .and_then(|other| other.downcast_ref::<Self>())
+            .is_some_and(|other| {
+                self.ratio == other.ratio
+                    && self.mode == other.mode
+                    && self.content.same_as(&other.content)
+            })
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        self.modified(context).lower(context)
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        old.as_any()
+            .and_then(|old| old.downcast_ref::<Self>())
+            .is_some_and(|old| {
+                self.modified(context)
+                    .update(&old.modified(context), id, depth, context)
+            })
     }
 }
