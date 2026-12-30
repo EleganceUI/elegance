@@ -4,13 +4,15 @@
 mod common;
 
 use common::{Window, square};
-use elg_animation::{Animation, set_frame_time, with_animation};
-use elg_geometry::{Point, ProposedSize, Rect};
+use elg_animation::{Animation, Transition, set_frame_time, with_animation};
+use elg_geometry::{Edges, Point, ProposedSize, Rect};
+use elg_paint::ShapeStyle;
 use elg_platform::Key;
 use elg_reactive::{Scope, State, batch, computed, effect};
 use elg_render::display::{Command, RectCommand};
 use elg_ui::{
-    ForEach, LayoutExt, LazyHStack, LazyVStack, ScrollPosition, ScrollView, StackSeparators,
+    ForEach, LayoutExt, LazyHStack, LazyVStack, Placement, ScrollPosition, ScrollView,
+    StackSeparators, View,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -1067,4 +1069,125 @@ fn rows_that_show_are_not_seen_to_move_as_rows_are_put_in_above_them_in_an_anima
         assert_eq!(place_of(&window, 100), Some(0.0), "at {time}");
         assert_eq!(place_of(&window, 105), Some(below), "at {time}");
     }
+}
+
+/// The squares that are drawn in a scroll view: how wide, how far down in the content, and how opaque.
+fn faded(window: &Window) -> Vec<(f32, f32, f32)> {
+    fn collect(commands: &[Command], opacity: f32, found: &mut Vec<(f32, f32, f32)>) {
+        for command in commands {
+            match command {
+                Command::Rect(rect) => {
+                    let ShapeStyle::Color(color) = rect.fill else {
+                        panic!("a plain color");
+                    };
+
+                    found.push((rect.rect.width, rect.rect.y, opacity * color.a));
+                }
+                Command::Layer(layer) => collect(&layer.children, opacity * layer.opacity, found),
+                Command::Clip(clip) => collect(&clip.children, opacity, found),
+                _ => {}
+            }
+        }
+    }
+
+    let mut found = Vec::new();
+
+    for command in window.tree.paint(window.root, 1.0).commands {
+        if let Command::Scroll(scroll) = command {
+            collect(&scroll.children, 1.0, &mut found);
+        }
+    }
+
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    found
+}
+
+/// A list of squares, each as wide as its number and 20 high.
+fn squares(items: State<Vec<i32>>, view: impl Fn(View) -> View + 'static) -> Window {
+    let rows = ForEach::new(
+        items,
+        |row| *row,
+        move |row| view(square().frame(*row as f32, 20.0)),
+    );
+
+    Window::sized(
+        ScrollView::new(LazyVStack::new(rows).spacing(0.0)),
+        100.0,
+        100.0,
+    )
+}
+
+#[test]
+fn rows_come_and_go_in_an_animation_and_those_after_them_glide() {
+    let items = State::new(vec![10, 20, 30]);
+    let mut window = squares(items, |view| view);
+
+    window.set_time(0.0);
+    with_animation(Animation::linear(1.0), || items.set(vec![10, 30, 40]));
+    window.set_time(0.0);
+    window.set_time(0.5);
+    assert_eq!(
+        faded(&window),
+        [
+            (10.0, 0.0, 1.0),
+            (20.0, 20.0, 0.5),
+            (30.0, 30.0, 1.0),
+            (40.0, 40.0, 0.5)
+        ]
+    );
+    window.set_time(1.0);
+    window.step();
+    assert_eq!(
+        faded(&window),
+        [(10.0, 0.0, 1.0), (30.0, 20.0, 1.0), (40.0, 40.0, 1.0)]
+    );
+
+    // With no animation, they are there and gone at once.
+    items.set(vec![10, 50]);
+    window.step();
+    assert_eq!(faded(&window), [(10.0, 0.0, 1.0), (50.0, 20.0, 1.0)]);
+}
+
+#[test]
+fn a_row_goes_with_the_transition_that_it_has() {
+    let items = State::new(vec![10, 20]);
+    let mut window = squares(items, |view| {
+        view.transition(Transition::slide_to(Edges::BOTTOM))
+    });
+
+    window.set_time(0.0);
+    with_animation(Animation::linear(1.0), || items.set(vec![10]));
+    window.set_time(0.0);
+    window.set_time(0.5);
+    assert_eq!(faded(&window), [(10.0, 0.0, 1.0), (20.0, 30.0, 1.0)]);
+    window.set_time(1.0);
+    window.step();
+    assert_eq!(faded(&window), [(10.0, 0.0, 1.0)]);
+}
+
+#[test]
+fn a_row_that_is_scrolled_to_does_not_come_in_whenever_its_item_did() {
+    let items = State::new(vec![1]);
+    let mut window = squares(items, |view| view);
+
+    window.set_time(0.0);
+    with_animation(Animation::linear(1.0), || items.set((1..60).collect()));
+    window.set_time(0.0);
+    window.set_time(0.2);
+    // Those that were made come in.
+    assert!(faded(&window).iter().any(|(.., opacity)| *opacity < 0.5));
+    window.scroll(50.0, 50.0, 0.0, 600.0);
+    window.step();
+
+    let offset = scrolled(&window).y;
+    let shown: Vec<f32> = faded(&window)
+        .into_iter()
+        .filter(|(_, y, _)| *y >= offset && *y < offset + 100.0)
+        .map(|(.., opacity)| opacity)
+        .collect();
+
+    assert_eq!(offset, 600.0);
+    assert!(shown.len() >= 5);
+    assert!(shown.iter().all(|opacity| *opacity == 1.0), "{shown:?}");
 }

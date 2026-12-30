@@ -11,15 +11,16 @@ use crate::layout::Layout;
 use crate::scroll::{ScrollInfo, ScrollInfoKey};
 use crate::stacks::section::{PinState, PinnedHeaderElement};
 use crate::styles::theme::ThemeColor;
-use crate::tree::{Change, ElementId, ElementKind, ItemRange, WeakTreeRef};
+use crate::tree::{Change, ElementId, ElementKind, ItemRange, TreeRef, WeakTreeRef};
 use crate::view::foreach::{ForEach, ForEachItem, ItemKey, RowBody};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_animation::{Animation, Transition, current_animation};
 use elg_core::log_warning;
 use elg_geometry::{
     Axis, CornerRadii, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment,
 };
 use elg_paint::{Color, ShapeStyle};
-use elg_reactive::{effect, on_scope_end, untrack};
+use elg_reactive::{current_update, effect, on_scope_end, untrack};
 use elg_render::display::{Command, RectCommand};
 use std::any::Any;
 use std::cell::RefCell;
@@ -204,14 +205,88 @@ lazy_stack!(
 struct Row {
     value: Option<Rc<dyn Any>>,
     body: RowBody,
+    /// The element that comes and goes, around the one of the body.
+    element: ElementId,
     pin: Option<(ElementId, Rc<RefCell<PinState>>)>,
 }
 
 impl Row {
     /// The element directly attached to the lazy stack holder (`PinnedHeaderElement` when pinned,
-    /// or `body.element` otherwise).
+    /// or `element` otherwise).
     fn slot(&self) -> ElementId {
-        self.pin.as_ref().map_or(self.body.element, |(id, _)| *id)
+        self.pin.as_ref().map_or(self.element, |(id, _)| *id)
+    }
+}
+
+/// A row on its way out, which is drawn where it was.
+struct Leaving {
+    slot: ElementId,
+    /// The transition that it goes with.
+    element: ElementId,
+}
+
+/// The items that came in an animation. Their rows are made after the layout, and come in with it then; those that are
+/// made later, as they are scrolled to, were there before.
+struct Arriving {
+    keys: BTreeSet<ItemKey>,
+    animation: Rc<Animation>,
+    update: u64,
+}
+
+/// What the rows of a list are made with.
+struct Mounting {
+    tree: TreeRef,
+    holder: ElementId,
+    context: LowerContext,
+    pinned_headers: Option<PinnedHeaderPredicate>,
+    info: Option<Rc<dyn ScrollInfo>>,
+    axis: Axis,
+}
+
+impl Mounting {
+    fn is_pinned(&self, key: &ItemKey) -> bool {
+        self.pinned_headers.as_ref().is_some_and(|pred| pred(key))
+    }
+
+    /// Puts the row of `item`, made of `body`, in the list; it comes in with `animation` if there is one.
+    fn mount(&self, item: &ForEachItem, body: RowBody, animation: Option<&Animation>) -> Row {
+        let tree = &self.tree;
+        let element = tree.with_transition(body.element, Transition::opacity());
+        let pin = self.is_pinned(&item.key).then(|| {
+            let state = PinState::new(self.info.clone(), self.axis, true);
+            let state = Rc::new(RefCell::new(state));
+            let wrapper = tree.insert(PinnedHeaderElement { pin: state.clone() });
+
+            tree.attach(wrapper, element);
+
+            (wrapper, state)
+        });
+        let row = Row {
+            value: item.value.clone(),
+            body,
+            element,
+            pin,
+        };
+
+        tree.attach(self.holder, row.slot());
+        tree.transition_in(element, animation);
+
+        row
+    }
+
+    /// Ends the row: its effects first, then its elements. Those stay while they leave with `animation`, if they do.
+    fn end(&self, row: Row, animation: Option<&Animation>) -> Option<Leaving> {
+        let (slot, element) = (row.slot(), row.element);
+
+        drop(row.body);
+
+        if self.tree.transition_out(element, animation) {
+            Some(Leaving { slot, element })
+        } else {
+            self.tree.remove(slot);
+
+            None
+        }
     }
 }
 
@@ -248,6 +323,10 @@ struct Lazy {
     shown: Vec<(usize, ElementId, bool)>,
     /// The rows that are made as well and were not placed, as the sizes of the rows before them were not known yet.
     left_out: Vec<(usize, ElementId)>,
+    /// It has had items: those that come from then on can come in an animation.
+    has_started: bool,
+    leaving: Vec<Leaving>,
+    arriving: Option<Arriving>,
     /// The first item in sight at the last arrangement and where it was then.
     anchor: Option<(ItemKey, f32)>,
     /// The same for what showed on the way, if the view was gliding there from further off.
@@ -342,6 +421,17 @@ impl Anchor {
 }
 
 impl Lazy {
+    fn mounting(&self) -> Option<Mounting> {
+        Some(Mounting {
+            tree: self.tree.as_ref().and_then(WeakTreeRef::upgrade)?,
+            holder: self.holder?,
+            context: self.context.clone()?,
+            pinned_headers: self.pinned_headers.clone(),
+            info: self.info.clone(),
+            axis: self.axis,
+        })
+    }
+
     fn estimate(&self) -> f32 {
         if self.known_count == 0 {
             DEFAULT_ESTIMATE
@@ -424,7 +514,7 @@ impl Lazy {
             *count += 1;
         }
 
-        let (tree, holder, context, old_rows, warn_duplicate, pinned_pred, info, axis) = {
+        let (mounting, old_rows, warn_duplicate, animation) = {
             let mut lazy = shared.borrow_mut();
             let warn = seen.len() != items.len() && !lazy.reported_duplicate;
 
@@ -432,15 +522,29 @@ impl Lazy {
                 lazy.reported_duplicate = true;
             }
 
+            // The change is animated if what made it was, and the first items are not.
+            let has_started = std::mem::replace(&mut lazy.has_started, true);
+            let animation = current_animation().filter(|_| has_started);
+
+            lazy.arriving = animation.clone().map(|animation| {
+                let had: BTreeSet<&ItemKey> = lazy.items.iter().map(|item| &item.key).collect();
+
+                Arriving {
+                    keys: first_with_key
+                        .keys()
+                        .filter(|key| !had.contains(key))
+                        .cloned()
+                        .collect(),
+                    animation,
+                    update: current_update(),
+                }
+            });
+
             (
-                lazy.tree.as_ref().and_then(WeakTreeRef::upgrade),
-                lazy.holder,
-                lazy.context.clone(),
+                lazy.mounting(),
                 std::mem::take(&mut lazy.rows),
                 warn,
-                lazy.pinned_headers.clone(),
-                lazy.info.clone(),
-                lazy.axis,
+                animation,
             )
         };
 
@@ -453,111 +557,54 @@ impl Lazy {
         // Update, rebuild, or drop rows with `shared` unborrowed so user item views or scope
         // cleanups cannot panic on re-entrant borrows.
         let mut kept_rows: BTreeMap<RowKey, Row> = BTreeMap::new();
+        let mut leaving: Vec<Leaving> = Vec::new();
 
-        for ((key, occurrence), mut row) in old_rows {
-            let item = first_with_key.get(&key).map(|&index| &items[index]);
-            let wants_pin = pinned_pred.as_ref().is_some_and(|pred| pred(&key));
-            let same_pin = row.pin.is_some() == wants_pin;
+        if let Some(mounting) = &mounting {
+            for ((key, occurrence), mut row) in old_rows {
+                let item = first_with_key.get(&key).map(|&index| &items[index]);
+                let Some(item) = item.filter(|_| occurrence == 0) else {
+                    // One of several with its key is only made again.
+                    let animation = animation.as_deref().filter(|_| item.is_none());
 
-            match (item, &context) {
-                (Some(item), Some(context)) if occurrence == 0 && same_pin => {
+                    leaving.extend(mounting.end(row, animation));
+
+                    continue;
+                };
+                let context = &mounting.context;
+                let made = if row.pin.is_some() == mounting.is_pinned(&key) {
+                    let old_element = row.body.element;
+
                     match row
                         .body
                         .follow_with(&row.value, item, context, force_update)
                     {
-                        Some(built) => {
-                            let new_body = row.body.again(built, context);
-                            let old_element = row.body.element;
-                            let new_element = new_body.element;
-
-                            drop(row.body);
-
-                            let parent = row.pin.as_ref().map(|(id, _)| *id).or(holder);
-
-                            if let (Some(tree), Some(parent)) = (&tree, parent) {
-                                if tree.parent(old_element) == Some(parent) {
-                                    tree.replace_child(parent, old_element, new_element);
-                                } else {
-                                    tree.attach(parent, new_element);
-                                    tree.remove(old_element);
-                                }
+                        Some(built) => row.body.again(built, context),
+                        None => {
+                            if row.element == old_element {
+                                row.element = row.body.element;
                             }
 
-                            kept_rows.insert(
-                                (key, occurrence),
-                                Row {
-                                    value: item.value.clone(),
-                                    body: new_body,
-                                    pin: row.pin,
-                                },
-                            );
-                        }
-                        None => {
                             row.value = item.value.clone();
                             kept_rows.insert((key, occurrence), row);
+
+                            continue;
                         }
                     }
-                }
-                (Some(item), Some(context)) if occurrence == 0 => {
-                    // Pinned status changed: rebuild into the appropriate slot wrapper.
-                    let old_slot = row.slot();
+                } else {
+                    RowBody::make(item, context)
+                };
+                let made = mounting.mount(item, made, animation.as_deref());
 
-                    drop(row.body);
-
-                    if let Some(tree) = &tree {
-                        tree.remove(old_slot);
-                    }
-
-                    let body = RowBody::make(item, context);
-                    let pin = if wants_pin {
-                        if let Some(tree) = &tree {
-                            let state =
-                                Rc::new(RefCell::new(PinState::new(info.clone(), axis, true)));
-                            let wrapper = tree.insert(PinnedHeaderElement { pin: state.clone() });
-
-                            tree.attach(wrapper, body.element);
-
-                            if let Some(holder) = holder {
-                                tree.attach(holder, wrapper);
-                            }
-
-                            Some((wrapper, state))
-                        } else {
-                            None
-                        }
-                    } else {
-                        if let (Some(tree), Some(holder)) = (&tree, holder) {
-                            tree.attach(holder, body.element);
-                        }
-
-                        None
-                    };
-
-                    kept_rows.insert(
-                        (key, occurrence),
-                        Row {
-                            value: item.value.clone(),
-                            body,
-                            pin,
-                        },
-                    );
-                }
-                _ => {
-                    let slot = row.slot();
-
-                    drop(row.body);
-
-                    if let Some(tree) = &tree {
-                        tree.remove(slot);
-                    }
-                }
+                leaving.extend(mounting.end(row, animation.as_deref()));
+                kept_rows.insert((key, occurrence), made);
             }
         }
 
-        let holder = {
+        let order: Vec<ElementId> = {
             let mut lazy = shared.borrow_mut();
 
             lazy.rows.extend(kept_rows);
+            lazy.leaving.extend(leaving);
 
             // The size of an item that went is forgotten, whether its row was made or not.
             lazy.sizes.retain(|key, _| first_with_key.contains_key(key));
@@ -603,11 +650,12 @@ impl Lazy {
             lazy.occurrences = occurrences;
             lazy.shown = shown;
             lazy.left_out.clear();
-            lazy.holder
+            lazy.shown.iter().map(|(_, slot, _)| *slot).collect()
         };
 
-        if let (Some(tree), Some(holder)) = (&tree, holder) {
-            tree.invalidate_layout(holder);
+        if let Some(Mounting { tree, holder, .. }) = &mounting {
+            tree.set_child_order(*holder, &order);
+            tree.invalidate_layout(*holder);
         }
     }
 
@@ -615,15 +663,16 @@ impl Lazy {
     /// layout, as making views changes the tree, and without holding `shared` borrowed across user
     /// item construction or scope disposal.
     fn sync(shared: &Shared) {
-        let (tree, holder, context, gone_rows, to_make, pinned_pred, info, axis) = {
+        let (mounting, gone_rows, gone, to_make, arriving) = {
             let mut lazy = shared.borrow_mut();
-            let (Some(tree), Some(holder), Some(context)) = (
-                lazy.tree.as_ref().and_then(WeakTreeRef::upgrade),
-                lazy.holder,
-                lazy.context.clone(),
-            ) else {
+            let Some(mounting) = lazy.mounting() else {
                 return;
             };
+            let (gone, leaving): (Vec<Leaving>, Vec<Leaving>) = std::mem::take(&mut lazy.leaving)
+                .into_iter()
+                .partition(|row| mounting.tree.exit_is_over(row.element));
+
+            lazy.leaving = leaving;
 
             let wanted: BTreeSet<RowKey> = lazy
                 .window
@@ -659,56 +708,40 @@ impl Lazy {
                 }
             }
 
-            (
-                tree,
-                holder,
-                context,
-                gone_rows,
-                to_make,
-                lazy.pinned_headers.clone(),
-                lazy.info.clone(),
-                lazy.axis,
-            )
+            // Several layouts can make rows in the frame that the items came in.
+            let arriving = lazy
+                .arriving
+                .take_if(|arriving| arriving.update == current_update());
+
+            (mounting, gone_rows, gone, to_make, arriving)
         };
 
         for row in gone_rows {
-            let slot = row.slot();
+            mounting.end(row, None);
+        }
 
-            drop(row.body);
-            tree.remove(slot);
+        for row in gone {
+            mounting.tree.remove(row.slot);
         }
 
         let mut made: Vec<(RowKey, Row)> = Vec::with_capacity(to_make.len());
 
         for (key, item) in to_make {
-            let body = RowBody::make(&item, &context);
-            let is_pinned = pinned_pred.as_ref().is_some_and(|pred| pred(&key.0));
-            let pin = if is_pinned {
-                let state = Rc::new(RefCell::new(PinState::new(info.clone(), axis, true)));
-                let wrapper = tree.insert(PinnedHeaderElement { pin: state.clone() });
+            let body = RowBody::make(&item, &mounting.context);
+            let animation = arriving
+                .as_ref()
+                .filter(|arriving| arriving.keys.contains(&key.0))
+                .map(|arriving| &*arriving.animation);
+            let row = mounting.mount(&item, body, animation);
 
-                tree.attach(wrapper, body.element);
-                tree.attach(holder, wrapper);
-
-                Some((wrapper, state))
-            } else {
-                tree.attach(holder, body.element);
-
-                None
-            };
-
-            made.push((
-                key,
-                Row {
-                    value: item.value.clone(),
-                    body,
-                    pin,
-                },
-            ));
+            made.push((key, row));
         }
 
         let (order, discarded) = {
             let mut lazy = shared.borrow_mut();
+
+            lazy.arriving = lazy.arriving.take().or(arriving);
+
             let mut discarded: Vec<Row> = Vec::new();
 
             for (key, row) in made {
@@ -733,14 +766,11 @@ impl Lazy {
         };
 
         for row in discarded {
-            let slot = row.slot();
-
-            drop(row.body);
-            tree.remove(slot);
+            mounting.end(row, None);
         }
 
-        tree.set_child_order(holder, &order);
-        tree.invalidate_layout(holder);
+        mounting.tree.set_child_order(mounting.holder, &order);
+        mounting.tree.invalidate_layout(mounting.holder);
     }
 }
 
@@ -811,6 +841,9 @@ impl ViewNode for LazyStack {
             window: BTreeSet::new(),
             shown: Vec::new(),
             left_out: Vec::new(),
+            has_started: false,
+            leaving: Vec::new(),
+            arriving: None,
             anchor: None,
             passed: None,
             info: untrack(|| row_context.environment().get::<ScrollInfoKey>()),
@@ -1422,6 +1455,14 @@ impl ElementKind for LazyElement {
             }
         }
 
+        for row in &lazy.leaving {
+            if vertical {
+                layout.carry(row.slot, 0.0, sight.moved);
+            } else {
+                layout.carry(row.slot, sight.moved, 0.0);
+            }
+        }
+
         let bounds_origin = if vertical { bounds.y } else { bounds.x };
 
         for placed in &placements {
@@ -1517,6 +1558,17 @@ impl ElementKind for LazyElement {
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
         let lazy = self.lazy.borrow();
 
+        // What is leaving is behind what is there, and is taken away by the layout after it has left.
+        for row in &lazy.leaving {
+            layout.paint(row.slot, list);
+
+            if layout.exit_finished(row.element) {
+                layout.request_sync(id);
+
+                list.animating = true;
+            }
+        }
+
         for (_, element, pinned) in &lazy.shown {
             if !*pinned {
                 layout.paint(*element, list);
@@ -1599,6 +1651,12 @@ impl ElementKind for LazyElement {
             .into_iter()
             .chain(regular)
             .any(|element| layout.hit_test(element, point, path))
+    }
+
+    fn exiting_children(&self) -> Vec<ElementId> {
+        let lazy = self.lazy.borrow();
+
+        lazy.leaving.iter().map(|row| row.slot).collect()
     }
 
     fn item_range(&self, key: &ItemKey) -> Option<ItemRange> {
