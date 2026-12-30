@@ -83,6 +83,35 @@ fn a_popover_is_at_the_place_and_goes_with_it_as_it_moves() {
 }
 
 #[test]
+fn a_place_that_moves_while_nothing_is_open_near_it_draws_nothing() {
+    let (shown, word) = (State::new(false), State::new(WORD));
+    let mut window = window(in_place(text().popover_with(shown, panel, |options| {
+        options.at(word).boundary(FloatingBoundary::Window)
+    })));
+    let mut is_drawn_again = |by: f32| {
+        window.tree.take_changed();
+        word.set(WORD.translated(by, 0.0));
+        window.frame();
+
+        let changed = window.tree.take_changed();
+
+        frame(&mut window);
+
+        changed
+    };
+
+    assert!(!is_drawn_again(5.0));
+
+    shown.set(true);
+    is_drawn_again(6.0);
+    assert!(is_drawn_again(7.0));
+
+    shown.set(false);
+    is_drawn_again(8.0);
+    assert!(!is_drawn_again(9.0));
+}
+
+#[test]
 fn a_menu_and_a_tooltip_are_at_the_place_too() {
     let word = State::new(WORD);
     let menu = window(in_place(text().menu_with(

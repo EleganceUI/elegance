@@ -681,7 +681,8 @@ impl ViewNode for FloatingNode {
             untrack(|| following.set_presented(presented, reopen));
         });
 
-        // What is shown goes with a place in the view that moves without the view being drawn again.
+        // What is shown goes with a place in the view that moves without the view being drawn again. While nothing is, the
+        // place is not looked at.
         let moving = Rc::downgrade(&shared);
         let tree = context.tree().downgrade();
 
@@ -690,6 +691,7 @@ impl ViewNode for FloatingNode {
 
             let place = moving
                 .upgrade()
+                .filter(|shared| shared.is_presented.get().get())
                 .and_then(|shared| shared.place_in_the_options());
 
             if place.is_some()
