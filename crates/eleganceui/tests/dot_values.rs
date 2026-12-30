@@ -92,6 +92,8 @@ fn the_fit_of_a_scroll_view_is_a_dot_value() {
             .popover(open, || Text("the").into_view(), dismiss: .never)
             .menu(open, || Text("the").into_view(), dismiss: .never)
     };
+    let level = State::new(0.5);
+    let levels = elg! { Slider(level, axis: .vertical) };
     let lines = elg! {
         VStack(spacing: 20, separators: Separator().inset(8)) {
             HStack(separators: Separator()) { Text("a") Text("b") }
@@ -103,7 +105,11 @@ fn the_fit_of_a_scroll_view_is_a_dot_value() {
         }
     };
 
-    assert!(!floats.into_view().is_empty() && !lines.into_view().is_empty());
+    assert!(
+        !levels.into_view().is_empty()
+            && !floats.into_view().is_empty()
+            && !lines.into_view().is_empty()
+    );
 
     let struck = elg! {
         Text("teh")

@@ -3,7 +3,7 @@
 mod common;
 
 use common::Window;
-use elg_geometry::{Alignment, EdgeInsets, HorizontalAlignment, Size};
+use elg_geometry::{Alignment, Axis, EdgeInsets, HorizontalAlignment, Rect, Size};
 use elg_paint::Color;
 use elg_platform::{Key, Modifiers, PointerButton};
 use elg_reactive::State;
@@ -45,6 +45,41 @@ fn access_of(window: &Window, w: f32, h: f32) -> AccessTree {
         Size::new(w, h),
         window.focus.focused(),
     )
+}
+
+#[test]
+fn a_vertical_range_slider_has_its_low_end_at_the_bottom() {
+    let range = State::new(20.0..=80.0_f32);
+    let slider = RangeSlider::new(range).max(100.0).axis(Axis::Vertical);
+    let mut window = Window::sized(slider, 40.0, 220.0);
+    let parts = |window: &Window| {
+        let parts = window.tree.children(window.root);
+
+        parts
+            .into_iter()
+            .map(|part| window.tree.frame(part).unwrap())
+            .collect::<Vec<_>>()
+    };
+
+    // The track, what is between the thumbs, and the thumbs of 20 points, the low one first.
+    for (part, meant) in parts(&window).into_iter().zip([
+        Rect::new(8.0, 10.0, 4.0, 200.0),
+        Rect::new(8.0, 50.0, 4.0, 120.0),
+        Rect::new(0.0, 160.0, 20.0, 20.0),
+        Rect::new(0.0, 40.0, 20.0, 20.0),
+    ]) {
+        let is_near = (part.x - meant.x).abs() < 0.01
+            && (part.y - meant.y).abs() < 0.01
+            && (part.width - meant.width).abs() < 0.01
+            && (part.height - meant.height).abs() < 0.01;
+
+        assert!(is_near, "{part:?} is not {meant:?}");
+    }
+
+    click(&mut window, 10.0, 215.0);
+    assert_eq!(range.get(), 0.0..=80.0);
+    click(&mut window, 10.0, 30.0);
+    assert_eq!(range.get(), 0.0..=90.0);
 }
 
 #[test]

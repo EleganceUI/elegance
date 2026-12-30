@@ -5,8 +5,8 @@ use crate::accessibility::{AccessRole, AccessibilityActionKind, AccessibilitySpe
 use crate::controls::control::length_here;
 use crate::controls::numeric::{IntoNumberRangeBinding, NumberRangeBinding};
 use crate::controls::slider_core::{
-    SliderDrag, SliderDragHooks, SliderRange, fraction_for_x, knob_fill, knob_thumb, knob_track,
-    track_span,
+    Rail, SliderDrag, SliderDragHooks, SliderRange, across, along, knob_fill, knob_thumb,
+    knob_track, length_for, offer, sized,
 };
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::{IntoProp, Number, Prop};
@@ -21,7 +21,7 @@ use crate::layout::Layout;
 use crate::styles::redacted::{RedactedKey, paint_placeholder, redaction_prop};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
-use elg_geometry::{Point, ProposedSize, Rect, Size};
+use elg_geometry::{Axis, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{State, untrack};
 use std::cell::{Cell, RefCell};
@@ -93,6 +93,7 @@ impl Bounds {
 pub struct RangeSliderConfiguration {
     low_fraction: Rc<dyn Fn() -> f32>,
     high_fraction: Rc<dyn Fn() -> f32>,
+    axis: Axis,
     active_thumb: State<RangeThumb>,
     pressed_thumb: State<Option<RangeThumb>>,
     hovered: State<bool>,
@@ -109,6 +110,11 @@ impl RangeSliderConfiguration {
     /// Trailing thumb position in `0.0..=1.0`. A tracked read.
     pub fn high_fraction(&self) -> f32 {
         (self.high_fraction)()
+    }
+
+    /// The direction of the slider: from left to right, or from the bottom to the top.
+    pub fn axis(&self) -> Axis {
+        self.axis
     }
 
     /// Which thumb currently owns keyboard/drag focus. A tracked read.
@@ -139,7 +145,8 @@ impl RangeSliderConfiguration {
 }
 
 /// How a range slider looks. The control handles pointer dragging, thumb clamping, keys, and focus;
-/// the style draws the track, the active range fill, and the two thumbs.
+/// the style draws the track, the active range fill, and the two thumbs, as thick as they are to be
+/// by [`RangeSliderConfiguration::axis`].
 pub trait RangeSliderStyle: 'static {
     fn make_track(&self, slider: RangeSliderConfiguration) -> View;
 
@@ -166,6 +173,7 @@ type EditingCallback = Rc<dyn Fn(bool)>;
 /// A slider of two numbers, with a thumb for each: a `RangeInclusive` or a pair of numbers of any type.
 pub struct RangeSlider {
     value: NumberRangeBinding,
+    axis: Axis,
     min: Prop<f64>,
     max: Prop<f64>,
     step: Prop<f64>,
@@ -180,6 +188,7 @@ impl RangeSlider {
     pub fn new(range: impl IntoNumberRangeBinding) -> Self {
         Self {
             value: range.into_number_range_binding(),
+            axis: Axis::Horizontal,
             min: Prop::Value(0.0),
             max: Prop::Value(1.0),
             step: Prop::Value(0.0),
@@ -189,14 +198,21 @@ impl RangeSlider {
         }
     }
 
-    /// The value at the leading end (defaults to `0.0`).
+    /// The direction it goes in; a vertical one has its smallest value at the bottom.
+    pub fn axis(mut self, axis: impl Into<Axis>) -> Self {
+        self.axis = axis.into();
+
+        self
+    }
+
+    /// The value at the leading end, or at the bottom (defaults to `0.0`).
     pub fn min(mut self, min: impl IntoProp<f64>) -> Self {
         self.min = min.into_prop();
 
         self
     }
 
-    /// The value at the trailing end (defaults to `1.0`).
+    /// The value at the trailing end, or at the top (defaults to `1.0`).
     pub fn max(mut self, max: impl IntoProp<f64>) -> Self {
         self.max = max.into_prop();
 
@@ -236,6 +252,7 @@ impl IntoView for RangeSlider {
     fn into_view(self) -> View {
         View::new(RangeSliderNode {
             value: self.value,
+            axis: self.axis,
             min: self.min,
             max: self.max,
             step: self.step,
@@ -250,6 +267,7 @@ impl BasicView for RangeSlider {}
 
 struct RangeSliderNode {
     value: NumberRangeBinding,
+    axis: Axis,
     min: Prop<f64>,
     max: Prop<f64>,
     step: Prop<f64>,
@@ -293,9 +311,11 @@ impl RangeSliderNode {
 
 struct Shared {
     value: RefCell<NumberRangeBinding>,
+    axis: Axis,
     bounds: Cell<Bounds>,
     bounds_prop: RefCell<Prop<Bounds>>,
-    thumb_width: Cell<f32>,
+    /// The length of the longer thumb along the slider.
+    thumb_length: Cell<f32>,
     active_thumb: State<RangeThumb>,
     pressed_thumb: State<Option<RangeThumb>>,
     hovered: State<bool>,
@@ -314,6 +334,14 @@ impl Shared {
 
     fn value(&self) -> NumberRangeBinding {
         self.value.borrow().clone()
+    }
+
+    fn rail(&self, frame: Rect) -> Rail {
+        Rail {
+            axis: self.axis,
+            frame,
+            thumb: self.thumb_length.get(),
+        }
     }
 
     fn normalized(&self) -> (f64, f64) {
@@ -403,10 +431,14 @@ impl SliderDragHooks<RangeThumb> for Shared {
         Shared::enabled(self)
     }
 
-    fn pick_target(&self, x: f32, frame: Rect) -> RangeThumb {
+    fn axis(&self) -> Axis {
+        self.axis
+    }
+
+    fn pick_target(&self, at: Point, frame: Rect) -> RangeThumb {
         let b = self.bounds.get();
         let (lo, hi) = self.normalized();
-        let frac = fraction_for_x(x, frame, self.thumb_width.get());
+        let frac = self.rail(frame).fraction_at(at);
         let lo_frac = b.fraction(lo);
         let hi_frac = b.fraction(hi);
         let dist_lo = (frac - lo_frac).abs();
@@ -441,9 +473,9 @@ impl SliderDragHooks<RangeThumb> for Shared {
         }
     }
 
-    fn write_at(&self, target: RangeThumb, x: f32, frame: Rect) {
+    fn write_at(&self, target: RangeThumb, at: Point, frame: Rect) {
         let b = self.bounds.get();
-        let frac = fraction_for_x(x, frame, self.thumb_width.get());
+        let frac = self.rail(frame).fraction_at(at);
 
         self.set_thumb(target, b.range.value_at(frac));
     }
@@ -557,26 +589,21 @@ impl ElementKind for RangeSliderElement {
             _ => return Size::default(),
         };
 
+        let axis = self.shared.axis;
         let lo_size = layout.size_that_fits(low_thumb, ProposedSize::default());
         let hi_size = layout.size_that_fits(high_thumb, ProposedSize::default());
-        let thumb_w = lo_size.width.max(hi_size.width);
-        let thumb_h = lo_size.height.max(hi_size.height);
-        self.shared.thumb_width.set(thumb_w);
+        let thumb = along(axis, lo_size).max(along(axis, hi_size));
 
-        let width = proposal
-            .width
-            .filter(|w| w.is_finite())
-            .unwrap_or(self.default_width);
-        let track_size = layout.size_that_fits(
-            track,
-            ProposedSize {
-                width: Some((width - thumb_w).max(0.0)),
-                height: None,
-            },
-        );
-        let height = thumb_h.max(track_size.height);
+        self.shared.thumb_length.set(thumb);
 
-        Size::new(width.max(thumb_w), height)
+        let length = length_for(axis, proposal, self.default_width);
+        let room = (length - thumb).max(0.0);
+        let track_size = layout.size_that_fits(track, offer(axis, Some(room), None));
+        let thickness = across(axis, lo_size)
+            .max(across(axis, hi_size))
+            .max(across(axis, track_size));
+
+        sized(axis, length.max(thumb), thickness)
     }
 
     fn arrange(
@@ -592,88 +619,52 @@ impl ElementKind for RangeSliderElement {
             _ => return,
         };
 
+        let axis = self.shared.axis;
         let lo_size = layout.size_that_fits(low_thumb, ProposedSize::default());
         let hi_size = layout.size_that_fits(high_thumb, ProposedSize::default());
-        let thumb_w = lo_size.width.max(hi_size.width);
-        self.shared.thumb_width.set(thumb_w);
+
+        self.shared
+            .thumb_length
+            .set(along(axis, lo_size).max(along(axis, hi_size)));
 
         let b = self.shared.bounds.get();
         let (lo, hi) = self.shared.normalized();
-        let lo_frac = b.fraction(lo);
-        let hi_frac = b.fraction(hi);
-        let (start, travel) = track_span(bounds, thumb_w);
-        let lo_cx = start + lo_frac * travel;
-        let hi_cx = start + hi_frac * travel;
+        let (lo_frac, hi_frac) = (b.fraction(lo), b.fraction(hi));
+        let rail = self.shared.rail(bounds);
 
-        let along = ProposedSize {
-            width: Some(travel),
-            height: None,
-        };
-        let track_size = layout.size_that_fits(track, along);
-        let track_y = bounds.y + (bounds.height - track_size.height) * 0.5;
-        layout.place(
-            track,
-            Point::new(start, track_y),
-            ProposedSize {
-                width: Some(travel),
-                height: Some(track_size.height),
-            },
-        );
+        for (part, length, from) in [
+            (track, rail.length(), 0.0),
+            (fill, (hi_frac - lo_frac).max(0.0) * rail.length(), lo_frac),
+        ] {
+            let size = layout.size_that_fits(part, rail.offer(length, None));
 
-        let fill_w = (hi_cx - lo_cx).max(0.0);
-        let fill_size = layout.size_that_fits(
-            fill,
-            ProposedSize {
-                width: Some(fill_w),
-                height: None,
-            },
-        );
-        let fill_y = bounds.y + (bounds.height - fill_size.height) * 0.5;
-        layout.place(
-            fill,
-            Point::new(lo_cx, fill_y),
-            ProposedSize {
-                width: Some(fill_w),
-                height: Some(fill_size.height),
-            },
-        );
+            layout.place(
+                part,
+                rail.place_from(size, from),
+                rail.offer(length, Some(across(axis, size))),
+            );
+        }
 
-        layout.place(
-            low_thumb,
-            Point::new(
-                lo_cx - lo_size.width * 0.5,
-                bounds.y + (bounds.height - lo_size.height) * 0.5,
-            ),
-            ProposedSize {
-                width: Some(lo_size.width),
-                height: Some(lo_size.height),
-            },
-        );
-        layout.place(
-            high_thumb,
-            Point::new(
-                hi_cx - hi_size.width * 0.5,
-                bounds.y + (bounds.height - hi_size.height) * 0.5,
-            ),
-            ProposedSize {
-                width: Some(hi_size.width),
-                height: Some(hi_size.height),
-            },
-        );
+        for (thumb, size, at) in [
+            (low_thumb, lo_size, lo_frac),
+            (high_thumb, hi_size, hi_frac),
+        ] {
+            layout.place(
+                thumb,
+                rail.place(size, at),
+                ProposedSize {
+                    width: Some(size.width),
+                    height: Some(size.height),
+                },
+            );
+        }
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
         if let Some(fill) = &self.redacted {
-            let frame = layout.frame_of(id);
-            let bar_h = (frame.height * 0.45).clamp(6.0, frame.height);
-            let y = frame.y + (frame.height - bar_h) * 0.5;
+            let (bar, radius) = self.shared.rail(layout.frame_of(id)).placeholder();
 
-            paint_placeholder(
-                Rect::new(frame.x, y, frame.width, bar_h),
-                fill,
-                bar_h * 0.5,
-                list,
-            );
+            paint_placeholder(bar, fill, radius, list);
 
             return;
         }
@@ -728,9 +719,10 @@ impl ViewNode for RangeSliderNode {
 
         let shared = Rc::new(Shared {
             value: RefCell::new(self.value.clone()),
+            axis: self.axis,
             bounds: Cell::new(initial_bounds),
             bounds_prop: RefCell::new(bounds_prop.clone()),
-            thumb_width: Cell::new(18.0),
+            thumb_length: Cell::new(18.0),
             active_thumb: State::new(RangeThumb::Low),
             pressed_thumb: State::new(None),
             hovered: State::new(false),
@@ -767,6 +759,7 @@ impl ViewNode for RangeSliderNode {
                     b.fraction(hi)
                 })
             },
+            axis: self.axis,
             active_thumb: shared.active_thumb,
             pressed_thumb: shared.pressed_thumb,
             hovered: shared.hovered,
@@ -896,10 +889,11 @@ impl ViewNode for RangeSliderNode {
         _depth: usize,
         context: &LowerContext,
     ) -> bool {
+        // The parts of the style are for one direction.
         if old
             .as_any()
             .and_then(|old| old.downcast_ref::<RangeSliderNode>())
-            .is_none()
+            .is_none_or(|old| old.axis != self.axis)
         {
             return false;
         }
@@ -1009,14 +1003,15 @@ impl KnobRangeSliderStyle {
 }
 
 impl RangeSliderStyle for KnobRangeSliderStyle {
-    fn make_track(&self, _: RangeSliderConfiguration) -> View {
-        knob_track(self.track.clone(), self.resolved_thickness())
+    fn make_track(&self, slider: RangeSliderConfiguration) -> View {
+        knob_track(self.track.clone(), self.resolved_thickness(), slider.axis())
     }
 
     fn make_fill(&self, slider: RangeSliderConfiguration) -> View {
         knob_fill(
             self.fill.clone(),
             self.resolved_thickness(),
+            slider.axis(),
             Rc::new(move || slider.is_enabled()),
         )
     }

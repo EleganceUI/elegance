@@ -5,7 +5,7 @@ mod common;
 
 use common::Window;
 use elg_animation::set_frame_time;
-use elg_geometry::{Point, Size};
+use elg_geometry::{Axis, Point, Size};
 use elg_paint::Color;
 use elg_platform::{Modifiers, PointerButton, PointerSource};
 use elg_reactive::{Scope, State, computed, flush_effects};
@@ -1172,4 +1172,22 @@ fn a_list_that_coasts_comes_to_its_end_as_rows_above_shrink() {
 
     assert!((before - after).abs() <= 0.5, "{before} -> {after}");
     assert!((end - 600.0).abs() <= 0.5, "the end is at {end}");
+}
+
+#[test]
+fn a_vertical_slider_takes_a_touch_along_it_and_leaves_one_across_it() {
+    let value = State::new(0.5_f32);
+    let mut window = Window::sized(Slider::new(value).axis(Axis::Vertical), 40.0, 220.0);
+
+    touch_down(&mut window, 10.0, 110.0);
+    touch_move(&mut window, 35.0, 100.0);
+    touch_move(&mut window, 39.0, 98.0);
+    assert_eq!(value.get(), 0.5);
+    touch_up(&mut window, 60.0, 98.0);
+    assert_eq!(value.get(), 0.5);
+
+    touch_down(&mut window, 10.0, 110.0);
+    touch_move(&mut window, 12.0, 60.0);
+    assert!((value.get() - 0.75).abs() < 0.01, "{}", value.get());
+    touch_up(&mut window, 12.0, 60.0);
 }

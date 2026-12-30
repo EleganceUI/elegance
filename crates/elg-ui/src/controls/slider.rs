@@ -4,8 +4,8 @@
 use crate::controls::control::length_here;
 use crate::controls::numeric::{IntoNumberBinding, NumberBinding};
 use crate::controls::slider_core::{
-    SliderDrag, SliderDragHooks, SliderRange, fraction_for_x, knob_fill, knob_thumb, knob_track,
-    track_span,
+    Rail, SliderDrag, SliderDragHooks, SliderRange, across, along, knob_fill, knob_thumb,
+    knob_track, length_for, offer, sized,
 };
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::{IntoProp, Number, Prop};
@@ -22,7 +22,7 @@ use crate::layout::Layout;
 use crate::styles::redacted::{RedactedKey, paint_placeholder, redaction_prop};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
-use elg_geometry::{Point, ProposedSize, Rect, Size};
+use elg_geometry::{Axis, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{State, untrack};
 use std::cell::{Cell, RefCell};
@@ -33,6 +33,7 @@ use std::rc::Rc;
 #[derive(Clone)]
 pub struct SliderConfiguration {
     fraction: Rc<dyn Fn() -> f32>,
+    axis: Axis,
     pressed: State<bool>,
     hovered: State<bool>,
     focused: State<bool>,
@@ -43,6 +44,11 @@ impl SliderConfiguration {
     /// Where the value is between the smallest and the largest, from 0 to 1.
     pub fn fraction(&self) -> f32 {
         (self.fraction)()
+    }
+
+    /// The direction of the slider: from left to right, or from the bottom to the top.
+    pub fn axis(&self) -> Axis {
+        self.axis
     }
 
     /// Being dragged.
@@ -70,6 +76,9 @@ impl SliderConfiguration {
 /// and takes its own height; the fill, over the track from its start to the middle of the thumb; and
 /// the thumb, at its own size, in the middle of the value. The slider is as tall as the taller of the
 /// track and the thumb. It handles the pointer and the keys; the parts only draw.
+///
+/// For a vertical slider it is the same turned: the track is offered the height and takes its own width. A style says how
+/// thick its parts are by [`SliderConfiguration::axis`].
 pub trait SliderStyle: 'static {
     /// The track. The parts are made once for a slider, where the environment of the slider is
     /// current.
@@ -98,10 +107,11 @@ type EditingCallback = Rc<dyn Fn(bool)>;
 
 /// A value in a range, picked by dragging a thumb along a track, or with the arrow keys, Page Up and
 /// Page Down, Home and End while it has focus. It takes the width it is offered, and 160 points where
-/// that is open. The slider writes the value inside the range, and on a step counted from the
+/// that is open; a vertical one does so with the height. The slider writes the value inside the range, and on a step counted from the
 /// smallest value.
 pub struct Slider {
     value: NumberBinding,
+    axis: Axis,
     min: Prop<f64>,
     max: Prop<f64>,
     step: Prop<f64>,
@@ -115,6 +125,7 @@ impl Slider {
     pub fn new(value: impl IntoNumberBinding) -> Self {
         Self {
             value: value.into_number_binding(),
+            axis: Axis::Horizontal,
             min: Prop::Value(0.0),
             max: Prop::Value(1.0),
             step: Prop::Value(0.0),
@@ -123,14 +134,21 @@ impl Slider {
         }
     }
 
-    /// The value at the leading end.
+    /// The direction it goes in; a vertical one has its smallest value at the bottom.
+    pub fn axis(mut self, axis: impl Into<Axis>) -> Self {
+        self.axis = axis.into();
+
+        self
+    }
+
+    /// The value at the leading end, or at the bottom.
     pub fn min(mut self, min: impl IntoProp<f64>) -> Self {
         self.min = min.into_prop();
 
         self
     }
 
-    /// The value at the trailing end; one that is not above the smallest is the smallest plus 1.
+    /// The value at the trailing end, or at the top; one that is not above the smallest is the smallest plus 1.
     pub fn max(mut self, max: impl IntoProp<f64>) -> Self {
         self.max = max.into_prop();
 
@@ -164,6 +182,7 @@ impl IntoView for Slider {
     fn into_view(self) -> View {
         View::new(SliderNode {
             value: self.value,
+            axis: self.axis,
             min: self.min,
             max: self.max,
             step: self.step,
@@ -177,6 +196,7 @@ impl BasicView for Slider {}
 
 struct SliderNode {
     value: NumberBinding,
+    axis: Axis,
     min: Prop<f64>,
     max: Prop<f64>,
     step: Prop<f64>,
@@ -257,9 +277,10 @@ impl ViewNode for SliderNode {
         let (pressed, hovered, focused) = (State::new(false), State::new(false), State::new(false));
         let shared = Rc::new(Shared {
             value: RefCell::new(self.value.clone()),
+            axis: self.axis,
             range: Cell::new(SliderRange::new(0.0, 1.0, 0.0)),
             range_prop: RefCell::new(range.clone()),
-            thumb_width: Cell::new(0.0),
+            thumb_length: Cell::new(0.0),
             environment: RefCell::new(environment.clone()),
             on_editing_changed: RefCell::new(self.on_editing_changed.clone()),
             version: State::new(0),
@@ -291,6 +312,7 @@ impl ViewNode for SliderNode {
         };
         let configuration = SliderConfiguration {
             fraction: fraction.clone(),
+            axis: self.axis,
             pressed,
             hovered,
             focused,
@@ -366,10 +388,11 @@ impl ViewNode for SliderNode {
         _depth: usize,
         context: &LowerContext,
     ) -> bool {
+        // The parts of the style are for one direction.
         if old
             .as_any()
             .and_then(|old| old.downcast_ref::<SliderNode>())
-            .is_none()
+            .is_none_or(|old| old.axis != self.axis)
         {
             return false;
         }
@@ -518,10 +541,11 @@ impl SliderNode {
 /// What the element and its handler both need: the handler is given the frame and nothing else.
 struct Shared {
     value: RefCell<NumberBinding>,
+    axis: Axis,
     range: Cell<SliderRange>,
     range_prop: RefCell<Prop<SliderRange>>,
-    /// The width of the thumb, from the last arrangement.
-    thumb_width: Cell<f32>,
+    /// The length of the thumb along the slider, from the last arrangement.
+    thumb_length: Cell<f32>,
     environment: RefCell<EnvironmentValues>,
     on_editing_changed: RefCell<Option<EditingCallback>>,
     version: State<u64>,
@@ -530,6 +554,14 @@ struct Shared {
 impl Shared {
     fn value(&self) -> NumberBinding {
         self.value.borrow().clone()
+    }
+
+    fn rail(&self, frame: Rect) -> Rail {
+        Rail {
+            axis: self.axis,
+            frame,
+            thumb: self.thumb_length.get(),
+        }
     }
 }
 
@@ -588,20 +620,13 @@ impl ElementKind for SliderElement {
             return Size::default();
         };
 
-        let width = proposal
-            .width
-            .filter(|width| width.is_finite())
-            .unwrap_or(self.default_width);
+        let axis = self.shared.axis;
+        let length = length_for(axis, proposal, self.default_width);
         let thumb = layout.size_that_fits(thumb, ProposedSize::default());
-        let track = layout.size_that_fits(
-            track,
-            ProposedSize {
-                width: Some((width - thumb.width).max(0.0)),
-                height: None,
-            },
-        );
+        let room = (length - along(axis, thumb)).max(0.0);
+        let track = layout.size_that_fits(track, offer(axis, Some(room), None));
 
-        Size::new(width, thumb.height.max(track.height))
+        sized(axis, length, across(axis, thumb).max(across(axis, track)))
     }
 
     fn arrange(&mut self, layout: &mut Layout<'_>, id: ElementId, bounds: Rect, _: ProposedSize) {
@@ -609,59 +634,36 @@ impl ElementKind for SliderElement {
             return;
         };
 
+        let axis = self.shared.axis;
         let thumb_size = layout.size_that_fits(thumb, ProposedSize::default());
 
-        self.shared.thumb_width.set(thumb_size.width);
+        self.shared.thumb_length.set(along(axis, thumb_size));
 
-        let center_y = bounds.y + bounds.height / 2.0;
-        let (start, length) = track_span(bounds, thumb_size.width);
+        let rail = self.shared.rail(bounds);
+        let whole = rail.offer(rail.length(), None);
+        let track_size = layout.size_that_fits(track, whole);
 
-        let along = ProposedSize {
-            width: Some(length),
-            height: None,
-        };
-        let track_size = layout.size_that_fits(track, along);
+        layout.place(track, rail.place_from(track_size, 0.0), whole);
 
-        layout.place(
-            track,
-            Point::new(start, center_y - track_size.height / 2.0),
-            along,
+        let filled = rail.offer(
+            self.fraction * rail.length(),
+            Some(across(axis, track_size)),
         );
-
-        let thumb_x = start + self.fraction * length;
-        let filled = ProposedSize {
-            width: Some(thumb_x - start),
-            height: Some(track_size.height),
-        };
         let fill_size = layout.size_that_fits(fill, filled);
 
-        layout.place(
-            fill,
-            Point::new(start, center_y - fill_size.height / 2.0),
-            filled,
-        );
+        layout.place(fill, rail.place_from(fill_size, 0.0), filled);
         layout.place(
             thumb,
-            Point::new(
-                thumb_x - thumb_size.width / 2.0,
-                center_y - thumb_size.height / 2.0,
-            ),
+            rail.place(thumb_size, self.fraction),
             ProposedSize::default(),
         );
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
         if let Some(fill) = &self.redacted {
-            let frame = layout.frame_of(id);
-            let bar_h = (frame.height * 0.45).clamp(6.0, frame.height);
-            let y = frame.y + (frame.height - bar_h) * 0.5;
+            let (bar, radius) = self.shared.rail(layout.frame_of(id)).placeholder();
 
-            paint_placeholder(
-                Rect::new(frame.x, y, frame.width, bar_h),
-                fill,
-                bar_h * 0.5,
-                list,
-            );
+            paint_placeholder(bar, fill, radius, list);
 
             return;
         }
@@ -714,7 +716,11 @@ impl SliderDragHooks<()> for SliderState {
         SliderState::enabled(self)
     }
 
-    fn pick_target(&self, _: f32, _: Rect) {}
+    fn axis(&self) -> Axis {
+        self.shared.axis
+    }
+
+    fn pick_target(&self, _: Point, _: Rect) {}
 
     fn on_activate(&self, _: ()) {}
 
@@ -730,9 +736,9 @@ impl SliderDragHooks<()> for SliderState {
         }
     }
 
-    fn write_at(&self, _: (), x: f32, frame: Rect) {
+    fn write_at(&self, _: (), at: Point, frame: Rect) {
         let range = self.shared.range.get();
-        let fraction = fraction_for_x(x, frame, self.shared.thumb_width.get());
+        let fraction = self.shared.rail(frame).fraction_at(at);
 
         self.write(range.value_at(fraction));
     }
@@ -821,7 +827,7 @@ impl KnobSliderStyle {
         self
     }
 
-    /// The height of the track and the fill.
+    /// How thick the track and the fill are.
     pub fn track_thickness(mut self, thickness: impl Number) -> Self {
         let thickness = thickness.to_f32();
         self.track_thickness = Some(thickness);
@@ -844,14 +850,15 @@ impl KnobSliderStyle {
 }
 
 impl SliderStyle for KnobSliderStyle {
-    fn make_track(&self, _: SliderConfiguration) -> View {
-        knob_track(self.track.clone(), self.thickness())
+    fn make_track(&self, slider: SliderConfiguration) -> View {
+        knob_track(self.track.clone(), self.thickness(), slider.axis())
     }
 
     fn make_fill(&self, slider: SliderConfiguration) -> View {
         knob_fill(
             self.fill.clone(),
             self.thickness(),
+            slider.axis(),
             Rc::new(move || slider.is_enabled()),
         )
     }

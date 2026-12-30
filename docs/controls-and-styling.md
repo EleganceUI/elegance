@@ -40,7 +40,7 @@ See [Styling & Theming Contract](styling-and-theming.md) for the complete matrix
 - **`Button`:** Takes any `IntoLabel` (string, reactive string, or arbitrary view) and an action. Built-in styles: `ProminentButtonStyle` (default), `BorderedButtonStyle`, `PlainButtonStyle`.
 - **`Link`:** Clickable link with `AccessRole::Link`. Supports `Link::new(label, action)`, `Link::url(label, "https://...")` (interceptable via `.open_url_handler(...)`), and `Link::to(label, route)` for URL `Router` navigation (exposing `LinkConfiguration::is_active()` for active link styling; `.section(true)` counts the pages below as well). Built-in styles: `DefaultLinkStyle`, `PlainLinkStyle`.
 - **`Toggle` & `Checkbox`:** Bound to `Binding<bool>`. `Checkbox` also supports `.mixed(bool)` for indeterminate state.
-- **`Slider` & `RangeSlider`:** Continuous or stepped sliders of a number of any type, or a `RangeInclusive` or pair of them, with keyboard navigation and `.on_editing_changed`.
+- **`Slider` & `RangeSlider`:** Continuous or stepped sliders of a number of any type, or a `RangeInclusive` or pair of them, with keyboard navigation and `.on_editing_changed`. `axis: .vertical` turns them, with the smallest value at the bottom.
 - **`Stepper` & `NumberInput`:** Discrete stepping and typed/scrubbed numeric fields of a number of any type with min/max/step/wrap and custom formatter/parser support.
 - **`Picker`:** Selection among typed options (`SegmentedPickerStyle`, `RadioPickerStyle`, `MenuPickerStyle`).
 - **`ComboBox`:** Editable text field paired with a filterable popup option list, which scrolls over its `max_height` (`240` unless set).

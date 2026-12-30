@@ -4,7 +4,7 @@
 mod common;
 
 use common::Window;
-use elg_geometry::{ProposedSize, Rect, Size};
+use elg_geometry::{Axis, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Key, Modifiers};
 use elg_reactive::State;
@@ -753,4 +753,76 @@ fn a_number_of_f64_keeps_its_digits_and_the_range_can_be_of_another_type() {
     window.frame();
     key(&mut window, Key::End);
     assert_eq!(value.get(), 2.0);
+}
+
+/// `Block`, whose parts are as thick for either direction.
+struct Turned;
+
+impl SliderStyle for Turned {
+    fn make_track(&self, slider: SliderConfiguration) -> View {
+        let is_vertical = slider.axis() == Axis::Vertical;
+
+        Shape::rectangle().into_view().frame_with(|o| {
+            if is_vertical {
+                o.width(4.0)
+            } else {
+                o.height(4.0)
+            }
+        })
+    }
+
+    fn make_fill(&self, _: SliderConfiguration) -> View {
+        Shape::rectangle().into_view()
+    }
+
+    fn make_thumb(&self, _: SliderConfiguration) -> View {
+        Shape::rectangle().into_view().frame(10.0, 20.0)
+    }
+}
+
+#[test]
+fn a_vertical_slider_goes_from_the_bottom_to_the_top() {
+    let value = State::new(25.0_f32);
+    let slider = Slider::new(value)
+        .max(100.0)
+        .axis(Axis::Vertical)
+        .style(Turned);
+    let mut window = Window::sized(slider, 40.0, 120.0);
+    let frame = window.tree.frame(window.root).unwrap();
+
+    // As tall as it is offered, and as wide as the thumb.
+    assert_eq!(frame, Rect::new(0.0, 0.0, 10.0, 120.0));
+    // The track is 100 long between the ends of the thumb, and a quarter of it is filled from the bottom.
+    assert_eq!(
+        parts(&window),
+        [
+            Rect::new(3.0, 10.0, 4.0, 100.0),
+            Rect::new(3.0, 85.0, 4.0, 25.0),
+            Rect::new(0.0, 75.0, 10.0, 20.0),
+        ]
+    );
+
+    window.down(5.0, 30.0);
+    window.up(5.0, 30.0);
+    assert_eq!(value.get(), 80.0);
+    window.click(5.0, 119.0);
+    assert_eq!(value.get(), 0.0);
+
+    focused(&mut window);
+    key(&mut window, Key::Up);
+    assert_eq!(value.get(), 5.0);
+}
+
+#[test]
+fn a_vertical_slider_of_the_classic_theme_is_thin_and_160_tall_where_the_height_is_open() {
+    let value = State::new(0.5_f32);
+    let window = Window::fill(Slider::new(value).axis(Axis::Vertical));
+
+    assert_eq!(
+        window
+            .tree
+            .size_that_fits(window.root, ProposedSize::default()),
+        Size::new(20.0, 160.0)
+    );
+    assert_eq!(parts(&window)[0].size(), Size::new(4.0, 80.0));
 }
