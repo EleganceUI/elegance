@@ -261,6 +261,23 @@ impl Animation {
         }
     }
 
+    /// How far from its end the animation gets at most from `seconds` after it started on: no farther than it is then,
+    /// unless it is a spring that passes the end after that, or repeats.
+    pub(crate) fn farthest_after(&self, seconds: f64) -> f64 {
+        const SAMPLES: u32 = 64;
+
+        let left = self.total_duration() - seconds;
+
+        if !left.is_finite() {
+            return 1.0;
+        }
+
+        (0..=SAMPLES)
+            .map(|index| seconds + left * f64::from(index) / f64::from(SAMPLES))
+            .map(|at| (1.0 - self.progress(at)).abs())
+            .fold(0.0, f64::max)
+    }
+
     /// Whether the animation is over `seconds` after it started. Never true for one that repeats
     /// forever.
     pub fn finished(&self, seconds: f64) -> bool {

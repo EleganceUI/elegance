@@ -2253,8 +2253,13 @@ impl ElementKind for ScrollElement {
 
                 state.cut = Point::new(state.target.x - target.x, state.target.y - target.y);
                 state.target = target;
-                state.offset_x.retarget(target.x);
-                state.offset_y.retarget(target.y);
+
+                if state.cut.x > 0.0 {
+                    state.offset_x.retarget(target.x);
+                }
+                if state.cut.y > 0.0 {
+                    state.offset_y.retarget(target.y);
+                }
             }
 
             if let Some(mut overscroll) = state.overscroll {
