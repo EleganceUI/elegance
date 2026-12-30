@@ -168,6 +168,8 @@ impl Translator {
         match event {
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers_of(modifiers.state());
+                // No event of a window comes of it, and what is done next can ask.
+                self.modifiers.set_held();
 
                 Vec::new()
             }
@@ -547,6 +549,7 @@ mod tests {
             )
             .is_empty()
         );
+        assert_eq!(Modifiers::held(), t.modifiers, "before any event has them");
 
         t.translate(WINDOW, 1.0, &moved(8.0, 9.0), 0.0);
 

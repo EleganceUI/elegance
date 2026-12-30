@@ -280,6 +280,7 @@ impl EventDispatcher {
         elg_core::elg_zone!("pointer moved");
 
         last_input::note(false);
+        modifiers.set_held();
 
         self.entry(self.in_press(), |this| {
             this.moved(location, modifiers, source)
@@ -316,6 +317,7 @@ impl EventDispatcher {
         source: PointerSource,
     ) -> bool {
         last_input::note(false);
+        modifiers.set_held();
 
         self.entry(true, |this| {
             let mut event = PointerEvent::new(kind, location);
@@ -382,6 +384,7 @@ impl EventDispatcher {
     pub fn key(&mut self, event: KeyEvent) -> bool {
         elg_core::elg_zone!("key");
 
+        event.modifiers.set_held();
         flush_effects();
 
         if event.kind == KeyKind::Down {
@@ -403,6 +406,8 @@ impl EventDispatcher {
     /// The wheel or a touch pad scrolled, with the location in the window.
     pub fn scroll(&mut self, event: ScrollEvent) -> bool {
         elg_core::elg_zone!("scroll");
+
+        event.modifiers.set_held();
 
         self.entry(false, |this| this.scroll_now(event))
     }
