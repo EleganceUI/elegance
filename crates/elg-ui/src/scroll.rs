@@ -2083,6 +2083,7 @@ impl ElementKind for ScrollElement {
         self.state.borrow_mut().cut = Point::default();
 
         if self.aim_at_placed_item(layout, content, bounds) {
+            self.state.borrow_mut().sync_observation(frame_time());
             layout.set_taken_offset(id, self.content_offset());
 
             let lists = self.state.borrow().lists.clone();

@@ -819,9 +819,11 @@ fn a_position_finds_the_item_of_a_list_that_makes_all_of_them() {
         ask();
         window.relayout();
 
+        // It says so before the view is drawn there.
+        let told = (position.offset().y, position.visual_offset().y);
         let shown = offset(&window).y;
 
-        assert!(near(position.offset().y, shown));
+        assert!(near(told.0, shown) && near(told.1, shown), "{told:?}");
 
         shown
     };
