@@ -1002,7 +1002,8 @@ impl ScrollState {
     fn asks_for_frames(&self) -> bool {
         self.offset_x.animating()
             || self.offset_y.animating()
-            || self.indicators.animating()
+            // Bars that always show, or never do, do not fade.
+            || self.shows_bars == ScrollIndicators::Automatic && self.indicators.animating()
             || self.motion_x.is_active()
             || self.motion_y.is_active()
     }

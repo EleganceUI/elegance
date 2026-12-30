@@ -521,6 +521,11 @@ fn a_view_that_fits_has_no_bar_and_bars_can_be_left_out() {
     set_frame_time(5.0);
     assert_eq!(bars(&always).len(), 1);
 
+    // They do not fade either, for which there would be frames to draw.
+    always.move_to(90.0, 50.0);
+    always.move_to(400.0, 50.0);
+    assert!(!always.tree.paint(always.root, 1.0).animating);
+
     let (x, y) = (bar.x + 3.0, bar.y + 10.0);
 
     always.down(x, y);
