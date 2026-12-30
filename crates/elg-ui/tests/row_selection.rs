@@ -277,6 +277,116 @@ fn the_keyboard_moves_the_selection_and_enter_activates() {
 }
 
 #[test]
+fn the_arrows_go_on_at_the_other_end_of_a_list_that_wraps() {
+    let chosen = State::new(BTreeSet::from([30]));
+    let wraps = State::new(true);
+    let mut window = Window::fill(
+        VStack::new()
+            .spacing(0.0)
+            .child(list(&[10, 20, 30]))
+            .selection_with(chosen, |options| options.wraps(wraps)),
+    );
+    let mut after = |key: Key, modifiers: Modifiers| {
+        press(&mut window, key, modifiers);
+
+        chosen.get().into_iter().collect::<Vec<i32>>()
+    };
+
+    after(Key::Tab, Modifiers::default());
+
+    assert_eq!(after(Key::Down, Modifiers::default()), [10]);
+    assert_eq!(after(Key::Up, Modifiers::default()), [30]);
+
+    // A page ends at the end, and so does a range.
+    assert_eq!(after(Key::PageDown, Modifiers::default()), [30]);
+    assert_eq!(after(Key::Down, shift()), [30]);
+    assert_eq!(after(Key::Up, shift()), [20, 30]);
+    assert_eq!(after(Key::Home, Modifiers::default()), [10]);
+    assert_eq!(after(Key::PageUp, Modifiers::default()), [10]);
+
+    wraps.set(false);
+
+    assert_eq!(after(Key::Up, Modifiers::default()), [10]);
+}
+
+#[test]
+fn one_click_activates_the_row_that_it_is_let_go_of_on() {
+    let chosen = State::new(None::<i32>);
+    let activated = Rc::new(RefCell::new(Vec::new()));
+    let heard = activated.clone();
+    let mut window = Window::fill(
+        VStack::new()
+            .spacing(0.0)
+            .child(list(&[10, 20, 30]))
+            .selection_with(chosen, |options| {
+                options
+                    .on_activate(move |key: &i32| heard.borrow_mut().push(*key))
+                    .activates_on_click(true)
+                    .row_style(PlainRowStyle)
+            }),
+    );
+
+    click(&mut window, 1, Modifiers::default(), 1);
+
+    assert_eq!(chosen.get(), Some(20));
+    assert_eq!(*activated.borrow(), [20]);
+
+    // With a key held too, which says how to open it. A row is the selection then, and not cleared.
+    click(&mut window, 2, primary(), 1);
+    assert_eq!(*activated.borrow(), [20, 30]);
+
+    // Pressed on one, and let go of on another.
+    window.move_to(at(0).0, at(0).1);
+    window.down(at(0).0, at(0).1);
+    window.move_to(at(2).0, at(2).1);
+    window.up(at(2).0, at(2).1);
+    flush(&mut window);
+
+    assert_eq!(chosen.get(), Some(10));
+    assert_eq!(*activated.borrow(), [20, 30]);
+
+    // By a screen reader.
+    let tree = tree_of(&window);
+    let options = nodes_with(&tree, AccessRole::ListBoxOption);
+
+    perform_access_request(
+        &window.tree,
+        window.root,
+        &window.focus,
+        &tree,
+        options[1].id,
+        &AccessibilityAction::new(AccessibilityActionKind::Click),
+    );
+
+    assert_eq!(*activated.borrow(), [20, 30, 20]);
+}
+
+#[test]
+fn a_click_that_adds_a_row_to_the_selection_does_not_activate_it() {
+    let chosen = State::new(BTreeSet::new());
+    let activated = Rc::new(RefCell::new(Vec::new()));
+    let heard = activated.clone();
+    let mut window = Window::fill(
+        VStack::new()
+            .spacing(0.0)
+            .child(list(&[10, 20, 30]))
+            .selection_with(chosen, |options| {
+                options
+                    .on_activate(move |key: &i32| heard.borrow_mut().push(*key))
+                    .activates_on_click(true)
+                    .row_style(PlainRowStyle)
+            }),
+    );
+
+    click(&mut window, 0, Modifiers::default(), 1);
+    click(&mut window, 1, primary(), 1);
+    click(&mut window, 2, shift(), 1);
+
+    assert_eq!(chosen.get(), BTreeSet::from([20, 30]));
+    assert_eq!(*activated.borrow(), [10]);
+}
+
+#[test]
 fn shift_with_the_arrows_extends_and_a_horizontal_stack_uses_left_and_right() {
     let chosen = State::new(BTreeSet::<i32>::new());
     let mut window = Window::fill(
@@ -743,6 +853,7 @@ fn a_text_field_drives_selection_and_activation_while_keeping_focus_and_caret() 
     let query = State::new(String::new());
     let caret = State::new(TextSelection::default());
     let chosen = State::new(None::<i32>);
+    let wraps = State::new(false);
     let controller = SelectionController::new();
     let activated = Rc::new(RefCell::new(Vec::new()));
     let submitted = Rc::new(Cell::new(0));
@@ -773,6 +884,7 @@ fn a_text_field_drives_selection_and_activation_while_keeping_focus_and_caret() 
                             options
                                 .controller(controller.clone())
                                 .row_style(PlainRowStyle)
+                                .wraps(wraps)
                                 .on_activate(move |key: &i32| heard.borrow_mut().push(*key))
                         }),
                 )
@@ -822,6 +934,14 @@ fn a_text_field_drives_selection_and_activation_while_keeping_focus_and_caret() 
     assert_eq!(chosen.get(), Some(1));
     assert_eq!(window.focus.focused(), Some(field_focus));
     assert_eq!(caret.get(), TextSelection::caret(3));
+
+    wraps.set(true);
+    press(&mut window, Key::PageUp, Modifiers::default());
+    press(&mut window, Key::Up, Modifiers::default());
+    assert_eq!(chosen.get(), Some(24));
+    press(&mut window, Key::Down, Modifiers::default());
+    press(&mut window, Key::Down, Modifiers::default());
+    assert_eq!(chosen.get(), Some(1));
 
     // Enter activates the selected row rather than submitting the field.
     press(&mut window, Key::Enter, Modifiers::default());

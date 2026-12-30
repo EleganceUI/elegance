@@ -1,6 +1,8 @@
 //! The modifiers of what a person does to a view.
 
-use crate::controls::row_selection::{Selection, SelectionOptions, make_selection, selected_with};
+use crate::controls::row_selection::{
+    Behavior, Selection, SelectionOptions, make_selection, selected_with,
+};
 use crate::environment::environment_ext::environment_value;
 use crate::events::callback;
 use crate::events::drag_drop::{DraggableOptions, DropDestinationOptions, dragging, dropping};
@@ -478,12 +480,13 @@ pub trait EventExt<Out = Self>: Sized {
     /// a click, and by Ctrl or Cmd with A. Put it on the stack that holds the `ForEach`, which is
     /// one stop of Tab; its other children are not rows. The rows are drawn by `row_style`.
     fn selection<S: Selection>(self, selection: S) -> Out {
-        self.add_event(move |content| make_selection(content, selection, None, None))
+        self.add_event(move |content| make_selection(content, selection, Behavior::default(), None))
     }
 
     /// The same, with the options that `options` makes: `on_activate` is called with the key of the
-    /// row that Enter or a double click activates, `row_style` overrides the row style, and
-    /// `controller` connects the list to a text field that drives it while keeping focus.
+    /// row that Enter or a double click activates, one click where it `activates_on_click`, `wraps` has the
+    /// arrows go on at the other end, `row_style` overrides the row style, and `controller` connects the
+    /// list to a text field that drives it while keeping focus.
     fn selection_with<S: Selection>(
         self,
         selection: S,
