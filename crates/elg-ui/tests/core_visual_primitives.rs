@@ -2,7 +2,8 @@
 //! continuous squircle corners, and pure-Rust SVG parsing and rendering.
 
 use elg_geometry::{
-    BorderWidth, CornerRadii, CornerStyle, Edges, LineCap, Point, ProposedSize, Rect, Size,
+    BorderWidth, CornerRadii, CornerStyle, Edges, LineCap, LineJoin, Point, ProposedSize, Rect,
+    Size,
 };
 use elg_paint::{Color, LinearGradient, RadialGradient, ShapeStyle, UnitPoint};
 use elg_reactive::State;
@@ -407,6 +408,34 @@ fn a_border_on_some_edges_goes_around_the_corners_at_their_ends() {
     assert_eq!(parts.len(), 2);
     assert_near(parts[0], Rect::new(0.0, 0.0, 100.0, 2.0));
     assert_near(parts[1], Rect::new(0.0, 58.0, 100.0, 2.0));
+}
+
+#[test]
+fn a_border_on_edges_whose_corners_take_up_the_others_goes_all_the_way_round() {
+    // A pill has nothing straight on the left and on the right.
+    for edges in [Edges::VERTICAL, Edges::VERTICAL | Edges::LEADING] {
+        let (around, _) = line_of(|o| o.edges(edges).corner_radius(30));
+
+        assert_near(around, Rect::new(0.0, 0.0, 100.0, 60.0));
+    }
+
+    let (top, _) = line_of(|o| o.edges(Edges::TOP).corner_radius(30));
+
+    assert_near(top, Rect::new(0.0, 0.0, 100.0, 30.0));
+}
+
+#[test]
+fn a_border_on_some_edges_has_the_join_that_it_is_given() {
+    let (both, parts) = line_of(|o| {
+        o.edges(Edges::TOP | Edges::LEADING)
+            .cap(LineCap::Butt)
+            .join(LineJoin::Round)
+    });
+    let (alone, parts_alone) =
+        line_of(|o| o.edges(Edges::TOP | Edges::LEADING).join(LineJoin::Round));
+
+    assert_near(alone, both);
+    assert_eq!(parts_alone.len(), parts.len());
 }
 
 // ---------------------------------------------------------------------------

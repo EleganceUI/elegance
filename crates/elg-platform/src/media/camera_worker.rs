@@ -12,8 +12,9 @@ const STACK_SIZE: usize = 8 << 20;
 /// Reports a camera failure to the host and marks playback stopped.
 pub(crate) fn fail_camera(host: &EngineHost, message: String) {
     log_warning(&format!("camera: {message}"));
-    host.set_error(message);
+    // Who sees the error finds a camera that has stopped, which can be started again.
     host.set_playing(false);
+    host.set_error(message);
 }
 
 struct RunningCamera {

@@ -685,6 +685,8 @@ impl ScrollPosition {
         let offset = target.offset.peek();
 
         state.target = offset;
+        state.motion_x.stop();
+        state.motion_y.stop();
         state.offset_x.set(offset.x, None);
         state.offset_y.set(offset.y, None);
         state.at_anchor = target.place.at_anchor;
@@ -2127,6 +2129,12 @@ impl ViewNode for ScrollView {
                     target.state = Some(Rc::downgrade(&state));
 
                     drop(target);
+
+                    // What the last position asked for is not for this one, and it is known before that is resumed
+                    // what the view is held at.
+                    s.request = None;
+                    s.glide = None;
+                    s.anchor = untrack(|| self.anchor.get(context.environment()));
                     new_pos.resume(&mut s);
                     invalidate_layout = true;
                     notify_lists = s.lists.clone();
@@ -2370,6 +2378,7 @@ impl ElementKind for ScrollElement {
         }
 
         let glide = self.glide(layout, id);
+        let anchor_glide = layout.animation_for(id, layout_animation());
 
         {
             let mut state = self.state.borrow_mut();
@@ -2392,8 +2401,13 @@ impl ElementKind for ScrollElement {
 
                 state.cut = Point::new(state.target.x - target.x, state.target.y - target.y);
                 state.target = target;
-                state.offset_x.retarget(target.x);
-                state.offset_y.retarget(target.y);
+
+                if state.cut.x > 0.0 {
+                    state.offset_x.retarget(target.x);
+                }
+                if state.cut.y > 0.0 {
+                    state.offset_y.retarget(target.y);
+                }
             }
 
             if let Some(mut overscroll) = state.overscroll {
@@ -2413,7 +2427,6 @@ impl ElementKind for ScrollElement {
             // Where its anchor has it moved: go with it (unless actively dragging by touch).
             if !state.touch_scrolling {
                 let anchored = state.offset_at_anchor(max);
-                let animation = layout_animation();
                 let go = |target: &mut f32, offset: &mut Animated<f32>, to: f32| {
                     if *target == to {
                         return;
@@ -2421,7 +2434,7 @@ impl ElementKind for ScrollElement {
 
                     *target = to;
 
-                    match &animation {
+                    match &anchor_glide {
                         Some(animation) => offset.set(to, Some(animation)),
                         None => offset.retarget(to),
                     }

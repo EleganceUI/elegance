@@ -138,14 +138,15 @@ impl Stepper {
         self
     }
 
-    /// Sets the increment/decrement amount (defaults to `1.0`).
+    /// Sets the increment/decrement amount (defaults to `1.0`), which is at least 1 for whole numbers.
     pub fn step(mut self, step: impl Number) -> Self {
         self.bounds.step = step.to_f64();
 
         self
     }
 
-    /// When true (and both `min` and `max` are set), stepping past one end wraps to the other.
+    /// When true (and both `min` and `max` are set), stepping past one end wraps to the other. A number without negatives
+    /// has 0 as its `min` when no other is set.
     pub fn wrap(mut self, wrap: bool) -> Self {
         self.bounds.wrap = wrap;
 
@@ -162,15 +163,10 @@ impl Stepper {
 
 impl IntoView for Stepper {
     fn into_view(self) -> View {
-        let mut bounds = self.bounds.sanitized();
-        let least = self.value.least(bounds.min.unwrap_or(f64::NEG_INFINITY));
-
-        bounds.min = Some(least).filter(|least| least.is_finite());
-
         View::new(StepperNode {
             label: self.label,
+            bounds: self.bounds.sanitized(&self.value),
             value: self.value,
-            bounds,
             style: self.style,
         })
     }

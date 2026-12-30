@@ -152,6 +152,30 @@ fn a_stepper_takes_any_number_and_one_without_negative_numbers_ends_at_0() {
     click_center(&mut window, 16.0, 13.0);
     assert_eq!(value.get(), 0);
 
+    // That end is one that it wraps to, and holds what is given for the other.
+    let value = State::new(0_usize);
+    let mut window = Window::sized(Stepper::new(value).max(5).wrap(true), 120.0, 40.0);
+
+    click_center(&mut window, 16.0, 13.0);
+    assert_eq!(value.get(), 5);
+    click_center(&mut window, 48.0, 13.0);
+    assert_eq!(value.get(), 0);
+
+    let window = Window::sized(Stepper::new(value).max(-5), 120.0, 40.0);
+    let access = access_of(&window, 120.0, 40.0);
+    let ends = access.nodes.iter().find_map(|node| {
+        (node.info.role == AccessRole::Stepper).then_some((node.info.minimum, node.info.maximum))
+    });
+
+    assert_eq!(ends, Some((Some(0.0), Some(0.0))));
+
+    // A whole number goes in whole steps.
+    let value = State::new(0_i32);
+    let mut window = Window::sized(Stepper::new(value).step(0.4), 120.0, 40.0);
+
+    click_center(&mut window, 48.0, 13.0);
+    assert_eq!(value.get(), 1);
+
     // The step keeps the digits of `f64`.
     let value = State::new(0.0_f64);
     let mut window = Window::sized(Stepper::new(value).step(0.1).max(0.25), 120.0, 40.0);
