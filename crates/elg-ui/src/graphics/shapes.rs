@@ -788,7 +788,12 @@ fn along_edges(outline: &Path, rect: Rect, edges: Edges, beyond: f32, tolerance:
     // It starts where there is none before, so that no part is cut in two.
     let Some(start) = (0..count).find(|&i| pieces[i].3 && !pieces[(i + count - 1) % count].3)
     else {
-        return path;
+        // The corners take up all of the sides that are left out: it goes all the way round.
+        return if pieces.first().is_some_and(|piece| piece.3) {
+            outline.clone()
+        } else {
+            path
+        };
     };
     let further = |from: Point, to: Point| {
         let (dx, dy) = (to.x - from.x, to.y - from.y);

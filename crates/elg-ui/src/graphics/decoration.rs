@@ -590,6 +590,8 @@ pub(crate) fn border(
 ) -> View {
     let is_plain = options.style.is_none()
         && options.cap.is_none()
+        && options.join.is_none()
+        && options.miter_limit.is_none()
         && options.dash.is_none()
         && options.double.is_none()
         && options.alignment == StrokeAlignment::Inside
