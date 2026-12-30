@@ -1,7 +1,7 @@
 //! Values that move toward a target over time, and the trigger for implicit animations.
 
 use crate::{Animation, frame_time};
-use elg_geometry::{Point, Rect, Size, Transform2D};
+use elg_geometry::{CornerRadii, Point, Rect, Size, Transform2D};
 use elg_reactive::current_update;
 use std::cell::Cell;
 use std::ops::AddAssign;
@@ -47,6 +47,17 @@ impl Interpolate for Rect {
             self.width.interpolate(&to.width, t),
             self.height.interpolate(&to.height, t),
         )
+    }
+}
+
+impl Interpolate for CornerRadii {
+    fn interpolate(&self, to: &Self, t: f64) -> Self {
+        CornerRadii {
+            top_left: self.top_left.interpolate(&to.top_left, t),
+            top_right: self.top_right.interpolate(&to.top_right, t),
+            bottom_right: self.bottom_right.interpolate(&to.bottom_right, t),
+            bottom_left: self.bottom_left.interpolate(&to.bottom_left, t),
+        }
     }
 }
 

@@ -4,6 +4,7 @@ use crate::environment::EnvironmentValues;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::events::contains;
 use crate::ext::BasicView;
+use crate::graphics::effects::glide;
 use crate::graphics::paint::{DisplayList, translate};
 use crate::graphics::svg::parse::SvgDocument;
 use crate::layout::Layout;
@@ -11,6 +12,7 @@ use crate::layout::modifiers::ContentMode;
 use crate::styles::theme::ForegroundKey;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_animation::Animated;
 use elg_core::log_warning;
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::Color;
@@ -219,7 +221,7 @@ struct SvgElement {
     document: Option<Arc<SvgDocument>>,
     resizable: bool,
     content_mode: Option<ContentMode>,
-    current_color: Color,
+    current_color: Animated<Color>,
     cache: Option<CachedCommands>,
 }
 
@@ -230,20 +232,21 @@ impl SvgElement {
         };
 
         let size = frame.size();
+        let current_color = self.current_color.current();
         let hit = self.cache.as_ref().is_some_and(|c| {
             c.size == size
                 && c.scale.to_bits() == scale.to_bits()
-                && c.current_color == self.current_color
+                && c.current_color == current_color
                 && c.content_mode == self.content_mode
         });
 
         if !hit {
             let local = Rect::new(0.0, 0.0, size.width, size.height);
-            let commands = doc.commands_in(local, self.current_color, scale, self.content_mode);
+            let commands = doc.commands_in(local, current_color, scale, self.content_mode);
             self.cache = Some(CachedCommands {
                 size,
                 scale,
-                current_color: self.current_color,
+                current_color,
                 content_mode: self.content_mode,
                 commands,
             });
@@ -272,7 +275,8 @@ impl ElementKind for SvgElement {
         } else {
             out.detail = "invalid".to_owned();
         }
-        out.swatch("currentColor", self.current_color);
+        out.swatch("currentColor", self.current_color.current());
+        out.badges.animating |= self.current_color.animating();
     }
 
     fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
@@ -297,6 +301,8 @@ impl ElementKind for SvgElement {
         if frame.is_empty() {
             return;
         }
+
+        list.animating |= self.current_color.animating();
 
         let commands = self.commands_for(frame, list.scale);
         list.commands.extend(commands);
@@ -341,23 +347,16 @@ impl ViewNode for Svg {
             document,
             resizable: self.resizable,
             content_mode: self.content_mode,
-            current_color: Color::BLACK,
+            current_color: Animated::new(Color::BLACK),
             cache: None,
         });
 
-        context.bind_as(
+        context.bind_animated_as(
             id,
             "current_color",
             self.color_prop(),
-            |element: &mut SvgElement, color| {
-                if element.current_color == color {
-                    Change::None
-                } else {
-                    element.current_color = color;
-                    element.cache = None;
-
-                    Change::Paint
-                }
+            |element: &mut SvgElement, color, animation| {
+                glide(&mut element.current_color, color, animation)
             },
         );
 

@@ -8,10 +8,14 @@ use common::Window;
 use elg_animation::{
     Animation, LayoutAnimationScope, set_frame_time, take_flush_animation, with_animation,
 };
+use elg_geometry::Edges;
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::State;
 use elg_render::display::Command;
-use elg_ui::{AnimationExt, LayoutExt, Placement, Prop, Rectangle, ShapeExt, StyleExt, Watch};
+use elg_ui::{
+    AnimationExt, IntoView, LayoutExt, Placement, Progress, Prop, Rectangle, ShapeExt, StyleExt,
+    Svg, TextExt, View, Watch,
+};
 
 fn near(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-3
@@ -439,4 +443,113 @@ fn the_value_of_a_slider_that_changes_in_an_animation_glides() {
     assert!(widths.iter().any(|width| near(*width, 90.0)), "{widths:?}");
 
     set_frame_time(0.0);
+}
+
+/// What `view` draws before, half way through and after a change in an animation, which says that the window has to be
+/// drawn again until it is over.
+fn draws_on_the_way(view: impl Fn(State<bool>) -> View) -> [Vec<Command>; 3] {
+    set_frame_time(100.0);
+
+    let on = State::new(false);
+    let mut window = Window::fill(view(on));
+
+    frame(&mut window);
+
+    let before = drawn_commands(&window);
+
+    with_animation(Animation::linear(1.0), || on.set(true));
+    frame(&mut window);
+    assert_eq!(drawn_commands(&window), before, "it starts where it was");
+    set_frame_time(100.5);
+
+    let painted = window.tree.paint(window.root, 1.0);
+
+    assert!(painted.animating);
+    set_frame_time(101.0);
+
+    let over = window.tree.paint(window.root, 1.0);
+
+    assert!(!over.animating);
+    set_frame_time(0.0);
+
+    [before, painted.commands, over.commands]
+}
+
+#[test]
+fn corners_that_change_in_an_animation_glide() {
+    let radii = draws_on_the_way(|on| {
+        square().corner_radius(Prop::from_fn(move || if on.get() { 10.0 } else { 2.0 }))
+    })
+    .map(|commands| match &commands[0] {
+        Command::Clip(clip) => clip.radii,
+        other => panic!("clipped, not {other:?}"),
+    });
+
+    assert_eq!(radii.map(|radii| radii.top_left), [2.0, 6.0, 10.0]);
+    assert_eq!(radii.map(|radii| radii.bottom_right), [2.0, 6.0, 10.0]);
+}
+
+#[test]
+fn a_border_on_one_edge_glides_to_its_width() {
+    let heights = draws_on_the_way(|on| {
+        square().border_edges(
+            Edges::BOTTOM,
+            Color::BLACK,
+            Prop::from_fn(move || if on.get() { 9.0 } else { 1.0 }),
+        )
+    })
+    .map(|commands| match commands.last() {
+        Some(Command::Rect(rect)) => rect.rect.height,
+        other => panic!("a line, not {other:?}"),
+    });
+
+    assert_eq!(heights, [1.0, 5.0, 9.0]);
+}
+
+/// The red of what is drawn that has the color `of`, which goes from 0 to 1.
+fn reds(drawn: [Vec<Command>; 3], of: impl Fn(&Command) -> Option<ShapeStyle>) -> [f32; 3] {
+    drawn.map(
+        |commands| match commands.iter().filter_map(&of).next_back() {
+            Some(ShapeStyle::Color(color)) => color.r,
+            other => panic!("a plain color, not {other:?}"),
+        },
+    )
+}
+
+fn red_in(on: State<bool>) -> Prop<Color> {
+    Prop::from_fn(move || Color::new(if on.get() { 1.0 } else { 0.0 }, 0.0, 0.0, 1.0))
+}
+
+#[test]
+fn the_tint_of_a_progress_bar_glides() {
+    let drawn = draws_on_the_way(|on| {
+        Progress::new(0.5)
+            .into_view()
+            .frame(100.0, 6.0)
+            .tint(red_in(on))
+    });
+    let [before, half, after] = reds(drawn, |command| match command {
+        Command::Rect(rect) => Some(rect.fill.clone()),
+        _ => None,
+    });
+
+    assert!(near(before, 0.0) && near(after, 1.0) && half > 0.2 && half < 0.8);
+}
+
+#[test]
+fn the_color_of_a_vector_image_glides() {
+    let drawn = draws_on_the_way(|on| {
+        Svg::parse(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="currentColor"/></svg>"#,
+        )
+        .into_view()
+        .foreground_style(red_in(on))
+    });
+    let [before, half, after] = reds(drawn, |command| match command {
+        Command::Path(path) => Some(path.fill.clone()),
+        Command::Rect(rect) => Some(rect.fill.clone()),
+        _ => None,
+    });
+
+    assert!(near(before, 0.0) && near(after, 1.0) && half > 0.2 && half < 0.8);
 }

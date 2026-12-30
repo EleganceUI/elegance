@@ -706,7 +706,19 @@ impl BasicView for EdgeBorder {}
 struct EdgeBorderElement {
     edges: Edges,
     style: Animated<ShapeStyle>,
-    width: BorderWidth,
+    /// In points; a hairline is as wide as a pixel instead.
+    width: Animated<f32>,
+    is_hairline: bool,
+}
+
+impl EdgeBorderElement {
+    fn width(&self) -> BorderWidth {
+        if self.is_hairline {
+            BorderWidth::Hairline
+        } else {
+            BorderWidth::Points(self.width.current())
+        }
+    }
 }
 
 impl ElementKind for EdgeBorderElement {
@@ -733,7 +745,7 @@ impl ElementKind for EdgeBorderElement {
         } else {
             names.join(" | ")
         };
-        let width_label = match self.width {
+        let width_label = match self.width() {
             BorderWidth::Hairline => "hairline".to_owned(),
             BorderWidth::Points(w) => format!("{w:.1} px"),
         };
@@ -741,7 +753,7 @@ impl ElementKind for EdgeBorderElement {
         if let ShapeStyle::Color(color) = self.style.current() {
             out.swatch("color", color);
         }
-        if self.style.animating() {
+        if self.style.animating() || self.width.animating() {
             out.badges.animating = true;
         }
     }
@@ -754,21 +766,21 @@ impl ElementKind for EdgeBorderElement {
         let frame = layout.frame_of(id);
         let style = self.style.current();
 
-        list.animating |= self.style.animating();
+        list.animating |= self.style.animating() || self.width.animating();
 
         if frame.is_empty() || self.edges == Edges::NONE || is_clear(&style) {
             return;
         }
 
         let scale = list.scale;
-        let bw = self.width.resolve(scale);
+        let bw = self.width().resolve(scale);
 
         if bw <= 0.0 {
             return;
         }
 
         let snap = |value: f32| {
-            if self.width.is_hairline() && scale.is_finite() && scale > 0.0 {
+            if self.is_hairline && scale.is_finite() && scale > 0.0 {
                 (value * scale).round() / scale
             } else {
                 value
@@ -880,7 +892,8 @@ impl ViewNode for EdgeBorder {
         let id = context.tree().insert(EdgeBorderElement {
             edges: self.edges,
             style: Animated::new(ShapeStyle::Color(Color::CLEAR)),
-            width: BorderWidth::default(),
+            width: Animated::new(0.0),
+            is_hairline: false,
         });
 
         context.bind_animated_as(
@@ -892,16 +905,28 @@ impl ViewNode for EdgeBorder {
             },
         );
 
-        context.bind_as(
+        context.bind_animated_as(
             id,
             "width",
             self.width.clone(),
-            |element: &mut EdgeBorderElement, width| {
-                if element.width == width {
-                    Change::None
-                } else {
-                    element.width = width;
+            |element: &mut EdgeBorderElement, width, animation| {
+                let was_hairline = element.is_hairline;
 
+                element.is_hairline = width.is_hairline();
+
+                let change = match width {
+                    BorderWidth::Hairline => Change::None,
+                    // How wide a hairline was depends on the display: there is nothing to glide from.
+                    BorderWidth::Points(width) => crate::graphics::effects::glide(
+                        &mut element.width,
+                        width,
+                        animation.filter(|_| !was_hairline),
+                    ),
+                };
+
+                if was_hairline == element.is_hairline {
+                    change
+                } else {
                     Change::Paint
                 }
             },
