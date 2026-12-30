@@ -279,6 +279,7 @@ impl Platform for WinitPlatform {
 
     fn destroy_window(&mut self, window: WindowId) {
         self.shared.translator.borrow_mut().forget(window);
+        native_menus::forget(window);
 
         self.windows.remove(&window);
 

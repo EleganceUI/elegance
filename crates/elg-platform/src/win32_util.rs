@@ -5,8 +5,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyMenu, HICON, HMENU, ICONINFO,
-    MENU_ITEM_FLAGS, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    AppendMenuW, CheckMenuItem, CreateIconIndirect, CreatePopupMenu, DestroyMenu, EnableMenuItem,
+    HICON, HMENU, ICONINFO, MENU_ITEM_FLAGS, MF_BYPOSITION, MF_CHECKED, MF_ENABLED, MF_GRAYED,
+    MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
 };
 use windows::core::{BOOL, PCWSTR};
 
@@ -176,5 +177,22 @@ pub(crate) unsafe fn append_menu_submenu(
         if AppendMenuW(menu, flags, popup.0 as usize, PCWSTR(wide.as_ptr())).is_err() {
             let _ = DestroyMenu(popup);
         }
+    }
+}
+
+/// Changes whether the item at `position` in `menu` can be chosen, and its mark.
+///
+/// # Safety
+///
+/// `menu` must be a live `HMENU` created on this thread.
+pub(crate) unsafe fn set_menu_item_state(menu: HMENU, position: u32, enabled: bool, checked: bool) {
+    let enabled = if enabled { MF_ENABLED } else { MF_GRAYED };
+    let checked = if checked { MF_CHECKED } else { MF_UNCHECKED };
+
+    // SAFETY: `menu` is valid; a position with no item is refused.
+    unsafe {
+        let _ = EnableMenuItem(menu, position, MF_BYPOSITION | enabled);
+
+        CheckMenuItem(menu, position, (MF_BYPOSITION | checked).0);
     }
 }

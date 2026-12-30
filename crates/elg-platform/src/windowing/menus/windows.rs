@@ -3,13 +3,17 @@
 //! program's id of the window as what the subclass was given. The shortcut of an item is written after its title;
 //! the keys themselves come to the app as keys, which choose the item there.
 
-use crate::win32_util::{append_menu_action, append_menu_separator, append_menu_submenu};
+use crate::win32_util::{
+    LARGEST_MENU_COMMAND, append_menu_action, append_menu_separator, append_menu_submenu,
+    set_menu_item_state,
+};
 use crate::windowing::handles::hwnd_of;
 use crate::{MenuEntry, WindowId};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateMenu, DestroyMenu, DrawMenuBar, GetMenu, HMENU, SetMenu, WM_COMMAND, WM_NCDESTROY,
+    CreateMenu, DestroyMenu, DrawMenuBar, GetMenu, GetSubMenu, HMENU, SetMenu, WM_COMMAND,
+    WM_NCDESTROY,
 };
 
 /// The subclass's id among those of the window.
@@ -61,6 +65,64 @@ pub(super) fn set(window: &winit::window::Window, id: WindowId, menus: &[MenuEnt
             let _ = window.request_inner_size(inner);
         } else {
             let _ = DestroyMenu(before);
+        }
+    }
+}
+
+/// Changes which items of the window's menu bar can be chosen, and their marks, to those of `menus`, which has the same
+/// items. Gives whether it did: not where the window has no menu bar.
+pub(super) fn update(window: &winit::window::Window, menus: &[MenuEntry]) -> bool {
+    let Some(hwnd) = hwnd_of(window) else {
+        return false;
+    };
+
+    // SAFETY: the window is a live one of this thread, and its menu is one that `set` made, with an item for each entry in
+    // their order.
+    unsafe {
+        let bar = GetMenu(hwnd);
+
+        if bar.is_invalid() {
+            return false;
+        }
+
+        change(bar, menus);
+
+        let _ = DrawMenuBar(hwnd);
+    }
+
+    true
+}
+
+/// Changes the items of `menu`, and those in them, to what `entries` say of them.
+///
+/// # Safety
+///
+/// `menu` is a menu that this thread made from the same items and has not destroyed.
+unsafe fn change(menu: HMENU, entries: &[MenuEntry]) {
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.separator {
+            continue;
+        }
+
+        // SAFETY: as the caller says.
+        unsafe {
+            // An item whose id is too large to be told of was made as one that cannot be chosen.
+            let can_be_told = !entry.submenu.is_empty() || entry.id <= LARGEST_MENU_COMMAND;
+
+            set_menu_item_state(
+                menu,
+                index as u32,
+                entry.enabled && can_be_told,
+                entry.checked == Some(true),
+            );
+
+            if !entry.submenu.is_empty() {
+                let submenu = GetSubMenu(menu, index as i32);
+
+                if !submenu.is_invalid() {
+                    change(submenu, &entry.submenu);
+                }
+            }
         }
     }
 }

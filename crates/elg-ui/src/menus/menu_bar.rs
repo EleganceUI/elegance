@@ -3,7 +3,7 @@
 
 use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle};
 use crate::controls::separator::Separator;
-use crate::environment::prop::Prop;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
 use crate::events::callback;
 use crate::events::handlers::keeps_focus_on_press;
@@ -24,7 +24,7 @@ use crate::view::foreach::ForEach;
 use crate::view::{IntoView, View};
 use elg_core::Os;
 use elg_platform::{Key, Modifiers, primary_modifier};
-use elg_reactive::State;
+use elg_reactive::{Scope, State, effect, untrack};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -96,11 +96,12 @@ pub struct MenuBarItem {
     /// Empty, with no role and no items: a separator. With a role, the title of the role.
     pub title: String,
     pub action: Option<Rc<dyn Fn()>>,
-    /// An item with a check mark, which choosing turns on or off.
-    pub checked: Option<bool>,
+    /// An item with a check mark. Choosing turns a mark that is given as a plain value on or off; one that follows a state
+    /// is as that says.
+    pub checked: Option<Prop<bool>>,
     /// Told the mark that choosing gave the item.
     pub toggled: Option<Rc<dyn Fn(bool)>>,
-    pub enabled: bool,
+    pub enabled: Prop<bool>,
     pub shortcut: Option<KeyboardShortcut>,
     /// The command of the keymap that choosing the item asks for.
     pub command: Option<Rc<str>>,
@@ -115,7 +116,7 @@ impl Default for MenuBarItem {
             action: None,
             checked: None,
             toggled: None,
-            enabled: true,
+            enabled: true.into_prop(),
             shortcut: None,
             command: None,
             role: MenuRole::None,
@@ -151,8 +152,11 @@ impl MenuBarItem {
         self
     }
 
-    pub fn checked(mut self, checked: bool) -> Self {
-        self.checked = Some(checked);
+    /// Gives the item a check mark, which is there while `checked` is true. Choosing the item turns a mark that is given
+    /// as a plain value on or off. One that is given as a state or a closure follows that, and `toggled` or the action of
+    /// the item changes it.
+    pub fn checked(mut self, checked: impl IntoProp<bool>) -> Self {
+        self.checked = Some(checked.into_prop());
 
         self
     }
@@ -163,10 +167,31 @@ impl MenuBarItem {
         self
     }
 
-    pub fn enabled(mut self, enabled: bool) -> Self {
-        self.enabled = enabled;
+    /// Whether the item can be chosen: `.enabled(can_save)`. The menus follow a state or a closure while they are shown, and
+    /// one that is open stays open.
+    pub fn enabled(mut self, enabled: impl IntoProp<bool>) -> Self {
+        self.enabled = enabled.into_prop();
 
         self
+    }
+
+    /// Whether what is shown of the item changes by itself.
+    fn follows_state(&self) -> bool {
+        self.enabled.is_reactive() || self.checked.as_ref().is_some_and(Prop::is_reactive)
+    }
+
+    /// What of the item changes while it is shown, with the mark that choosing gave it, if it did. A tracked read.
+    fn state(&self, chosen: Option<bool>) -> ItemState {
+        let environment = EnvironmentValues::default();
+
+        ItemState {
+            enabled: self.enabled.get(&environment),
+            checked: self.checked.as_ref().map(|checked| {
+                let mark = checked.get(&environment);
+
+                chosen.filter(|_| !checked.is_reactive()).unwrap_or(mark)
+            }),
+        }
     }
 
     pub fn shortcut(mut self, shortcut: KeyboardShortcut) -> Self {
@@ -194,6 +219,13 @@ impl MenuBarItem {
 
         self
     }
+}
+
+/// What of an item changes while it is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ItemState {
+    enabled: bool,
+    checked: Option<bool>,
 }
 
 /// What choosing an item does: it is given the menus the item was shown from, and its id.
@@ -482,6 +514,7 @@ fn resolve_item(item: &MenuBarItem, id: &mut u32, macos: bool) -> MenuItemShown 
         Some(_) => None,
         None => item.shortcut.or_else(|| standard_shortcut(item.role)),
     };
+    let state = untrack(|| item.state(None));
 
     MenuItemShown {
         id: own,
@@ -491,8 +524,8 @@ fn resolve_item(item: &MenuBarItem, id: &mut u32, macos: bool) -> MenuItemShown 
             item.title.clone()
         },
         separator: item.title.is_empty() && item.role == MenuRole::None && item.submenu.is_empty(),
-        enabled: item.enabled,
-        checked: item.checked,
+        enabled: state.enabled,
+        checked: state.checked,
         shortcut,
         keys: shortcut.map(KeySequence::from),
         command: item.command.clone(),
@@ -597,22 +630,25 @@ pub fn resolve_menus(menus: &MenuSource, macos: bool) -> Vec<MenuItemShown> {
     result
 }
 
-/// The item of `menus` that has `id`.
-pub fn find_menu_item(menus: &[MenuBarItem], id: u32) -> Option<&MenuBarItem> {
-    let mut at = 1;
+/// The items of `menus`, those in others too, with their ids.
+fn with_ids(menus: &[MenuBarItem]) -> impl Iterator<Item = (u32, &MenuBarItem)> {
     let mut stack: Vec<&MenuBarItem> = menus.iter().rev().collect();
-
-    while let Some(item) = stack.pop() {
-        if at == id {
-            return Some(item);
-        }
-
-        at += 1;
+    let walk = std::iter::from_fn(move || {
+        let item = stack.pop()?;
 
         stack.extend(item.submenu.iter().rev());
-    }
 
-    None
+        Some(item)
+    });
+
+    (1..).zip(walk)
+}
+
+/// The item of `menus` that has `id`.
+pub fn find_menu_item(menus: &[MenuBarItem], id: u32) -> Option<&MenuBarItem> {
+    with_ids(menus)
+        .find(|(at, _)| *at == id)
+        .map(|(_, item)| item)
 }
 
 /// The id of the first item with an action that `shortcut` is the shortcut of; 0 for none. An item
@@ -669,11 +705,15 @@ pub enum MenuBarPlacement {
 struct BarState {
     /// What the app gave.
     menus: RefCell<Vec<MenuBarItem>>,
-    /// The marks that choosing gave to items with one.
+    /// The marks that choosing gave to items with one that is their own.
     checks: RefCell<HashMap<u32, bool>>,
     source: RefCell<MenuSource>,
+    /// The menus as they were given. What of their items changed since is in `states`, so that a menu that is open is not
+    /// made again for it.
     shown: State<Vec<MenuItemShown>>,
-    shown_checks: State<HashMap<u32, bool>>,
+    states: State<HashMap<u32, ItemState>>,
+    /// Looks at the states again when what the items follow changes.
+    following: RefCell<Option<Scope>>,
     /// Where the keys of commands are from.
     keymap: State<Option<Keymap>>,
     macos: bool,
@@ -689,9 +729,43 @@ struct BarState {
 
 impl Drop for BarState {
     fn drop(&mut self) {
+        self.following.take();
         self.shown.dispose();
-        self.shown_checks.dispose();
+        self.states.dispose();
         self.keymap.dispose();
+    }
+}
+
+impl BarState {
+    /// Looks at what of the items changes while they are shown. A tracked read of what the items follow.
+    fn look(&self) {
+        // Copied, as this asks the app, which can give other menus.
+        let source = self.source.borrow().clone();
+        let checks = self.checks.borrow().clone();
+        let states: HashMap<u32, ItemState> = with_ids(&source)
+            .map(|(id, item)| (id, item.state(checks.get(&id).copied())))
+            .collect();
+
+        if self.states.peek_with(|before| *before != states) {
+            self.states.set(states);
+            self.changed();
+        }
+    }
+
+    fn changed(&self) {
+        self.revision.set(self.revision.get() + 1);
+    }
+
+    /// Puts what the items are now in `items`. A tracked read.
+    fn bring_up_to_date(&self, items: &mut [MenuItemShown]) {
+        for item in items {
+            if let Some(state) = self.states.with(|states| states.get(&item.id).copied()) {
+                item.enabled = state.enabled;
+                item.checked = state.checked;
+            }
+
+            self.bring_up_to_date(&mut item.submenu);
+        }
     }
 }
 
@@ -713,7 +787,7 @@ impl MenuBar {
     pub fn new() -> Self {
         let macos = Os::current() == Os::MacOs;
         let shown = elg_reactive::without_scope(|| State::new(Vec::new()));
-        let shown_checks = elg_reactive::without_scope(|| State::new(HashMap::new()));
+        let states = elg_reactive::without_scope(|| State::new(HashMap::new()));
         let keymap = elg_reactive::without_scope(|| State::new(None));
         let bar = Self {
             state: Rc::new(BarState {
@@ -721,7 +795,8 @@ impl MenuBar {
                 checks: RefCell::new(HashMap::new()),
                 shown,
                 source: RefCell::new(Rc::default()),
-                shown_checks,
+                states,
+                following: RefCell::default(),
                 keymap,
                 macos,
                 placement: Cell::default(),
@@ -795,10 +870,6 @@ impl MenuBar {
             .set(next.saturating_sub(keymap.revision()));
     }
 
-    fn changed(&self) {
-        self.state.revision.set(self.state.revision.get() + 1);
-    }
-
     /// The menus with the keys that the commands of their items have now. It is a tracked read.
     fn with_keys(&self) -> Vec<MenuItemShown> {
         fn fill(items: &mut [MenuItemShown], keymap: &Keymap) {
@@ -837,11 +908,38 @@ impl MenuBar {
         *state.screen.borrow_mut() =
             (has_standard && !as_macos).then(|| Rc::new(super::standard::with_standard(&[])));
 
+        state.following.take();
         state.checks.borrow_mut().clear();
         *state.source.borrow_mut() = source.clone();
         state.shown.set(resolve_menus(&source, as_macos));
-        state.shown_checks.set(HashMap::new());
-        self.changed();
+        untrack(|| state.look());
+        state.changed();
+
+        if with_ids(&source).any(|(_, item)| item.follows_state()) {
+            let scope = Scope::new();
+            let state = Rc::downgrade(state);
+
+            scope.run(|| {
+                effect(move || {
+                    if let Some(state) = state.upgrade() {
+                        state.look();
+                    }
+                });
+            });
+
+            *self.state.following.borrow_mut() = Some(scope);
+        }
+    }
+
+    /// The menus with their keys and with what their items are now.
+    fn now(&self) -> Vec<MenuItemShown> {
+        untrack(|| {
+            let mut items = self.with_keys();
+
+            self.state.bring_up_to_date(&mut items);
+
+            items
+        })
     }
 
     /// A number that changes when what is shown changes, the marks and the keys of the items included.
@@ -862,11 +960,10 @@ impl MenuBar {
 
             return screen.as_ref().map_or_else(Vec::new, |menus| {
                 let shown = resolve_menus(menus, true);
-                let of_the_app = state.shown.peek();
+                let of_the_app = self.now();
 
                 super::native::entries(
                     &shown,
-                    &HashMap::new(),
                     menus,
                     &KeysOfTheApp {
                         keymap: keymap.as_ref(),
@@ -876,14 +973,11 @@ impl MenuBar {
             });
         }
 
-        let shown = elg_reactive::untrack(|| self.with_keys());
-        let checks = state.checks.borrow();
         let source = state.source.borrow();
         let keymap = state.keymap.peek();
 
         super::native::entries(
-            &shown,
-            &checks,
+            &self.now(),
             &source,
             &KeysOfTheApp {
                 keymap: keymap.as_ref(),
@@ -925,28 +1019,27 @@ impl MenuBar {
             return;
         };
 
-        if !found.enabled {
-            return;
-        }
-
         // Copied: its callbacks may give the app other menus.
         let item = found.clone();
         let current = Rc::ptr_eq(source, &state.source.borrow());
+        let known = state
+            .states
+            .peek_with(|states| states.get(&id).copied().filter(|_| current));
+        let now = known.unwrap_or_else(|| untrack(|| item.state(None)));
 
-        if let Some(initial) = item.checked {
+        if !now.enabled {
+            return;
+        }
+
+        if let Some(was) = now.checked {
+            // Menus that were replaced have nothing shown to update.
             if current {
-                let now = !state.checks.borrow().get(&id).copied().unwrap_or(initial);
+                state.checks.borrow_mut().insert(id, !was);
+                untrack(|| state.look());
+            }
 
-                state.checks.borrow_mut().insert(id, now);
-                state.shown_checks.set(state.checks.borrow().clone());
-                self.changed();
-
-                if let Some(toggled) = &item.toggled {
-                    toggled(now);
-                }
-            } else if let Some(toggled) = &item.toggled {
-                // From menus that were replaced: its own callback, with nothing shown to update.
-                toggled(!initial);
+            if let Some(toggled) = &item.toggled {
+                toggled(!was);
             }
         }
 
@@ -982,7 +1075,7 @@ impl MenuBar {
     /// to the app the keys that the app can have something else for. Gives whether there is one.
     pub fn choose_shortcut(&self, shortcut: &KeyboardShortcut) -> bool {
         let shown = self.state.source.borrow().clone();
-        let mut found = (match_shortcut(&self.state.shown.peek(), shortcut), shown);
+        let mut found = (match_shortcut(&self.now(), shortcut), shown);
 
         if found.0 == 0
             && let Some(screen) = self.state.screen.borrow().clone()
@@ -1006,33 +1099,22 @@ impl MenuBar {
     fn view(&self, placed: bool) -> View {
         let shown = self.state.shown;
         let (menus, choose) = (self.clone(), self.clone());
-        let checks = self.state.clone();
+        let states = self.state.states;
         let style = self.state.style.borrow().clone();
         let bar = bar_view(
             Prop::from_fn(move || menus.with_keys()),
             Rc::new(move |source: &MenuSource, id| choose.choose(source, id)),
-            Rc::new(move |id| {
-                if let Some(mark) = checks.shown_checks.get().get(&id) {
-                    return *mark;
-                }
-
-                // Not chosen yet: as given.
-                fn initial(items: &[MenuItemShown], id: u32) -> Option<bool> {
-                    for item in items {
-                        if item.id == id {
-                            return item.checked;
-                        }
-
-                        if let Some(inner) = initial(&item.submenu, id) {
-                            return Some(inner);
-                        }
-                    }
-
-                    None
-                }
-
-                initial(&checks.shown.get(), id).unwrap_or(false)
-            }),
+            StatesShown {
+                checked: Rc::new(move |id| {
+                    states.with(|states| states.get(&id).and_then(|state| state.checked))
+                        == Some(true)
+                }),
+                enabled: Rc::new(move |item| {
+                    states
+                        .with(|states| states.get(&item.id).copied())
+                        .map_or(item.enabled, |state| state.enabled)
+                }),
+            },
             style,
             placed,
         );
@@ -1054,11 +1136,22 @@ impl MenuBar {
     }
 }
 
-fn menu_entries(
-    items: &[MenuItemShown],
-    command: MenuCommand,
+/// What a bar that is drawn asks of its items while they are shown. Tracked reads.
+#[derive(Clone)]
+struct StatesShown {
     checked: Rc<dyn Fn(u32) -> bool>,
-) -> View {
+    enabled: Rc<dyn Fn(&MenuItemShown) -> bool>,
+}
+
+impl StatesShown {
+    fn is_disabled(&self, item: &MenuItemShown) -> Prop<bool> {
+        let (enabled, item) = (self.enabled.clone(), item.clone());
+
+        Prop::from_fn(move || !enabled(&item))
+    }
+}
+
+fn menu_entries(items: &[MenuItemShown], command: MenuCommand, states: StatesShown) -> View {
     let mut views = Vec::new();
 
     for item in items {
@@ -1081,27 +1174,23 @@ fn menu_entries(
             }
 
             if item.checked.is_some() {
-                let (checked, id) = (checked.clone(), item.id);
+                let (checked, id) = (states.checked.clone(), item.id);
 
                 entry = entry.checked(Prop::from_fn(move || checked(id)));
             }
 
             entry.into_view()
         } else {
-            let (submenu, command, checked) =
-                (item.submenu.clone(), command.clone(), checked.clone());
+            let (submenu, command, states) =
+                (item.submenu.clone(), command.clone(), states.clone());
 
             Submenu::new(item.title.clone(), move || {
-                menu_entries(&submenu, command.clone(), checked.clone())
+                menu_entries(&submenu, command.clone(), states.clone())
             })
             .into_view()
         };
 
-        views.push(if item.enabled {
-            view
-        } else {
-            view.disabled(true)
-        });
+        views.push(view.disabled(states.is_disabled(item)));
     }
 
     Menu::new().children(views).into_view()
@@ -1165,13 +1254,18 @@ pub fn menu_bar_view(
     command: MenuCommand,
     checked: Rc<dyn Fn(u32) -> bool>,
 ) -> View {
-    bar_view(menus, command, checked, Rc::new(DefaultMenuBarStyle), false)
+    let states = StatesShown {
+        checked,
+        enabled: Rc::new(|item| item.enabled),
+    };
+
+    bar_view(menus, command, states, Rc::new(DefaultMenuBarStyle), false)
 }
 
 fn bar_view(
     menus: Prop<Vec<MenuItemShown>>,
     command: MenuCommand,
-    checked: Rc<dyn Fn(u32) -> bool>,
+    states: StatesShown,
     style: SharedMenuBarStyle,
     placed: bool,
 ) -> View {
@@ -1190,16 +1284,17 @@ fn bar_view(
             |entry: &(usize, MenuItemShown)| entry.0,
             move |entry: &(usize, MenuItemShown)| {
                 let menu = entry.1.clone();
-                let (command, checked) = (command.clone(), checked.clone());
+                let is_disabled = states.is_disabled(&menu);
+                let (command, states) = (command.clone(), states.clone());
                 let (submenu, bar) = (menu.submenu.clone(), look.clone());
                 let open = State::new(false);
 
                 Button::new(menu.title.clone(), move || open.set(true))
                     .style(TitleStyle { bar, open })
                     .menu(open, move || {
-                        menu_entries(&submenu, command.clone(), checked.clone())
+                        menu_entries(&submenu, command.clone(), states.clone())
                     })
-                    .disabled(!menu.enabled)
+                    .disabled(is_disabled)
             },
         ))
         .into_view();

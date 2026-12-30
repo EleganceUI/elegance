@@ -15,7 +15,7 @@ fn main() {
 #[cfg(target_os = "macos")]
 mod macos {
     use elg_platform::windowing::WinitPlatform;
-    use elg_platform::{Key, MenuEntry, MenuShortcut, Modifiers, Platform, WindowDesc};
+    use elg_platform::{Key, MenuEntry, MenuShortcut, Modifiers, Platform, WindowDesc, WindowId};
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{ClassType, MainThreadMarker, msg_send};
@@ -125,7 +125,53 @@ mod macos {
             }
         }
 
+        items_change_in_the_menu_that_is_there(&mut platform, window)?;
         platform.destroy_window(window);
+
+        Ok(())
+    }
+
+    /// Another menu would close the one that is open.
+    fn items_change_in_the_menu_that_is_there(
+        platform: &mut WinitPlatform,
+        window: WindowId,
+    ) -> Result<(), String> {
+        let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
+        let bar = || NSApplication::sharedApplication(mtm).mainMenu();
+        let menus = |title: &str, enabled: bool| {
+            [MenuEntry {
+                id: 1,
+                title: "File".to_owned(),
+                enabled: true,
+                submenu: vec![MenuEntry {
+                    enabled,
+                    checked: Some(enabled),
+                    ..item(2, title, Key::Letter('S'), false, false)
+                }],
+                ..MenuEntry::default()
+            }]
+        };
+
+        platform.set_menus(window, &menus("Save", false));
+
+        let before = bar().ok_or("no menu bar")?;
+        let save = before
+            .itemAtIndex(0)
+            .and_then(|file| file.submenu())
+            .and_then(|file| file.itemAtIndex(0))
+            .ok_or("no item")?;
+
+        platform.set_menus(window, &menus("Save", true));
+
+        if bar().as_ref() != Some(&before) || !save.isEnabled() || save.state() != 1 {
+            return Err("an item that can be chosen now is not changed where it is".to_owned());
+        }
+
+        platform.set_menus(window, &menus("Save All", true));
+
+        if bar().as_ref() == Some(&before) {
+            return Err("an item with another title is not shown".to_owned());
+        }
 
         Ok(())
     }
