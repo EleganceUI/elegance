@@ -697,6 +697,25 @@ fn with_menu_open_of(
     max_height: Option<f32>,
     act: impl Fn(&Control) + 'static,
 ) -> (u32, usize, usize) {
+    let window = elg_platform::WindowId(1);
+
+    with_menu_opened_by(
+        // The button is in the middle of the window.
+        move |control| {
+            control.send(pointer(window, true, (200.0, 150.0)));
+            control.send(pointer(window, false, (200.0, 150.0)));
+        },
+        max_height,
+        act,
+    )
+}
+
+/// The same, where `open` is what opens the menu.
+fn with_menu_opened_by(
+    open: impl Fn(&Control) + 'static,
+    max_height: Option<f32>,
+    act: impl Fn(&Control) + 'static,
+) -> (u32, usize, usize) {
     let mut h = Harness::new();
 
     h.control.popups_supported.set(true);
@@ -710,7 +729,6 @@ fn with_menu_open_of(
     let noted = left.clone();
     let counted = chosen.clone();
     let view = menu_view_of(&chosen, max_height);
-    let window = elg_platform::WindowId(1);
 
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(4));
@@ -725,11 +743,7 @@ fn with_menu_open_of(
             turns: 0,
             act: Box::new(move |turn| {
                 match turn {
-                    // The button is in the middle of the window.
-                    6 => {
-                        log.send(pointer(window, true, (200.0, 150.0)));
-                        log.send(pointer(window, false, (200.0, 150.0)));
-                    }
+                    6 => open(&log),
                     14 => act(&log),
                     20 => {
                         *noted.borrow_mut() = (
@@ -769,6 +783,34 @@ fn a_menu_is_a_popup_that_is_given_the_keys_and_closes_when_an_item_is_chosen() 
     assert_eq!(made, 1, "the menu is a window of its own");
     assert_eq!(chosen, 1);
     assert_eq!(destroyed, 1);
+}
+
+#[test]
+fn a_menu_in_a_window_of_its_own_starts_at_its_first_item_where_a_key_opened_it() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let window = elg_platform::WindowId(1);
+    let enter = move |control: &Control| control.send(key(window, elg_app::Key::Enter));
+
+    // Enter on the button, and then once more in the menu.
+    let (chosen, made, destroyed) = with_menu_opened_by(
+        move |control| {
+            control.send(key(window, elg_app::Key::Tab));
+            enter(control);
+        },
+        None,
+        enter,
+    );
+
+    assert_eq!((chosen, made, destroyed), (1, 1, 1));
+
+    // In one that a press opened Enter has nothing to choose.
+    let (chosen, ..) = with_menu_open(enter);
+
+    assert_eq!(chosen, 0);
 }
 
 #[test]

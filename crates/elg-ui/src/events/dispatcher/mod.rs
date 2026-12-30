@@ -5,6 +5,7 @@
 //! cancel for what had begun, the next time the dispatcher is used.
 
 use crate::events::focus::{FocusManager, can_have_focus, is_stop};
+use crate::events::last_input;
 use crate::events::target::EventTarget;
 use crate::events::{
     EventPhase, EventResult, FocusRole, GesturePriority, KeyEvent, KeyKind, MagnifyEvent,
@@ -278,6 +279,8 @@ impl EventDispatcher {
     ) -> bool {
         elg_core::elg_zone!("pointer moved");
 
+        last_input::note(false);
+
         self.entry(self.in_press(), |this| {
             this.moved(location, modifiers, source)
         })
@@ -312,6 +315,8 @@ impl EventDispatcher {
         modifiers: Modifiers,
         source: PointerSource,
     ) -> bool {
+        last_input::note(false);
+
         self.entry(true, |this| {
             let mut event = PointerEvent::new(kind, location);
 
@@ -378,6 +383,10 @@ impl EventDispatcher {
         elg_core::elg_zone!("key");
 
         flush_effects();
+
+        if event.kind == KeyKind::Down {
+            last_input::note(true);
+        }
 
         self.entry(false, |this| this.key_now(&event))
     }

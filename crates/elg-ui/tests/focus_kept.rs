@@ -494,7 +494,9 @@ fn a_menu_that_another_one_takes_the_place_of_does_not_give_focus_back() {
     open_menu(&mut window, order[2]);
 
     // The keys are for the menu that is open now, and what is behind it gets them after that.
-    assert_eq!(window.focus.focused(), None);
+    let item = window.focus.focused().expect("the item of the menu");
+
+    assert!(!order.contains(&item));
 
     key(&mut window, Key::Escape);
 

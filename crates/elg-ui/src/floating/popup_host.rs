@@ -30,6 +30,8 @@ pub struct PopupRequest {
     /// It belongs to a text that goes on being written: keys and text are for the window near it, also when a press
     /// outside closes it.
     pub leaves_keys: bool,
+    /// A menu that was opened with the keys: the first item that can be chosen has focus from the start.
+    pub starts_at_first: bool,
     /// How the content goes as the host takes the popup away. It comes in with its motion by itself.
     pub exit: PopupExit,
     /// What [`FloatingLayer::next`](crate::FloatingLayer::next) said in the window as it was asked for: a sheet that

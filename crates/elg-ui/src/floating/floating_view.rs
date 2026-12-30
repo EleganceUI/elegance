@@ -1,6 +1,7 @@
 //! A view that opens content near itself, in the layer of the window, while a binding says so.
 
 use crate::environment::{EnvironmentScope, EnvironmentValues};
+use crate::events::last_input;
 use crate::ext::ModifierFn;
 use crate::floating::FloatingBoundary;
 use crate::floating::floating_layer::{
@@ -40,6 +41,14 @@ pub(crate) struct FloatingKind {
     /// Renders full-window inside the window's floating layer (modal sheets and alerts), never in
     /// a separate OS popup window.
     pub full_window: bool,
+}
+
+impl FloatingKind {
+    /// Whether focus goes to the first thing in it that takes it, as it opens now: a menu that the keys opened, and not
+    /// one of a press.
+    fn starts_at_first(&self) -> bool {
+        self.menu && last_input::was_key()
+    }
 }
 
 /// What the style of a popup says of how it comes and goes, either from the environment of its
@@ -259,6 +268,7 @@ impl Shared {
             opened_at,
             motion: self.resolve_motion(&environment),
             full_window: kind.full_window,
+            starts_at_first: kind.starts_at_first(),
             before,
         });
 
@@ -313,6 +323,7 @@ impl Shared {
             environment,
             dismiss: options.dismiss,
             leaves_keys: kind.leaves_keys,
+            starts_at_first: kind.starts_at_first(),
             exit,
             since: layer.map_or(0, |layer| layer.next()),
             on_close: self.closed_by_user(),

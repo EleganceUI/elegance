@@ -98,6 +98,11 @@ impl Run<'_> {
         if request.menu {
             content = content.menu_navigation();
         }
+
+        if request.starts_at_first {
+            content = content.starts_at_first();
+        }
+
         let desc = elg_platform::WindowDesc {
             title: String::new(),
             size: (1.0, 1.0),
