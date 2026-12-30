@@ -4,7 +4,7 @@
 //! the keys themselves come to the app as keys, which choose the item there.
 
 use crate::win32_util::{
-    LARGEST_MENU_COMMAND, append_menu_action, append_menu_separator, append_menu_submenu,
+    append_menu_action, append_menu_separator, append_menu_submenu, is_menu_command,
     set_menu_item_state,
 };
 use crate::windowing::handles::hwnd_of;
@@ -106,8 +106,8 @@ unsafe fn change(menu: HMENU, entries: &[MenuEntry]) {
 
         // SAFETY: as the caller says.
         unsafe {
-            // An item whose id is too large to be told of was made as one that cannot be chosen.
-            let can_be_told = !entry.submenu.is_empty() || entry.id <= LARGEST_MENU_COMMAND;
+            // An item that cannot be told of was made as one that cannot be chosen, and stays that.
+            let can_be_told = !entry.submenu.is_empty() || is_menu_command(entry.id);
 
             set_menu_item_state(
                 menu,
@@ -199,4 +199,60 @@ unsafe extern "system" fn subclass(
         unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
     }))
     .unwrap_or(LRESULT(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreatePopupMenu, GetMenuState, MF_BYPOSITION, MF_CHECKED, MF_GRAYED,
+    };
+
+    #[test]
+    fn items_that_change_in_place_are_as_they_would_be_made() {
+        let item = |id: u32, enabled: bool, checked: Option<bool>| MenuEntry {
+            id,
+            title: "Item".to_owned(),
+            enabled,
+            checked,
+            ..MenuEntry::default()
+        };
+        // Of those that are never told, one has no id, and the id of the other is no command.
+        let items = |enabled: bool, checked: Option<bool>| {
+            [0, 1, 0xFFFF, 0x1_0000].map(|id| item(id, enabled, checked))
+        };
+        let (before, after) = (items(false, Some(false)), items(true, Some(true)));
+        // Whether each cannot be chosen, and whether it has a mark.
+        let states = |menu: HMENU| {
+            [0, 1, 2, 3].map(|position| {
+                // SAFETY: the menu is one that the test made.
+                let state = unsafe { GetMenuState(menu, position, MF_BYPOSITION) };
+
+                (state & MF_GRAYED.0 != 0, state & MF_CHECKED.0 != 0)
+            })
+        };
+
+        // SAFETY: the menus are made and destroyed here, and no window has them.
+        unsafe {
+            let (changed, made) = (CreatePopupMenu().unwrap(), CreatePopupMenu().unwrap());
+
+            for (before, after) in before.iter().zip(&after) {
+                append(changed, before);
+                append(made, after);
+            }
+
+            assert_eq!(states(changed), [(true, false); 4]);
+
+            change(changed, &after);
+
+            assert_eq!(
+                states(changed),
+                [(true, true), (false, true), (false, true), (true, true)]
+            );
+            assert_eq!(states(changed), states(made));
+
+            let _ = DestroyMenu(changed);
+            let _ = DestroyMenu(made);
+        }
+    }
 }

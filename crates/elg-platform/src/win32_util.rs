@@ -12,7 +12,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, PCWSTR};
 
 /// Largest command id carried by `WM_COMMAND` (16-bit word).
-pub(crate) const LARGEST_MENU_COMMAND: u32 = 0xFFFF;
+const LARGEST_MENU_COMMAND: u32 = 0xFFFF;
+
+/// Whether an item of a menu with this id can be told of by `WM_COMMAND`, where 0 is none. One that cannot is shown as
+/// one that cannot be chosen.
+pub(crate) fn is_menu_command(id: u32) -> bool {
+    id != 0 && id <= LARGEST_MENU_COMMAND
+}
 
 /// RAII MTA COM apartment guard for worker threads using WinRT or Media Foundation.
 pub(crate) struct ComGuard(bool);
@@ -108,8 +114,8 @@ pub(crate) unsafe fn append_menu_separator(menu: HMENU) {
     let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
 }
 
-/// Appends a leaf command item to `menu`, disabling items whose `id` is 0 or exceeds
-/// [`LARGEST_MENU_COMMAND`] so Win32 never silently truncates a command id.
+/// Appends a leaf command item to `menu`, disabling items whose `id` is no command ([`is_menu_command`]) so Win32 never
+/// silently truncates a command id.
 ///
 /// # Safety
 ///
@@ -122,7 +128,7 @@ pub(crate) unsafe fn append_menu_action(
     enabled: bool,
     checked: bool,
 ) {
-    let valid_id = id != 0 && id <= LARGEST_MENU_COMMAND;
+    let valid_id = is_menu_command(id);
     let mut flags: MENU_ITEM_FLAGS = MF_STRING;
 
     if !enabled || !valid_id {
