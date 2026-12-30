@@ -46,6 +46,13 @@ impl Bounds {
         let range = SliderRange::of(is_whole, min, max, step);
         let span = (range.max - range.min).max(f64::EPSILON);
         let min_distance = if min_distance.is_finite() {
+            // Less than that is none between whole numbers.
+            let min_distance = if is_whole {
+                min_distance.ceil()
+            } else {
+                min_distance
+            };
+
             min_distance.clamp(0.0, span)
         } else {
             0.0
@@ -226,7 +233,7 @@ impl RangeSlider {
         self
     }
 
-    /// Minimum allowed gap between low and high values (defaults to `0.0`).
+    /// Minimum allowed gap between low and high values (defaults to `0.0`), which is rounded up for whole numbers.
     pub fn min_distance(mut self, distance: impl IntoProp<f64>) -> Self {
         self.min_distance = distance.into_prop();
 

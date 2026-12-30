@@ -206,10 +206,12 @@ impl Default for NumericBounds {
 }
 
 impl NumericBounds {
-    /// Normalizes non-finite endpoints, inverted ranges, non-positive steps, and wrap eligibility.
-    pub(crate) fn sanitized(self) -> Self {
-        let min = self.min.filter(|v| v.is_finite());
-        let max = self.max.filter(|v| v.is_finite());
+    /// Normalizes non-finite endpoints, inverted ranges, non-positive steps, and wrap eligibility, for what `number` holds:
+    /// one that has no negatives goes from 0 on, and a whole one goes in whole steps.
+    pub(crate) fn sanitized(self, number: &NumberBinding) -> Self {
+        let least = |bound: f64| number.least(bound);
+        let min = Some(least(self.min.unwrap_or(f64::NEG_INFINITY))).filter(|v| v.is_finite());
+        let max = self.max.filter(|v| v.is_finite()).map(least);
         let (min, max) = match (min, max) {
             (Some(lo), Some(hi)) if lo > hi => (Some(hi), Some(lo)),
             other => other,
@@ -218,6 +220,11 @@ impl NumericBounds {
             self.step
         } else {
             1.0
+        };
+        let step = if number.is_whole() {
+            step.round().max(1.0)
+        } else {
+            step
         };
         let wrap = self.wrap && min.is_some() && max.is_some();
 

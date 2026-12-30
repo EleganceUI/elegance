@@ -679,10 +679,11 @@ impl Lazy {
                 }
             }
 
-            // Several layouts can make rows in the frame that the items came in.
+            // Several layouts can make rows in the frame that the items came in, and none after it.
             let arriving = lazy
                 .arriving
-                .take_if(|arriving| arriving.update == current_update());
+                .take()
+                .filter(|arriving| arriving.update == current_update());
 
             (mounting, gone_rows, gone, to_make, arriving)
         };

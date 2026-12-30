@@ -167,6 +167,19 @@ fn a_range_of_whole_numbers_is_a_pair_or_a_range_and_stays_whole() {
     window.events.key(KeyEvent::new(KeyKind::Down, Key::Tab));
     window.events.key(KeyEvent::new(KeyKind::Down, Key::Left));
     assert_eq!(range.get(), 1..=8);
+
+    // What has to be between them is a whole number as well.
+    let pair = State::new((2_usize, 8_usize));
+    let mut window = Window::sized(
+        RangeSlider::new(pair).max(10).min_distance(0.5),
+        220.0,
+        30.0,
+    );
+
+    window.button(PointerKind::Down, 48.0, 15.0, PointerButton::Left, 1);
+    window.move_to(215.0, 15.0);
+    window.button(PointerKind::Up, 215.0, 15.0, PointerButton::Left, 1);
+    assert_eq!(pair.get(), (7, 8));
 }
 
 #[test]

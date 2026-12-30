@@ -265,11 +265,21 @@ impl ElementKind for SeparatedElement {
             return;
         };
 
+        list.raised = None;
         layout.paint(stack, list);
 
+        let raised = list.raised.take();
+        let end = list.commands.len();
         let middles = self.middles(layout, stack);
 
         paint_separators(layout, separator, self.across.axis(), &middles, list);
+
+        // Behind the children that are in front of the others, as one that is pinned.
+        if let Some(raised) = raised {
+            let count = list.commands.len() - end;
+
+            list.commands[raised..].rotate_right(count);
+        }
     }
 
     fn hit(

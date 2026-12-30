@@ -590,6 +590,8 @@ pub(crate) fn border(
 ) -> View {
     let is_plain = options.style.is_none()
         && options.cap.is_none()
+        && options.join.is_none()
+        && options.miter_limit.is_none()
         && options.dash.is_none()
         && options.double.is_none()
         && options.alignment == StrokeAlignment::Inside
@@ -945,7 +947,12 @@ impl ViewNode for EdgeBorder {
                 element.is_hairline = width.is_hairline();
 
                 let change = match width {
-                    BorderWidth::Hairline => Change::None,
+                    // It does not glide on to the width that it had been given.
+                    BorderWidth::Hairline => {
+                        element.width.set(0.0, None);
+
+                        Change::None
+                    }
                     // How wide a hairline was depends on the display: there is nothing to glide from.
                     BorderWidth::Points(width) => crate::graphics::effects::glide(
                         &mut element.width,

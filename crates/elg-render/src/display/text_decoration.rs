@@ -877,4 +877,44 @@ mod tests {
         // One that has no width is not there.
         assert!(drawn(line(None, StrokeStyle::solid(0.0)), None).is_empty());
     }
+
+    #[test]
+    fn an_ellipsis_has_the_lines_of_the_text_and_not_those_of_a_run() {
+        let (library, font) = setup();
+        let runs = [StyledRun::new(0..3, font)];
+        let options = LayoutOptions {
+            max_width: Some(width_of(&library, font, "abc def")),
+            line_limit: Some(1),
+            ..LayoutOptions::new(font, SIZE)
+        };
+        let layout = library
+            .layout_runs("abc def ghi jkl", &runs, &options)
+            .unwrap();
+        let looks = [RunLook {
+            underline: Some(TextDecoration::default()),
+            ..RunLook::default()
+        }];
+        let lines = |look: &TextLook| {
+            run_lines(
+                &layout,
+                look,
+                Point::default(),
+                300.0,
+                TextAlignment::Leading,
+                1.0,
+            )
+            .len()
+        };
+        let mut look = TextLook::with_runs(RED, &looks);
+
+        assert!(!layout.lines()[0].ellipsis.is_empty());
+        assert_eq!(lines(&look), 1, "that of the run");
+
+        look.underline = Some(TextDecoration::default());
+        assert_eq!(
+            lines(&look),
+            3,
+            "of the run, of what is after it, and of the ellipsis"
+        );
+    }
 }

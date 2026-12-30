@@ -313,13 +313,29 @@ impl ElementKind for ContainerElement {
         }
 
         let begin = list.mark();
+        let order = layout.paint_order(id);
+        let is_raised = |layout: &mut Layout<'_>, child: ElementId| layout.z_index(child) > 0.0;
+        // What is in front is at the end.
+        let first_raised = match order.last() {
+            Some(&last) if is_raised(layout, last) => {
+                order.partition_point(|child| !is_raised(layout, *child))
+            }
+            _ => order.len(),
+        };
+        let mut raised = None;
 
-        for child in layout.paint_order(id) {
+        for (index, child) in order.into_iter().enumerate() {
             let before = list.mark();
+
+            if index == first_raised {
+                raised = Some(list.commands.len());
+            }
 
             layout.paint(child, list);
             list.draw_rings_behind(begin, before);
         }
+
+        list.raised = raised;
     }
 
     /// Front to back, which is the reverse of drawing.

@@ -3,13 +3,13 @@
 mod common;
 
 use common::{Window, square};
-use elg_geometry::{HorizontalAlignment, LayoutDirection, ProposedSize, Rect, Size};
+use elg_geometry::{Edges, HorizontalAlignment, LayoutDirection, ProposedSize, Rect, Size};
 use elg_paint::ShapeStyle;
 use elg_reactive::{State, computed};
 use elg_render::display::{Command, RectCommand};
 use elg_ui::{
-    EnvironmentExt, EventExt, ForEach, HStack, If, IntoView, LayoutExt, Length, Separator, Spacer,
-    Text, VStack,
+    EnvironmentExt, EventExt, ForEach, HStack, If, IntoView, LayoutExt, Length, Placement,
+    ScrollView, Separator, Spacer, Text, VStack, View,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -339,4 +339,53 @@ fn a_separator_follows_state_and_is_no_button() {
     window.click(10.0, 1.0);
 
     assert_eq!(presses.get(), 0);
+}
+
+#[test]
+fn separators_are_behind_a_child_that_is_in_front_of_the_others_and_over_the_rest() {
+    let row = |width: f32| square().frame(width, 20.0);
+    let list = |first: View| {
+        VStack::new()
+            .spacing(0.0)
+            .separators(square().frame(90.0, 2.0))
+            .child(first)
+            .child(row(20.0))
+            .child(row(30.0))
+            .child(square().frame(10.0, 200.0))
+    };
+    let widths = |window: &Window| -> Vec<f32> {
+        fn collect(commands: &[Command], into: &mut Vec<f32>) {
+            for command in commands {
+                match command {
+                    Command::Rect(rect) if rect.rect.height >= 2.0 => into.push(rect.rect.width),
+                    Command::Scroll(scroll) => collect(&scroll.children, into),
+                    _ => {}
+                }
+            }
+        }
+
+        let mut found = Vec::new();
+
+        collect(&window.tree.paint(window.root, 1.0).commands, &mut found);
+
+        found
+    };
+    let lines = [90.0; 3];
+    let rest = [20.0, 30.0, 10.0];
+
+    let window = Window::fill(list(row(40.0)));
+
+    assert_eq!(widths(&window), [&[40.0][..], &rest, &lines].concat());
+
+    let window = Window::fill(list(row(40.0).z_index(1.0)));
+
+    assert_eq!(widths(&window), [&rest[..], &lines, &[40.0]].concat());
+
+    let window = Window::sized(
+        ScrollView::new(list(row(40.0).pinned(Edges::TOP))),
+        100.0,
+        60.0,
+    );
+
+    assert_eq!(widths(&window), [&rest[..], &lines, &[40.0]].concat());
 }

@@ -21,6 +21,9 @@ pub struct DisplayList {
     rings: Vec<HeldRing>,
     /// How many rings were held in this list so far.
     held: u64,
+    /// Where what is drawn of the children of a layout begins that are in front of the others, for what is around the layout
+    /// that was painted last and draws something between them.
+    pub(crate) raised: Option<usize>,
 }
 
 /// The ring of a view that has focus, on its way out through the views around it. A view that cuts what is in it, as
@@ -77,6 +80,7 @@ impl DisplayList {
             wake_at: None,
             rings: Vec::new(),
             held: 0,
+            raised: None,
         }
     }
 

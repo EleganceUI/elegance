@@ -192,3 +192,41 @@ fn a_spring_that_is_as_good_as_there_goes_on_to_another_target_without_a_jump() 
 
     set_frame_time(0.0);
 }
+
+#[test]
+fn a_spring_that_goes_on_to_another_target_gets_no_farther_from_it_than_it_was() {
+    for animation in [
+        Animation::spring(0.5, 0.5),
+        Animation::spring(0.5, 0.2),
+        Animation::smooth(0.5),
+        Animation::linear(0.5),
+    ] {
+        for (step, to) in (0..60).flat_map(|step| [(step, 120.0), (step, 90.0)]) {
+            let at = f64::from(step) / 50.0;
+            let mut value = Animated::new(0.0_f32);
+
+            set_frame_time(0.0);
+            value.set(100.0, Some(&animation));
+            set_frame_time(at);
+
+            let away = (value.current() - to).abs();
+            let was_moving = value.animating();
+
+            value.retarget(to);
+
+            for frame in 1..240 {
+                set_frame_time(at + f64::from(frame) / 120.0);
+
+                let now = (value.current() - to).abs();
+
+                // The peak of a spring can be between two of the places that are looked at.
+                assert!(
+                    !was_moving || now <= away * 1.1 + 0.05,
+                    "{animation:?} to {to} at {at}: {now} away {frame} frames after it was {away}"
+                );
+            }
+        }
+    }
+
+    set_frame_time(0.0);
+}

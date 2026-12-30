@@ -14,7 +14,9 @@ use elg_platform::Event;
 use elg_reactive::{State, effect, on_scope_end};
 use elg_ui::FloatingOverflow;
 use elg_ui::{EventExt, LayoutExt, Length, OverlayExt, StyleExt};
-use elg_ui::{FloatingOptions, IntoView, PopupMotion, Rectangle, ShapeExt, ZStack};
+use elg_ui::{
+    FloatingDismiss, FloatingOptions, IntoView, PopupMotion, Rectangle, ShapeExt, ZStack,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -1139,6 +1141,110 @@ fn escape_closes_a_menu_and_a_press_in_the_window_closes_it_without_reaching_wha
     });
 
     assert_eq!((chosen, made, destroyed), (0, 1, 1));
+}
+
+/// What comes of `act` while a menu that closes by `dismiss` is open in a window of its own: how often the view behind it
+/// was clicked, whether the pointer is over that, and whether the menu is open.
+fn behind_a_menu(dismiss: FloatingDismiss, act: impl Fn(&Control) + 'static) -> (u32, bool, bool) {
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let open = State::new(true);
+    let clicks = Rc::new(Cell::new(0));
+    let is_over = Rc::new(Cell::new(false));
+    let is_open = Rc::new(Cell::new(false));
+    let (counted, hovered, noted) = (clicks.clone(), is_over.clone(), is_open.clone());
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let menu = || elg_ui::MenuItem::new("A", || {}).into_view();
+    let view = ZStack::new()
+        .child(
+            Rectangle
+                .fill(Color::hex(0xDDDDDD))
+                .on_click(move |_| counted.set(counted.get() + 1))
+                .on_hover_change(move |inside| hovered.set(inside)),
+        )
+        .child(
+            Rectangle
+                .frame(50.0, 20.0)
+                .menu_with(open, menu, move |options| options.dismiss(dismiss)),
+        );
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Menus").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(view.into_view()),
+            turns: 0,
+            act: Box::new(move |turn| {
+                match turn {
+                    6 => act(&log),
+                    12 => {
+                        noted.set(open.peek());
+                        handle.quit();
+                    }
+                    _ => {}
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+    assert_eq!(h.control.popup_windows.borrow().len(), 1);
+
+    (clicks.get(), is_over.get(), is_open.get())
+}
+
+#[test]
+fn a_menu_in_a_window_of_its_own_closes_by_what_it_says_and_leaves_the_window_usable_otherwise() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let window = elg_platform::WindowId(1);
+    let at = (20.0, 280.0);
+    let escape = move |control: &Control| control.send(key(window, elg_app::Key::Escape));
+    let press = move |control: &Control| {
+        control.send(Event::Input {
+            window,
+            event: InputEvent::PointerMoved {
+                position: at,
+                modifiers: elg_app::Modifiers::default(),
+                source: elg_app::PointerSource::Mouse,
+            },
+        });
+        control.send(pointer(window, true, at));
+        control.send(pointer(window, false, at));
+    };
+    let moves = move |control: &Control| control.send(Event::Moved(window));
+    let nothing = FloatingDismiss::NEVER;
+
+    assert_eq!(
+        behind_a_menu(FloatingDismiss::default(), press),
+        (0, false, false)
+    );
+    assert_eq!(behind_a_menu(nothing, press), (1, true, true));
+    assert_eq!(
+        behind_a_menu(nothing.outside_click(true), press),
+        (0, false, false)
+    );
+
+    for (dismiss, is_open) in [
+        (FloatingDismiss::default(), false),
+        (nothing, true),
+        (nothing.escape(true), false),
+    ] {
+        assert_eq!(behind_a_menu(dismiss, escape).2, is_open, "{dismiss:?}");
+    }
+
+    // It goes with the window, as a press on what moves that would not close it.
+    assert!(!behind_a_menu(FloatingDismiss::default(), moves).2);
+    assert!(behind_a_menu(nothing, moves).2);
 }
 
 #[test]

@@ -11,8 +11,9 @@ use elg_platform::Key;
 use elg_reactive::{Scope, State, batch, effect};
 use elg_render::display::{Command, RectCommand, Scroll};
 use elg_ui::{
-    AnimationExt, EventExt, ForEach, If, KeyKind, LayoutExt, ScrollAlignment, ScrollAxes,
-    ScrollEvent, ScrollFit, ScrollIndicators, ScrollPosition, ScrollView, Spacer, VStack,
+    AnimationExt, EnvironmentExt, EventExt, ForEach, If, IntoView, KeyKind, LayoutExt,
+    ReducedMotionKey, ScrollAlignment, ScrollAxes, ScrollEvent, ScrollFit, ScrollIndicators,
+    ScrollPosition, ScrollView, Spacer, VStack,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -520,6 +521,11 @@ fn a_view_that_fits_has_no_bar_and_bars_can_be_left_out() {
     set_frame_time(5.0);
     assert_eq!(bars(&always).len(), 1);
 
+    // They do not fade either, for which there would be frames to draw.
+    always.move_to(90.0, 50.0);
+    always.move_to(400.0, 50.0);
+    assert!(!always.tree.paint(always.root, 1.0).animating);
+
     let (x, y) = (bar.x + 3.0, bar.y + 10.0);
 
     always.down(x, y);
@@ -760,6 +766,44 @@ fn a_view_that_scrolls_sideways_is_scrolled_to_both_ends() {
     position.scroll_to_end();
     window.relayout();
     assert_eq!(offset(&window).x, 300.0);
+}
+
+#[test]
+fn a_view_at_its_anchor_goes_with_it_as_reduced_motion_and_the_animation_around_it_say() {
+    let half_way = |reduced: bool, implicit: bool| {
+        let more = State::new(false);
+        let view = ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .child(square().frame(20.0, 200.0))
+                .child(If::new(more, square().frame(20.0, 100.0))),
+        )
+        .anchor(UnitPoint::BOTTOM);
+        let view = if implicit {
+            view.animation(Animation::linear(1.0), more)
+        } else {
+            view.into_view()
+        };
+        let mut window = Window::sized(view.environment::<ReducedMotionKey>(reduced), 20.0, 100.0);
+
+        window.set_time(0.0);
+
+        if implicit {
+            more.set(true);
+        } else {
+            with_animation(Animation::linear(1.0), || more.set(true));
+        }
+
+        window.set_time(0.0);
+        window.set_time(0.5);
+
+        offset(&window).y
+    };
+
+    assert_eq!(half_way(false, false), 150.0);
+    assert_eq!(half_way(false, true), 150.0);
+    assert_eq!(half_way(true, false), 200.0, "it is there sooner");
+    assert_eq!(half_way(true, true), 200.0);
 }
 
 #[test]
