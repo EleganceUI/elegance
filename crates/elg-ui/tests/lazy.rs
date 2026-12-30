@@ -733,29 +733,112 @@ impl ClickForTest for elg_ui::View {
     }
 }
 
+/// How far the scroll view that is the content of the window is scrolled, as it is drawn.
+fn scrolled(window: &Window) -> Point {
+    match &window.tree.paint(window.root, 1.0).commands[0] {
+        Command::Scroll(scroll) => scroll.offset,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Has the window laid out again until rows that are not made yet are.
+fn settle(window: &mut Window) {
+    for _ in 0..8 {
+        refresh(window);
+    }
+}
+
 #[test]
-fn a_view_that_a_person_scrolls_is_not_taken_back_to_the_row_that_was_asked_for() {
+fn a_row_is_brought_into_sight_with_the_least_scrolling_and_stays_where_it_is_in_sight() {
     let position = ScrollPosition::new();
+    let made = Rc::new(Cell::new(0));
     let mut window = Window::sized(
-        ScrollView::new(LazyVStack::new(rows(1000, &Rc::default())).spacing(0.0))
-            .position(position.clone()),
+        ScrollView::new(LazyVStack::new(rows(1000, &made)).spacing(0.0)).position(position.clone()),
         20.0,
         100.0,
     );
 
-    position.scroll_to(500);
-    refresh(&mut window);
+    // Below what shows: at the end of the view, with the room of 8 that a row gets.
+    position.reveal(500);
+    settle(&mut window);
 
-    let mut event = elg_ui::ScrollEvent::new(Point::new(5.0, 5.0), 0.0, 300.0);
+    let end = 501.0 * 20.0 + 8.0 - 100.0;
 
-    event.precise = true;
-    window.events.scroll(event);
+    assert!(near(scrolled(&window).y, end), "{:?}", scrolled(&window));
 
-    for _ in 0..8 {
-        refresh(&mut window);
+    // One that is in sight, and a key that is not in the list.
+    for key in [498, 5000] {
+        position.reveal(key);
+        settle(&mut window);
+
+        assert!(near(scrolled(&window).y, end), "{key}");
     }
 
-    let offset = position.offset().y;
+    // Above it: at the start of the view.
+    position.reveal(400);
+    settle(&mut window);
 
-    assert!(near(offset, 10_300.0), "{offset}");
+    assert!(near(scrolled(&window).y, 400.0 * 20.0 - 8.0));
+    assert!(made.get() < 200, "{}", made.get());
+}
+
+#[test]
+fn a_row_that_is_longer_than_was_estimated_is_brought_into_sight_before_the_list_is_built() {
+    // The estimate is 44: by that the row would be in sight.
+    let position = ScrollPosition::new();
+
+    position.reveal(3);
+
+    let items: Vec<i32> = (0..100).collect();
+    let mut window = Window::sized(
+        ScrollView::new(
+            LazyVStack::new(ForEach::new(
+                items,
+                |item| *item,
+                |_| square().frame(20.0, 80.0),
+            ))
+            .spacing(0.0),
+        )
+        .position(position.clone()),
+        20.0,
+        200.0,
+    );
+
+    settle(&mut window);
+
+    let offset = scrolled(&window).y;
+
+    assert!(near(offset, 4.0 * 80.0 + 8.0 - 200.0), "{offset}");
+}
+
+#[test]
+fn a_view_that_a_person_scrolls_is_not_taken_back_to_the_row_that_was_asked_for() {
+    let asks: [fn(&ScrollPosition); 2] = [
+        |position| position.scroll_to(500),
+        |position| position.reveal(500),
+    ];
+
+    for ask in asks {
+        let position = ScrollPosition::new();
+        let mut window = Window::sized(
+            ScrollView::new(LazyVStack::new(rows(1000, &Rc::default())).spacing(0.0))
+                .position(position.clone()),
+            20.0,
+            100.0,
+        );
+
+        ask(&position);
+        refresh(&mut window);
+
+        let before = position.offset().y;
+        let mut event = elg_ui::ScrollEvent::new(Point::new(5.0, 5.0), 0.0, 300.0);
+
+        event.precise = true;
+        window.events.scroll(event);
+        settle(&mut window);
+
+        let offset = position.offset().y;
+
+        assert!(near(offset, before + 300.0), "{before} {offset}");
+    }
 }

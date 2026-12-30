@@ -287,10 +287,12 @@ pub trait ElementKind: Any {
     }
 
     /// Where the item `key` of a lazy list is along the list, if the element is one that has it.
-    fn item_offset(
-        &self,
-        _key: &crate::view::foreach::ItemKey,
-    ) -> Option<(elg_geometry::Axis, f32)> {
+    fn item_range(&self, _key: &crate::view::foreach::ItemKey) -> Option<ItemRange> {
+        None
+    }
+
+    /// The element of the item `key`, if this is a list that makes all of its items and has it.
+    fn item_element(&self, _key: &crate::view::foreach::ItemKey) -> Option<ElementId> {
         None
     }
 
@@ -360,6 +362,19 @@ pub trait ElementKind: Any {
         _proposal: ProposedSize,
     ) {
     }
+}
+
+/// Where an item of a lazy list is along it, in points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ItemRange {
+    /// The direction in which the list goes.
+    pub axis: elg_geometry::Axis,
+    /// From the start of the list to that of the item.
+    pub start: f32,
+    /// How much room the item takes along the list.
+    pub length: f32,
+    /// Whether the item was measured; its length is an estimate where it was not.
+    pub is_measured: bool,
 }
 
 /// What changing a property of an element asks for.
@@ -1210,10 +1225,10 @@ impl TreeRef {
                 .borrow()
                 .get(id)
                 .and_then(|content| content.kind.as_ref())
-                .and_then(|kind| kind.item_offset(key));
+                .and_then(|kind| kind.item_range(key));
 
-            if let Some((axis, offset)) = found {
-                return Some((id, axis, offset));
+            if let Some(range) = found {
+                return Some((id, range.axis, range.start));
             }
 
             pending.extend(self.children(id));

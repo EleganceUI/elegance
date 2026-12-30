@@ -11,7 +11,7 @@ use crate::layout::Layout;
 use crate::scroll::{ScrollInfo, ScrollInfoKey};
 use crate::stacks::section::{PinState, PinnedHeaderElement};
 use crate::styles::theme::ThemeColor;
-use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};
+use crate::tree::{Change, ElementId, ElementKind, ItemRange, WeakTreeRef};
 use crate::view::foreach::{ForEach, ForEachItem, ItemKey, RowBody};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::log_warning;
@@ -1387,17 +1387,24 @@ impl ElementKind for LazyElement {
             .any(|element| layout.hit_test(element, point, path))
     }
 
-    fn item_offset(&self, key: &ItemKey) -> Option<(Axis, f32)> {
+    fn item_range(&self, key: &ItemKey) -> Option<ItemRange> {
         let lazy = self.lazy.borrow();
         let estimate = lazy.estimate();
         let mut position = 0.0_f64;
 
         for (index, item) in lazy.items.iter().enumerate() {
+            let length = lazy.size_at(index, estimate);
+
             if item.key == *key {
-                return Some((lazy.axis, position as f32));
+                return Some(ItemRange {
+                    axis: lazy.axis,
+                    start: position as f32,
+                    length,
+                    is_measured: lazy.known.get(index).is_some_and(|known| *known >= 0.0),
+                });
             }
 
-            position += f64::from(lazy.size_at(index, estimate) + lazy.spacing);
+            position += f64::from(length + lazy.spacing);
         }
 
         None

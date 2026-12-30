@@ -14,7 +14,7 @@ use crate::floating::floating_layer::InMenuKey;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::styles::theme::ThemeColor;
-use crate::tree::{Change, ElementId, ElementKind, TreeRef, WeakTreeRef};
+use crate::tree::{Change, ElementId, ElementKind, ItemRange, TreeRef, WeakTreeRef};
 use crate::view::foreach::{IntoItemKey, ItemKey};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{
@@ -164,12 +164,21 @@ enum Request {
         offset: Point,
         animated: bool,
     },
-    /// The item of a lazy list with this key to the top, aimed at again for a few layouts, as the
-    /// sizes of the items above it become known.
+    /// The item of a list with this key to the top, or only into sight. That of a lazy list is aimed at again for a few
+    /// layouts, as the sizes of the items above it become known.
     Item {
         key: ItemKey,
+        to: ItemPlace,
         settle: u32,
     },
+}
+
+/// Where in the view an item is scrolled to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ItemPlace {
+    Top,
+    /// Where it is in sight with the least scrolling.
+    InSight,
 }
 
 /// What a lazy list or pinned section header asks of the scroll view around it.
@@ -374,11 +383,23 @@ impl ScrollPosition {
         self.ask(Request::Top { animated });
     }
 
-    /// Scrolls the item of a lazy list inside it, which has this key, to the top, without gliding.
-    /// Nothing happens if no list inside has the key.
+    /// Scrolls the item of a list inside it, which has this key, to the top, without gliding: of a lazy list, or of a
+    /// [`ForEach`](crate::ForEach) in any other view. Nothing happens if no list inside has the key.
     pub fn scroll_to(&self, key: impl IntoItemKey) {
+        self.ask_for_item(key, ItemPlace::Top);
+    }
+
+    /// Scrolls no further than it takes for the item with this key to be in sight, without gliding, and not at all where
+    /// it is: for the row that was chosen from elsewhere, or with the keys. The items are those of
+    /// [`scroll_to`](Self::scroll_to).
+    pub fn reveal(&self, key: impl IntoItemKey) {
+        self.ask_for_item(key, ItemPlace::InSight);
+    }
+
+    fn ask_for_item(&self, key: impl IntoItemKey, to: ItemPlace) {
         self.ask(Request::Item {
             key: key.into_item_key(),
+            to,
             settle: 4,
         });
     }
@@ -1046,10 +1067,9 @@ impl ScrollState {
         self.fade_indicators();
     }
 
-    /// Scrolls the least that brings `rect`, which is in the scroll view's own space as drawn, into
-    /// sight with a margin, or to its start where it is longer than the view.
-    fn reveal(&mut self, rect: Rect) -> bool {
-        let offset = self.offset();
+    /// The offset nearest to where the view is heading that has `place`, which is in the content, in sight with a margin,
+    /// or its start where it is longer than the view.
+    fn offset_that_shows(&self, place: Rect) -> Point {
         let fit = |start: f32, length: f32, view: f32, current: f32| {
             let start = start - REVEAL_MARGIN;
             let length = length + 2.0 * REVEAL_MARGIN;
@@ -1065,23 +1085,43 @@ impl ScrollState {
         let mut target = self.target;
 
         if self.scrolls(Axis::Vertical) {
-            target.y = fit(
-                rect.y - self.viewport.y + offset.y,
-                rect.height,
-                self.viewport.height,
-                self.target.y,
-            );
+            target.y = fit(place.y, place.height, self.viewport.height, target.y);
         }
 
         if self.scrolls(Axis::Horizontal) {
-            target.x = fit(
-                rect.x - self.viewport.x + offset.x,
-                rect.width,
-                self.viewport.width,
-                self.target.x,
-            );
+            target.x = fit(place.x, place.width, self.viewport.width, target.x);
         }
 
+        target
+    }
+
+    /// Scrolls to an item, which is at `place` in the content. One of a list that lays out along `axis` stays where it is
+    /// across that. Returns whether that is somewhere else.
+    fn scroll_to_item(&mut self, place: Rect, axis: Axis, to: ItemPlace) -> bool {
+        let wanted = match to {
+            ItemPlace::Top => Point::new(place.x, place.y),
+            ItemPlace::InSight => self.offset_that_shows(place),
+        };
+        let target = match axis {
+            Axis::Vertical => Point::new(self.target.x, wanted.y),
+            Axis::Horizontal => Point::new(wanted.x, self.target.y),
+        };
+        let moved = self.scroll_to(target, None);
+
+        if moved || to == ItemPlace::Top {
+            self.show_indicators();
+            self.fade_indicators();
+        }
+
+        moved
+    }
+
+    /// Scrolls the least that brings `rect`, which is in the scroll view's own space as drawn, into
+    /// sight with a margin, or to its start where it is longer than the view.
+    fn reveal(&mut self, rect: Rect) -> bool {
+        let offset = self.offset();
+        let place = rect.translated(offset.x - self.viewport.x, offset.y - self.viewport.y);
+        let target = self.offset_that_shows(place);
         let animation = Animation::ease_out(0.25);
         let moved = self.scroll_to(target, Some(&animation));
 
@@ -1749,20 +1789,45 @@ impl ViewNode for ScrollView {
     }
 }
 
-/// The list inside `from` that has the item `key`, and where the item is along it.
-fn find_item(
+/// What `find` finds first in `from` and what is inside it.
+fn find_inside<T>(
     layout: &mut Layout<'_>,
     from: ElementId,
-    key: &ItemKey,
-) -> Option<(ElementId, Axis, f32)> {
-    if let Some((axis, offset)) = layout.item_offset(from, key) {
-        return Some((from, axis, offset));
+    find: &impl Fn(&mut Layout<'_>, ElementId) -> Option<T>,
+) -> Option<T> {
+    if let Some(found) = find(layout, from) {
+        return Some(found);
     }
 
     layout
         .children(from)
         .into_iter()
-        .find_map(|child| find_item(layout, child, key))
+        .find_map(|child| find_inside(layout, child, find))
+}
+
+/// Where the item `key` of a lazy list inside `content` is, as far as that is known, and where along the list.
+fn place_in_lazy_list(
+    layout: &mut Layout<'_>,
+    content: ElementId,
+    key: &ItemKey,
+) -> Option<(Rect, ItemRange)> {
+    let (list, range) = find_inside(layout, content, &|layout, id| {
+        layout.item_range(id, key).map(|range| (id, range))
+    })?;
+    let frame = layout.target_of(list);
+    let place = match range.axis {
+        Axis::Vertical => Rect::new(frame.x, frame.y + range.start, frame.width, range.length),
+        Axis::Horizontal => Rect::new(frame.x + range.start, frame.y, range.length, frame.height),
+    };
+
+    Some((place, range))
+}
+
+/// Where the item `key` of a list inside `content` that makes all of its items was placed.
+fn place_in_list(layout: &mut Layout<'_>, content: ElementId, key: &ItemKey) -> Option<Rect> {
+    let item = find_inside(layout, content, &|layout, id| layout.item_element(id, key))?;
+
+    Some(layout.target_of(item))
 }
 
 struct ScrollElement {
@@ -2016,6 +2081,17 @@ impl ElementKind for ScrollElement {
         layout.set_taken_offset(id, self.content_offset());
         layout.place(content, Point::new(x, y), inner);
         self.state.borrow_mut().cut = Point::default();
+
+        if self.aim_at_placed_item(layout, content, bounds) {
+            layout.set_taken_offset(id, self.content_offset());
+
+            let lists = self.state.borrow().lists.clone();
+
+            // A lazy list beside the item makes other rows now.
+            for list in lists {
+                layout.invalidate_layout(list);
+            }
+        }
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
@@ -2146,52 +2222,69 @@ impl ScrollElement {
     /// Scrolls to the item of a lazy list inside that a scroll position was asked for, and asks again
     /// for a few layouts, as the sizes of the items above it become real and it moves.
     fn aim_at_item(&self, layout: &mut Layout<'_>, content: ElementId, bounds: Rect) {
-        let asked = {
-            let state = self.state.borrow();
-
-            state
-                .position
-                .as_ref()
-                .and_then(|position| match &position.target.borrow().request {
-                    Some(Request::Item { key, settle }) => Some((key.clone(), *settle)),
-                    _ => None,
-                })
-        };
-
-        let Some((key, settle)) = asked else {
+        let Some((key, to, settle)) = self.item_asked_for() else {
             return;
         };
-
-        let found = find_item(layout, content, &key);
+        let Some((place, range)) = place_in_lazy_list(layout, content, &key) else {
+            return;
+        };
         let mut state = self.state.borrow_mut();
-
-        if let Some((stack, axis, offset)) = found {
-            let frame = layout.target_of(stack);
-            let mut target = state.target;
-
-            // Along the axis that the list lays out along.
-            if axis == Axis::Vertical {
-                target.y = frame.y - bounds.y + offset;
-            } else {
-                target.x = frame.x - bounds.x + offset;
-            }
-
-            state.scroll_to(target, None);
-            state.show_indicators();
-            state.fade_indicators();
-        }
+        let moved = state.scroll_to_item(place.translated(-bounds.x, -bounds.y), range.axis, to);
+        let is_done = settle <= 1 || to == ItemPlace::InSight && !moved && range.is_measured;
 
         if let Some(position) = &state.position {
-            let mut target = position.target.borrow_mut();
+            position.target.borrow_mut().request = (!is_done).then(|| Request::Item {
+                key,
+                to,
+                settle: settle - 1,
+            });
+        }
+    }
 
-            if found.is_none() || settle <= 1 {
-                target.request = None;
-            } else {
-                target.request = Some(Request::Item {
-                    key,
-                    settle: settle - 1,
-                });
-            }
+    /// The same for an item of a list that makes all of them, once those are placed.
+    /// Returns whether the view was scrolled.
+    fn aim_at_placed_item(
+        &self,
+        layout: &mut Layout<'_>,
+        content: ElementId,
+        bounds: Rect,
+    ) -> bool {
+        let Some((key, to, _)) = self.item_asked_for() else {
+            return false;
+        };
+
+        // One of a lazy list is not placed where it will be.
+        if place_in_lazy_list(layout, content, &key).is_some() {
+            return false;
+        }
+
+        let place = place_in_list(layout, content, &key);
+        let mut state = self.state.borrow_mut();
+
+        if let Some(position) = &state.position {
+            position.target.borrow_mut().request = None;
+        }
+
+        let Some(place) = place else {
+            return false;
+        };
+        let axis = if state.scrolls(Axis::Vertical) {
+            Axis::Vertical
+        } else {
+            Axis::Horizontal
+        };
+
+        state.scroll_to_item(place.translated(-bounds.x, -bounds.y), axis, to)
+    }
+
+    /// The item that a scroll position was asked for, where it is to be, and for how many more layouts it is aimed at.
+    fn item_asked_for(&self) -> Option<(ItemKey, ItemPlace, u32)> {
+        let state = self.state.borrow();
+        let target = state.position.as_ref()?.target.borrow();
+
+        match &target.request {
+            Some(Request::Item { key, to, settle }) => Some((key.clone(), *to, *settle)),
+            _ => None,
         }
     }
 
