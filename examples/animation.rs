@@ -83,13 +83,13 @@ fn ContinuousAnimation() -> impl IntoView {
                     .fill(Color::new(0.95, 0.42, 0.34, 1.0))
                     .overlay(Text("Pulse").foreground_style(.white))
                     .frame(84, 84)
-                    .keyframe_animator_when(pulse, pulsing, repeating: true)
+                    .keyframe_animator(pulse, active: pulsing, repeating: true)
             }
             .frame(height: 140)
 
             HStack(spacing: 16) {
                 Button("Trigger Shake", move || shakes += 1)
-                    .keyframe_animator_on(shake, shakes)
+                    .keyframe_animator(shake, trigger: shakes)
                 Toggle("Pulse active", pulsing)
             }
         }

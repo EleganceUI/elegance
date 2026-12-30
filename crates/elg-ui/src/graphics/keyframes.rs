@@ -1,12 +1,13 @@
 //! SwiftUI-style keyframe animations for views: [`KeyframeTrack`], [`LinearKeyframe`],
 //! [`CubicKeyframe`], [`SpringKeyframe`], [`MoveKeyframe`], and [`AnimationExt`](crate::AnimationExt).
 
-use crate::environment::prop::{Number, Prop};
+use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::ext::BasicView;
 use crate::ext::ModifierFn;
 use crate::graphics::paint::{CompositeEffect, DisplayList, paint_composited};
 use crate::layout::Layout;
 use crate::tree::{Change, ElementId, ElementKind};
+use crate::view::transition::AnimationValue;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{
     KeyframePlayback, KeyframeProperty, KeyframeSegment, KeyframeTimeline, KeyframeValues,
@@ -304,15 +305,31 @@ impl IntoView for KeyframeTrack {
 
 impl BasicView for KeyframeTrack {}
 
-/// Playback and anchor options for [`AnimationExt`](crate::AnimationExt).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// When and how [`AnimationExt::keyframe_animator_with`](crate::AnimationExt::keyframe_animator_with) plays: once on
+/// mount, unless there is a [`trigger`](Self::trigger) or an [`active`](Self::active).
+#[derive(Clone, Default)]
 pub struct KeyframeAnimatorOptions {
     pub playback: KeyframePlayback,
     pub anchor: UnitPoint,
+    mode: TriggerMode,
 }
 
 #[crate::dot_helpers]
 impl KeyframeAnimatorOptions {
+    /// Stays as it is until `trigger` changes, and plays from the start each time that it does.
+    pub fn trigger(mut self, trigger: impl AnimationValue + Clone) -> Self {
+        self.mode = TriggerMode::OnChange(Rc::new(move || trigger.clone().into_watcher()));
+
+        self
+    }
+
+    /// Plays while `active` is true, and goes back to how it was when it is not.
+    pub fn active(mut self, active: impl IntoProp<bool>) -> Self {
+        self.mode = TriggerMode::WhileActive(active.into_prop());
+
+        self
+    }
+
     /// Plays forever when `true`, or once when `false`.
     pub fn repeating(mut self, repeating: bool) -> Self {
         self.playback.plays = if repeating { -1 } else { 1 };
@@ -351,8 +368,9 @@ impl KeyframeAnimatorOptions {
     }
 }
 
-#[derive(Clone)]
-pub(crate) enum TriggerMode {
+#[derive(Clone, Default)]
+enum TriggerMode {
+    #[default]
     AutoPlay,
     OnChange(Rc<dyn Fn() -> Box<dyn FnMut() -> bool>>),
     WhileActive(Prop<bool>),
@@ -491,12 +509,11 @@ struct KeyframeAnimatorNode {
     content: View,
     timeline: KeyframeTimeline,
     options: KeyframeAnimatorOptions,
-    mode: TriggerMode,
 }
 
 impl ViewNode for KeyframeAnimatorNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let initial_start = match &self.mode {
+        let initial_start = match &self.options.mode {
             TriggerMode::AutoPlay => Some(frame_time()),
             TriggerMode::OnChange(_) | TriggerMode::WhileActive(_) => None,
         };
@@ -505,10 +522,10 @@ impl ViewNode for KeyframeAnimatorNode {
             playback: self.options.playback,
             anchor: self.options.anchor,
             start: initial_start,
-            active: matches!(self.mode, TriggerMode::AutoPlay),
+            active: matches!(self.options.mode, TriggerMode::AutoPlay),
         });
 
-        match &self.mode {
+        match &self.options.mode {
             TriggerMode::AutoPlay => {}
             TriggerMode::OnChange(make_watcher) => {
                 let mut watcher = make_watcher();
@@ -557,18 +574,16 @@ impl ViewNode for KeyframeAnimatorNode {
     }
 }
 
-/// The modifier that moves a view along `timeline`, when `mode` says.
+/// The modifier that moves a view along `timeline`, when `options` say.
 pub(crate) fn keyframed(
     timeline: KeyframeTimeline,
     options: KeyframeAnimatorOptions,
-    mode: TriggerMode,
 ) -> impl ModifierFn {
     move |content: View| {
         View::new(KeyframeAnimatorNode {
             content,
             timeline,
             options,
-            mode,
         })
     }
 }
