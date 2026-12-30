@@ -44,7 +44,7 @@ impl Run<'_> {
 
         match event {
             InputEvent::PointerLeft => {
-                if popups.next().is_some() || self.is_under_new_margin(window) {
+                if popups.next().is_some() || self.opened_over_pointer(window) {
                     return None;
                 }
             }
@@ -52,13 +52,13 @@ impl Run<'_> {
             _ => {}
         }
 
-        Some(self.to_what_is_behind(window, event))
+        Some(self.pass_behind(window, event))
     }
 
     /// Whether a popup opened, or moved, so that the room around its panel is over the pointer, which is still in
     /// `window`: the system says at once that the pointer left that, and it did not for what is seen. Where a press
     /// outside of the popup closes it, nothing behind it is hovered.
-    fn is_under_new_margin(&mut self, window: WindowId) -> bool {
+    fn opened_over_pointer(&mut self, window: WindowId) -> bool {
         let at = self
             .live_index(window)
             .and_then(|index| self.live[index].pointer);
@@ -87,7 +87,7 @@ impl Run<'_> {
 
     /// The window that an event of `window` is for, behind the room around the panel of a popup, and the event in the
     /// points of that.
-    fn to_what_is_behind(
+    fn pass_behind(
         &mut self,
         mut window: WindowId,
         mut event: InputEvent,
@@ -162,7 +162,7 @@ impl Run<'_> {
 
     /// The pointer went from what is behind the room around a popup, in `window`, onto its panel.
     fn pointer_left(&mut self, window: WindowId) {
-        let (window, event) = self.to_what_is_behind(window, InputEvent::PointerLeft);
+        let (window, event) = self.pass_behind(window, InputEvent::PointerLeft);
 
         self.deliver_input(window, event);
     }
