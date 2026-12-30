@@ -333,7 +333,6 @@ fn pages(second: State<bool>, transition: impl Fn() -> Transition) -> Window {
             .fill(color)
             .frame(100.0, 100.0)
             .transition(transition())
-            .into()
     };
 
     Window::fill(ZStack::new().child(If::new(second, page(SECOND)).otherwise(page(FIRST))))
