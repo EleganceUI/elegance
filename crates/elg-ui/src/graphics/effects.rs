@@ -581,6 +581,9 @@ impl ElementKind for EffectElement {
         };
         let content = Self::content(layout, id);
 
+        // The corners may have glided on since it was drawn.
+        self.clip_to_corners();
+
         if let Some(shape) = &self.content_shape {
             if !shape.contains(point, frame, &mut self.content_area) {
                 return false;

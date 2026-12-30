@@ -113,17 +113,21 @@ impl<T: Interpolate> Animated<T> {
     }
 
     /// Moves on to `value` instead, for a target that is known better on the way: a value that is moving
-    /// goes on from where it is and arrives when it would have, and one at rest is there at once.
+    /// goes on from where it is and arrives when it would have, and one at rest is there at once. A spring that
+    /// is about to pass its target starts again from where it is, and passes `value` by no more than it would have.
     pub fn retarget(&mut self, value: T) {
         let elapsed = frame_time() - self.start;
-        let left = match &self.animation {
-            Some(animation) if !animation.finished(elapsed) => 1.0 - animation.progress(elapsed),
+        let (left, farthest) = match &self.animation {
+            Some(animation) if !animation.finished(elapsed) => (
+                1.0 - animation.progress(elapsed),
+                animation.farthest_after(elapsed),
+            ),
             _ => return self.set(value, None),
         };
         let current = self.current();
 
-        if left.abs() < 0.01 {
-            // It is as good as there (a spring that passes its target): the rest is a motion of its own.
+        // What is left of the way is stretched to the one to `value`, and how far it goes past the target with it.
+        if left.abs() < 0.01 || farthest > left.abs() + 1e-6 {
             self.from = current;
             self.start = frame_time();
         } else {

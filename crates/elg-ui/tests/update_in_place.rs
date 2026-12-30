@@ -1156,3 +1156,47 @@ fn a_match_does_not_go_on_in_what_a_view_around_it_made() {
     refresh(&mut window);
     assert_eq!(labels(&window), ["0"]);
 }
+
+#[test]
+fn a_scroll_view_that_is_given_another_position_goes_on_where_that_was() {
+    let view = |count: i32, position: &ScrollPosition, sticks: bool| {
+        let rows = ForEach::new(
+            (0..count).collect::<Vec<i32>>(),
+            |row| *row,
+            |_| square().frame(20.0, 20.0),
+        );
+
+        ScrollView::new(LazyVStack::new(rows).spacing(0.0))
+            .position(position.clone())
+            .sticks_to_end(sticks)
+            .frame(100.0, 100.0)
+    };
+    let (at_end, in_middle) = (ScrollPosition::new(), ScrollPosition::new());
+    let mut window = Window::sized(view(20, &at_end, true), 100.0, 100.0);
+
+    window.step();
+    assert_eq!(at_end.offset().y, 300.0);
+    window = Window::sized(view(20, &in_middle, false), 100.0, 100.0);
+    in_middle.scroll_to(7);
+    window.step();
+    window.step();
+    assert_eq!(in_middle.offset().y, 140.0);
+    drop(window);
+
+    // One that follows the end is at the end that is there now.
+    let version = State::new(0);
+    let positions = [ScrollPosition::new(), at_end, in_middle];
+    let shown = positions.clone();
+    let mut window = updatable(version, move |version| {
+        view(40, &shown[version as usize], version == 1)
+    });
+
+    window.step();
+
+    for (index, offset) in [(1, 700.0), (2, 140.0)] {
+        version.set(index);
+        window.step();
+        window.step();
+        assert_eq!(positions[index as usize].offset().y, offset);
+    }
+}

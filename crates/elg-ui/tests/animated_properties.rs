@@ -8,7 +8,7 @@ use common::Window;
 use elg_animation::{
     Animation, LayoutAnimationScope, set_frame_time, take_flush_animation, with_animation,
 };
-use elg_geometry::Edges;
+use elg_geometry::{BorderWidth, Edges, Point};
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::State;
 use elg_render::display::Command;
@@ -487,6 +487,57 @@ fn corners_that_change_in_an_animation_glide() {
 
     assert_eq!(radii.map(|radii| radii.top_left), [2.0, 6.0, 10.0]);
     assert_eq!(radii.map(|radii| radii.bottom_right), [2.0, 6.0, 10.0]);
+}
+
+#[test]
+fn corners_that_glide_are_hit_where_they_are_by_now() {
+    set_frame_time(100.0);
+
+    let on = State::new(false);
+    let mut window = Window::fill(
+        square().corner_radius(Prop::from_fn(move || if on.get() { 10.0 } else { 0.0 })),
+    );
+    let hits = |window: &Window| {
+        !window
+            .tree
+            .hit_test(window.root, Point::new(1.0, 1.0))
+            .is_empty()
+    };
+
+    frame(&mut window);
+    drawn_commands(&window);
+    assert!(hits(&window));
+
+    with_animation(Animation::linear(1.0), || on.set(true));
+    frame(&mut window);
+    drawn_commands(&window);
+    assert!(hits(&window));
+
+    // The pointer moves before it is drawn again.
+    set_frame_time(100.9);
+    assert!(!hits(&window));
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_border_that_becomes_a_hairline_on_the_way_to_a_width_is_not_drawn_on() {
+    set_frame_time(100.0);
+
+    let width = State::new(BorderWidth::Points(1.0));
+    let mut window = Window::fill(square().border_edges(Edges::BOTTOM, Color::BLACK, width));
+
+    frame(&mut window);
+    with_animation(Animation::linear(1.0), || {
+        width.set(BorderWidth::Points(9.0));
+    });
+    frame(&mut window);
+    set_frame_time(100.5);
+    assert!(window.tree.paint(window.root, 1.0).animating);
+
+    width.set(BorderWidth::Hairline);
+    frame(&mut window);
+    assert!(!window.tree.paint(window.root, 1.0).animating);
+    set_frame_time(0.0);
 }
 
 #[test]

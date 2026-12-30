@@ -628,6 +628,8 @@ impl ScrollPosition {
         let offset = target.offset.peek();
 
         state.target = offset;
+        state.motion_x.stop();
+        state.motion_y.stop();
         state.offset_x.set(offset.x, None);
         state.offset_y.set(offset.y, None);
         state.pinned = target.place.is_at_end;
@@ -1987,6 +1989,12 @@ impl ViewNode for ScrollView {
                     target.state = Some(Rc::downgrade(&state));
 
                     drop(target);
+
+                    // What the last position asked for is not for this one, and it is known before that is resumed
+                    // whether the view follows the end.
+                    s.request = None;
+                    s.glide = None;
+                    s.sticks_to_end = untrack(|| self.sticks_to_end.get(context.environment()));
                     new_pos.resume(&mut s);
                     invalidate_layout = true;
                     notify_lists = s.lists.clone();
@@ -2231,6 +2239,7 @@ impl ElementKind for ScrollElement {
         }
 
         let glide = self.glide(layout, id);
+        let end_glide = layout.animation_for(id, layout_animation());
 
         {
             let mut state = self.state.borrow_mut();
@@ -2253,8 +2262,13 @@ impl ElementKind for ScrollElement {
 
                 state.cut = Point::new(state.target.x - target.x, state.target.y - target.y);
                 state.target = target;
-                state.offset_x.retarget(target.x);
-                state.offset_y.retarget(target.y);
+
+                if state.cut.x > 0.0 {
+                    state.offset_x.retarget(target.x);
+                }
+                if state.cut.y > 0.0 {
+                    state.offset_y.retarget(target.y);
+                }
             }
 
             if let Some(mut overscroll) = state.overscroll {
@@ -2280,7 +2294,7 @@ impl ElementKind for ScrollElement {
             {
                 state.target.y = max.y;
 
-                match layout_animation() {
+                match end_glide {
                     Some(animation) => state.offset_y.set(max.y, Some(&animation)),
                     None => state.offset_y.retarget(max.y),
                 }
