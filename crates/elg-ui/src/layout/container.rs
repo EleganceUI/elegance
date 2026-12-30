@@ -499,6 +499,8 @@ pub(crate) struct Spaced<L> {
     pub(crate) layout: L,
     /// Unset, the spacing is what the layout says.
     spacing: Option<Prop<f32>>,
+    /// The view between the children, if there is one.
+    pub(crate) separators: Option<View>,
 }
 
 impl<L: SpacedLayout> Spaced<L> {

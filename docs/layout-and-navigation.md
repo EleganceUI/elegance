@@ -2,12 +2,12 @@
 
 ## Stacks, Flow, and Grids
 
-- **Linear & layered stacks:** `VStack`, `HStack`, `ZStack`, and `Spacer` (which expands along its enclosing stack's axis).
+- **Linear & layered stacks:** `VStack`, `HStack`, `ZStack`, and `Spacer` (which expands along its enclosing stack's axis). `separators` puts a view, such as a `Separator`, in each space between the children.
 - **Wrapping flow layouts:** `HFlow(spacing, line_spacing, alignment, line_alignment)` and `VFlow` wrap children onto new lines or columns when they exceed the offered extent.
 - **2D grids:**
   - `Grid` + `GridRow` aligns cells across columns; use `.grid_cell_columns(n)` and `.grid_cell_alignment(...)` (`Placement`) on any child cell.
   - `VGrid` and `HGrid` lay out dynamic `ForEach` items along `GridItem` tracks (`Fixed`, `Flexible`, `Adaptive`).
-- **Virtualized lazy stacks:** `LazyVStack` and `LazyHStack` mount only visible `ForEach` items (plus overscan) inside a `ScrollView`, with optional `StackSeparators`.
+- **Virtualized lazy stacks:** `LazyVStack` and `LazyHStack` mount only visible `ForEach` items (plus overscan) inside a `ScrollView`, with any view between them as `separators`.
 - **Custom layouts:** Implement `ContainerLayout` (or `CachedLayout`) and wrap children with `container(...)` / `cached_container(...)`, reading per-child metadata passed via `.layout_value::<K>(...)`. A layout can read state: when any that it read changes, the view is laid out again.
 
 ## How Large a View Is (`.frame`)

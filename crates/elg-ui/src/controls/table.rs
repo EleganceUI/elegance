@@ -5,6 +5,7 @@ use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle, IntoLabel};
 use crate::controls::control::IntoBinding;
 use crate::controls::row_selection::Selection;
+use crate::controls::separator::Separator;
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::events::gestures::{AxisDragTracker, AxisDragUpdate, DragAxis};
@@ -17,7 +18,7 @@ use crate::layout::frame::Length;
 use crate::layout::modifiers::LayoutChild;
 use crate::layout::{Layout, aligned_position_in};
 use crate::scroll::ScrollView;
-use crate::stacks::lazy::{LazyVStack, StackSeparators};
+use crate::stacks::lazy::LazyVStack;
 use crate::stacks::{HStack, Spacer, VStack};
 use crate::styles::theme::ThemeColor;
 use crate::text::Text;
@@ -721,7 +722,7 @@ impl<T: Clone + PartialEq + 'static> TableNode<T> {
 
         let mut stack = LazyVStack::new(list).spacing(0.0);
         if self.show_separators {
-            stack = stack.separators(StackSeparators::new());
+            stack = stack.separators(Separator::new());
         }
 
         match &self.selection {

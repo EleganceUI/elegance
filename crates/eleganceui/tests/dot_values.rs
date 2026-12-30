@@ -86,6 +86,20 @@ fn the_axes_of_a_scroll_view_are_a_dot_value() {
 
 #[test]
 fn the_fit_of_a_scroll_view_is_a_dot_value() {
+    let open = State::new(false);
+    let lines = elg! {
+        VStack(spacing: 20, separators: Separator().inset(8)) {
+            HStack(separators: Separator()) { Text("a") Text("b") }
+            LazyVStack(separators: Text("·")) {
+                ForEach(vec![1, 2], id: |item| *item) { item in
+                    Text(item.to_string())
+                }
+            }
+        }
+    };
+
+    assert!(!lines.into_view().is_empty());
+
     let struck = elg! {
         Text("teh")
             .underline(true, color: .danger, style: StrokeStyle::dotted(1.0, 2.0))

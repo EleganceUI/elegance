@@ -243,7 +243,7 @@ pub use split::{HSplitView, PaneSize, PaneSizeOptions, SplitViewOptions, VSplitV
 pub use stacks::flow::{HFlow, HFlowLayout, VFlow, VFlowLayout};
 pub use stacks::grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolve_grid_tracks};
 pub use stacks::grid_view::{Grid, GridCell, GridRow, HGrid, VGrid};
-pub use stacks::lazy::{LazyHStack, LazyVStack, StackSeparators};
+pub use stacks::lazy::{LazyHStack, LazyVStack};
 pub use stacks::section::Section;
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
 pub use styles::control_style::ControlStyle;

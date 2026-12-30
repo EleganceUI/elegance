@@ -12,7 +12,7 @@ use elg_reactive::{Scope, State, batch, computed, effect};
 use elg_render::display::{Command, RectCommand};
 use elg_ui::{
     ForEach, LayoutExt, LazyHStack, LazyVStack, Placement, ScrollAlignment, ScrollPosition,
-    ScrollView, StackSeparators, View,
+    ScrollView, Separator, View,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -274,7 +274,7 @@ fn lines_are_drawn_in_the_middle_of_the_space_after_each_row_but_the_last() {
     let window = Window::sized(
         LazyVStack::new(rows(3, &made))
             .spacing(10.0)
-            .separators(StackSeparators::new().inset(4.0)),
+            .separators(Separator::horizontal().padding_edges(Edges::LEADING, 4.0)),
         100.0,
         200.0,
     );
@@ -291,6 +291,29 @@ fn lines_are_drawn_in_the_middle_of_the_space_after_each_row_but_the_last() {
         window.tree.frame(window.root).unwrap().width - 4.0
     ));
     assert!(near(lines[0].y, 24.5));
+}
+
+#[test]
+fn any_view_is_between_the_rows_and_is_drawn_for_those_that_are_made() {
+    let made = Rc::new(Cell::new(0));
+    let window = Window::sized(
+        ScrollView::new(
+            LazyVStack::new(rows(100, &made))
+                .spacing(10.0)
+                .separators(square().frame(8.0, 4.0)),
+        ),
+        40.0,
+        100.0,
+    );
+    let dots: Vec<Rect> = rects(&window)
+        .into_iter()
+        .map(|rect| rect.rect)
+        .filter(|rect| near(rect.height, 4.0))
+        .collect();
+
+    assert_eq!(dots.len() as u32, made.get(), "{dots:?}");
+    assert_eq!(dots[0], Rect::new(16.0, 23.0, 8.0, 4.0));
+    assert_eq!(dots[1], Rect::new(16.0, 53.0, 8.0, 4.0));
 }
 
 #[test]

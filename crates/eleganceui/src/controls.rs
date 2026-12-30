@@ -21,9 +21,9 @@ use elg_ui::{
     KeyframeTrack, Label, LazyHStack, LazyVStack, LinearKeyframe, Link, LinkStyle, Menu,
     MenuBarView, MenuItem, MoveKeyframe, Number, NumberInput, PhaseAnimator, Picker, Progress,
     Prop, RangeSlider, Routable, Router, ScrollView, Separator, Slider, Slot, SpringKeyframe,
-    StackSeparators, Stepper, Submenu, Tab, TabBar, TabItem, TabView, Table, TableColumn, TextArea,
-    TextField, TimelineContext, TimelineView, Toggle, UrlPath, VGrid, VSplitView,
-    ValueKeyframeAnimator, VideoControls, VideoFeedView, VideoView, View, WindowControls, canvas,
+    Stepper, Submenu, Tab, TabBar, TabItem, TabView, Table, TableColumn, TextArea, TextField,
+    TimelineContext, TimelineView, Toggle, UrlPath, VGrid, VSplitView, ValueKeyframeAnimator,
+    VideoControls, VideoFeedView, VideoView, View, WindowControls, canvas,
     keyframe_tracks_from_views,
 };
 
@@ -172,7 +172,7 @@ impl ElgNew<()> for Separator {
     type Out = Separator;
 
     fn elg_new((): ()) -> Separator {
-        Separator::horizontal()
+        Separator::new()
     }
 }
 
@@ -314,7 +314,7 @@ macro_rules! lazy_stacks {
         pub struct $builder {
             spacing: Option<f32>,
             alignment: Option<$alignment>,
-            separators: Option<StackSeparators>,
+            separators: Option<View>,
         }
 
         #[eleganceui_macros::dot_helpers]
@@ -333,9 +333,9 @@ macro_rules! lazy_stacks {
                 self
             }
 
-            /// Lines between the items.
-            pub fn separators(mut self, separators: StackSeparators) -> Self {
-                self.separators = Some(separators);
+            /// A view in each space between two items, such as a `Separator`.
+            pub fn separators(mut self, separator: impl IntoView) -> Self {
+                self.separators = Some(separator.into_view());
 
                 self
             }

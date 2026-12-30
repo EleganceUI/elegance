@@ -5,12 +5,14 @@ pub(crate) mod grid;
 pub(crate) mod grid_view;
 pub(crate) mod lazy;
 pub(crate) mod section;
+pub(crate) mod separators;
 
 use crate::environment::prop::{IntoProp, Number};
 use crate::ext::BasicView;
 use crate::layout::container::{ContainerLayout, Spaced, SpacedLayout};
 use crate::layout::modifiers::LayoutChild;
 use crate::layout::{DEFAULT_STACK_SPACING, Layout, aligned_position, aligned_position_in};
+use crate::stacks::separators::{Across, Separated};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{
@@ -832,6 +834,51 @@ impl ContainerLayout for ZStackLayout {
     }
 }
 
+/// What a stack of a kind is made of its layout and its children.
+trait StackOf {
+    fn stack(self, children: Vec<View>) -> View;
+}
+
+impl StackOf for ZStackLayout {
+    fn stack(self, children: Vec<View>) -> View {
+        self.view(children)
+    }
+}
+
+/// `stack` with the view between its children, if there is one.
+fn separated(stack: View, separator: Option<View>, across: Across) -> View {
+    match separator {
+        Some(separator) => View::new(Separated {
+            stack,
+            separator,
+            across,
+        }),
+        None => stack,
+    }
+}
+
+impl StackOf for Spaced<VStackLayout> {
+    fn stack(mut self, children: Vec<View>) -> View {
+        let (separators, across) = (
+            self.separators.take(),
+            Across::Horizontal(self.layout.alignment),
+        );
+
+        separated(self.view(children), separators, across)
+    }
+}
+
+impl StackOf for Spaced<HStackLayout> {
+    fn stack(mut self, children: Vec<View>) -> View {
+        let (separators, across) = (
+            self.separators.take(),
+            Across::Vertical(self.layout.alignment),
+        );
+
+        separated(self.view(children), separators, across)
+    }
+}
+
 macro_rules! stack_view {
     ($name:ident, $layout:ty, $alignment:ty, $doc:literal) => {
         #[doc = $doc]
@@ -865,7 +912,7 @@ macro_rules! stack_view {
 
         impl IntoView for $name {
             fn into_view(self) -> View {
-                self.layout.view(self.children)
+                self.layout.stack(self.children)
             }
         }
 
@@ -909,6 +956,15 @@ impl VStack {
 
         self
     }
+
+    /// A view in each space between two children, such as a [`Separator`](crate::Separator), in the middle of the
+    /// space and aligned as the children are. It is only drawn and takes no room of its own: what is higher than a line
+    /// needs a `spacing` that it fits in. A spacer between two children is part of the space between them.
+    pub fn separators(mut self, separator: impl IntoView) -> Self {
+        self.layout.separators = Some(separator.into_view());
+
+        self
+    }
 }
 
 #[crate::dot_helpers]
@@ -925,6 +981,15 @@ impl HStack {
     /// animation.
     pub fn spacing(mut self, spacing: impl IntoProp<f32>) -> Self {
         self.layout.set_spacing(spacing.into_prop());
+
+        self
+    }
+
+    /// A view in each space between two children, such as a [`Separator`](crate::Separator), in the middle of the
+    /// space and aligned as the children are. It is only drawn and takes no room of its own: what is wider than a
+    /// line needs a `spacing` that it fits in. A spacer between two children is part of the space between them.
+    pub fn separators(mut self, separator: impl IntoView) -> Self {
+        self.layout.separators = Some(separator.into_view());
 
         self
     }

@@ -3,11 +3,14 @@
 mod common;
 
 use common::{Window, square};
-use elg_geometry::{ProposedSize, Rect, Size};
+use elg_geometry::{HorizontalAlignment, LayoutDirection, ProposedSize, Rect, Size};
 use elg_paint::ShapeStyle;
-use elg_reactive::State;
+use elg_reactive::{State, computed};
 use elg_render::display::{Command, RectCommand};
-use elg_ui::{EventExt, HStack, If, IntoView, LayoutExt, Length, Separator, Spacer, Text, VStack};
+use elg_ui::{
+    EnvironmentExt, EventExt, ForEach, HStack, If, IntoView, LayoutExt, Length, Separator, Spacer,
+    Text, VStack,
+};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -234,4 +237,106 @@ fn a_view_in_a_branch_that_is_removed_gets_no_more_presses() {
     window.click(10.0, 10.0);
 
     assert_eq!(clicks.get(), 1);
+}
+
+/// Where what is drawn and meant is, from the top.
+fn bars(window: &Window, is_meant: impl Fn(Rect) -> bool) -> Vec<Rect> {
+    rects(window)
+        .into_iter()
+        .map(|command| command.rect)
+        .filter(|rect| is_meant(*rect))
+        .collect()
+}
+
+#[test]
+fn separators_are_in_the_middle_of_each_space_and_take_no_room() {
+    let items = State::new(vec![1, 2, 3]);
+    let list =
+        move || ForEach::new(items, |item| *item, |_| square().frame(20.0, 20.0)).into_view();
+    let mut window = Window::fill(
+        VStack::new()
+            .spacing(10.0)
+            .alignment(HorizontalAlignment::Leading)
+            .separators(square().frame(6.0, 2.0))
+            .child(list())
+            .child(square().frame(40.0, 20.0)),
+    );
+    let lines = |window: &Window| bars(window, |rect| rect.height == 2.0);
+
+    // As without them.
+    assert_eq!(
+        window.tree.frame(window.root).unwrap().size(),
+        Size::new(40.0, 110.0)
+    );
+    assert_eq!(
+        lines(&window),
+        [24.0, 54.0, 84.0].map(|y| Rect::new(0.0, y, 6.0, 2.0)),
+    );
+
+    // They go with the children.
+    items.set(vec![1]);
+    window.frame();
+    window.relayout();
+
+    assert_eq!(lines(&window), [Rect::new(0.0, 24.0, 6.0, 2.0)]);
+
+    items.set(Vec::new());
+    window.frame();
+    window.relayout();
+
+    assert!(lines(&window).is_empty(), "there is nothing on both sides");
+}
+
+#[test]
+fn a_spacer_is_part_of_the_space_that_a_separator_is_in_the_middle_of() {
+    for direction in [LayoutDirection::LeftToRight, LayoutDirection::RightToLeft] {
+        let window = Window::sized(
+            HStack::new()
+                .separators(Separator::new())
+                .child(square().frame(20.0, 20.0))
+                .child(Spacer::new())
+                .child(square().frame(20.0, 20.0))
+                .layout_direction(direction),
+            100.0,
+            20.0,
+        );
+
+        assert_eq!(
+            bars(&window, |rect| rect.width == 1.0),
+            [Rect::new(49.5, 0.0, 1.0, 20.0)],
+            "{direction:?}"
+        );
+    }
+}
+
+#[test]
+fn a_separator_follows_state_and_is_no_button() {
+    let wide = State::new(false);
+    let presses = Rc::new(Cell::new(0));
+    let pressed = presses.clone();
+    let mut window = Window::fill(
+        VStack::new()
+            .spacing(10.0)
+            .separators(
+                square()
+                    .on_click(move |_| pressed.set(pressed.get() + 1))
+                    .frame(computed(move || if wide.get() { 20.0 } else { 10.0 }), 4.0),
+            )
+            .child(square().frame(20.0, 20.0))
+            .child(square().frame(20.0, 20.0)),
+    );
+    let lines = |window: &Window| bars(window, |rect| rect.height == 4.0);
+
+    assert_eq!(lines(&window), [Rect::new(5.0, 23.0, 10.0, 4.0)]);
+
+    wide.set(true);
+    window.frame();
+    window.relayout();
+
+    assert_eq!(lines(&window), [Rect::new(0.0, 23.0, 20.0, 4.0)]);
+
+    window.click(10.0, 25.0);
+    window.click(10.0, 1.0);
+
+    assert_eq!(presses.get(), 0);
 }

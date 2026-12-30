@@ -1,8 +1,8 @@
 //! The separator: a thin line between groups, along either axis.
 
-use crate::environment::EnvironmentValues;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
+use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::ext::BasicView;
 use crate::ext::LayoutExt;
 use crate::graphics::shapes::Shape;
@@ -13,6 +13,7 @@ use crate::view::update::{update_only_child, watch_owned_children};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Axis, EdgeInsets};
 use elg_paint::{Color, ShapeStyle};
+use elg_reactive::untrack;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -22,14 +23,38 @@ use std::rc::Rc;
 /// and `classic.inset.separator`, unless given.
 #[derive(Clone)]
 pub struct Separator {
-    axis: Axis,
+    /// Unset, the one that [`SeparatorAxisKey`] has.
+    axis: Option<Axis>,
     color: Option<Prop<Color>>,
     thickness: Option<f32>,
     inset: Option<f32>,
 }
 
+/// The direction of a [`Separator`] that is given none: across the stack where it is one of its `separators`.
+pub(crate) struct SeparatorAxisKey;
+
+impl EnvironmentKey for SeparatorAxisKey {
+    type Value = Axis;
+
+    const NAME: &'static str = "elg.separator_axis";
+
+    fn default_value(_: &EnvironmentValues) -> Axis {
+        Axis::Horizontal
+    }
+}
+
 #[crate::dot_helpers]
 impl Separator {
+    /// A horizontal one; among the `separators` of a horizontal stack, a vertical one.
+    pub fn new() -> Self {
+        Self {
+            axis: None,
+            color: None,
+            thickness: None,
+            inset: None,
+        }
+    }
+
     pub fn horizontal() -> Self {
         Self::along(Axis::Horizontal)
     }
@@ -40,10 +65,8 @@ impl Separator {
 
     fn along(axis: Axis) -> Self {
         Self {
-            axis,
-            color: None,
-            thickness: None,
-            inset: None,
+            axis: Some(axis),
+            ..Self::new()
         }
     }
 
@@ -77,10 +100,19 @@ impl IntoView for Separator {
     }
 }
 
+impl Default for Separator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl BasicView for Separator {}
 
 impl Separator {
-    fn body(&self) -> View {
+    fn body(&self, context: &LowerContext) -> View {
+        let axis = self
+            .axis
+            .unwrap_or_else(|| untrack(|| context.environment().get::<SeparatorAxisKey>()));
         let thickness = self
             .thickness
             .unwrap_or_else(|| {
@@ -100,7 +132,7 @@ impl Separator {
             ))
             .into_view();
 
-        match self.axis {
+        match axis {
             Axis::Horizontal => line
                 .frame_with(|o| o.width(Length::Fill).height(thickness))
                 .padding_insets(EdgeInsets {
@@ -125,7 +157,7 @@ impl ViewNode for Separator {
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let body = self.body();
+        let body = self.body(context);
         let child = body.lower_owned(context);
         let id = crate::accessibility::wrap_element(
             context,
@@ -167,7 +199,7 @@ impl ViewNode for Separator {
             return false;
         };
 
-        let next = self.body();
+        let next = self.body(context);
         let prev = stored.replace(next.clone());
 
         update_only_child(&next, &prev, id, context)
