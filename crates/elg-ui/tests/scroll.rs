@@ -699,6 +699,40 @@ fn a_view_glides_to_where_an_effect_asks_and_with_the_animation_around_it() {
 }
 
 #[test]
+fn a_view_with_the_position_of_another_goes_on_where_that_was() {
+    let position = ScrollPosition::new();
+    let view = |length: f32, sticks: bool| {
+        let mut window = Window::sized(
+            ScrollView::new(square().frame(20.0, length))
+                .position(position.clone())
+                .sticks_to_end(sticks),
+            20.0,
+            100.0,
+        );
+
+        window.step();
+
+        window
+    };
+
+    // One that follows the end goes on with the end, which is elsewhere by now.
+    assert_eq!(offset(&view(400.0, true)).y, 300.0);
+
+    let mut window = view(500.0, true);
+
+    assert_eq!(offset(&window).y, 400.0);
+
+    // Scrolled back, it is not taken there.
+    wheel(&mut window, 0.0, -150.0, true);
+    drop(window);
+    assert_eq!(offset(&view(600.0, true)).y, 250.0);
+    assert_eq!(offset(&view(600.0, false)).y, 250.0);
+
+    // A shorter one is as far as it goes.
+    assert_eq!(offset(&view(200.0, false)).y, 100.0);
+}
+
+#[test]
 fn a_view_that_shrinks_its_content_is_held_in_range() {
     let more = State::new(true);
     let mut window = Window::sized(

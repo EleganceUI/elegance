@@ -979,6 +979,48 @@ fn a_view_asked_for_a_row_in_an_animation_glides_there_past_rows_that_are_made()
 }
 
 #[test]
+fn a_view_that_is_made_again_goes_on_at_the_row_it_was_at() {
+    let position = ScrollPosition::new();
+    let (rows, at) = {
+        let mut window = uneven(&position);
+
+        position.scroll_to(230);
+
+        for _ in 0..24 {
+            window.step();
+        }
+
+        let mut scroll = elg_ui::ScrollEvent::new(Point::new(5.0, 5.0), 0.0, 33.0);
+
+        scroll.precise = true;
+        window.events.scroll(scroll);
+        window.step();
+
+        uneven_on_screen(&window)
+    };
+    let mut window = uneven(&position);
+
+    for _ in 0..24 {
+        window.step();
+    }
+
+    let (rows_again, at_again) = uneven_on_screen(&window);
+
+    assert_eq!(rows_again, rows);
+    // What is drawn is at whole pixels.
+    assert!((at_again - at).abs() <= 1.0, "{at} -> {at_again}");
+
+    // Asked to go elsewhere before it is made, it does.
+    drop(window);
+    position.scroll_to_top();
+
+    let mut window = uneven(&position);
+
+    window.step();
+    assert_eq!(scrolled(&window).y, 0.0);
+}
+
+#[test]
 fn rows_that_show_are_not_seen_to_move_as_rows_are_put_in_above_them_in_an_animation() {
     let items = State::new((0..200).collect::<Vec<i32>>());
     let rows = ForEach::new(

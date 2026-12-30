@@ -170,6 +170,8 @@ enum Request {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ItemPlace {
     Top,
+    /// Where the view starts this far past the start of the item.
+    Past(f32),
     /// Where it is in sight with the least scrolling.
     InSight,
 }
@@ -233,6 +235,10 @@ pub(crate) trait ScrollInfo {
 
     /// The item that the view was moved to in this arrangement, by the sizes that are known.
     fn aimed_at(&self) -> Option<ItemKey>;
+
+    /// Says that `list` has `row` where the view starts, along `axis`, and how far the start of the view is past that
+    /// of the row; none where no row of the list is there.
+    fn starts_in(&self, list: ElementId, axis: Axis, row: Option<(ItemKey, f32)>);
 
     /// Whether this scroll view (or an ancestor) can scroll along `axis`.
     fn can_scroll_axis(&self, axis: Axis) -> bool;
@@ -393,6 +399,27 @@ impl ScrollInfo for RefCell<ScrollState> {
         self.borrow().aimed_at.clone()
     }
 
+    fn starts_in(&self, list: ElementId, axis: Axis, row: Option<(ItemKey, f32)>) {
+        let state = self.borrow();
+
+        // The rows along the axis that it scrolls first are those to come back to.
+        if axis != state.main_axis() {
+            return;
+        }
+
+        let Some(position) = &state.position else {
+            return;
+        };
+        let place = &mut position.target.borrow_mut().place;
+
+        match row {
+            Some((key, past)) => place.row = Some(RowAtStart { list, key, past }),
+            None => {
+                place.row.take_if(|row| row.list == list);
+            }
+        }
+    }
+
     fn can_scroll_axis(&self, axis: Axis) -> bool {
         let state = self.borrow();
         let max = state.max_offset();
@@ -419,6 +446,9 @@ impl ScrollInfo for RefCell<ScrollState> {
 /// ```ignore
 /// with_animation(Animation::smooth(0.45), || scroll.scroll_to_end());
 /// ```
+///
+/// A position that a scroll view had before gives its place to the next view that has it: of a lazy list, that is the row
+/// that was at the start of the view. So a view that is made again, as when a tab is shown again, goes on where it was.
 #[derive(Clone, Default)]
 pub struct ScrollPosition {
     target: Rc<RefCell<Target>>,
@@ -429,6 +459,8 @@ struct Target {
     request: Option<Request>,
     /// The animation that the request was made in.
     glide: Option<Rc<Animation>>,
+    /// Where the view was, for the next one that has the position to go on there.
+    place: Place,
     /// Where the scroll view is heading, for what reads it.
     offset: State<Point>,
     /// Current drawn offset, including mid-glide position and rubber-band overscroll.
@@ -439,12 +471,32 @@ struct Target {
     velocity: State<Point>,
 }
 
+/// Where a scroll view is, beside its offset.
+#[derive(Default)]
+struct Place {
+    /// A view had the position, and was laid out.
+    is_known: bool,
+    /// It was scrolled to the end.
+    is_at_end: bool,
+    row: Option<RowAtStart>,
+}
+
+/// The row of a lazy list that a scroll view starts in. The offset alone does not find it again: a list that is made
+/// anew estimates how long the rows above it are.
+struct RowAtStart {
+    list: ElementId,
+    key: ItemKey,
+    /// How far the start of the view is past that of the row.
+    past: f32,
+}
+
 impl Default for Target {
     fn default() -> Self {
         Self {
             state: None,
             request: None,
             glide: None,
+            place: Place::default(),
             // These last as long as the position, which a scope need not own.
             offset: without_scope(|| State::new(Point::default())),
             visual_offset: without_scope(|| State::new(Point::default())),
@@ -560,6 +612,36 @@ impl ScrollPosition {
                 tree.invalidate_layout(id);
             }
         }
+    }
+
+    /// Has the view of `state` go on where the last one was that had the position, unless it is asked to go elsewhere.
+    fn resume(&self, state: &mut ScrollState) {
+        let mut target = self.target.borrow_mut();
+
+        // What was asked of it before it was there is where it starts.
+        target.glide = None;
+
+        if !target.place.is_known {
+            return;
+        }
+
+        let offset = target.offset.peek();
+
+        state.target = offset;
+        state.offset_x.set(offset.x, None);
+        state.offset_y.set(offset.y, None);
+        state.pinned = target.place.is_at_end;
+
+        // One that follows the end goes on with that.
+        if target.request.is_some() || state.sticks_to_end && state.pinned {
+            return;
+        }
+
+        target.request = target.place.row.take().map(|row| Request::Item {
+            key: row.key,
+            to: ItemPlace::Past(row.past),
+            aim: Aim::START,
+        });
     }
 }
 
@@ -1000,7 +1082,10 @@ impl ScrollState {
 
         if let Some(position) = &self.position {
             let (offset_state, visual_state, phase_state, velocity_state) = {
-                let target = position.target.borrow();
+                let mut target = position.target.borrow_mut();
+
+                target.place.is_known = true;
+                target.place.is_at_end = self.pinned;
 
                 (
                     target.offset,
@@ -1236,6 +1321,7 @@ impl ScrollState {
     ) -> bool {
         let wanted = match to {
             ItemPlace::Top => Point::new(place.x, place.y),
+            ItemPlace::Past(past) => Point::new(place.x + past, place.y + past),
             ItemPlace::InSight => self.offset_that_shows(place),
         };
         let target = match axis {
@@ -1719,6 +1805,12 @@ impl ViewNode for ScrollView {
 
         if let Some(position) = &self.position {
             position.target.borrow_mut().state = Some(Rc::downgrade(&state));
+
+            let mut state = state.borrow_mut();
+
+            // Known before the position gives it its place, which is not that of the end for one that is not to be there.
+            state.sticks_to_end = untrack(|| self.sticks_to_end.get(context.environment()));
+            position.resume(&mut state);
         }
 
         let handler: HandlerRef = Rc::new(RefCell::new(ScrollHandler {
@@ -1894,9 +1986,10 @@ impl ViewNode for ScrollView {
                     let mut target = new_pos.target.borrow_mut();
                     target.state = Some(Rc::downgrade(&state));
 
-                    if target.request.is_some() {
-                        invalidate_layout = true;
-                    }
+                    drop(target);
+                    new_pos.resume(&mut s);
+                    invalidate_layout = true;
+                    notify_lists = s.lists.clone();
                 }
 
                 s.sync_observation(frame_time());

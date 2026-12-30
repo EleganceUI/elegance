@@ -1488,6 +1488,16 @@ impl ElementKind for LazyElement {
         lazy.anchor = lazy.anchor.take().or(anchor);
         lazy.passed = lazy.passed.take().or(passed);
 
+        if let (Some(info), Some(start)) = (&info, sight.start) {
+            let row = lazy
+                .anchor
+                .as_ref()
+                .filter(|(_, position)| *position <= start + lazy.spacing)
+                .map(|(key, position)| (key.clone(), start - position));
+
+            info.starts_in(id, lazy.axis, row);
+        }
+
         // The rows that are made and the rows that should be are not the same: some are made, some
         // end, outside this layout.
         let changed = lazy.rows.len() != window.len()
