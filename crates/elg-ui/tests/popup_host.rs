@@ -348,6 +348,18 @@ fn content_for_a_window_of_its_own_with_no_motion_has_nothing_to_wait_for() {
     assert!(exit.is_over());
 }
 
+#[test]
+fn content_for_a_window_of_its_own_that_only_comes_with_its_motion_has_nothing_to_wait_for() {
+    let clock = Clock::start();
+    let comes_only = Transition::asymmetric(Transition::opacity(), Transition::identity());
+    let (content, exit) = shown_by_a_host(PopupMotion::new(comes_only, Animation::linear(1.0)));
+
+    clock.advance(0.5);
+    assert!((opacity_of(&content) - 0.5).abs() < 0.05);
+
+    assert!(!exit.start(), "the window goes at once");
+}
+
 /// The content of a popup with this motion, in the window that a host makes for it, and how it goes.
 fn shown_by_a_host(motion: PopupMotion) -> (Window, PopupExit) {
     let host = Rc::new(Keeping::default());

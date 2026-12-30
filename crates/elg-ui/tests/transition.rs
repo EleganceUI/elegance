@@ -103,6 +103,41 @@ fn an_animated_change_keeps_what_goes_on_screen_fading_until_it_is_over_and_the_
 }
 
 #[test]
+fn a_view_that_goes_in_place_is_gone_at_once_in_an_animated_change() {
+    set_frame_time(100.0);
+
+    let on = State::new(false);
+    let comes_only = Transition::asymmetric(Transition::opacity(), Transition::identity());
+    let mut window = Window::fill(VStack::new().child(If::new(
+        on,
+        square().frame(40.0, 40.0).transition(comes_only),
+    )));
+
+    layout(&mut window);
+
+    let without = window.tree.len();
+
+    with_animation(Animation::linear(1.0), || on.set(true));
+    layout(&mut window);
+    set_frame_time(100.5);
+
+    // It still comes in as its transition says.
+    assert!(
+        opacities(&window)
+            .iter()
+            .any(|opacity| (*opacity - 0.5).abs() < 0.05)
+    );
+
+    set_frame_time(102.0);
+    with_animation(Animation::linear(1.0), || on.set(false));
+    layout(&mut window);
+
+    assert_eq!(window.tree.len(), without);
+
+    set_frame_time(0.0);
+}
+
+#[test]
 fn a_view_that_is_leaving_takes_no_presses() {
     set_frame_time(100.0);
 

@@ -189,6 +189,11 @@ impl Transition {
         }
     }
 
+    /// Whether a view disappears in place with it, so that there is nothing to see of it going.
+    pub fn removes_in_place(&self) -> bool {
+        self.removal == Effect::default()
+    }
+
     /// Applies both transitions at once: opacities and scales multiply, offsets add.
     pub fn combined(self, other: Transition) -> Self {
         Self {
@@ -279,6 +284,15 @@ mod tests {
                 (1.0, 1.0, 0.0, 0.0)
             );
         }
+    }
+
+    #[test]
+    fn a_view_goes_in_place_where_the_removal_changes_nothing() {
+        let (none, fade) = (Transition::identity(), Transition::opacity());
+
+        assert!(none.removes_in_place());
+        assert!(Transition::asymmetric(fade, none).removes_in_place());
+        assert!(!Transition::asymmetric(none, fade).removes_in_place());
     }
 
     #[test]
