@@ -11,8 +11,9 @@ use elg_platform::Key;
 use elg_reactive::{Scope, State, batch, effect};
 use elg_render::display::{Command, RectCommand, Scroll};
 use elg_ui::{
-    AnimationExt, EventExt, ForEach, If, KeyKind, LayoutExt, ScrollAxes, ScrollEvent, ScrollFit,
-    ScrollPosition, ScrollView, Spacer, VStack,
+    AnimationExt, EnvironmentExt, EventExt, ForEach, If, IntoView, KeyKind, LayoutExt,
+    ReducedMotionKey, ScrollAxes, ScrollEvent, ScrollFit, ScrollPosition, ScrollView, Spacer,
+    VStack,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -653,6 +654,44 @@ fn a_view_that_sticks_to_the_end_glides_there_as_the_content_grows_in_an_animati
         window.set_time(time);
         assert_eq!(offset(&window).y, reached, "at {time}");
     }
+}
+
+#[test]
+fn a_view_that_sticks_to_the_end_goes_there_as_reduced_motion_and_the_animation_around_it_say() {
+    let half_way = |reduced: bool, implicit: bool| {
+        let more = State::new(false);
+        let view = ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .child(square().frame(20.0, 200.0))
+                .child(If::new(more, square().frame(20.0, 100.0))),
+        )
+        .sticks_to_end(true);
+        let view = if implicit {
+            view.animation(Animation::linear(1.0), more)
+        } else {
+            view.into_view()
+        };
+        let mut window = Window::sized(view.environment::<ReducedMotionKey>(reduced), 20.0, 100.0);
+
+        window.set_time(0.0);
+
+        if implicit {
+            more.set(true);
+        } else {
+            with_animation(Animation::linear(1.0), || more.set(true));
+        }
+
+        window.set_time(0.0);
+        window.set_time(0.5);
+
+        offset(&window).y
+    };
+
+    assert_eq!(half_way(false, false), 150.0);
+    assert_eq!(half_way(false, true), 150.0);
+    assert_eq!(half_way(true, false), 200.0, "it is there sooner");
+    assert_eq!(half_way(true, true), 200.0);
 }
 
 #[test]

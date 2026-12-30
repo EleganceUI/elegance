@@ -2231,6 +2231,7 @@ impl ElementKind for ScrollElement {
         }
 
         let glide = self.glide(layout, id);
+        let end_glide = layout.animation_for(id, layout_animation());
 
         {
             let mut state = self.state.borrow_mut();
@@ -2285,7 +2286,7 @@ impl ElementKind for ScrollElement {
             {
                 state.target.y = max.y;
 
-                match layout_animation() {
+                match end_glide {
                     Some(animation) => state.offset_y.set(max.y, Some(&animation)),
                     None => state.offset_y.retarget(max.y),
                 }
