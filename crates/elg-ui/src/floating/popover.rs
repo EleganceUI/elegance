@@ -11,7 +11,7 @@ use crate::floating::{
 };
 use crate::layout::frame::{FrameOptions, framed_content};
 use crate::view::View;
-use elg_geometry::Point;
+use elg_geometry::{Point, Rect};
 use elg_paint::{Color, Shadow};
 use elg_reactive::{Binding, untrack};
 use std::cell::RefCell;
@@ -22,6 +22,8 @@ use std::rc::Rc;
 pub struct PopoverOptions {
     /// Below the view, centred on it, and the opposite side when there is no room.
     pub placement: FloatingPlacement,
+    /// The place in the view that it is near instead of all of it.
+    pub at: Option<Prop<Rect>>,
     pub boundary: FloatingBoundary,
     /// How large the content is, without the space around it.
     pub frame: FrameOptions,
@@ -42,6 +44,7 @@ impl Default for PopoverOptions {
                 spacing: 4.0,
                 ..FloatingPlacement::default()
             },
+            at: None,
             boundary: FloatingBoundary::default(),
             frame: FrameOptions::default(),
             padded: true.into_prop(),
@@ -195,6 +198,14 @@ impl PopoverOptions {
         self
     }
 
+    /// The place in the view that it is near instead of all of it, from the top left corner of the view. It goes with
+    /// a place that moves while it is open.
+    pub fn at(mut self, at: impl IntoProp<Rect>) -> Self {
+        self.at = Some(at.into_prop());
+
+        self
+    }
+
     /// Where it is drawn and kept within.
     pub fn boundary(mut self, boundary: impl Into<FloatingBoundary>) -> Self {
         let boundary = boundary.into();
@@ -264,6 +275,7 @@ pub(crate) fn popover_near(
         Rc::new(panel),
         FloatingOptions {
             placement: options.placement,
+            at: options.at,
             boundary: options.boundary,
             dismiss: FloatingDismiss::default(),
             motion: options.motion,

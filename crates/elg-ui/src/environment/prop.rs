@@ -7,7 +7,7 @@ use crate::layout::frame::Length;
 use crate::styles::theme::{ColorScheme, Theme, ThemeColor};
 use crate::styles::tokens::{ShadowToken, TokenSet};
 use crate::text::font::{Font, Weight};
-use elg_geometry::{BorderWidth, CornerRadii, EdgeInsets, Size, Transform2D};
+use elg_geometry::{BorderWidth, CornerRadii, EdgeInsets, Rect, Size, Transform2D};
 use elg_paint::{
     AngularGradient, BackdropFill, Color, EllipticalGradient, LinearGradient, RadialGradient,
     Shadow, ShapeStyle, TextShadow, TextStroke,
@@ -192,6 +192,7 @@ closure_props!(
     u32,
     usize,
     Size,
+    Rect,
     Font,
     Weight,
     FontFeature,

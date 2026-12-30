@@ -1,6 +1,6 @@
 //! Tooltips: a hint that is shown near a view while the pointer rests on it.
 
-use crate::environment::prop::Number;
+use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::environment::{Environment, EnvironmentValues};
 use crate::events::event_element::handled;
 use crate::events::{EventHandler, EventResult, HoverDelay};
@@ -14,7 +14,7 @@ use crate::styles::theme::ThemeColor;
 use crate::text::font::{Font, Weight};
 use crate::tree::ElementId;
 use crate::view::{LowerContext, View, ViewNode};
-use elg_geometry::{EdgeInsets, Point};
+use elg_geometry::{EdgeInsets, Point, Rect};
 use elg_reactive::{State, untrack};
 use std::rc::Rc;
 
@@ -23,6 +23,8 @@ use std::rc::Rc;
 pub struct TooltipOptions {
     /// Below the view, a little away from it, and above it when there is no room.
     pub placement: FloatingPlacement,
+    /// The place in the view that it is near instead of all of it.
+    pub at: Option<Prop<Rect>>,
     pub boundary: FloatingBoundary,
     /// How long the pointer rests on the view before the tooltip shows, in seconds.
     pub delay: f64,
@@ -41,6 +43,7 @@ impl Default for TooltipOptions {
                 spacing: 4.0,
                 ..FloatingPlacement::default()
             },
+            at: None,
             boundary: FloatingBoundary::default(),
             delay: 0.6,
             motion: None,
@@ -190,6 +193,7 @@ impl TooltipNode {
             Rc::new(panel),
             FloatingOptions {
                 placement: self.options.placement,
+                at: self.options.at.clone(),
                 boundary: self.options.boundary,
                 // It closes as the pointer leaves, or its view goes out of sight.
                 dismiss: FloatingDismiss {
@@ -334,6 +338,14 @@ impl TooltipOptions {
         let position = position.into();
 
         self.placement.position = Some(position);
+
+        self
+    }
+
+    /// The place in the view that it is near instead of all of it, from the top left corner of the view. It goes with
+    /// a place that moves while it is open.
+    pub fn at(mut self, at: impl IntoProp<Rect>) -> Self {
+        self.at = Some(at.into_prop());
 
         self
     }

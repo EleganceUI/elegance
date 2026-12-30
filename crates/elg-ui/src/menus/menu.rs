@@ -816,8 +816,7 @@ impl SubmenuNode {
                     ..FloatingPlacement::default()
                 },
                 boundary: FloatingBoundary::Screen,
-                dismiss: FloatingDismiss::default(),
-                motion: None,
+                ..FloatingOptions::default()
             },
             FloatingKind {
                 menu: true,
@@ -912,6 +911,8 @@ pub(crate) fn menu_motion(environment: &EnvironmentValues) -> Option<PopupMotion
 pub struct MenuOptions {
     /// Below the view, a little away from it, and above it when there is no room.
     pub placement: FloatingPlacement,
+    /// The place in the view that it is near instead of all of it.
+    pub at: Option<Prop<Rect>>,
     /// How the menu comes and goes; with none, what the menu style says.
     pub motion: Option<PopupMotion>,
     /// Optional style override for this menu; unset inherits [`MenuStyleKey`].
@@ -925,6 +926,7 @@ impl Default for MenuOptions {
                 spacing: 4.0,
                 ..FloatingPlacement::default()
             },
+            at: None,
             motion: None,
             style: None,
         }
@@ -974,6 +976,14 @@ impl MenuOptions {
     /// How far it is moved after it was placed, in points.
     pub fn offset(mut self, offset: impl Into<Point>) -> Self {
         self.placement.offset = offset.into();
+
+        self
+    }
+
+    /// The place in the view that it is near instead of all of it, from the top left corner of the view. It goes with
+    /// a place that moves while it is open.
+    pub fn at(mut self, at: impl IntoProp<Rect>) -> Self {
+        self.at = Some(at.into_prop());
 
         self
     }
@@ -1031,6 +1041,7 @@ pub(crate) fn menu_near(
         content,
         FloatingOptions {
             placement: options.placement,
+            at: options.at,
             boundary: FloatingBoundary::Screen,
             dismiss: FloatingDismiss::default(),
             motion: options.motion,
