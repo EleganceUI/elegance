@@ -181,7 +181,7 @@ fn members() -> View {
 ## Typography & Fonts (`TextExt`)
 
 - **Font and color:** `.font(font)`, `.font_weight(weight)`, `.foreground_style(style)`, `.italic(bool)`, `.monospaced_digits(bool)`, `.font_feature(feature)`, `.font_features(features)`.
-- **Lines and decoration:** `.line_spacing(pts)`, `.line_height(pts)`, `.line_height_multiple(mult)`, `.tracking(pts)`, `.truncation_mode(mode)`, `.line_limit(n)`, `.multiline_text_alignment(align)`, `.underline(...)`, `.strikethrough(...)`, `.dynamic_type_scale(scale)`, `.text_scale(scale)`, `.text_shadow(...)`, `.text_stroke(...)`, `.text_outline(...)`.
+- **Lines and decoration:** `.line_spacing(pts)`, `.line_height(pts)`, `.line_height_multiple(mult)`, `.tracking(pts)`, `.truncation_mode(mode)`, `.line_limit(n)`, `.multiline_text_alignment(align)`, `.underline(true, color: .danger, style: StrokeStyle::dashed(1.0, 3.0, 2.0))`, `.strikethrough(...)` with the same options, `.dynamic_type_scale(scale)`, `.text_scale(scale)`, `.text_shadow(...)`, `.text_stroke(...)`, `.text_outline(...)`.
 
 ## Styling, Theming & Environment (`EnvironmentExt`)
 
