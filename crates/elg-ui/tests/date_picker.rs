@@ -65,6 +65,14 @@ fn month(window: &Window) -> String {
         .expect("the name of the month")
 }
 
+fn is_enabled(window: &Window, label: &str) -> bool {
+    !window
+        .find_by_label(label)
+        .unwrap_or_else(|| panic!("no {label}"))
+        .info
+        .disabled
+}
+
 #[test]
 fn a_calendar_shows_the_weeks_around_the_month_and_chooses_a_day() {
     let _clock = clock();
@@ -208,13 +216,6 @@ fn only_the_days_of_the_range_can_be_chosen() {
         .range(move || first.get()..=last)
         .style(CalendarDatePickerStyle);
     let mut window = window(picker);
-    let is_enabled = |window: &Window, label: &str| {
-        !window
-            .find_by_label(label)
-            .unwrap_or_else(|| panic!("no {label}"))
-            .info
-            .disabled
-    };
 
     assert!(!is_enabled(&window, "Wednesday, 9 December 2026"));
     assert!(is_enabled(&window, "Thursday, 10 December 2026"));
@@ -329,6 +330,45 @@ fn a_disabled_picker_opens_and_chooses_nothing() {
     assert!(days(&button).is_empty());
     calendar.click_by_label("Thursday, 24 December 2026");
     assert_eq!(due.get(), None);
+    assert!(days(&calendar).iter().all(|day| day.info.disabled));
+
+    for label in ["Previous month", "Next month", "Previous year", "Next year"] {
+        assert!(!is_enabled(&calendar, label), "{label}");
+        calendar.click_by_label(label);
+        assert_eq!(month(&calendar), "December 2026", "{label}");
+    }
+}
+
+#[test]
+fn a_picker_that_is_disabled_while_its_calendar_is_open_has_nothing_to_press_there() {
+    let _clock = clock();
+    let due = State::new(Some(date("2026-12-24")));
+    let disabled = State::new(false);
+    let mut window = window(DatePicker::unlabeled(due).into_view().disabled(disabled));
+
+    window.click_by_label("24 Dec 2026");
+
+    let actions = ["Next month", "Friday, 25 December 2026", "Today", "Clear"];
+
+    for label in actions {
+        assert!(is_enabled(&window, label), "{label}");
+    }
+
+    disabled.set(true);
+    window.step();
+
+    for label in actions {
+        // It may close instead of showing what cannot be pressed.
+        assert!(
+            window.find_by_label(label).is_none() || !is_enabled(&window, label),
+            "{label}"
+        );
+    }
+
+    window.press_key(Key::PageDown);
+    window.press_key(Key::Enter);
+    assert_eq!(due.get(), Some(date("2026-12-24")));
+    assert!(window.find_by_label("January 2027").is_none());
 }
 
 #[test]

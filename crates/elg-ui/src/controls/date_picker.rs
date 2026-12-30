@@ -759,8 +759,8 @@ impl DatePickerStyle for DefaultDatePickerStyle {
 /// The calendar in a popover, with today and no day within reach.
 fn calendar_panel(picker: &DatePickerConfiguration) -> View {
     let today = Date::today();
-    let action = |title: &str, date: Option<Date>, is_there: Prop<bool>| {
-        let choose = picker.clone();
+    let action = |title: &str, date: Option<Date>, is_off: Rc<dyn Fn() -> bool>| {
+        let (choose, enabled) = (picker.clone(), picker.clone());
 
         Button::new(title, move || choose.select(date))
             .style(PlainButtonStyle)
@@ -768,23 +768,19 @@ fn calendar_panel(picker: &DatePickerConfiguration) -> View {
             .foreground_style(Prop::from_environment(|environment: &EnvironmentValues| {
                 environment.get::<TintKey>()
             }))
-            .disabled(is_there)
+            .disabled(Prop::from_fn(move || !enabled.is_enabled() || is_off()))
     };
     let (offers, has) = (picker.clone(), picker.clone());
     let mut actions = HStack::new()
         .child(action(
             "Today",
             Some(today),
-            Prop::from_fn(move || !offers.offers(today)),
+            Rc::new(move || !offers.offers(today)),
         ))
         .child(Spacer::new());
 
     if untrack(|| picker.is_optional()) {
-        actions = actions.child(action(
-            "Clear",
-            None,
-            Prop::from_fn(move || has.days().is_none()),
-        ));
+        actions = actions.child(action("Clear", None, Rc::new(move || has.days().is_none())));
     }
 
     VStack::new()

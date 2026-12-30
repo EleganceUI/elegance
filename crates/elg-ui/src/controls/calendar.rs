@@ -271,7 +271,9 @@ impl Calendar {
                 move || go.go(go.current.peek().add_months(months)),
             )
             .style(StepButtonStyle)
-            .disabled(Prop::from_fn(move || !has.has_month(months)));
+            .disabled(Prop::from_fn(move || {
+                !has.picker.is_enabled() || !has.has_month(months)
+            }));
 
             with_accessibility(
                 button,
@@ -441,7 +443,9 @@ impl Calendar {
             elements: elements.clone(),
         })
         .on_pointer_enter(move || reach.reach(untrack(&of_reach)))
-        .disabled(Prop::from_fn(move || !offered.offers(of_offered())))
+        .disabled(Prop::from_fn(move || {
+            !offered.is_enabled() || !offered.offers(of_offered())
+        }))
         .focusable(false);
 
         with_accessibility(
