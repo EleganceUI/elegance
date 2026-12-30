@@ -593,7 +593,7 @@ fn pinned_section_headers_pin_push_out_and_route_hits_at_drawn_position() {
     assert_eq!(rects_of_color(&scene, RED)[0].y, 0.0);
 
     // Scroll to y = 80: Header A stays pinned at screen y = 0.
-    pos.scroll_to_offset(Point::new(0.0, 80.0), false);
+    pos.scroll_to_offset(Point::new(0.0, 80.0));
     window.relayout();
     let (scene, _) = paint_scene(&window, 200.0, 200.0);
     let red_rect = rects_of_color(&scene, RED)[0];
@@ -618,7 +618,7 @@ fn pinned_section_headers_pin_push_out_and_route_hits_at_drawn_position() {
 
     // Scroll to y = 180: Section A ends at 200, so Header A (height 40) is pushed up to y = -20
     // while Header B sits right below it at y = 20.
-    pos.scroll_to_offset(Point::new(0.0, 180.0), false);
+    pos.scroll_to_offset(Point::new(0.0, 180.0));
     window.relayout();
     let (scene, _) = paint_scene(&window, 200.0, 200.0);
     let red_rect = rects_of_color(&scene, RED)[0];
@@ -635,7 +635,7 @@ fn pinned_section_headers_pin_push_out_and_route_hits_at_drawn_position() {
     );
 
     // Scroll to y = 260: Header B is now pinned at y = 0.
-    pos.scroll_to_offset(Point::new(0.0, 260.0), false);
+    pos.scroll_to_offset(Point::new(0.0, 260.0));
     window.relayout();
     let (scene, _) = paint_scene(&window, 200.0, 200.0);
     let green_rect = rects_of_color(&scene, GREEN)[0];
@@ -675,7 +675,7 @@ fn horizontal_pinned_section_header_pins_to_leading_edge() {
         100.0,
     );
 
-    pos.scroll_to_offset(Point::new(100.0, 0.0), false);
+    pos.scroll_to_offset(Point::new(100.0, 0.0));
     window.relayout();
     let (scene, _) = paint_scene(&window, 200.0, 100.0);
     assert!(
@@ -683,7 +683,7 @@ fn horizontal_pinned_section_header_pins_to_leading_edge() {
         "horizontal header should pin at x=0"
     );
 
-    pos.scroll_to_offset(Point::new(220.0, 0.0), false);
+    pos.scroll_to_offset(Point::new(220.0, 0.0));
     window.relayout();
     let (scene, _) = paint_scene(&window, 200.0, 100.0);
     assert!(
@@ -735,7 +735,7 @@ fn lazy_vstack_and_lazy_hstack_pin_headers_across_virtualization_and_route_click
 
     // Jump to offset 500pt (far beyond the 100pt half-viewport buffer for item 0 at y=0).
     // Header 0 must remain materialized and pinned at screen y = 0!
-    pos.scroll_to_offset(Point::new(0.0, 500.0), false);
+    pos.scroll_to_offset(Point::new(0.0, 500.0));
     window.relayout();
     let (scene, _) = paint_scene(&window, 200.0, 200.0);
     let red_rects = rects_of_color(&scene, RED);
@@ -759,7 +759,7 @@ fn lazy_vstack_and_lazy_hstack_pin_headers_across_virtualization_and_route_click
 
     // Scroll to y = 780: Header 20 starts at 20 * 40 = 800, so Header 0 pushes up to -20pt
     // and Header 20 sits at +20pt.
-    pos.scroll_to_offset(Point::new(0.0, 780.0), false);
+    pos.scroll_to_offset(Point::new(0.0, 780.0));
     window.relayout();
     let (scene, _) = paint_scene(&window, 200.0, 200.0);
     assert!(
@@ -798,7 +798,7 @@ fn lazy_vstack_and_lazy_hstack_pin_headers_across_virtualization_and_route_click
         100.0,
     );
 
-    h_pos.scroll_to_offset(Point::new(400.0, 0.0), false);
+    h_pos.scroll_to_offset(Point::new(400.0, 0.0));
     h_window.relayout();
     let (scene, _) = paint_scene(&h_window, 200.0, 100.0);
     let h_reds = rects_of_color(&scene, RED);
@@ -947,7 +947,7 @@ fn scroll_phase_callback_can_safely_request_programmatic_scroll() {
             .on_scroll_phase_change(move |old, new| {
                 if old == ScrollPhase::Coasting && new == ScrollPhase::Idle && !t_flag.get() {
                     t_flag.set(true);
-                    pos_for_cb.scroll_to_offset(Point::new(0.0, 0.0), false);
+                    pos_for_cb.scroll_to_offset(Point::new(0.0, 0.0));
                 }
             })
             .frame(200.0, 200.0),
@@ -1038,7 +1038,7 @@ fn axis_locked_drag_gesture_disambiguates_against_orthogonal_scroll_view() {
     );
 
     // Scroll back to top so swipe_row is visible again.
-    v_pos.scroll_to_offset(Point::new(0.0, 0.0), false);
+    v_pos.scroll_to_offset(Point::new(0.0, 0.0));
     window.relayout();
 
     // Horizontal touch drag on swipe_row activates the horizontal DragGesture and does NOT scroll.
@@ -1097,7 +1097,7 @@ fn axis_locked_drag_gesture_disambiguates_against_orthogonal_scroll_view() {
     assert!(h_pos.offset().x > 30.0);
 
     // Vertical movement activates vertical DragGesture.
-    h_pos.scroll_to_offset(Point::new(0.0, 0.0), false);
+    h_pos.scroll_to_offset(Point::new(0.0, 0.0));
     h_window.relayout();
     set_frame_time(4.0);
     touch_down(&mut h_window, 100.0, 40.0);
@@ -1137,7 +1137,7 @@ fn section_updates_pinned_header_state_in_place() {
 
     let mut window = Window::sized(view, 200.0, 200.0);
 
-    pos.scroll_to_offset(Point::new(0.0, 100.0), false);
+    pos.scroll_to_offset(Point::new(0.0, 100.0));
     window.relayout();
     let (scene, _) = paint_scene(&window, 200.0, 200.0);
     assert!(
@@ -1179,7 +1179,7 @@ fn section_updates_pinned_header_state_in_place() {
 
     let mut window2 = Window::sized(view2, 200.0, 200.0);
 
-    pos2.scroll_to_offset(Point::new(0.0, 100.0), false);
+    pos2.scroll_to_offset(Point::new(0.0, 100.0));
     window2.relayout();
     let (scene, _) = paint_scene(&window2, 200.0, 200.0);
     assert!((rects_of_color(&scene, RED)[0].y - (-100.0)).abs() < 0.5);

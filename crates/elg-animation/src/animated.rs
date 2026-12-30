@@ -101,6 +101,28 @@ impl<T: Interpolate> Animated<T> {
         }
     }
 
+    /// Moves on to `value` instead, for a target that is known better on the way: a value that is moving
+    /// goes on from where it is and arrives when it would have, and one at rest is there at once.
+    pub fn retarget(&mut self, value: T) {
+        let elapsed = frame_time() - self.start;
+        let left = match &self.animation {
+            Some(animation) if !animation.finished(elapsed) => 1.0 - animation.progress(elapsed),
+            _ => return self.set(value, None),
+        };
+        let current = self.current();
+
+        if left.abs() < 0.01 {
+            // It is as good as there (a spring that passes its target): the rest is a motion of its own.
+            self.from = current;
+            self.start = frame_time();
+        } else {
+            // The start from which it would be here now on its way to `value`.
+            self.from = current.interpolate(&value, 1.0 - 1.0 / left);
+        }
+
+        self.to = value;
+    }
+
     /// The value at the current frame time.
     pub fn current(&self) -> T {
         match &self.animation {
@@ -121,6 +143,14 @@ impl<T: Interpolate> Animated<T> {
         self.animation
             .as_ref()
             .is_some_and(|animation| !animation.finished(frame_time() - self.start))
+    }
+}
+
+impl Animated<Rect> {
+    /// Moves the start and the target by `x` and `y`, for what is laid out elsewhere and is to be seen where it was.
+    pub fn translate(&mut self, x: f32, y: f32) {
+        self.from = self.from.translated(x, y);
+        self.to = self.to.translated(x, y);
     }
 }
 

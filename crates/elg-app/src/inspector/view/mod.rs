@@ -729,7 +729,7 @@ mod tests {
         // The tree list itself scrolls horizontally to reveal deeply indented rows.
         model
             .scroll
-            .scroll_to_offset(Point::new(f32::INFINITY, 0.0), false);
+            .scroll_to_offset(Point::new(f32::INFINITY, 0.0));
         lay_out_at(700.0, 520.0);
 
         assert!(
@@ -782,7 +782,7 @@ mod tests {
         // Shallow tree fits in the pane so horizontal scrolling stays at 0.
         model
             .scroll
-            .scroll_to_offset(Point::new(f32::INFINITY, 0.0), false);
+            .scroll_to_offset(Point::new(f32::INFINITY, 0.0));
         lay_out_at(860.0);
         assert_eq!(model.scroll.offset().x, 0.0);
 

@@ -180,7 +180,7 @@ fn what_is_told_is_in_the_window_where_the_input_is_scrolled() {
 
     assert!(is_at(before, two));
 
-    position.scroll_to_offset(Point::new(0.0, 15.0), false);
+    position.scroll_to_offset(Point::new(0.0, 15.0));
 
     let two = glyph(&mut window, 3);
     let after = geometry.rect_at(4).unwrap();

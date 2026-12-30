@@ -4,10 +4,10 @@
 mod common;
 
 use common::{Window, square};
-use elg_animation::set_frame_time;
+use elg_animation::{Animation, set_frame_time, with_animation};
 use elg_geometry::{Point, ProposedSize, Rect};
 use elg_platform::Key;
-use elg_reactive::{State, batch, computed};
+use elg_reactive::{Scope, State, batch, computed, effect};
 use elg_render::display::{Command, RectCommand};
 use elg_ui::{
     ForEach, LayoutExt, LazyHStack, LazyVStack, ScrollPosition, ScrollView, StackSeparators,
@@ -704,14 +704,14 @@ fn a_lazy_vertical_stack_in_a_two_axis_scroll_view_widens_for_newly_materialized
     );
 
     // Initially only narrow rows (width 40) are materialized, so there is no horizontal scroll.
-    position.scroll_to_offset(Point::new(f32::INFINITY, 0.0), false);
+    position.scroll_to_offset(Point::new(f32::INFINITY, 0.0));
     refresh(&mut window);
     assert_eq!(position.offset().x, 0.0);
 
     // Scroll down into the wide rows (width 220), then verify horizontal scrolling expands to fit.
-    position.scroll_to_offset(Point::new(0.0, 500.0), false);
+    position.scroll_to_offset(Point::new(0.0, 500.0));
     refresh(&mut window);
-    position.scroll_to_offset(Point::new(f32::INFINITY, 500.0), false);
+    position.scroll_to_offset(Point::new(f32::INFINITY, 500.0));
     refresh(&mut window);
 
     assert!(
@@ -840,5 +840,189 @@ fn a_view_that_a_person_scrolls_is_not_taken_back_to_the_row_that_was_asked_for(
         let offset = position.offset().y;
 
         assert!(near(offset, before + 300.0), "{before} {offset}");
+    }
+}
+
+/// How high row `row` of [`uneven`] is.
+fn uneven_height(row: i32) -> f32 {
+    match row % 25 {
+        10 => 1500.0,
+        _ => 20.0 + (row * 37 % 90) as f32,
+    }
+}
+
+/// A list of 400 rows whose heights no estimate finds, some of them longer than the view. Rows are told apart by their
+/// width, which is 20 more than their key.
+fn uneven(position: &ScrollPosition) -> Window {
+    let rows = ForEach::new(
+        (0..400).collect::<Vec<i32>>(),
+        |row| *row,
+        |row| square().frame(*row as f32 + 20.0, uneven_height(*row)),
+    );
+
+    Window::sized(
+        ScrollView::new(LazyVStack::new(rows).spacing(0.0)).position(position.clone()),
+        420.0,
+        600.0,
+    )
+}
+
+/// The rows that show in a list of [`uneven`], and where the first of them is.
+fn uneven_on_screen(window: &Window) -> (Vec<i32>, f32) {
+    let offset = scrolled(window).y;
+    let showing: Vec<RectCommand> = rects(window)
+        .into_iter()
+        .filter(|rect| {
+            rect.rect.width >= 20.0
+                && rect.rect.max_y() - offset > 0.5
+                && rect.rect.y - offset < 599.5
+        })
+        .collect();
+
+    (
+        showing
+            .iter()
+            .map(|rect| rect.rect.width as i32 - 20)
+            .collect(),
+        showing
+            .first()
+            .map_or(f32::NAN, |rect| rect.rect.y - offset),
+    )
+}
+
+#[test]
+fn the_view_gets_to_the_row_that_it_is_asked_for_however_wrong_the_estimates_are() {
+    let position = ScrollPosition::new();
+    let mut window = uneven(&position);
+    let mut row = 7;
+    let mut missed = Vec::new();
+
+    for _ in 0..60 {
+        row = (row * 211 + 97) % 390;
+        position.scroll_to(row);
+
+        for _ in 0..24 {
+            window.step();
+        }
+
+        let (rows, at) = uneven_on_screen(&window);
+
+        if rows.first() != Some(&row) || at.abs() > 0.5 {
+            missed.push((row, rows.first().copied(), at));
+        }
+    }
+
+    assert_eq!(missed, []);
+}
+
+#[test]
+fn a_view_asked_for_a_row_in_an_animation_glides_there_past_rows_that_are_made() {
+    for (from, to) in [(0, 40), (0, 300), (300, 0), (120, 90), (200, 203)] {
+        let position = ScrollPosition::new();
+        let mut window = uneven(&position);
+        let changed = State::new(0);
+        let scope = Scope::new();
+
+        // Another change in the same animation has what moves in the layout glide too.
+        scope.run(|| {
+            effect(move || {
+                changed.get();
+            })
+        });
+
+        window.set_time(0.0);
+        position.scroll_to(from);
+
+        for _ in 0..24 {
+            window.step();
+        }
+
+        with_animation(Animation::linear(1.0), || {
+            changed.set(1);
+            position.scroll_to(to);
+        });
+
+        let start = scrolled(&window).y;
+        let mut before = start;
+
+        for frame in 0..=75 {
+            window.set_time(f64::from(frame) / 60.0);
+
+            let (rows, _) = uneven_on_screen(&window);
+            let offset = scrolled(&window).y;
+            let covered: f32 = rects(&window)
+                .iter()
+                .filter(|rect| rect.rect.width >= 20.0)
+                .map(|rect| {
+                    (rect.rect.max_y().min(offset + 600.0) - rect.rect.y.max(offset)).max(0.0)
+                })
+                .sum();
+
+            assert!(
+                covered > 599.0,
+                "from {from} to {to}: {covered} of 600 in frame {frame}, {rows:?}"
+            );
+            assert!(
+                rows.is_sorted_by(|a, b| a + 1 == *b),
+                "from {from} to {to}: {rows:?} in frame {frame}"
+            );
+
+            before = offset;
+        }
+
+        let (rows, at) = uneven_on_screen(&window);
+
+        assert_eq!(rows.first(), Some(&to), "from {from}");
+        assert!(at.abs() <= 0.5, "from {from} to {to}: {at}");
+        assert!((before - start).abs() > 1.0);
+    }
+}
+
+#[test]
+fn rows_that_show_are_not_seen_to_move_as_rows_are_put_in_above_them_in_an_animation() {
+    let items = State::new((0..200).collect::<Vec<i32>>());
+    let rows = ForEach::new(
+        items,
+        |row| *row,
+        |row| square().frame(*row as f32 + 20.0, 30.0),
+    );
+    let position = ScrollPosition::new();
+    let mut window = Window::sized(
+        ScrollView::new(LazyVStack::new(rows).spacing(0.0)).position(position.clone()),
+        420.0,
+        300.0,
+    );
+
+    window.set_time(0.0);
+    position.scroll_to(100);
+
+    for _ in 0..24 {
+        window.step();
+    }
+
+    let place_of = |window: &Window, row: i32| {
+        let offset = scrolled(window).y;
+
+        rects(window)
+            .iter()
+            .find(|rect| rect.rect.width == row as f32 + 20.0)
+            .map(|rect| rect.rect.y - offset)
+    };
+
+    assert_eq!(place_of(&window, 100), Some(0.0));
+
+    with_animation(Animation::linear(1.0), || {
+        items.update(|items| {
+            items.splice(98..98, [300, 301, 302]);
+            // Within what shows a row is taken out, and those after it glide up.
+            items.retain(|item| *item != 104);
+        });
+    });
+
+    for (time, below) in [(0.0, 150.0), (0.5, 135.0), (1.0, 120.0)] {
+        window.set_time(time);
+
+        assert_eq!(place_of(&window, 100), Some(0.0), "at {time}");
+        assert_eq!(place_of(&window, 105), Some(below), "at {time}");
     }
 }

@@ -140,3 +140,55 @@ fn the_layout_animation_is_scoped() {
     }
     assert!(layout_animation().is_none());
 }
+
+#[test]
+fn a_value_goes_on_to_another_target_without_a_jump_and_arrives_when_it_would_have() {
+    set_frame_time(0.0);
+
+    let mut value = Animated::new(0.0_f32);
+
+    value.set(100.0, Some(&Animation::linear(1.0)));
+    set_frame_time(0.5);
+    value.retarget(200.0);
+    assert!(near(value.current(), 50.0));
+    set_frame_time(0.75);
+    assert!(near(value.current(), 125.0));
+    set_frame_time(1.0);
+    assert!(near(value.current(), 200.0));
+    assert!(!value.animating());
+
+    // At rest it is there at once.
+    value.retarget(10.0);
+    assert!(near(value.current(), 10.0));
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_spring_that_is_as_good_as_there_goes_on_to_another_target_without_a_jump() {
+    set_frame_time(0.0);
+
+    let animation = Animation::spring(0.5, 0.5);
+    let mut time = 0.0;
+
+    // Where it passes the target for the first time.
+    while animation.progress(time) < 1.0 {
+        time += 0.001;
+    }
+
+    for at in [time - 0.002, time, time + 0.002, time + 0.05] {
+        let mut value = Animated::new(0.0_f32);
+
+        set_frame_time(0.0);
+        value.set(100.0, Some(&animation));
+        set_frame_time(at);
+
+        let before = value.current();
+
+        value.retarget(120.0);
+        assert!((value.current() - before).abs() < 0.01, "at {at}");
+        set_frame_time(at + 100.0);
+        assert!(near(value.current(), 120.0));
+    }
+
+    set_frame_time(0.0);
+}

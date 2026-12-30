@@ -210,6 +210,11 @@ pub fn current_transaction() -> Option<Transaction> {
     with_runtime(|rt| rt.current_animation())
 }
 
+/// The transaction that a write made now is in: that of the open [`begin_transaction`], if any.
+pub fn open_transaction() -> Option<Transaction> {
+    with_runtime(|rt| rt.open_transaction())
+}
+
 /// The latest transaction an effect ran with since the last call, and forgets it.
 pub fn take_flush_transaction() -> Option<Transaction> {
     with_runtime(|rt| rt.take_flush_animation())

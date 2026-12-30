@@ -557,7 +557,7 @@ fn scroll_view_and_lazy_stack_preserve_scroll_offset_and_rows_across_updates() {
     let scroll_id = window.tree.children(frame_id)[0];
     let lazy_id = window.tree.children(scroll_id)[0];
 
-    position.scroll_to_offset(Point::new(0.0, 300.0), false);
+    position.scroll_to_offset(Point::new(0.0, 300.0));
     refresh(&mut window);
     let scrolled_y = position.offset().y;
     assert!(

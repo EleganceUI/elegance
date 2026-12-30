@@ -288,7 +288,7 @@ fn touch_drag_requires_long_press_and_does_not_hijack_scroll_view() {
     );
 
     // Scroll back to top, then hold still for hold_duration -> drag activates and drops on target.
-    pos.scroll_to_top(false);
+    pos.scroll_to_top();
     window.relayout();
     window.frame();
     let before_scroll = pos.offset().y;
@@ -434,7 +434,7 @@ fn cross_container_drag_into_scrolled_scroll_view_uses_drawn_local_coordinates()
     // Row 0: y 0..80 -> drawn -140..-60 (clipped)
     // Row 1: y 80..160 -> drawn -60..20 (visible 0..20)
     // Row 2: y 160..240 -> drawn 20..100 (visible 20..100)
-    pos.scroll_to_offset(Point::new(0.0, 140.0), false);
+    pos.scroll_to_offset(Point::new(0.0, 140.0));
     window.relayout();
     window.frame();
 

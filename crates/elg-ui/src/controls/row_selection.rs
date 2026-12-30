@@ -578,8 +578,8 @@ impl RowSelection {
         self.tree.borrow().as_ref().and_then(WeakTreeRef::upgrade)
     }
 
-    /// Scrolls the row into sight. A row that is not made, in a lazy list, is brought near by
-    /// where it is thought to be, and the rest is done when it is made.
+    /// Scrolls the row into sight. For a row that is not made, in a lazy list, the scroll view around the list is asked,
+    /// and those around that when it is made.
     fn reveal(&self, key: &ItemKey) {
         let row = self.rows.borrow().get(key).copied();
 
@@ -601,36 +601,16 @@ impl RowSelection {
             (None, Some(tree)) => {
                 *self.pending.borrow_mut() = Some((key.clone(), REVEAL_TRIES));
 
-                if !self.reveal_near(&tree, key)
-                    && let Some(list) = self.list.get()
-                {
+                if let Some(info) = untrack(|| self.environment.borrow().get::<ScrollInfoKey>()) {
+                    info.reveal_item(key);
+                }
+
+                if let Some(list) = self.list.get() {
                     tree.request_sync(list);
                 }
             }
             _ => {}
         }
-    }
-
-    /// Scrolls to where the item of the list is thought to be, and has the list made again.
-    fn reveal_near(&self, tree: &crate::tree::TreeRef, key: &ItemKey) -> bool {
-        let Some(list) = self.list.get() else {
-            return false;
-        };
-        let Some((lazy, axis, offset)) = tree.item_offset(list, key) else {
-            return false;
-        };
-        let Some(frame) = tree.frame(lazy) else {
-            return false;
-        };
-        let place = match axis {
-            Axis::Vertical => Rect::new(frame.x, frame.y + offset, frame.width, 1.0),
-            Axis::Horizontal => Rect::new(frame.x + offset, frame.y, 1.0, frame.height),
-        };
-
-        tree.reveal_rect(lazy, place);
-        tree.request_sync(list);
-
-        true
     }
 
     /// After a layout: the row that was to be brought into sight, made now or not yet.
@@ -659,15 +639,9 @@ impl RowSelection {
         *self.pending.borrow_mut() = tries.checked_sub(1).map(|left| (key.clone(), left));
 
         if tries > 0
-            && let Some(tree) = self.tree()
+            && let (Some(tree), Some(list)) = (self.tree(), self.list.get())
         {
-            if row.is_some() {
-                if let Some(list) = self.list.get() {
-                    tree.request_sync(list);
-                }
-            } else {
-                self.reveal_near(&tree, &key);
-            }
+            tree.request_sync(list);
         }
     }
 

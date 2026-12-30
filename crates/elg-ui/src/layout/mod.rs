@@ -199,6 +199,24 @@ impl<'a> Layout<'a> {
         self.tree.is_reduced_motion(id)
     }
 
+    /// The animation that something `id` was asked for in `own` is done with: that, or that of an `.animation` around `id`
+    /// which runs in this update, as it is with reduced motion.
+    pub(crate) fn animation_for(
+        &self,
+        id: ElementId,
+        own: Option<Rc<Animation>>,
+    ) -> Option<Rc<Animation>> {
+        let animation = own.or_else(|| self.tree.implicit_animation(id))?;
+
+        Some(
+            if self.tree.is_reduced_motion(id) && animation.respects_reduced_motion() {
+                Rc::new(animation.reduced())
+            } else {
+                animation
+            },
+        )
+    }
+
     /// Asks for `id` to be synced when the layout is over: it has children to make or end.
     pub fn request_sync(&mut self, id: ElementId) {
         self.tree.pending_syncs.push(id);
@@ -788,6 +806,16 @@ impl<'a> Layout<'a> {
         }
 
         let (placed, before, from) = (state.placed, state.frame, state.shown.current());
+
+        // What no one sees, as the same sum done in another order, is no move: a glide that is under way goes on.
+        if placed && is_as_good_as(before, target) {
+            state
+                .shown
+                .translate(target.x - before.x, target.y - before.y);
+
+            return;
+        }
+
         let animated = !self.tree.snap_layout && placed && !snap && finite(target) && finite(from);
         let reduced = self.tree.is_reduced_motion(id);
         let animation = layout_animation()
@@ -844,6 +872,23 @@ impl<'a> Layout<'a> {
         found
     }
 
+    /// Has the element, and what is inside it, be `x` and `y` from where it was placed, without gliding there: for what
+    /// is laid out elsewhere and is not seen to move. What glides goes on.
+    pub(crate) fn carry(&mut self, id: ElementId, x: f32, y: f32) {
+        if let Some(content) = self.tree.get_mut(id) {
+            let state = &mut content.layout;
+
+            if state.placed {
+                state.frame = state.frame.translated(x, y);
+                state.shown.translate(x, y);
+            }
+        }
+
+        for child in self.children(id) {
+            self.carry(child, x, y);
+        }
+    }
+
     /// Moves the element and what is inside it by `by`, as far as it was placed.
     fn move_along(&mut self, id: ElementId, by: (f32, f32), animation: Option<&Animation>) {
         if let Some(content) = self.tree.get_mut(id) {
@@ -886,6 +931,13 @@ fn map_rect(rect: Rect, from_container: Rect, to_container: Rect) -> Rect {
         rect.width * sx,
         rect.height * sy,
     )
+}
+
+/// Whether two frames are the same but for less than anyone sees.
+fn is_as_good_as(a: Rect, b: Rect) -> bool {
+    [a.x - b.x, a.y - b.y, a.width - b.width, a.height - b.height]
+        .into_iter()
+        .all(|difference| difference.abs() < 0.01)
 }
 
 /// Whether every number of the rectangle is one a drawing can use.

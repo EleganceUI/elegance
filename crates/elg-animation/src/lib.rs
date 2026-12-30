@@ -10,7 +10,8 @@ mod timeline;
 mod transition;
 
 use elg_reactive::{
-    Transaction, begin_transaction, current_transaction, end_transaction, take_flush_transaction,
+    Transaction, begin_transaction, current_transaction, end_transaction, open_transaction,
+    take_flush_transaction,
 };
 use std::rc::Rc;
 
@@ -55,6 +56,12 @@ fn as_animation(transaction: Option<Transaction>) -> Option<Rc<Animation>> {
 /// The animation the running effect was scheduled with, if any.
 pub fn current_animation() -> Option<Rc<Animation>> {
     as_animation(current_transaction())
+}
+
+/// The animation around what is asked for now, for what is done later and not by an effect: that of the
+/// [`with_animation`] it is asked in, or of the effect that asks for it.
+pub fn enclosing_animation() -> Option<Rc<Animation>> {
+    as_animation(open_transaction()).or_else(current_animation)
 }
 
 /// The latest animation an effect ran with since the last call, and forgets it. The app hands it

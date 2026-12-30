@@ -244,7 +244,7 @@ fn adding_closing_and_reordering_tabs_preserves_open_tab_state_scroll_and_focus(
     assert_eq!(window.focus.focused(), Some(field_id));
 
     type_text(&mut window, "abc");
-    scroll_pos.scroll_to_offset(Point::new(0.0, 80.0), false);
+    scroll_pos.scroll_to_offset(Point::new(0.0, 80.0));
     refresh(&mut window);
     assert_eq!(mounts.get(), 1);
     assert_eq!(disposals.get(), 0);
@@ -944,7 +944,7 @@ fn offscreen_initial_selection_external_writes_and_prepended_tabs_keep_selected_
     .position(outer_pos.clone());
 
     let mut page_window = Window::sized(page, 300.0, 200.0);
-    outer_pos.scroll_to_offset(Point::new(0.0, 10.0), false);
+    outer_pos.scroll_to_offset(Point::new(0.0, 10.0));
     refresh(&mut page_window);
     assert!((outer_pos.offset().y - 10.0).abs() < 1.0);
 

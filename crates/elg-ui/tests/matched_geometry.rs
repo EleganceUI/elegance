@@ -555,7 +555,7 @@ fn moving_out_of_and_into_scrolled_and_offset_containers_converts_window_coordin
     frame(&mut window);
 
     // Scroll down by 50 points: item laid out at y=80 is visually drawn at y=30 in window space.
-    scroll_pos.scroll_to_offset(Point::new(0.0, 50.0), false);
+    scroll_pos.scroll_to_offset(Point::new(0.0, 50.0));
     frame(&mut window);
 
     let in_scroll = find_matched_elements(&window)[0];

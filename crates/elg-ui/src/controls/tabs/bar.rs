@@ -613,7 +613,7 @@ impl Bar {
         let target = reveal_offset(self.placement.is_horizontal(), tab, viewport, current);
 
         if target != current {
-            self.scroll.scroll_to_offset(target, false);
+            self.scroll.scroll_to_offset(target);
         }
     }
 }

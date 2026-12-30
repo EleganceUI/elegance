@@ -186,7 +186,7 @@ fn on_geometry_change_reports_local_window_and_named_spaces_across_resize_and_sc
     );
 
     // Scroll down by 30 points: Window and "scroll" shift up by 30, while Local and "content" stay unchanged.
-    position.scroll_to_offset(Point::new(0.0, 30.0), false);
+    position.scroll_to_offset(Point::new(0.0, 30.0));
     tree.place_settled(mount.root(), Point::default(), proposal);
 
     assert_eq!(
@@ -515,7 +515,7 @@ fn geometry_reader_tracks_named_coordinate_space_across_scroll_offsets() {
 
     assert_eq!(seen_y.borrow().last().copied(), Some(60.0));
 
-    position.scroll_to_offset(Point::new(0.0, 25.0), false);
+    position.scroll_to_offset(Point::new(0.0, 25.0));
     window.relayout();
     flush_effects();
 
