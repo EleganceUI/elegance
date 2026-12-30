@@ -135,6 +135,10 @@ pub(crate) struct PopupLive {
     pub frame: (f32, f32, f32, f32),
     /// The anchor or the size changed since it was last put.
     pub stale: bool,
+    /// The pointer is in the room around the panel, and what it does was last given to the window behind.
+    pub gave_behind: bool,
+    /// A button went down in the window of the popup, and whether that was given to the window behind.
+    pub press_behind: Option<bool>,
 }
 
 /// What a popup draws while its parent shows it. A sheet that comes or goes has the parent draw many frames in which
@@ -190,6 +194,18 @@ impl PopupLive {
     /// Whether what it draws goes to its parent, and not to its own window.
     pub fn draws_in_parent(&self) -> bool {
         matches!(self.shown_in, ShownIn::Joining(_) | ShownIn::Parent)
+    }
+
+    /// Whether `at`, in the points of the window that it is of, is in the window of the popup.
+    pub fn holds(&self, at: (f32, f32)) -> bool {
+        let (x, y, width, height) = self.frame;
+
+        at.0 >= x && at.1 >= y && at.0 <= x + width && at.1 <= y + height
+    }
+
+    /// Whether the pointer, which is in the room around the panel, is on what is behind it in `window`.
+    pub fn shows_pointer_of(&self, window: WindowId) -> bool {
+        self.gave_behind && !self.covered && self.parent == window
     }
 
     /// When it is to be looked at whether it is gone, or whether one of the two windows that show it can stop.

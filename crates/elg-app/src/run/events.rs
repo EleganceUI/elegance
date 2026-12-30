@@ -81,7 +81,11 @@ impl Run<'_> {
                     live.state.facts.set_maximized(maximized);
                 }
             }
-            Event::Input { window, event } => self.deliver_input(window, event),
+            Event::Input { window, event } => {
+                if let Some((window, event)) = self.through_margins(window, event) {
+                    self.deliver_input(window, event);
+                }
+            }
             Event::CloseRequested(window) => {
                 // What the system asks of a popup is what the user closing it is.
                 match self.popup_close_of(window) {

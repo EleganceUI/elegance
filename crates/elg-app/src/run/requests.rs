@@ -42,7 +42,7 @@ impl Run<'_> {
             .filter(|index| !self.live[*index].closed)
             .find_map(|index| {
                 self.cursor_of(index)
-                    .map(|cursor| (self.live[index].id, cursor))
+                    .map(|cursor| (self.pointer_window(self.live[index].id), cursor))
             });
 
         let Some((window, cursor)) = wanted else {

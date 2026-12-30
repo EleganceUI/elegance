@@ -135,6 +135,8 @@ impl Run<'_> {
             scope: Some(scope),
             frame: (0.0, 0.0, 1.0, 1.0),
             stale: true,
+            gave_behind: false,
+            press_behind: None,
         };
 
         if self
@@ -315,12 +317,8 @@ impl Run<'_> {
         else {
             return false;
         };
-        let (_, _, width, height) = popup.frame;
 
-        position.0 < POPUP_MARGIN
-            || position.1 < POPUP_MARGIN
-            || position.0 > width - POPUP_MARGIN
-            || position.1 > height - POPUP_MARGIN
+        margin::is_in_margin(popup, *position)
     }
 
     /// A press anywhere outside a popup (or its descendant popups) closes the popups that a press

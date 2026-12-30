@@ -213,10 +213,9 @@ impl Run<'_> {
         }
     }
 
-    /// What the window is now, for the frame the app gave it.
-    pub(super) fn frame_now(&self, index: usize) -> Option<FrameNow> {
-        let live = &self.live[index];
-        let window = self.platform.as_deref()?.window(live.id)?;
+    /// How big a window is, in points.
+    pub(super) fn size_of(&self, window: WindowId) -> Option<(f32, f32)> {
+        let window = self.platform.as_deref()?.window(window)?;
         let (width, height) = window.pixel_size();
         let scale = window.scale();
         let scale = if scale.is_finite() && scale > 0.0 {
@@ -225,8 +224,16 @@ impl Run<'_> {
             1.0
         };
 
+        Some((width as f32 / scale, height as f32 / scale))
+    }
+
+    /// What the window is now, for the frame the app gave it.
+    pub(super) fn frame_now(&self, index: usize) -> Option<FrameNow> {
+        let live = &self.live[index];
+        let window = self.platform.as_deref()?.window(live.id)?;
+
         Some(FrameNow {
-            size: (width as f32 / scale, height as f32 / scale),
+            size: self.size_of(live.id)?,
             maximized: window.is_maximized(),
             fullscreen: live.state.fullscreen.read(),
         })
