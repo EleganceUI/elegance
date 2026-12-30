@@ -37,6 +37,18 @@ pub use transition::{Pose, Transition};
 
 /// Runs `changes`, so that the effects its writes schedule run with `animation`. Calls nest: the
 /// inner animation applies inside, and the outer one again after it returns.
+///
+/// What glides with it:
+///
+/// - where a view is and how large, whatever changed it: its frame, padding, the spacing of the stack around it, a row
+///   that came before it. `.animates_layout(false)` turns that off for a view and what is inside it;
+/// - what a view is drawn with: colors and gradients, opacity, offset, scale, rotation, blur, shadows, corners, the
+///   width of a border, the value of a slider or a progress;
+/// - views that come and go, as their `.transition` says, also the rows of a lazy stack;
+/// - scrolling from code, with a `ScrollPosition`.
+///
+/// What changes at once: the content and the font of a text, what a `Canvas` draws, and the page of a tab view. Popovers,
+/// menus, tooltips and sheets come and go with a motion of their own.
 pub fn with_animation<R>(animation: impl Into<Animation>, changes: impl FnOnce() -> R) -> R {
     let animation = animation.into();
     struct Restore(Option<Transaction>);
