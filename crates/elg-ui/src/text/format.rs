@@ -10,7 +10,7 @@ use crate::text::typography::FontChange;
 use crate::tree::{ElementId, WeakTreeRef};
 use crate::view::{IntoView, LowerContext, View};
 use elg_geometry::{Point, ProposedSize, Rect};
-use elg_paint::{Color, ShapeStyle};
+use elg_paint::{Color, ShapeStyle, TextDecoration};
 use elg_reactive::{Tracker, tracker};
 use elg_text::{Placeholder, TextAlignment, TextLayout};
 use std::cell::{Cell, RefCell};
@@ -140,8 +140,8 @@ pub(crate) struct PartStyle {
     pub fill: Option<ShapeStyle>,
     pub highlight: Option<Color>,
     pub tracking: Option<f32>,
-    pub underline: Option<bool>,
-    pub strikethrough: Option<bool>,
+    pub underline: Option<Option<TextDecoration>>,
+    pub strikethrough: Option<Option<TextDecoration>>,
     /// The lines that its paragraph wraps to begin where it ends.
     pub hangs: bool,
 }
@@ -174,8 +174,11 @@ impl PartStyle {
             fill: later.fill.clone().or_else(|| self.fill.clone()),
             highlight: later.highlight.or(self.highlight),
             tracking: later.tracking.or(self.tracking),
-            underline: later.underline.or(self.underline),
-            strikethrough: later.strikethrough.or(self.strikethrough),
+            underline: later.underline.clone().or_else(|| self.underline.clone()),
+            strikethrough: later
+                .strikethrough
+                .clone()
+                .or_else(|| self.strikethrough.clone()),
             hangs: later.hangs || self.hangs,
         }
     }

@@ -1,10 +1,11 @@
 //! What a run of text asks for beyond its font: a colour of its own, a rounded background, and
 //! lines under it and through it.
 
-use crate::display::{Command, RectCommand};
-use elg_geometry::{CornerRadii, Point, Rect};
-use elg_paint::{Color, ShapeStyle, TextShadow, TextStroke};
+use crate::display::{Command, PathCommand, RectCommand};
+use elg_geometry::{CornerRadii, FillRule, LineCap, Path, Point, Rect};
+use elg_paint::{Color, ShapeStyle, TextDecoration, TextShadow, TextStroke};
 use elg_text::{LaidGlyph, TextAlignment, TextLayout};
+use std::sync::Arc;
 
 /// How far a background reaches beyond the text on each side, in points.
 const BACKGROUND_PAD: f32 = 2.0;
@@ -14,8 +15,6 @@ const BACKGROUND_RADIUS: f32 = 3.0;
 const UNDERLINE_OFFSET: f32 = 2.0;
 /// How far above the baseline a line through the text is, as a fraction of the ascent.
 const STRIKE_HEIGHT: f32 = 0.3;
-/// The thickness of an underline or a line through the text, in points.
-const LINE_THICKNESS: f32 = 1.0;
 
 /// What the glyphs of one run look like beyond the font.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -24,8 +23,8 @@ pub struct RunLook {
     pub fill: Option<ShapeStyle>,
     /// A rounded highlight behind it.
     pub background: Option<Color>,
-    pub underline: bool,
-    pub strikethrough: bool,
+    pub underline: Option<TextDecoration>,
+    pub strikethrough: Option<TextDecoration>,
 }
 
 /// The fills and decorations of a text laid out in runs.
@@ -37,10 +36,10 @@ pub struct TextLook<'a> {
     pub runs: &'a [RunLook],
     /// A rounded highlight behind the text outside the runs, and behind the runs that have none.
     pub background: Option<Color>,
-    /// Underlines the whole text (in addition to any per-run underline).
-    pub underline: bool,
-    /// Strikes through the whole text (in addition to any per-run strikethrough).
-    pub strikethrough: bool,
+    /// Underlines the whole text, except for the runs that have a line of their own.
+    pub underline: Option<TextDecoration>,
+    /// Strikes through the whole text, except for the runs that have a line of their own.
+    pub strikethrough: Option<TextDecoration>,
     /// Optional shadow drawn behind the glyphs.
     pub shadow: Option<TextShadow>,
     /// Optional outline drawn around the glyphs.
@@ -54,15 +53,19 @@ impl<'a> TextLook<'a> {
             fill: fill.into(),
             runs: &[],
             background: None,
-            underline: false,
-            strikethrough: false,
+            underline: None,
+            strikethrough: None,
             shadow: None,
             stroke: None,
         }
     }
 
     /// Plain text in `fill` with optional whole-text underline and strikethrough.
-    pub fn decorated(fill: impl Into<ShapeStyle>, underline: bool, strikethrough: bool) -> Self {
+    pub fn decorated(
+        fill: impl Into<ShapeStyle>,
+        underline: Option<TextDecoration>,
+        strikethrough: Option<TextDecoration>,
+    ) -> Self {
         Self {
             fill: fill.into(),
             runs: &[],
@@ -80,8 +83,8 @@ impl<'a> TextLook<'a> {
             fill: fill.into(),
             runs,
             background: None,
-            underline: false,
-            strikethrough: false,
+            underline: None,
+            strikethrough: None,
             shadow: None,
             stroke: None,
         }
@@ -117,8 +120,8 @@ impl<'a> TextLook<'a> {
             .unwrap_or_default();
 
         own.background = own.background.or(self.background);
-        own.underline |= self.underline;
-        own.strikethrough |= self.strikethrough;
+        own.underline = own.underline.or_else(|| self.underline.clone());
+        own.strikethrough = own.strikethrough.or_else(|| self.strikethrough.clone());
 
         own
     }
@@ -156,11 +159,12 @@ fn stretches(glyphs: &[LaidGlyph], left: f32, look: &TextLook, text_size: f32) -
 
         if glyph.placeholder {
             // What is there is not text, so no line goes under it or through it.
-            own.underline = false;
-            own.strikethrough = false;
+            own.underline = None;
+            own.strikethrough = None;
         }
 
-        let decorated = own.background.is_some() || own.underline || own.strikethrough;
+        let decorated =
+            own.background.is_some() || own.underline.is_some() || own.strikethrough.is_some();
 
         if !decorated {
             open = None;
@@ -247,8 +251,57 @@ pub fn run_backgrounds(
     commands
 }
 
+/// A line of `width` points from `left` on, whose top is on the pixel at `top`.
+fn line_command(
+    decoration: &TextDecoration,
+    fill: &ShapeStyle,
+    left: f32,
+    top: f32,
+    width: f32,
+    scale: f32,
+) -> Option<Command> {
+    let thickness = decoration.style.width;
+
+    if !thickness.is_finite() || thickness <= 0.0 || width <= 0.0 {
+        return None;
+    }
+
+    let top = snap(top, scale);
+    let fill = decoration
+        .color
+        .map_or_else(|| fill.clone(), ShapeStyle::Color);
+
+    if decoration.style.dash.is_empty() && !decoration.style.double {
+        return Some(rectangle(Rect::new(left, top, width, thickness), 0.0, fill));
+    }
+
+    // The caps are within the line.
+    let cap = match decoration.style.cap {
+        LineCap::Butt => 0.0,
+        _ => thickness / 2.0,
+    };
+    let mut line = Path::new();
+
+    line.move_to(Point::new(cap, thickness / 2.0));
+    line.line_to(Point::new((width - cap).max(cap), thickness / 2.0));
+
+    let tolerance = 0.25 / scale.max(1.0);
+    let outline = line.stroked(&decoration.style, tolerance);
+
+    Some(Command::Path(PathCommand {
+        polygons: Arc::new(outline.flatten(tolerance)),
+        bounds: outline.bounds(),
+        // A gradient goes over all of the line, as it does over a solid one.
+        paint_bounds: Some(Rect::new(0.0, 0.0, width, thickness)),
+        scale: 1.0,
+        offset: Point::new(left, top),
+        fill,
+        rule: FillRule::NonZero,
+    }))
+}
+
 /// The underlines and the lines through the text of the runs that have them, in the fill of the
-/// run: a rule one point thick along each stretch of a run on a line, on the pixel the baseline's
+/// run unless they have a color: a line along each stretch of a run on a line, on the pixel the baseline's
 /// place gives at `scale`. They go over the backgrounds, under the glyphs.
 pub fn run_lines(
     layout: &TextLayout,
@@ -259,87 +312,62 @@ pub fn run_lines(
     scale: f32,
 ) -> Vec<Command> {
     let mut commands = Vec::new();
-    let emit = |commands: &mut Vec<Command>,
-                left: f32,
-                width: f32,
-                baseline: f32,
-                underline: bool,
-                strikethrough: bool,
-                text_scale: f32,
-                fill: &ShapeStyle| {
-        if width <= 0.0 {
-            return;
-        }
-        if underline {
-            let rect = Rect::new(
-                left,
-                snap(baseline + UNDERLINE_OFFSET, scale),
-                width,
-                LINE_THICKNESS,
+    let mut emit = |left: f32,
+                    width: f32,
+                    baseline: f32,
+                    look: &RunLook,
+                    text_scale: f32,
+                    fill: &ShapeStyle| {
+        let strike = baseline - STRIKE_HEIGHT * text_scale * layout.font_ascent();
+        let lines = [
+            (&look.underline, baseline + UNDERLINE_OFFSET),
+            // A thicker one has its middle where a thin one has it.
+            (
+                &look.strikethrough,
+                look.strikethrough
+                    .as_ref()
+                    .map_or(strike, |line| strike - (line.style.width - 1.0) / 2.0),
+            ),
+        ];
+
+        for (line, top) in lines {
+            commands.extend(
+                line.as_ref()
+                    .and_then(|line| line_command(line, fill, left, top, width, scale)),
             );
-            commands.push(rectangle(rect, 0.0, fill.clone()));
-        }
-        if strikethrough {
-            let rect = Rect::new(
-                left,
-                snap(
-                    baseline - STRIKE_HEIGHT * text_scale * layout.font_ascent(),
-                    scale,
-                ),
-                width,
-                LINE_THICKNESS,
-            );
-            commands.push(rectangle(rect, 0.0, fill.clone()));
         }
     };
+    // The lines of the text itself.
+    let own = look.of(0);
+    let has_line = own.underline.is_some() || own.strikethrough.is_some();
 
     for (index, line) in layout.lines().iter().enumerate() {
         let left = origin.x + layout.line_offset(index, frame_width, alignment);
         let baseline = layout.baseline(index, origin.y, scale);
 
         if look.runs.is_empty() {
-            if look.underline || look.strikethrough {
-                emit(
-                    &mut commands,
-                    left,
-                    line.width,
-                    baseline,
-                    look.underline,
-                    look.strikethrough,
-                    1.0,
-                    &look.fill,
-                );
+            if has_line {
+                emit(left, line.width, baseline, &own, 1.0, &look.fill);
             }
             continue;
         }
 
         for stretch in stretches(&line.glyphs, left, look, layout.font_size()) {
             emit(
-                &mut commands,
                 stretch.left,
                 stretch.width,
                 baseline,
-                stretch.look.underline,
-                stretch.look.strikethrough,
+                &stretch.look,
                 stretch.scale,
                 &stretch.fill,
             );
         }
 
-        if (look.underline || look.strikethrough)
-            && let (Some(first), Some(last)) = (line.ellipsis.first(), line.ellipsis.last())
+        if has_line && let (Some(first), Some(last)) = (line.ellipsis.first(), line.ellipsis.last())
         {
             let width = (last.x + last.advance - first.x).max(0.0);
-            emit(
-                &mut commands,
-                left + first.x,
-                width,
-                baseline,
-                look.underline,
-                look.strikethrough,
-                1.0,
-                &look.fill,
-            );
+
+            emit(left + first.x, width, baseline, &own, 1.0, &look.fill);
         }
     }
 
@@ -350,6 +378,7 @@ pub fn run_lines(
 mod tests {
     use super::*;
     use crate::display::GlyphRun;
+    use elg_geometry::StrokeStyle;
     use elg_text::{
         FieldKind, FontDescription, FontId, FontLibrary, LayoutOptions, Placeholder, StyledRun,
         Weight,
@@ -381,8 +410,8 @@ mod tests {
         RunLook {
             fill: Some(ShapeStyle::Color(RED)),
             background: Some(BLUE),
-            underline: true,
-            strikethrough: true,
+            underline: Some(TextDecoration::default()),
+            strikethrough: Some(TextDecoration::default()),
         }
     }
 
@@ -552,7 +581,7 @@ mod tests {
 
         let layout = library.layout_runs(text, &runs, &options).unwrap();
         let looks = [RunLook {
-            underline: true,
+            underline: Some(TextDecoration::default()),
             ..RunLook::default()
         }];
         let look = TextLook::with_runs(BLUE, &looks);
@@ -604,7 +633,7 @@ mod tests {
         assert_eq!(sizes, [(SIZE, 2), (2.0 * SIZE, 2)]);
 
         let looks = [RunLook {
-            strikethrough: true,
+            strikethrough: Some(TextDecoration::default()),
             ..RunLook::default()
         }];
         let lines = run_lines(
@@ -641,7 +670,7 @@ mod tests {
             ..RunLook::default()
         }];
         let look = TextLook {
-            underline: true,
+            underline: Some(TextDecoration::default()),
             ..TextLook::with_runs(RED, &looks)
         };
         let commands = run_backgrounds(
@@ -719,7 +748,11 @@ mod tests {
         options.line_spacing = 8.0;
 
         let layout = library.layout("ab\ncd", &options).unwrap();
-        let look = TextLook::decorated(RED, true, true);
+        let look = TextLook::decorated(
+            RED,
+            Some(TextDecoration::default()),
+            Some(TextDecoration::default()),
+        );
         let lines = run_lines(
             &layout,
             &look,
@@ -766,7 +799,7 @@ mod tests {
         let tall = library.layout("ab", &tall_opts).unwrap();
         let tall_lines = run_lines(
             &tall,
-            &TextLook::decorated(RED, false, true),
+            &TextLook::decorated(RED, None, Some(TextDecoration::default())),
             Point::default(),
             100.0,
             TextAlignment::Leading,
@@ -778,5 +811,70 @@ mod tests {
             tall_strike.rect.y,
             (tall_baseline - 0.3 * tall.font_ascent()).round()
         ));
+    }
+
+    #[test]
+    fn a_line_has_the_color_and_the_style_it_is_given() {
+        let (library, font) = setup();
+        let layout = library
+            .layout("ab", &LayoutOptions::new(font, SIZE))
+            .unwrap();
+        let width = layout.lines()[0].width;
+        let drawn = |underline: Option<TextDecoration>, strikethrough: Option<TextDecoration>| {
+            run_lines(
+                &layout,
+                &TextLook::decorated(RED, underline, strikethrough),
+                Point::new(4.0, 0.0),
+                100.0,
+                TextAlignment::Leading,
+                1.0,
+            )
+        };
+        let line = |color: Option<Color>, style: StrokeStyle| Some(TextDecoration { color, style });
+
+        // In a color of its own, and as thick as it is told, from where a thin one starts.
+        let thin = drawn(line(None, StrokeStyle::solid(1.0)), None);
+        let thick = drawn(line(Some(BLUE), StrokeStyle::solid(3.0)), None);
+        let (thin, thick) = (rects(&thin)[0], rects(&thick)[0]);
+
+        assert_eq!(thin.fill, ShapeStyle::Color(RED));
+        assert_eq!(thick.fill, ShapeStyle::Color(BLUE));
+        assert!(near(thick.rect.y, thin.rect.y) && near(thick.rect.height, 3.0));
+
+        // One through the text has its middle where a thin one has it.
+        let middle = |width: f32| {
+            let lines = drawn(None, line(None, StrokeStyle::solid(width)));
+            let rect = rects(&lines)[0].rect;
+
+            rect.y + rect.height / 2.0
+        };
+
+        assert!(near(middle(1.0), middle(3.0)));
+
+        // Dashes and dots are as many outlines, between the ends of the text.
+        for (style, count) in [
+            (
+                StrokeStyle::dashed(1.0, 3.0, 2.0),
+                ((width - 3.0) / 5.0).ceil() as usize + 1,
+            ),
+            (
+                StrokeStyle::dotted(1.0, 2.0),
+                ((width - 1.0) / 3.0).floor() as usize + 1,
+            ),
+            (StrokeStyle::double(3.0), 2),
+        ] {
+            let lines = drawn(line(Some(BLUE), style.clone()), None);
+            let [Command::Path(path)] = &lines[..] else {
+                panic!("{lines:?}");
+            };
+
+            assert_eq!(path.polygons.len(), count, "{style:?}");
+            assert_eq!(path.fill, ShapeStyle::Color(BLUE));
+            assert!(near(path.offset.x, 4.0) && near(path.offset.y, thin.rect.y));
+            assert!(path.bounds.x >= -0.01 && path.bounds.max_x() <= width + 0.01);
+        }
+
+        // One that has no width is not there.
+        assert!(drawn(line(None, StrokeStyle::solid(0.0)), None).is_empty());
     }
 }

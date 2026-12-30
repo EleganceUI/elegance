@@ -269,8 +269,8 @@ pub use text::text_field::{
 };
 pub use text::typography::{
     FontFeaturesKey, ItalicKey, LineHeight, LineHeightKey, LineLimitKey, LineSpacingKey,
-    StrikethroughKey, TextAlignmentKey, TextShadowKey, TextShadowOptions, TextStrokeKey,
-    TrackingKey, TruncationModeKey, UnderlineKey,
+    StrikethroughKey, TextAlignmentKey, TextDecorationOptions, TextShadowKey, TextShadowOptions,
+    TextStrokeKey, TrackingKey, TruncationModeKey, UnderlineKey,
 };
 pub use text::{
     Text, TextAlignment, TextFontFeature as FontFeature, TextTruncationMode as TruncationMode,

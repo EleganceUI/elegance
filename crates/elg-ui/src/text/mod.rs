@@ -36,8 +36,8 @@ use crate::text::format::{Format, Formatting, TextFormat, Wrap, selection_of};
 use crate::text::selection::{Selectable, SelectionSlot, selection_color};
 use crate::text::typography::{
     FontFeaturesKey, FontOverrides, ItalicKey, LayoutCache, LayoutCacheKey, LineHeight,
-    StrikethroughKey, TextShadowOptions, TextStyle, TextStyleOverrides, TrackingKey, UnderlineKey,
-    text_stroke_prop,
+    StrikethroughKey, TextDecorationOptions, TextShadowOptions, TextStyle, TextStyleOverrides,
+    TrackingKey, UnderlineKey, text_stroke_prop,
 };
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -251,15 +251,34 @@ impl Text {
     }
 
     /// Draws an underline beneath this text while `underline` is true.
-    pub fn underline(mut self, underline: impl IntoProp<bool>) -> Self {
-        self.style.underline = Some(underline.into_prop());
+    pub fn underline(self, underline: impl IntoProp<bool>) -> Self {
+        self.underline_with(underline, |options| options)
+    }
+
+    /// The same, in a color and a style of its own.
+    pub fn underline_with(
+        mut self,
+        underline: impl IntoProp<bool>,
+        options: impl FnOnce(TextDecorationOptions) -> TextDecorationOptions,
+    ) -> Self {
+        self.style.underline = Some(options(TextDecorationOptions::default()).line(underline));
 
         self
     }
 
     /// Draws a strikethrough line across this text while `strikethrough` is true.
-    pub fn strikethrough(mut self, strikethrough: impl IntoProp<bool>) -> Self {
-        self.style.strikethrough = Some(strikethrough.into_prop());
+    pub fn strikethrough(self, strikethrough: impl IntoProp<bool>) -> Self {
+        self.strikethrough_with(strikethrough, |options| options)
+    }
+
+    /// The same, in a color and a style of its own.
+    pub fn strikethrough_with(
+        mut self,
+        strikethrough: impl IntoProp<bool>,
+        options: impl FnOnce(TextDecorationOptions) -> TextDecorationOptions,
+    ) -> Self {
+        self.style.strikethrough =
+            Some(options(TextDecorationOptions::default()).line(strikethrough));
 
         self
     }
@@ -760,8 +779,8 @@ impl ElementKind for TextElement {
             fill: data.fill.current(),
             runs: &looks,
             background: data.highlight,
-            underline: data.style.underline,
-            strikethrough: data.style.strikethrough,
+            underline: data.style.underline.clone(),
+            strikethrough: data.style.strikethrough.clone(),
             shadow: data.style.shadow,
             stroke: data.style.stroke,
         };

@@ -5,15 +5,15 @@
 mod common;
 
 use common::environment_with_fonts;
-use elg_geometry::{Point, ProposedSize, Rect, Size, VerticalAlignment};
-use elg_paint::Color;
+use elg_geometry::{Point, ProposedSize, Rect, Size, StrokeStyle, VerticalAlignment};
+use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, GlyphRun, RectCommand};
 use elg_text::FontLibrary;
 use elg_ui::{
     AccessibilityExt, Button, EnvironmentValues, Font, FontFeature, Fonts, FontsKey, HStack,
-    IntoView, LayoutExt, Mount, Placement, Rectangle, StyleExt, Text, TextExt, TreeRef,
-    TruncationMode, VStack, View, Weight,
+    IntoView, LayoutExt, Mount, Placement, Rectangle, StyleExt, Text, TextDecorationOptions,
+    TextExt, ThemeColor, TreeRef, TruncationMode, VStack, View, Weight,
 };
 
 fn near(a: f32, b: f32) -> bool {
@@ -264,6 +264,58 @@ fn a_text_with_others_in_it_takes_typography_modifiers_and_each_its_own_features
     let cmds = styled.place_and_paint(None);
     // Whole-text underline applies to both lines.
     assert_eq!(rect_commands(&cmds).len(), 2);
+}
+
+#[test]
+fn an_underline_takes_a_color_of_the_theme_and_a_style_and_goes_for_the_texts_inside() {
+    let env = environment_with_bundled_fonts();
+    let danger = env.color(ThemeColor::Danger);
+    let shows = State::new(true);
+    let fills = |view: View| {
+        let shown = Shown::new(&view, env.clone());
+        let painted = shown.place_and_paint(None);
+
+        rect_commands(&painted)
+            .iter()
+            .map(|rect| (rect.fill.clone(), rect.rect.height))
+            .collect::<Vec<_>>()
+    };
+    let line = |options: TextDecorationOptions| {
+        options
+            .color(ThemeColor::Danger)
+            .style(StrokeStyle::solid(2.0))
+    };
+    let drawn = [(ShapeStyle::Color(danger), 2.0)];
+
+    assert_eq!(
+        fills(Text::new("a").underline_with(shows, line).into_view()),
+        drawn
+    );
+    assert_eq!(
+        fills(Text::new("a").strikethrough_with(true, line).into_view()),
+        drawn
+    );
+    // By the environment, as for a view with texts in it.
+    assert_eq!(
+        fills(Text::new("a").into_view().underline_with(true, line)),
+        drawn
+    );
+
+    // A part of a text has its own, and the rest that of the text.
+    let parts = fills(
+        Text::new("")
+            .child(Text::new("a").underline_with(true, line))
+            .child(Text::new("b"))
+            .underline(true)
+            .into_view(),
+    );
+
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0], drawn[0]);
+    assert_eq!(parts[1].1, 1.0);
+
+    shows.set(false);
+    assert!(fills(Text::new("a").underline_with(shows, line).into_view()).is_empty());
 }
 
 #[test]

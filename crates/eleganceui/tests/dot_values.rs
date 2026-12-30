@@ -86,6 +86,17 @@ fn the_axes_of_a_scroll_view_are_a_dot_value() {
 
 #[test]
 fn the_fit_of_a_scroll_view_is_a_dot_value() {
+    let struck = elg! {
+        Text("teh")
+            .underline(true, color: .danger, style: StrokeStyle::dotted(1.0, 2.0))
+            .strikethrough(true, color: .accent)
+    };
+    let views = elg! {
+        VStack { Text("teh") }.underline(true, color: .danger, style: StrokeStyle::solid(2.0))
+    };
+
+    assert!(!struck.into_view().is_empty() && !views.is_empty());
+
     let log = elg! {
         ScrollView(anchor: .bottom, indicators: .always) { Rectangle().frame(10, 400) }
     };
