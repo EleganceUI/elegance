@@ -6,8 +6,8 @@ use crate::environment::prop::Number;
 use crate::ext::BasicView;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
+use crate::layout::pinned::{Pin, PinnedElement};
 use crate::scroll::{ScrollInfo, ScrollInfoKey};
-use crate::stacks::section::{PinState, PinnedHeaderElement};
 use crate::stacks::separators::{
     lower_separator, paint_separators, place_separator, update_separator,
 };
@@ -16,7 +16,9 @@ use crate::view::foreach::{ForEach, ForEachItem, ItemKey, RowBody};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Animation, Transition, current_animation};
 use elg_core::log_warning;
-use elg_geometry::{Axis, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment};
+use elg_geometry::{
+    Axis, Edges, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment,
+};
 use elg_reactive::{current_update, effect, on_scope_end, untrack};
 use std::any::Any;
 use std::cell::RefCell;
@@ -168,11 +170,11 @@ struct Row {
     body: RowBody,
     /// The element that comes and goes, around the one of the body.
     element: ElementId,
-    pin: Option<(ElementId, Rc<RefCell<PinState>>)>,
+    pin: Option<(ElementId, Rc<RefCell<Pin>>)>,
 }
 
 impl Row {
-    /// The element directly attached to the lazy stack holder (`PinnedHeaderElement` when pinned,
+    /// The element directly attached to the lazy stack holder (`PinnedElement` when pinned,
     /// or `element` otherwise).
     fn slot(&self) -> ElementId {
         self.pin.as_ref().map_or(self.element, |(id, _)| *id)
@@ -214,9 +216,18 @@ impl Mounting {
         let tree = &self.tree;
         let element = tree.with_transition(body.element, Transition::opacity());
         let pin = self.is_pinned(&item.key).then(|| {
-            let state = PinState::new(self.info.clone(), self.axis, true);
-            let state = Rc::new(RefCell::new(state));
-            let wrapper = tree.insert(PinnedHeaderElement { pin: state.clone() });
+            let state = Rc::new(RefCell::new(Pin {
+                info: self.info.clone(),
+                edges: match self.axis {
+                    Axis::Vertical => Edges::TOP,
+                    Axis::Horizontal => Edges::LEADING,
+                },
+                ..Pin::default()
+            }));
+            let wrapper = tree.insert(PinnedElement {
+                pin: state.clone(),
+                finds_room: false,
+            });
 
             tree.attach(wrapper, element);
 
@@ -1012,6 +1023,10 @@ impl ElementKind for LazyElement {
         "LazyStack"
     }
 
+    fn is_container(&self) -> bool {
+        true
+    }
+
     fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         let lazy = self.lazy.borrow();
         out.badges.stack = true;
@@ -1396,8 +1411,6 @@ impl ElementKind for LazyElement {
             }
         }
 
-        let bounds_origin = if vertical { bounds.y } else { bounds.x };
-
         if let Some(separator) = lazy.separator {
             place_separator(layout, separator, lazy.axis, bounds, lazy.alignment);
         }
@@ -1428,11 +1441,22 @@ impl ElementKind for LazyElement {
                     let mut state = pin.borrow_mut();
 
                     state.info = lazy.info.clone();
-                    state.axis = lazy.axis;
-                    state.pinned = true;
-                    state.header_origin = bounds_origin + placed.position;
-                    state.header_size = placed.size;
-                    state.section_end = bounds_origin + next_end;
+                    // Up to the next header.
+                    (state.frame, state.room) = if vertical {
+                        let y = bounds.y + placed.position;
+
+                        (
+                            Rect::new(bounds.x, y, cross, placed.size),
+                            Rect::new(bounds.x, y, cross, next_end - placed.position),
+                        )
+                    } else {
+                        let x = bounds.x + placed.position;
+
+                        (
+                            Rect::new(x, bounds.y, placed.size, cross),
+                            Rect::new(x, bounds.y, next_end - placed.position, cross),
+                        )
+                    };
                 }
             }
 

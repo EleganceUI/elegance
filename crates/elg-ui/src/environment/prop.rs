@@ -8,7 +8,7 @@ use crate::scroll::ScrollIndicators;
 use crate::styles::theme::{ColorScheme, Theme, ThemeColor};
 use crate::styles::tokens::{ShadowToken, TokenSet};
 use crate::text::font::{Font, Weight};
-use elg_geometry::{BorderWidth, CornerRadii, EdgeInsets, Rect, Size, Transform2D};
+use elg_geometry::{BorderWidth, CornerRadii, EdgeInsets, Edges, Rect, Size, Transform2D};
 use elg_paint::{
     AngularGradient, BackdropFill, Color, EllipticalGradient, LinearGradient, RadialGradient,
     Shadow, ShapeStyle, TextShadow, TextStroke, UnitPoint,
@@ -213,6 +213,7 @@ closure_props!(
     LiveRegion,
     UnitPoint,
     ScrollIndicators,
+    Edges,
 );
 
 /// A closure that returns anything that is text: `Text(move || if on { "on" } else { "off" })`.

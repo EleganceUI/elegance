@@ -172,6 +172,12 @@ pub trait ElementKind: Any {
         false
     }
 
+    /// Whether the element places any number of views by each other, as a stack does, however many it has now: what is
+    /// pinned in it stays in it.
+    fn is_container(&self) -> bool {
+        false
+    }
+
     /// Whether the text of the one child of this element flows and wraps with what is written around it
     /// where the element is in a `Text`, as that of a link does. Only for an element that draws nothing
     /// around its child, and gives it the size it is offered itself.
@@ -423,6 +429,8 @@ pub(crate) struct Content {
     pub(crate) owned: Option<elg_reactive::Scope>,
     /// Cached `content_offset` captured while `kind` is temporarily taken out of this slot.
     pub(crate) taken_offset: Point,
+    /// `ElementKind::is_container`, kept here where it can be asked while `kind` is taken out.
+    pub(crate) is_container: bool,
 }
 
 struct Slot {
@@ -612,6 +620,7 @@ impl Tree {
 
     fn insert(&mut self, kind: Box<dyn ElementKind>) -> ElementId {
         let content = Content {
+            is_container: kind.is_container(),
             kind: Some(kind),
             parent: None,
             children: Vec::new(),

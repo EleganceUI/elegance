@@ -119,6 +119,7 @@ fn members() -> View {
   In `elg!`: `.padding(16)`, `.padding(horizontal: 12, vertical: 8)`, `.padding(top: 4, leading: 8)`.
 - `.frame(width, height)` / `.frame_with(|f| ...)`: how large a view is, as [How Large a View Is](layout-and-navigation.md#how-large-a-view-is-frame) says.
   In `elg!`: `.frame(width: 240)`, `.frame(width: .fill, alignment: .leading)`, `.frame(height: .hug, max_height: 280)`.
+- `.pinned(.top)` / `.pinned(.bottom, inset: 8)`: stays in sight at an edge of the scroll view while the stack or `Section` that it is in is in sight. For a header, a sum below a list, or the first cell of a wide row. The rows of a lazy stack that do so are its `pinned_headers(|key| ...)`.
 - `.container_relative_frame(...)`: a share of the columns or rows of a scroll view or container.
 - `.aspect_ratio(ratio, mode)` / `.aspect_ratio_with(...)`: constrains width/height ratio (`ContentMode::Fit` or `Fill`).
 - `.safe_area_padding(...)` / `.ignores_safe_area(...)`: respects or extends past display safe area insets.

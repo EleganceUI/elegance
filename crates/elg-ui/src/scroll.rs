@@ -248,8 +248,11 @@ impl Aim {
     }
 }
 
-/// What a lazy list or pinned section header asks of the scroll view around it.
+/// What a lazy list or a pinned view asks of the scroll view around it.
 pub(crate) trait ScrollInfo {
+    /// The element of the scroll view.
+    fn id(&self) -> Option<ElementId>;
+
     /// What shows of the content, in the space that the content is laid out in.
     fn visible_rect(&self) -> Rect;
 
@@ -300,6 +303,10 @@ impl EnvironmentKey for ScrollInfoKey {
 }
 
 impl ScrollInfo for RefCell<ScrollState> {
+    fn id(&self) -> Option<ElementId> {
+        self.borrow().id
+    }
+
     /// What shows where the view is heading, so that what it glides over is made too.
     fn visible_rect(&self) -> Rect {
         let state = self.borrow();

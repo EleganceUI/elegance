@@ -5,16 +5,16 @@ mod common;
 
 use common::Window;
 use elg_animation::set_frame_time;
-use elg_geometry::{Axis, Point, Rect, Size};
+use elg_geometry::{Axis, Edges, Point, Rect, Size};
 use elg_paint::Color;
 use elg_platform::{GesturePhase, Modifiers, PointerButton, PointerSource};
 use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, Scene};
 use elg_ui::{
-    Button, DragAxis, DragGesture, EventExt, ForEach, HStack, ItemKey, LayoutExt, LazyHStack,
-    LazyVStack, Placement, PointerKind, Rectangle, ScrollAxes, ScrollEvent, ScrollMetrics,
-    ScrollPhase, ScrollPosition, ScrollSnapBehavior, ScrollView, Section, ShapeExt, StyleExt,
-    VStack, build_frame,
+    Button, DragAxis, DragGesture, EnvironmentExt, EventExt, ForEach, HStack, ItemKey, LayoutExt,
+    LazyHStack, LazyVStack, Placement, PointerKind, Rectangle, ScrollAxes, ScrollEvent,
+    ScrollMetrics, ScrollPhase, ScrollPosition, ScrollSnapBehavior, ScrollView, Section, ShapeExt,
+    StyleExt, VStack, build_frame,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -561,12 +561,12 @@ fn pinned_section_headers_pin_push_out_and_route_hits_at_drawn_position() {
     // Section A: height 200 (header 40 + 4 rows * 40). Section B: height 200 (header 40 + 160).
     let section_a = Section::new()
         .spacing(0.0)
-        .pinned_header(true)
         .header(
             Rectangle
                 .fill(RED)
                 .frame(200.0, 40.0)
-                .on_click(move |_| hc.set(hc.get() + 1)),
+                .on_click(move |_| hc.set(hc.get() + 1))
+                .pinned(Edges::TOP),
         )
         .child(
             Rectangle
@@ -576,8 +576,7 @@ fn pinned_section_headers_pin_push_out_and_route_hits_at_drawn_position() {
         );
     let section_b = Section::new()
         .spacing(0.0)
-        .pinned_header(true)
-        .header(Rectangle.fill(GREEN).frame(200.0, 40.0))
+        .header(Rectangle.fill(GREEN).frame(200.0, 40.0).pinned(Edges::TOP))
         .child(Rectangle.fill(BLUE).frame(200.0, 360.0));
     let content = VStack::new().spacing(0.0).child(section_a).child(section_b);
     let mut window = Window::sized(
@@ -656,14 +655,22 @@ fn horizontal_pinned_section_header_pins_to_leading_edge() {
     let sec1 = Section::new()
         .axis(Axis::Horizontal)
         .spacing(0.0)
-        .pinned_header(true)
-        .header(Rectangle.fill(RED).frame(40.0, 100.0))
+        .header(
+            Rectangle
+                .fill(RED)
+                .frame(40.0, 100.0)
+                .pinned(Edges::LEADING),
+        )
         .child(Rectangle.fill(GRAY).frame(200.0, 100.0));
     let sec2 = Section::new()
         .axis(Axis::Horizontal)
         .spacing(0.0)
-        .pinned_header(true)
-        .header(Rectangle.fill(GREEN).frame(40.0, 100.0))
+        .header(
+            Rectangle
+                .fill(GREEN)
+                .frame(40.0, 100.0)
+                .pinned(Edges::LEADING),
+        )
         .child(Rectangle.fill(BLUE).frame(200.0, 100.0));
     let content = HStack::new().spacing(0.0).child(sec1).child(sec2);
     let window = Window::sized(
@@ -1114,7 +1121,7 @@ fn axis_locked_drag_gesture_disambiguates_against_orthogonal_scroll_view() {
 }
 
 #[test]
-fn section_updates_pinned_header_state_in_place() {
+fn a_view_is_pinned_and_let_go_in_place() {
     set_frame_time(0.0);
 
     let _scope = elg_reactive::Scope::new();
@@ -1126,8 +1133,13 @@ fn section_updates_pinned_header_state_in_place() {
             .child(
                 Section::new()
                     .spacing(0.0)
-                    .pinned_header(pinned)
-                    .header(Rectangle.fill(RED).frame(200.0, 40.0))
+                    .header(Rectangle.fill(RED).frame(200.0, 40.0).pinned(move || {
+                        if pinned.get() {
+                            Edges::TOP
+                        } else {
+                            Edges::NONE
+                        }
+                    }))
                     .child(Rectangle.fill(GRAY).frame(200.0, 260.0)),
             )
             .child(Rectangle.fill(BLUE).frame(200.0, 200.0)),
@@ -1151,11 +1163,11 @@ fn section_updates_pinned_header_state_in_place() {
     let (scene, _) = paint_scene(&window, 200.0, 200.0);
     assert!(
         rects_of_color(&scene, RED)[0].y.abs() < 0.5,
-        "toggling pinned_header true pins header at 0pt, got {}",
+        "edges that are set later pin the header at 0pt, got {}",
         rects_of_color(&scene, RED)[0].y
     );
 
-    // Also verify `Section::update` in place via `ForEach` when `pinned_header` changes.
+    // The same where a row is made again with other edges.
     let items = State::new(vec![(1, false)]);
     let pos2 = ScrollPosition::new();
     let view2 = ScrollView::new(
@@ -1167,8 +1179,11 @@ fn section_updates_pinned_header_state_in_place() {
                 |&(_, is_pinned)| {
                     Section::new()
                         .spacing(0.0)
-                        .pinned_header(is_pinned)
-                        .header(Rectangle.fill(RED).frame(200.0, 40.0))
+                        .header(Rectangle.fill(RED).frame(200.0, 40.0).pinned(if is_pinned {
+                            Edges::TOP
+                        } else {
+                            Edges::NONE
+                        }))
                         .child(Rectangle.fill(GRAY).frame(200.0, 260.0))
                 },
             ))
@@ -1190,9 +1205,161 @@ fn section_updates_pinned_header_state_in_place() {
     let (scene, _) = paint_scene(&window2, 200.0, 200.0);
     assert!(
         rects_of_color(&scene, RED)[0].y.abs() < 0.5,
-        "ForEach in-place Section::update should pin header at 0pt, got {}",
+        "an update in place should pin the header at 0pt, got {}",
         rects_of_color(&scene, RED)[0].y
     );
 
     set_frame_time(0.0);
+}
+
+/// Where the red view is drawn.
+fn red(window: &Window, width: f32, height: f32) -> Rect {
+    let (scene, _) = paint_scene(window, width, height);
+
+    rects_of_color(&scene, RED)[0]
+}
+
+#[test]
+fn a_view_is_pinned_to_the_end_of_a_scroll_view_too() {
+    let position = ScrollPosition::new();
+    let clicks = Rc::new(Cell::new(0));
+    let counted = clicks.clone();
+    // 400 points of rows and then their sum, and after that something else.
+    let table = VStack::new()
+        .spacing(0.0)
+        .child(Rectangle.fill(GRAY).frame(100.0, 400.0))
+        .child(
+            Rectangle
+                .fill(RED)
+                .frame(100.0, 30.0)
+                .on_click(move |_| counted.set(counted.get() + 1))
+                .pinned(Edges::BOTTOM),
+        );
+    let mut window = Window::sized(
+        ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .child(table)
+                .child(Rectangle.fill(BLUE).frame(100.0, 300.0)),
+        )
+        .position(position.clone())
+        .frame(100.0, 200.0),
+        100.0,
+        200.0,
+    );
+
+    assert_eq!(red(&window, 100.0, 200.0).y, 170.0);
+
+    window.click(50.0, 180.0);
+    assert_eq!(clicks.get(), 1);
+
+    position.scroll_to_offset(Point::new(0.0, 100.0));
+    window.relayout();
+    assert_eq!(red(&window, 100.0, 200.0).y, 170.0);
+
+    // At its own place, it goes with the rest.
+    position.scroll_to_offset(Point::new(0.0, 300.0));
+    window.relayout();
+    assert_eq!(red(&window, 100.0, 200.0).y, 100.0);
+}
+
+#[test]
+fn a_view_stays_in_the_container_that_it_is_pinned_in() {
+    let position = ScrollPosition::new();
+    let rows = State::new(vec![0]);
+    let section = Section::new()
+        .spacing(0.0)
+        .header(Rectangle.fill(RED).frame(100.0, 20.0).pinned(Edges::TOP))
+        .child(ForEach::new(
+            rows,
+            |row| *row,
+            |_| Rectangle.fill(GRAY).frame(100.0, 200.0),
+        ));
+    let mut window = Window::sized(
+        ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .child(section)
+                .child(Rectangle.fill(BLUE).frame(100.0, 600.0)),
+        )
+        .position(position.clone())
+        .frame(100.0, 200.0),
+        100.0,
+        200.0,
+    );
+
+    position.scroll_to_offset(Point::new(0.0, 150.0));
+    window.relayout();
+    assert_eq!(red(&window, 100.0, 200.0).y, 0.0);
+
+    // Without rows, the header is all that there is of its section, and does not go on over what is below.
+    rows.set(Vec::new());
+    window.frame();
+    window.relayout();
+    position.scroll_to_offset(Point::new(0.0, 150.0));
+    window.relayout();
+    assert_eq!(red(&window, 100.0, 200.0).y, -150.0);
+}
+
+#[test]
+fn a_view_is_pinned_with_room_left_clear_and_at_two_edges_at_once() {
+    let position = ScrollPosition::new();
+    let inset = State::new(10.0);
+    // The corner of a table that scrolls both ways.
+    let mut window = Window::sized(
+        ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .alignment(elg_geometry::HorizontalAlignment::Leading)
+                .child(
+                    Rectangle
+                        .fill(RED)
+                        .frame(20.0, 20.0)
+                        .pinned_with(Edges::TOP | Edges::LEADING, |pin| {
+                            pin.inset(move || inset.get())
+                        }),
+                )
+                .child(Rectangle.fill(GRAY).frame(500.0, 500.0)),
+        )
+        .axes(ScrollAxes::Both)
+        .position(position.clone())
+        .frame(100.0, 100.0),
+        100.0,
+        100.0,
+    );
+
+    position.scroll_to_offset(Point::new(200.0, 100.0));
+    window.relayout();
+
+    let corner = red(&window, 100.0, 100.0);
+    assert_eq!((corner.x, corner.y), (10.0, 10.0));
+
+    inset.set(4.0);
+    window.frame();
+
+    let corner = red(&window, 100.0, 100.0);
+    assert_eq!((corner.x, corner.y), (4.0, 4.0));
+}
+
+#[test]
+fn the_leading_edge_is_the_right_one_from_right_to_left() {
+    let position = ScrollPosition::new();
+    let window = Window::sized(
+        ScrollView::new(
+            HStack::new()
+                .spacing(0.0)
+                .child(Rectangle.fill(RED).frame(30.0, 50.0).pinned(Edges::LEADING))
+                .child(Rectangle.fill(GRAY).frame(470.0, 50.0)),
+        )
+        .axes(ScrollAxes::Horizontal)
+        .position(position.clone())
+        .frame(100.0, 50.0)
+        .layout_direction(elg_geometry::LayoutDirection::RightToLeft),
+        100.0,
+        50.0,
+    );
+
+    position.scroll_to_offset(Point::new(200.0, 0.0));
+    window.relayout();
+    assert_eq!(red(&window, 100.0, 50.0).x, 70.0);
 }

@@ -230,6 +230,10 @@ impl ElementKind for ContainerElement {
         "Container"
     }
 
+    fn is_container(&self) -> bool {
+        true
+    }
+
     fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         out.name = self.host.inspect_name();
         self.host.inspect(out);

@@ -213,6 +213,7 @@ pub use layout::modifiers::{
     AspectRatioOptions, ContainerRelativeFrameOptions, ContentMode, LayoutAxes, LayoutChild,
     LayoutModifier, PaddingOptions,
 };
+pub use layout::pinned::PinnedOptions;
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position, aligned_position_in};
 pub use menus::menu::{
     AnyMenuStyle, ContextMenuOptions, DefaultMenuStyle, Menu, MenuConfiguration, MenuItem,
