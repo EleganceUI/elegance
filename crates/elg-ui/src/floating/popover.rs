@@ -29,6 +29,8 @@ pub struct PopoverOptions {
     pub frame: FrameOptions,
     /// Whether the content has space around it.
     pub padded: Prop<bool>,
+    /// What closes it, besides the app.
+    pub dismiss: FloatingDismiss,
     /// What it does as it comes and goes; unset, what the style says, and `PopupMotion::none()` for
     /// none whatever the style says.
     pub motion: Option<PopupMotion>,
@@ -48,6 +50,7 @@ impl Default for PopoverOptions {
             boundary: FloatingBoundary::default(),
             frame: FrameOptions::default(),
             padded: true.into_prop(),
+            dismiss: FloatingDismiss::default(),
             motion: None,
             style: None,
         }
@@ -215,6 +218,13 @@ impl PopoverOptions {
         self
     }
 
+    /// What closes it. Where a press outside does not, the rest of the window stays usable while it is open.
+    pub fn dismiss(mut self, dismiss: impl Into<FloatingDismiss>) -> Self {
+        self.dismiss = dismiss.into();
+
+        self
+    }
+
     /// What it does as it comes and goes.
     pub fn motion(mut self, motion: PopupMotion) -> Self {
         self.motion = Some(motion);
@@ -277,7 +287,7 @@ pub(crate) fn popover_near(
             placement: options.placement,
             at: options.at,
             boundary: options.boundary,
-            dismiss: FloatingDismiss::default(),
+            dismiss: options.dismiss,
             motion: options.motion,
         },
         FloatingKind {

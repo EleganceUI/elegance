@@ -197,6 +197,49 @@ fn what_floats_can_stay_when_its_view_goes_out_of_sight() {
 }
 
 #[test]
+fn a_popover_and_a_menu_close_by_what_they_say_and_leave_the_window_usable_when_a_press_does_not() {
+    let nothing = FloatingDismiss::NEVER;
+
+    for (dismiss, press_closes, escape_closes) in [
+        (FloatingDismiss::default(), true, true),
+        (nothing, false, false),
+        (nothing.outside_click(true), true, false),
+        (nothing.escape(true), false, true),
+    ] {
+        for is_menu in [false, true] {
+            let shown = State::new(true);
+            let presses = State::new(0);
+            let view = square().frame(20.0, 20.0);
+            let view = if is_menu {
+                view.menu_with(shown, copy, move |options| options.dismiss(dismiss))
+            } else {
+                view.popover_with(shown, copy, move |options| options.dismiss(dismiss))
+            };
+            let mut window = window(
+                VStack::new()
+                    .child(view)
+                    .child(crate::common::small_square().on_click(move |_| {
+                        presses.set(presses.peek() + 1);
+                    }))
+                    .frame(400.0, 300.0),
+            );
+            let says = format!("{dismiss:?}, menu: {is_menu}");
+
+            assert!(item(&window).is_some(), "{says}");
+            window.press(Key::Escape);
+            frame(&mut window);
+            assert_eq!(shown.get(), !escape_closes, "{says}");
+
+            shown.set(true);
+            frame(&mut window);
+            window.click(10.0, 290.0);
+            frame(&mut window);
+            assert_eq!(shown.get(), !press_closes, "{says}");
+        }
+    }
+}
+
+#[test]
 fn a_popover_stays_while_its_view_is_drawn_outside_of_what_is_pressed_around_it() {
     let stays = |clips: bool| {
         let (shown, down) = (State::new(true), State::new(0.0));

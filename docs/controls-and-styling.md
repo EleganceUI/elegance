@@ -150,7 +150,7 @@ TextArea("Message", draft)
 
 ## Menus & Custom Menu Items
 
-- **`.menu(open, menu)` / `.menu_with(..., |o| ...)`:** Shows a menu near any view while `open` is true, so a button, a shortcut or other code can open it. A press outside, Escape or choosing an item closes it. Takes `edge`, `alignment`, `overflow`, `spacing`, `offset`, `motion` and `style`, as in `.menu(open, menu, alignment: .end)`. To screen readers a `Button` with a menu is a popup button.
+- **`.menu(open, menu)` / `.menu_with(..., |o| ...)`:** Shows a menu near any view while `open` is true, so a button, a shortcut or other code can open it. A press outside, Escape or choosing an item closes it. Takes `edge`, `alignment`, `overflow`, `spacing`, `offset`, `dismiss`, `motion` and `style`, as in `.menu(open, menu, alignment: .end)`. To screen readers a `Button` with a menu is a popup button.
 
 ```rust
 use eleganceui::prelude::*;
@@ -186,7 +186,7 @@ Attach `.selection(binding)` (or `.selection_with(binding, |o| ...)`) to a `VSta
 
 ## Floating Overlays (`Popover`, `Sheet`, `Alert`, `Tooltip`)
 
-- **`.popover(shown, content)` / `.popover_with(..., |o| ...)`:** Anchored panel with placement edge, alignment, overflow behavior, motion, and per-instance `o.style(...)`.
+- **`.popover(shown, content)` / `.popover_with(..., |o| ...)`:** Anchored panel with placement edge, alignment, overflow behavior, motion, and per-instance `o.style(...)`. A press outside and Escape close it, and so does its view going out of sight; `dismiss` says otherwise, for a menu too: `dismiss: FloatingDismiss::default().outside_click(false)` keeps the rest of the window usable while it is open, and with `.never` only the app closes it.
 - **`.sheet(shown, content)` / `.sheet_with(..., |o| ...)`:** Window-modal dialog over a dimmed scrim with Escape/scrim dismissal and `o.style(...)`.
 - **How large they are:** a popover and a sheet take `width`, `min_width`, `max_width`, `height`, `min_height` and `max_height` for what they show, as `.frame` does: `.sheet(shown, content, width: 420, max_height: 500)`. The space that the style puts around it comes on top.
 - **`.alert(shown, title, message, actions)` / `.alert_with(..., |o| ...)`:** Confirmation/notice dialog with `AlertAction::new`, `cancel`, and `destructive` roles and `o.style(...)`.

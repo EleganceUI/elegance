@@ -111,6 +111,37 @@ impl Default for FloatingDismiss {
     }
 }
 
+#[crate::dot_helpers]
+impl FloatingDismiss {
+    /// Closed by nothing but the app.
+    pub const NEVER: Self = Self {
+        outside_click: false,
+        escape: false,
+        out_of_sight: false,
+    };
+
+    /// Whether a press outside closes it.
+    pub fn outside_click(mut self, closes: bool) -> Self {
+        self.outside_click = closes;
+
+        self
+    }
+
+    /// Whether Escape closes it.
+    pub fn escape(mut self, closes: bool) -> Self {
+        self.escape = closes;
+
+        self
+    }
+
+    /// Whether it closes once nothing of the view that it is near is in sight.
+    pub fn out_of_sight(mut self, closes: bool) -> Self {
+        self.out_of_sight = closes;
+
+        self
+    }
+}
+
 /// How floating content comes in and goes out: what it does, and how long it takes.
 #[derive(Clone)]
 pub struct PopupMotion {
@@ -310,9 +341,9 @@ impl FloatingOptions {
         self
     }
 
-    /// What dismisses it.
-    pub fn dismiss(mut self, dismiss: FloatingDismiss) -> Self {
-        self.dismiss = dismiss;
+    /// What closes it.
+    pub fn dismiss(mut self, dismiss: impl Into<FloatingDismiss>) -> Self {
+        self.dismiss = dismiss.into();
 
         self
     }

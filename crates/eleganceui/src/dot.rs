@@ -38,11 +38,11 @@ use elg_paint::{BlendMode, Color, ColorSpace, ShapeStyle, SpreadMode, UnitPoint}
 use elg_platform::{AccessRole, Key, LiveRegion, PointerButton, TitleBar};
 use elg_ui::{
     ColorScheme, ContentMode, CoordinateSpace, DragActivation, DragAxis, FloatingAlignment,
-    FloatingBoundary, FloatingEdge, FloatingOverflow, Font, GesturePriority, ImageInterpolation,
-    ImageRenderingMode, LayoutAxes, Length, MatchedGeometryProperties, PointerStyle, Prop,
-    ScrollAlignment, ScrollAxes, ScrollFit, ScrollIndicators, ScrollSnapBehavior, StrokePaintOrder,
-    TabPlacement, TextAlignment, ThemeBlur, ThemeColor, TruncationMode, Weight,
-    WindowControlsStyle,
+    FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOverflow, Font, GesturePriority,
+    ImageInterpolation, ImageRenderingMode, LayoutAxes, Length, MatchedGeometryProperties,
+    PointerStyle, Prop, ScrollAlignment, ScrollAxes, ScrollFit, ScrollIndicators,
+    ScrollSnapBehavior, StrokePaintOrder, TabPlacement, TextAlignment, ThemeBlur, ThemeColor,
+    TruncationMode, Weight, WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -417,7 +417,10 @@ dots! {
         ScrollIndicators => ScrollIndicators::Automatic,
     }
     always { ScrollIndicators => ScrollIndicators::Always }
-    never { ScrollIndicators => ScrollIndicators::Never }
+    never {
+        ScrollIndicators => ScrollIndicators::Never,
+        FloatingDismiss => FloatingDismiss::NEVER,
+    }
     immediate { DragActivation => DragActivation::Immediate }
     long_press { DragActivation => DragActivation::LongPress }
     traffic_lights { WindowControlsStyle => WindowControlsStyle::TrafficLights }
