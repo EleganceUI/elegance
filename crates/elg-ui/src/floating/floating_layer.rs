@@ -823,6 +823,18 @@ impl FloatingLayer {
         }
     }
 
+    /// The level of the first menu that a press outside closes, with those that are deeper.
+    fn first_level_closed_outside(&self) -> i32 {
+        self.0
+            .entries
+            .borrow()
+            .iter()
+            .filter(|entry| entry.dismiss.outside_click)
+            .filter_map(LayerEntry::menu_level)
+            .min()
+            .unwrap_or(0)
+    }
+
     fn is_menu(&self, token: u64) -> bool {
         self.0
             .entries
@@ -945,9 +957,10 @@ impl EventHandler for LayerHandler {
             return EventResult::consumed();
         }
 
-        // A press outside the menus closes all of them, not the one that is deepest.
+        // A press outside the menus closes all of them, not the one that is deepest, but for one that stays open on it.
         if self.layer.is_menu(index) {
-            self.layer.close_menus_from(0);
+            self.layer
+                .close_menus_from(self.layer.first_level_closed_outside());
         } else {
             self.layer.dismiss(index);
         }

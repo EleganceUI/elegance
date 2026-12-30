@@ -62,14 +62,13 @@ impl Run<'_> {
 
     /// Gives the platform the drag areas of windows whose window system tracks them ahead of time.
     pub(super) fn sync_drag_areas(&mut self) {
-        let modal = self.top_menu().is_some()
-            || self.live.iter().any(|live| {
-                !live.closed
-                    && live
-                        .popup
-                        .as_ref()
-                        .is_some_and(|popup| popup.dismiss.outside_click)
-            });
+        let modal = self.live.iter().any(|live| {
+            !live.closed
+                && live
+                    .popup
+                    .as_ref()
+                    .is_some_and(|popup| popup.dismiss.outside_click)
+        });
 
         for index in 0..self.live.len() {
             if self.live[index].closed || self.live[index].popup.is_some() {
