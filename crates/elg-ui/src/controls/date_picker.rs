@@ -228,7 +228,15 @@ impl<R: DateRange, F: Fn() -> R + 'static> IntoDateRangeBinding for F {
 pub struct DateBounds(Rc<dyn Fn() -> (Date, Date)>);
 
 impl DateBounds {
+    /// The first is after the last where the range has no days.
     fn ends_of(range: &impl RangeBounds<Date>) -> (Date, Date) {
+        // There is no day beyond those that the range leaves out.
+        if range.start_bound() == Bound::Excluded(&Date::MAX)
+            || range.end_bound() == Bound::Excluded(&Date::MIN)
+        {
+            return (Date::MAX, Date::MIN);
+        }
+
         let first = match range.start_bound() {
             Bound::Included(date) => *date,
             Bound::Excluded(date) => date.add_days(1),
@@ -254,11 +262,22 @@ impl DateBounds {
         (first..=last).contains(&date)
     }
 
-    /// The day that can be chosen which is the nearest to `date`.
+    /// Whether no day can be chosen. A tracked read.
+    pub(super) fn is_empty(&self) -> bool {
+        let (first, last) = self.ends();
+
+        first > last
+    }
+
+    /// The day that can be chosen which is the nearest to `date`, and `date` where none can. A tracked read.
     pub(super) fn nearest(&self, date: Date) -> Date {
         let (first, last) = self.ends();
 
-        date.min(last).max(first)
+        if first > last {
+            date
+        } else {
+            date.clamp(first, last)
+        }
     }
 }
 

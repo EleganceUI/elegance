@@ -12,6 +12,7 @@ use elg_ui::{
     EnvironmentExt, EventExt, ForEach, IntoView, LayoutExt, Prop, Text, VStack, View, ZStack,
     window_layer,
 };
+use std::ops::Bound;
 
 fn date(text: &str) -> Date {
     text.parse().unwrap()
@@ -395,6 +396,57 @@ fn a_calendar_takes_focus_once_and_not_when_what_the_view_before_it_reads_change
     read.set(1);
     window.step();
     assert_eq!(focused(&window), "Today");
+}
+
+#[test]
+fn the_months_end_with_the_first_and_the_last_day_there_is() {
+    let _clock = clock();
+    let first = State::new(Date::MIN);
+    let steps =
+        |window: &Window| ["Previous month", "Next month"].map(|label| is_enabled(window, label));
+    let shown = |day: Date| {
+        let picker = DatePicker::unlabeled(State::new(day)).range(move || first.get()..);
+
+        window(picker.style(CalendarDatePickerStyle))
+    };
+
+    assert_eq!(steps(&shown(Date::MIN)), [false, true]);
+    assert_eq!(steps(&shown(Date::MAX)), [true, false]);
+
+    // One day to choose in the next month is enough to go there.
+    let mut november = shown(date("9999-11-15"));
+
+    first.set(Date::MAX);
+    november.step();
+    assert_eq!(steps(&november), [false, true]);
+}
+
+#[test]
+fn a_range_without_days_offers_none_and_leads_to_no_month() {
+    let _clock = clock();
+    let day = date("2026-12-15");
+    let picker = || DatePicker::unlabeled(State::new(day));
+    let (first, last) = (date("2026-12-20"), date("2026-12-10"));
+
+    for picker in [
+        picker().range(..Date::MIN),
+        picker().range(Date::MIN..Date::MIN),
+        picker().range(move || (Bound::Excluded(Date::MAX), Bound::Unbounded)),
+        picker().range(move || first..=last),
+    ] {
+        let mut window = window(picker.style(CalendarDatePickerStyle));
+
+        assert_eq!(month(&window), "December 2026");
+        assert!(days(&window).iter().all(|day| day.info.disabled));
+
+        for label in ["Previous month", "Next month", "Previous year", "Next year"] {
+            assert!(!is_enabled(&window, label), "{label}");
+        }
+
+        assert!(window.focus_by_label("December 2026"));
+        window.press_key(Key::PageDown);
+        assert_eq!(month(&window), "December 2026");
+    }
 }
 
 #[test]

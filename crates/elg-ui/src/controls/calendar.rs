@@ -126,11 +126,13 @@ impl Calendar {
         format!("{} {}", current.month_name(), current.year())
     }
 
-    /// Goes to a day, or to the nearest that can be chosen.
+    /// Goes to a day, or to the nearest that can be chosen, if there is one.
     fn go(&self, date: Date) {
-        let nearest = untrack(|| self.picker.settings().range.nearest(date));
+        let range = untrack(|| self.picker.settings().range);
 
-        self.current.set(nearest);
+        if !untrack(|| range.is_empty()) {
+            self.current.set(untrack(|| range.nearest(date)));
+        }
     }
 
     /// The first and the last day that are marked: those that are chosen, or while a range has only one end, those that it
@@ -190,10 +192,10 @@ impl Calendar {
     fn has_month(&self, months: i32) -> bool {
         let (first, last) = self.picker.settings().range.ends();
         let shown = self.current.get().start_of_month();
-        let month = shown.add_months(months);
-
         // At the ends of the calendar, there is no month further on.
-        month != shown && month <= last && month.add_months(1) > first
+        let month = shown.add_months(months).start_of_month();
+
+        first <= last && month != shown && month <= last && month >= first.start_of_month()
     }
 
     /// Handles a key, and says whether it did.
