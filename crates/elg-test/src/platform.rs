@@ -308,6 +308,8 @@ pub struct Control {
     pub initial_text_scale: Cell<f32>,
     /// What a window made from now on reports of safe-area insets.
     pub initial_safe_area_insets: Cell<elg_geometry::SafeAreaInsets>,
+    /// Where a window made from now on reports the controls that the system draws over its content.
+    pub initial_system_controls: Cell<elg_geometry::Rect>,
     /// How often the screen of a window made from now on refreshes, thousandths of a hertz; none
     /// for the fake screen's own, which is very fast.
     pub initial_refresh_millihertz: Cell<Option<u32>>,
@@ -581,6 +583,8 @@ impl Platform for FakePlatform {
         log.text_scale.set(self.control.initial_text_scale.get());
         log.safe_area_insets
             .set(self.control.initial_safe_area_insets.get());
+        log.system_controls
+            .set(self.control.initial_system_controls.get());
         log.refresh_millihertz
             .set(self.control.initial_refresh_millihertz.get());
         log.has_frame_clock
