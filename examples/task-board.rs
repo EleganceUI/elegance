@@ -149,10 +149,10 @@ fn TaskCard(task: Task, tasks: State<Vec<Task>>) -> impl IntoView {
         .padding(12)
         .frame(width: .fill, alignment: .leading)
         .background_in(.surface_raised, RoundedRectangle(8))
-        .border_in(
+        .border(
             move || if targeted.get() { ThemeColor::Accent } else { ThemeColor::Outline },
             1.0,
-            RoundedRectangle(8),
+            shape: RoundedRectangle(8),
         )
         .opacity(move || if dragging.get() { 0.4 } else { 1.0 })
         .context_menu(move || {
@@ -214,10 +214,10 @@ fn Column(stage: Stage, tasks: State<Vec<Task>>) -> impl IntoView {
         .padding(12)
         .frame(width: .fill, height: .fill, alignment: .top_leading)
         .background_in(.surface, RoundedRectangle(12))
-        .border_in(
+        .border(
             move || if targeted.get() { ThemeColor::Accent } else { ThemeColor::Outline },
             1.0,
-            RoundedRectangle(12),
+            shape: RoundedRectangle(12),
         )
         .drop_destination_with(
             move |dropped: DraggedTask, _| {

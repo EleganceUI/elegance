@@ -5,7 +5,7 @@ use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::ext::BasicView;
 use crate::ext::ModifierFn;
 use crate::graphics::paint::{DisplayList, draw_bounds, is_clear};
-use crate::graphics::shapes::{IntoShape, Shape};
+use crate::graphics::shapes::{IntoShape, Shape, ShapeKind};
 use crate::layout::{Layout, aligned_position_in};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -379,11 +379,16 @@ impl<V: IntoView> IntoMask<ViewMask> for V {
     }
 }
 
-/// Options for a styled border on a view:
-/// `.border(.accent, 2, shape: RoundedRectangle(8), dash: [6.0, 4.0], cap: .round)` in `elg!`.
+/// Options for a border on a view:
+/// `.border(.accent, 2, shape: RoundedRectangle(8), dash: [6.0, 4.0], cap: .round)` or
+/// `.border(.outline, .hairline, edges: .bottom)` in `elg!`.
 #[derive(Clone)]
 pub struct BorderOptions {
     pub shape: Shape,
+    /// The sides that it is along, with the rounded corners at their ends. A shape that is a path has none, and its line
+    /// goes all around.
+    pub edges: Edges,
+    /// Its width is that of the border instead.
     pub style: Option<StrokeStyle>,
     pub cap: Option<LineCap>,
     pub join: Option<LineJoin>,
@@ -398,6 +403,7 @@ impl Default for BorderOptions {
     fn default() -> Self {
         Self {
             shape: Shape::rectangle(),
+            edges: Edges::ALL,
             style: None,
             cap: None,
             join: None,
@@ -414,6 +420,12 @@ impl Default for BorderOptions {
 impl BorderOptions {
     pub fn shape(mut self, shape: impl IntoShape) -> Self {
         self.shape = shape.into_shape();
+
+        self
+    }
+
+    pub fn edges(mut self, edges: impl Into<Edges>) -> Self {
+        self.edges = edges.into();
 
         self
     }
@@ -481,7 +493,7 @@ pub struct OutlineOptions {
     pub offset: Prop<f32>,
     /// Shape the outline follows (default: rectangle).
     pub shape: Shape,
-    /// Optional preset stroke style.
+    /// Its width is that of the outline instead.
     pub style: Option<StrokeStyle>,
     pub cap: Option<LineCap>,
     pub join: Option<LineJoin>,
@@ -570,13 +582,30 @@ impl OutlineOptions {
     }
 }
 
-pub(crate) fn build_border_shape(
+/// The line of a border around or along the edges of a view.
+pub(crate) fn border(
     paint: Prop<ShapeStyle>,
-    width: Option<Prop<BorderWidth>>,
-    base_style: Option<StrokeStyle>,
+    width: Prop<BorderWidth>,
     options: BorderOptions,
-) -> Shape {
-    let mut style = options.style.or(base_style).unwrap_or_default();
+) -> View {
+    let is_plain = options.style.is_none()
+        && options.cap.is_none()
+        && options.dash.is_none()
+        && options.double.is_none()
+        && options.alignment == StrokeAlignment::Inside
+        && *options.shape.kind() == ShapeKind::Rectangle;
+
+    // Straight and plain lines are drawn as rectangles, on whole pixels where they are a hairline.
+    if is_plain && options.edges != Edges::ALL {
+        return EdgeBorder {
+            edges: options.edges,
+            style: paint,
+            width,
+        }
+        .into_view();
+    }
+
+    let mut style = options.style.unwrap_or_default();
 
     if let Some(cap) = options.cap {
         style.cap = cap;
@@ -595,25 +624,26 @@ pub(crate) fn build_border_shape(
     }
     style.alignment = options.alignment;
 
-    let mut shape = options.shape.stroke_styled(paint, style);
+    let mut shape = options
+        .shape
+        .stroke_styled(paint, style)
+        .stroke_width(width)
+        .stroke_edges(options.edges);
 
-    if let Some(width) = width {
-        shape = shape.stroke_width(width);
-    }
     if let Some(phase) = options.dash_phase {
         shape = shape.dash_phase(phase);
     }
 
-    shape
+    shape.into_view()
 }
 
-pub(crate) fn build_outline_shape(
+/// The line of an outline, outside of a view.
+pub(crate) fn outline(
     paint: Prop<ShapeStyle>,
-    width: Option<Prop<BorderWidth>>,
-    base_style: Option<StrokeStyle>,
+    width: Prop<BorderWidth>,
     options: OutlineOptions,
-) -> Shape {
-    let mut style = options.style.or(base_style).unwrap_or_default();
+) -> View {
+    let mut style = options.style.unwrap_or_default();
 
     if let Some(cap) = options.cap {
         style.cap = cap;
@@ -632,16 +662,16 @@ pub(crate) fn build_outline_shape(
     }
     style.alignment = StrokeAlignment::Outside;
 
-    let mut shape = options.shape.stroke_styled(paint, style);
+    let mut shape = options
+        .shape
+        .stroke_styled(paint, style)
+        .stroke_width(width);
 
-    if let Some(width) = width {
-        shape = shape.stroke_width(width);
-    }
     if let Some(phase) = options.dash_phase {
         shape = shape.dash_phase(phase);
     }
 
-    shape.outset(options.offset)
+    shape.outset(options.offset).into_view()
 }
 
 /// How a backdrop blur adjusts what it blurs.
@@ -689,10 +719,10 @@ impl BackdropOptions {
     }
 }
 
-pub(crate) struct EdgeBorder {
-    pub(crate) edges: Edges,
-    pub(crate) style: Prop<ShapeStyle>,
-    pub(crate) width: Prop<BorderWidth>,
+struct EdgeBorder {
+    edges: Edges,
+    style: Prop<ShapeStyle>,
+    width: Prop<BorderWidth>,
 }
 
 impl IntoView for EdgeBorder {

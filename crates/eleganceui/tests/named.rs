@@ -204,6 +204,8 @@ fn shape_trim_stroke_presets_borders_and_outlines_work_in_elg() {
                 .frame(width: 40, height: 20)
             Text("Card")
                 .border(.accent, 2, shape: RoundedRectangle(8), dash: [6.0, 4.0], dash_phase: phase, cap: .round)
+                .border(.outline, .hairline, edges: .bottom)
+                .border(.outline, 2, edges: Edges::TOP | Edges::LEADING, corner_radius: 8, dash: [2.0, 2.0])
                 .outline(gradient, 2, offset: 4, corner_radius: 8, dash: [6.0, 4.0], dash_phase: phase)
         }
     };
@@ -222,7 +224,7 @@ fn responsive_layout_and_geometry_primitives_work_in_elg_dsl() {
             Rectangle()
                 .fill(.accent)
                 .frame(width: move || dynamic_w.get(), height: 24)
-                .corner_radii(top_left: 12, top_right: 12)
+                .corner_radius(12, bottom: 0, style: .continuous)
                 .on_geometry_change(.window, move |rect| observed.set(rect))
             Rectangle()
                 .fill(.secondary)

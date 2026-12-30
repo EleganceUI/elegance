@@ -1,15 +1,17 @@
 //! Tests for core visual primitives: gradient text, per-edge borders, 1-physical-pixel hairlines,
 //! continuous squircle corners, and pure-Rust SVG parsing and rendering.
 
-use elg_geometry::{BorderWidth, CornerRadii, CornerStyle, Edges, Point, ProposedSize, Rect, Size};
+use elg_geometry::{
+    BorderWidth, CornerRadii, CornerStyle, Edges, LineCap, Point, ProposedSize, Rect, Size,
+};
 use elg_paint::{Color, LinearGradient, RadialGradient, ShapeStyle, UnitPoint};
 use elg_reactive::State;
 use elg_render::display::{Command, GlyphRun, PathCommand, RectCommand};
 use elg_text::{FontDescription, FontLibrary, Weight};
 use elg_ui::{
-    ContentMode, EnvironmentValues, Fonts, FontsKey, ForegroundKey, Image, IntoView, LayoutExt,
-    Mount, Rectangle, Shape, ShapeExt, StyleExt, Svg, SvgDocument, Text, TextExt, TreeRef, VStack,
-    View,
+    BorderOptions, ContentMode, EnvironmentValues, Fonts, FontsKey, ForegroundKey, Image, IntoView,
+    LayoutExt, Mount, Rectangle, Shape, ShapeExt, StyleExt, Svg, SvgDocument, Text, TextExt,
+    TreeRef, VStack, View,
 };
 use std::sync::Arc;
 
@@ -196,7 +198,7 @@ fn border_edges_draws_only_selected_edges_without_corner_overlap() {
     let view = Rectangle
         .fill(Color::CLEAR)
         .frame(100.0, 60.0)
-        .border_edges(Edges::TOP | Edges::LEADING, red, 4.0);
+        .border_with(red, 4.0, |o| o.edges(Edges::TOP | Edges::LEADING));
 
     let cmds = paint_in(
         &view,
@@ -223,10 +225,11 @@ fn border_edges_draws_only_selected_edges_without_corner_overlap() {
 #[test]
 fn hairline_borders_resolve_to_one_physical_pixel_at_any_scale() {
     let blue = Color::rgb(0.0, 0.0, 1.0);
-    let view = Rectangle
-        .fill(Color::CLEAR)
-        .frame(80.0, 40.0)
-        .hairline_border_edges(Edges::BOTTOM, blue);
+    let view = Rectangle.fill(Color::CLEAR).frame(80.0, 40.0).border_with(
+        blue,
+        BorderWidth::Hairline,
+        |o| o.edges(Edges::BOTTOM),
+    );
 
     for scale in [1.0_f32, 1.5, 2.0, 3.0] {
         let cmds = paint_in(
@@ -255,11 +258,11 @@ fn hairline_borders_resolve_to_one_physical_pixel_at_any_scale() {
         );
     }
 
-    // Whole-box hairline_border on Shape / StyleExt also resolves to 1/scale.
+    // One around the whole box also resolves to 1/scale.
     let box_view = Rectangle
         .fill(Color::CLEAR)
         .frame(50.0, 50.0)
-        .hairline_border(blue);
+        .border(blue, BorderWidth::Hairline);
     for scale in [1.0_f32, 1.5, 2.0, 3.0] {
         let cmds = paint_in(
             &box_view,
@@ -281,11 +284,11 @@ fn hairline_borders_resolve_to_one_physical_pixel_at_any_scale() {
 fn border_edges_supports_gradients_and_updates_in_place() {
     let grad = LinearGradient::colors([Color::WHITE, Color::BLACK]);
     let width = State::new(BorderWidth::Hairline);
-    let view = Rectangle.fill(Color::CLEAR).frame(60.0, 30.0).border_edges(
-        Edges::BOTTOM,
-        grad.clone(),
-        width,
-    );
+    let view =
+        Rectangle
+            .fill(Color::CLEAR)
+            .frame(60.0, 30.0)
+            .border_with(grad.clone(), width, |o| o.edges(Edges::BOTTOM));
 
     let tree = TreeRef::new();
     let mounted = Mount::new(&tree, &view, EnvironmentValues::new());
@@ -318,6 +321,94 @@ fn border_edges_supports_gradients_and_updates_in_place() {
     assert!((r2.rect.height - 3.0).abs() < 1e-5);
 }
 
+/// Where the line of a border of 2 points is that a view of 100 by 60 has, as `options` say.
+fn line_of(options: impl FnOnce(BorderOptions) -> BorderOptions) -> (Rect, Vec<Rect>) {
+    let view =
+        Rectangle
+            .fill(Color::CLEAR)
+            .frame(100.0, 60.0)
+            .border_with(Color::BLACK, 2.0, options);
+    let cmds = paint_in(
+        &view,
+        ProposedSize::unspecified(),
+        1.0,
+        EnvironmentValues::new(),
+    );
+    let mut paths = Vec::new();
+
+    collect_paths(&cmds, &mut paths);
+    assert_eq!(paths.len(), 1);
+
+    let parts = paths[0].polygons.iter().map(|polygon| {
+        let xs = polygon.points.iter().map(|point| point.x);
+        let ys = polygon.points.iter().map(|point| point.y);
+        let (x, y) = (
+            xs.clone().fold(f32::MAX, f32::min),
+            ys.clone().fold(f32::MAX, f32::min),
+        );
+
+        Rect::new(
+            x,
+            y,
+            xs.fold(f32::MIN, f32::max) - x,
+            ys.fold(f32::MIN, f32::max) - y,
+        )
+    });
+
+    (paths[0].bounds, parts.collect())
+}
+
+fn assert_near(rect: Rect, expected: Rect) {
+    let off = [
+        rect.x - expected.x,
+        rect.y - expected.y,
+        rect.width - expected.width,
+        rect.height - expected.height,
+    ];
+
+    assert!(
+        // A curve is cut into pieces that are straight.
+        off.iter().all(|off| off.abs() < 0.25),
+        "{rect:?} is not {expected:?}"
+    );
+}
+
+#[test]
+fn a_border_on_some_edges_can_be_in_dashes() {
+    let (_, dashes) = line_of(|o| o.edges(Edges::BOTTOM).dash([10.0, 10.0]));
+
+    // It is as long as the edge, and the first dash starts at an end of it.
+    assert_eq!(dashes.len(), 5);
+    for dash in &dashes {
+        assert_near(*dash, Rect::new(dash.x, 58.0, 10.0, 2.0));
+    }
+
+    let ends = dashes.iter().map(|dash| dash.x).fold(f32::MAX, f32::min);
+
+    assert!(ends.abs() < 0.05 || (ends - 10.0).abs() < 0.05, "{ends}");
+}
+
+#[test]
+fn a_border_on_some_edges_goes_around_the_corners_at_their_ends() {
+    // Around the two corners at the top, and no further.
+    let (top, _) = line_of(|o| o.edges(Edges::TOP).corner_radius(12));
+
+    assert_near(top, Rect::new(0.0, 0.0, 100.0, 12.0));
+
+    // Edges next to each other are one line, with the corner between them, that is cut off square at sharp ends.
+    let (both, parts) = line_of(|o| o.edges(Edges::TOP | Edges::LEADING).cap(LineCap::Butt));
+
+    assert_near(both, Rect::new(0.0, 0.0, 100.0, 60.0));
+    assert!(parts.iter().any(|part| part.x < 0.05 && part.y < 0.05));
+
+    // Those across from each other are two.
+    let (_, parts) = line_of(|o| o.edges(Edges::VERTICAL).cap(LineCap::Butt));
+
+    assert_eq!(parts.len(), 2);
+    assert_near(parts[0], Rect::new(0.0, 0.0, 100.0, 2.0));
+    assert_near(parts[1], Rect::new(0.0, 58.0, 100.0, 2.0));
+}
+
 // ---------------------------------------------------------------------------
 // 3. Continuous corners (squircles)
 // ---------------------------------------------------------------------------
@@ -339,11 +430,11 @@ fn continuous_rounded_rectangle_renders_as_path_and_clips_as_path_mask() {
     collect_paths(&cmds, &mut paths);
     assert_eq!(paths.len(), 2, "fill path and hairline stroke path");
 
-    // Clipping with continuous_corner_radius emits a Layer with a path mask.
+    // Clipping to continuous corners emits a Layer with a path mask.
     let clipped = Rectangle
         .fill(Color::WHITE)
         .frame(80.0, 80.0)
-        .continuous_corner_radius(16.0);
+        .corner_radius_with(16.0, |o| o.style(CornerStyle::Continuous));
     let clip_cmds = paint_in(
         &clipped,
         ProposedSize::unspecified(),

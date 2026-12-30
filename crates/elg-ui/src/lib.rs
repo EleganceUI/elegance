@@ -172,7 +172,7 @@ pub use graphics::decoration::{
     BackdropOptions, BorderOptions, DecorationOptions, FillMask, IntoMask, OutlineOptions, ViewMask,
 };
 pub use graphics::effects::{
-    AnchorOptions, BlurOptions, ColorFilter, CornerRadiiOptions, Effects, FewerEffectsKey,
+    AnchorOptions, BlurOptions, ColorFilter, CornerRadiusOptions, Effects, FewerEffectsKey,
     HitTestTransformedKey, ShadowOptions,
 };
 pub use graphics::icon::{Icon, icon};

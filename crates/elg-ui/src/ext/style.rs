@@ -3,18 +3,18 @@
 use crate::environment::environment_ext::environment_value;
 use crate::ext::ModifierFn;
 use crate::graphics::decoration::{
-    BackdropOptions, BorderOptions, DecorationLayer, DecorationOptions, EdgeBorder, IntoMask,
-    OutlineOptions, build_border_shape, build_outline_shape, decoration,
+    BackdropOptions, BorderOptions, DecorationLayer, DecorationOptions, IntoMask, OutlineOptions,
+    border, decoration, outline,
 };
 use crate::graphics::effects::{
-    AnchorOptions, BlurOptions, ColorFilter, CornerRadiiOptions, Effects, HitTestTransformedKey,
+    AnchorOptions, BlurOptions, ColorFilter, CornerRadiusOptions, Effects, HitTestTransformedKey,
     ShadowOptions, effect,
 };
 use crate::graphics::shapes::{IntoShape, Shape};
 use crate::styles::redacted::{RedactedKey, RedactionStyleKey};
 use crate::styles::theme::TintKey;
-use crate::{IntoProp, IntoView, Number, Prop};
-use elg_geometry::{Alignment, BorderWidth, CornerRadii, Edges, StrokeStyle, Transform2D};
+use crate::{IntoProp, IntoView, Prop};
+use elg_geometry::{Alignment, BorderWidth, CornerRadii, Transform2D};
 use elg_paint::{BlendMode, Color, Shadow, ShapeStyle};
 
 /// Backgrounds, borders, overlays and masks; clipping, shadows, filters and transforms; and the tint and the
@@ -93,30 +93,15 @@ pub trait StyleExt<Out = Self>: Sized {
         self.add_style(decoration(view, DecorationLayer::InFront, alignment))
     }
 
-    /// A line of `width` inside the edge of this view (logical points or [`BorderWidth::Hairline`]).
+    /// A line of `width` inside the edges of this view (logical points or [`BorderWidth::Hairline`], which is one pixel).
     /// Accepts solid colours and gradients.
     fn border(self, style: impl IntoProp<ShapeStyle>, width: impl IntoProp<BorderWidth>) -> Out {
-        self.border_in(style, width, Shape::rectangle())
+        self.border_with(style, width, |options| options)
     }
 
-    /// A crisp 1-physical-pixel border inside the edge of this view.
-    fn hairline_border(self, style: impl IntoProp<ShapeStyle>) -> Out {
-        self.border(style, BorderWidth::Hairline)
-    }
-
-    /// A line of `width` inside the edge of `shape` over this view (logical points or
-    /// [`BorderWidth::Hairline`]).
-    fn border_in(
-        self,
-        style: impl IntoProp<ShapeStyle>,
-        width: impl IntoProp<BorderWidth>,
-        shape: impl IntoShape,
-    ) -> Out {
-        self.overlay(shape.into_shape().stroke_border(style, width))
-    }
-
-    /// A border configured with `options`:
-    /// `.border(.accent, 2, shape: RoundedRectangle(8), dash: [6.0, 4.0])` in `elg!`.
+    /// A border in a shape, along some edges, or in dashes, as `options` say:
+    /// `.border(.accent, 2, shape: RoundedRectangle(8), dash: [6.0, 4.0])` or
+    /// `.border(.outline, .hairline, edges: .bottom)` in `elg!`.
     fn border_with(
         self,
         style: impl IntoProp<ShapeStyle>,
@@ -124,38 +109,8 @@ pub trait StyleExt<Out = Self>: Sized {
         options: impl FnOnce(BorderOptions) -> BorderOptions,
     ) -> Out {
         let options = options(BorderOptions::default());
-        let border = build_border_shape(style.into_prop(), Some(width.into_prop()), None, options);
 
-        self.overlay(border)
-    }
-
-    /// A styled border (dashed, dotted, double, etc.) inside the edge of this view.
-    fn border_styled(self, style: impl IntoProp<ShapeStyle>, stroke: StrokeStyle) -> Out {
-        self.border_styled_in(style, stroke, Shape::rectangle())
-    }
-
-    /// A styled border inside the edge of `shape` over this view.
-    fn border_styled_in(
-        self,
-        style: impl IntoProp<ShapeStyle>,
-        stroke: StrokeStyle,
-        shape: impl IntoShape,
-    ) -> Out {
-        self.overlay(shape.into_shape().stroke_border_styled(style, stroke))
-    }
-
-    /// A styled border configured with `options`:
-    /// `.border_styled(.accent, StrokeStyle::dashed(2.0, 6.0, 4.0), corner_radius: 8)` in `elg!`.
-    fn border_styled_with(
-        self,
-        style: impl IntoProp<ShapeStyle>,
-        stroke: StrokeStyle,
-        options: impl FnOnce(BorderOptions) -> BorderOptions,
-    ) -> Out {
-        let options = options(BorderOptions::default());
-        let border = build_border_shape(style.into_prop(), None, Some(stroke), options);
-
-        self.overlay(border)
+        self.overlay(border(style.into_prop(), width.into_prop(), options))
     }
 
     /// An outline of `width` drawn outside this view's bounds without shifting layout.
@@ -172,61 +127,12 @@ pub trait StyleExt<Out = Self>: Sized {
         options: impl FnOnce(OutlineOptions) -> OutlineOptions,
     ) -> Out {
         let options = options(OutlineOptions::default());
-        let ring = build_outline_shape(style.into_prop(), Some(width.into_prop()), None, options);
 
         self.add_style(decoration(
-            ring,
+            outline(style.into_prop(), width.into_prop(), options),
             DecorationLayer::Outline,
             Alignment::CENTER,
         ))
-    }
-
-    /// A styled outline drawn outside this view's bounds without shifting layout.
-    fn outline_styled(self, style: impl IntoProp<ShapeStyle>, stroke: StrokeStyle) -> Out {
-        self.outline_styled_with(style, stroke, |options| options)
-    }
-
-    /// A styled outline configured with `options`:
-    /// `.outline_styled(.accent, StrokeStyle::dashed(2.0, 6.0, 4.0), offset: 4)` in `elg!`.
-    fn outline_styled_with(
-        self,
-        style: impl IntoProp<ShapeStyle>,
-        stroke: StrokeStyle,
-        options: impl FnOnce(OutlineOptions) -> OutlineOptions,
-    ) -> Out {
-        let options = options(OutlineOptions::default());
-        let ring = build_outline_shape(style.into_prop(), None, Some(stroke), options);
-
-        self.add_style(decoration(
-            ring,
-            DecorationLayer::Outline,
-            Alignment::CENTER,
-        ))
-    }
-
-    /// Draws borders along the selected `edges` inside this view's bounds without overlapping at
-    /// corners. Supports solid colours, gradients, and [`BorderWidth::Hairline`] (1 physical pixel).
-    fn border_edges(
-        self,
-        edges: impl Into<Edges>,
-        style: impl IntoProp<ShapeStyle>,
-        width: impl IntoProp<BorderWidth>,
-    ) -> Out {
-        self.overlay(EdgeBorder {
-            edges: edges.into(),
-            style: style.into_prop(),
-            width: width.into_prop(),
-        })
-    }
-
-    /// Draws crisp 1-physical-pixel hairline borders along the selected `edges` inside this view's
-    /// bounds.
-    fn hairline_border_edges(
-        self,
-        edges: impl Into<Edges>,
-        style: impl IntoProp<ShapeStyle>,
-    ) -> Out {
-        self.border_edges(edges, style, BorderWidth::Hairline)
     }
 
     /// Shows this view only where `mask` is opaque. A view is sized to this one and centred; a
@@ -298,33 +204,25 @@ pub trait StyleExt<Out = Self>: Sized {
         self.clip_shape(crate::graphics::shapes::Rectangle)
     }
 
-    /// Clips to a rounded rectangle with a uniform radius, per-corner [`CornerRadii`], or a
-    /// reactive prop producing either.
+    /// Clips to a rounded rectangle with the same radius for every corner or one for each ([`CornerRadii`]).
     fn corner_radius(self, radii: impl IntoProp<CornerRadii>) -> Out {
+        self.corner_radius_with(radii, |options| options)
+    }
+
+    /// Clips to a rounded rectangle, with other radii for some corners or another curve, as `options` say:
+    /// `.corner_radius(12, bottom: 0)` or `.corner_radius(12, style: .continuous)` in `elg!`.
+    fn corner_radius_with(
+        self,
+        radii: impl IntoProp<CornerRadii>,
+        options: impl FnOnce(CornerRadiusOptions) -> CornerRadiusOptions,
+    ) -> Out {
+        let options = options(CornerRadiusOptions::default());
+
         self.add_style(effect(Effects {
-            corner_radii: Some(radii.into_prop()),
+            corner_style: options.style,
+            corner_radii: Some(options.over(radii.into_prop())),
             ..Effects::default()
         }))
-    }
-
-    /// Clips to a rounded rectangle with per-corner radii (or a uniform radius / reactive prop).
-    fn corner_radii(self, radii: impl IntoProp<CornerRadii>) -> Out {
-        self.corner_radius(radii)
-    }
-
-    /// Clips to a rounded rectangle with the corners that `options` round:
-    /// `.corner_radii(top_left: 12, top_right: 12)`.
-    fn corner_radii_with(
-        self,
-        options: impl FnOnce(CornerRadiiOptions) -> CornerRadiiOptions,
-    ) -> Out {
-        self.corner_radius(options(CornerRadiiOptions::default()).into_prop())
-    }
-
-    /// Clips to a rounded rectangle with continuous (squircle) corner smoothing.
-    fn continuous_corner_radius(self, radius: impl Number) -> Out {
-        let radius = radius.to_f32();
-        self.clip_shape(Shape::continuous_rounded_rectangle(radius))
     }
 
     /// Takes hits where `shape`, which fills the view's bounds, is instead of where the content

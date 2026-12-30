@@ -492,11 +492,9 @@ fn corners_that_change_in_an_animation_glide() {
 #[test]
 fn a_border_on_one_edge_glides_to_its_width() {
     let heights = draws_on_the_way(|on| {
-        square().border_edges(
-            Edges::BOTTOM,
-            Color::BLACK,
-            Prop::from_fn(move || if on.get() { 9.0 } else { 1.0 }),
-        )
+        let width = Prop::from_fn(move || if on.get() { 9.0 } else { 1.0 });
+
+        square().border_with(Color::BLACK, width, |o| o.edges(Edges::BOTTOM))
     })
     .map(|commands| match commands.last() {
         Some(Command::Rect(rect)) => rect.rect.height,
