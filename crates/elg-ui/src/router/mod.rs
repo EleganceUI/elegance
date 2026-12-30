@@ -22,5 +22,5 @@ pub use routable::{
 };
 pub use slot::Slot;
 pub(crate) use target::RouteTarget;
-pub use url_path::{MAX_PATH_SEGMENTS, MAX_QUERY_PARAMS, MAX_URL_LENGTH, UrlPath};
+pub use url_path::{IntoQueryValues, MAX_PATH_SEGMENTS, MAX_QUERY_PARAMS, MAX_URL_LENGTH, UrlPath};
 pub use view::Router;

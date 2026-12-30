@@ -751,7 +751,7 @@ fn query_updates_update_active_view_in_place_without_remounting_or_polluting_bac
 
     // replace_query updates in place without adding a Back entry.
     nav.replace_query("q", "elegance");
-    nav.replace_query_all("tag", ["ui", "gpu"]);
+    nav.replace_query("tag", ["ui", "gpu"]);
     host.frame();
 
     let labels = find_text_labels(&host.tree, host.root());
@@ -776,11 +776,22 @@ fn query_updates_update_active_view_in_place_without_remounting_or_polluting_bac
     assert!(nav.can_go_back());
     assert_eq!(nav.query("q").as_deref(), Some("router"));
 
-    // remove_query removes the key in place.
-    nav.remove_query("tag");
+    // No value removes the key in place.
+    nav.replace_query("tag", None);
     host.frame();
     assert!(nav.query_all("tag").is_empty());
     assert!(labels_contain(&host, "search-local=123"));
+
+    // Several values and none can be pushed as well.
+    nav.push_query("tag", vec!["a".to_owned(), "b".to_owned()]);
+    assert_eq!(nav.query_all("tag"), vec!["a", "b"]);
+    nav.push_query("tag", None);
+    assert!(nav.query_all("tag").is_empty());
+    nav.back();
+    assert_eq!(nav.query_all("tag"), vec!["a", "b"]);
+    nav.back();
+    assert!(nav.query_all("tag").is_empty());
+    assert_eq!(nav.query("q").as_deref(), Some("router"));
 }
 
 fn labels_contain(host: &TestHost, expected: &str) -> bool {

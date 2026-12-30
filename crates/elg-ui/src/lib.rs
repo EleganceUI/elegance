@@ -226,10 +226,11 @@ pub use menus::menu_bar_style::{
 };
 pub use menus::menu_picker::MenuPickerStyle;
 pub use router::{
-    DeepLinkChannel, DeepLinkKey, GuardHandle, LayoutLayer, LayoutStack, MAX_PATH_SEGMENTS,
-    MAX_QUERY_PARAMS, MAX_URL_LENGTH, NavigateAnswer, NavigateRequest, NavigationDirection,
-    NavigationGuard, Navigator, OpenInNewWindowHandler, OpenInNewWindowKey, Routable, RouteParam,
-    RouteRestParam, Router, RouterKey, Slot, UntypedRoute, UrlPath, route_helpers,
+    DeepLinkChannel, DeepLinkKey, GuardHandle, IntoQueryValues, LayoutLayer, LayoutStack,
+    MAX_PATH_SEGMENTS, MAX_QUERY_PARAMS, MAX_URL_LENGTH, NavigateAnswer, NavigateRequest,
+    NavigationDirection, NavigationGuard, Navigator, OpenInNewWindowHandler, OpenInNewWindowKey,
+    Routable, RouteParam, RouteRestParam, Router, RouterKey, Slot, UntypedRoute, UrlPath,
+    route_helpers,
 };
 pub use scroll::{
     ScrollAxes, ScrollFit, ScrollMetrics, ScrollPhase, ScrollPosition, ScrollSnapBehavior,

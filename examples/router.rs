@@ -449,11 +449,8 @@ fn ProjectsPage(q: String) -> impl IntoView {
     let apply_query = move || {
         let value = query_text.get();
         let trimmed = value.trim();
-        if trimmed.is_empty() {
-            nav_search.remove_query("q");
-        } else {
-            nav_search.replace_query("q", trimmed);
-        }
+
+        nav_search.replace_query("q", (!trimmed.is_empty()).then(|| trimmed.to_owned()));
     };
 
     elg! {
@@ -473,7 +470,7 @@ fn ProjectsPage(q: String) -> impl IntoView {
                 if has_query {
                     Button("Clear", move || {
                         query_text.set(String::new());
-                        nav_clear.remove_query("q");
+                        nav_clear.replace_query("q", None);
                     })
                     .style(BorderedButtonStyle)
                 }

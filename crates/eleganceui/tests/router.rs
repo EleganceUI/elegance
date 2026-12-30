@@ -423,7 +423,7 @@ fn derive_route_mounts_in_zero_boilerplate_router_with_stacked_layouts_and_reset
     let nav = c.last_nav.borrow().clone().unwrap();
 
     nav.replace_query("q", "second");
-    nav.replace_query_all("tag", ["x", "y"]);
+    nav.replace_query("tag", ["x", "y"]);
     step_frame(&tree, root);
 
     let labels = labels_of(&tree, root);
