@@ -442,9 +442,9 @@ fn a_window_puts_text_on_the_clipboard_and_reads_it_and_a_failure_is_not_fatal()
         })
         .with_input(move |window, event| {
             if matches!(event, InputEvent::Key { .. }) {
-                window.set_clipboard_text("first");
-                window.set_clipboard_text("copied");
-                reads.borrow_mut().push(window.clipboard_text());
+                window.clipboard().set_text("first");
+                window.clipboard().set_text("copied");
+                reads.borrow_mut().push(window.clipboard().text());
                 sender(Event::Wake);
             }
 

@@ -1,5 +1,6 @@
 //! What an app gives for a window, and what it holds to act on one.
 
+use crate::clipboard::WindowClipboard;
 use crate::facts::WindowFacts;
 use crate::fullscreen::WindowFullscreen;
 use crate::popup::{PopupRequests, WindowPopups};
@@ -10,7 +11,7 @@ use elg_platform::{InputEvent, TitleBar, WindowMaterial};
 use elg_reactive::{State, without_scope};
 use elg_render::display::Scene;
 use elg_render::{Callback, WindowPresentation};
-use elg_ui::Fonts;
+use elg_ui::{ClipboardHandle, Fonts};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -755,115 +756,18 @@ impl WindowHandle {
         self.ask_text_input(TextInputRequest::Area { area, cursor });
     }
 
-    /// Puts `text` on the system clipboard. Does nothing for a window that has closed; if the
-    /// platform cannot, a warning is logged.
-    pub fn set_clipboard_text(&self, text: &str) {
-        let Some(clipboard) = self.clipboard() else {
-            return;
-        };
+    /// The system clipboard, as views have it from [`ClipboardKey`](elg_ui::ClipboardKey). It reads nothing and writes
+    /// nowhere once the window has closed. What the platform cannot do logs a warning.
+    pub fn clipboard(&self) -> ClipboardHandle {
+        let handle = ClipboardHandle::new();
 
-        if let Err(error) = clipboard.set_text(text) {
-            elg_core::log_warning(&format!("could not copy to the clipboard: {error}"));
-        }
+        handle.connect(Rc::new(WindowClipboard::new(self.clone())));
+
+        handle
     }
 
-    /// The text on the system clipboard. None for a window that has closed, where there is no
-    /// clipboard or no text on it, or when the platform cannot read it, which logs a warning.
-    pub fn clipboard_text(&self) -> Option<String> {
-        match self.clipboard()?.text() {
-            Ok(text) => text,
-            Err(error) => {
-                elg_core::log_warning(&format!("could not read the clipboard: {error}"));
-
-                None
-            }
-        }
-    }
-
-    /// Puts `html` on the system clipboard, optionally alongside a plain-text fallback `alt_text`.
-    /// Does nothing for a window that has closed; logs a warning if unsupported or if writing fails.
-    pub fn set_clipboard_html(&self, html: &str, alt_text: Option<&str>) {
-        let Some(clipboard) = self.clipboard() else {
-            return;
-        };
-
-        if let Err(error) = clipboard.set_html(html, alt_text) {
-            elg_core::log_warning(&format!("could not copy HTML to the clipboard: {error}"));
-        }
-    }
-
-    /// The HTML fragment on the system clipboard, if any.
-    pub fn clipboard_html(&self) -> Option<String> {
-        match self.clipboard()?.html() {
-            Ok(html) => html,
-            Err(error) => {
-                elg_core::log_warning(&format!("could not read HTML from the clipboard: {error}"));
-
-                None
-            }
-        }
-    }
-
-    /// Puts an RGBA `image` on the system clipboard. Does nothing for a window that has closed;
-    /// logs a warning if unsupported or if writing fails.
-    pub fn set_clipboard_image(&self, image: &elg_platform::ClipboardImage) {
-        let Some(clipboard) = self.clipboard() else {
-            return;
-        };
-
-        if let Err(error) = clipboard.set_image(image) {
-            elg_core::log_warning(&format!("could not copy image to the clipboard: {error}"));
-        }
-    }
-
-    /// The RGBA image on the system clipboard, if any.
-    pub fn clipboard_image(&self) -> Option<elg_platform::ClipboardImage> {
-        match self.clipboard()?.image() {
-            Ok(image) => image,
-            Err(error) => {
-                elg_core::log_warning(&format!("could not read image from the clipboard: {error}"));
-
-                None
-            }
-        }
-    }
-
-    /// Puts a list of file `paths` on the system clipboard. Does nothing for a window that has
-    /// closed; logs a warning if unsupported or if writing fails.
-    pub fn set_clipboard_files(&self, paths: &[std::path::PathBuf]) {
-        let Some(clipboard) = self.clipboard() else {
-            return;
-        };
-
-        if let Err(error) = clipboard.set_files(paths) {
-            elg_core::log_warning(&format!("could not copy files to the clipboard: {error}"));
-        }
-    }
-
-    /// The list of file paths on the system clipboard, if any.
-    pub fn clipboard_files(&self) -> Option<Vec<std::path::PathBuf>> {
-        match self.clipboard()?.files() {
-            Ok(files) => files,
-            Err(error) => {
-                elg_core::log_warning(&format!("could not read files from the clipboard: {error}"));
-
-                None
-            }
-        }
-    }
-
-    /// Clears the system clipboard. Does nothing for a window that has closed.
-    pub fn clear_clipboard(&self) {
-        let Some(clipboard) = self.clipboard() else {
-            return;
-        };
-
-        if let Err(error) = clipboard.clear() {
-            elg_core::log_warning(&format!("could not clear the clipboard: {error}"));
-        }
-    }
-
-    fn clipboard(&self) -> Option<Rc<dyn elg_platform::Clipboard>> {
+    /// The clipboard of the platform, while the window is open.
+    pub(crate) fn platform_clipboard(&self) -> Option<Rc<dyn elg_platform::Clipboard>> {
         let state = self.state.as_ref().filter(|state| state.open.peek())?;
 
         state.clipboard.borrow().clone()
