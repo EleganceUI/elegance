@@ -553,6 +553,24 @@ fn a_date_picker_takes_a_day_or_an_option_of_one_with_a_range_of_days() {
 }
 
 #[test]
+fn a_date_range_picker_takes_a_range_a_pair_or_an_option_of_one() {
+    let stay = State::new(None::<std::ops::RangeInclusive<Date>>);
+    let sprint = State::new((Date::today(), Date::today().add_days(13)));
+    let view = elg! {
+        VStack(alignment: .leading, spacing: 8) {
+            DateRangePicker("Stay", stay, range: Date::today().., placeholder: "Any time")
+            DateRangePicker("Sprint", sprint, first_weekday: .sunday)
+                .format(|first, last| format!("{first} to {last}"))
+            DateRangePicker(stay).style(CalendarDatePickerStyle)
+            DateRangePicker("Shown", move || Some(sprint.get())).disabled(true)
+        }
+    };
+    let (width, height) = size_of(view.into_view());
+
+    assert!(width > 0.0 && height > 250.0, "({width}, {height})");
+}
+
+#[test]
 fn accessibility_live_region_supports_leading_dot_and_reactive_values_in_elg() {
     let mode = State::new(LiveRegion::Polite);
     let urgent = State::new(false);

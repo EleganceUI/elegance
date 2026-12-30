@@ -290,6 +290,7 @@ fn PickersTab() -> impl IntoView {
     let opaque = State::new(Color::rgb(0.92, 0.36, 0.24));
     let start = State::new(Date::today());
     let due = State::new(None::<Date>);
+    let stay = State::new(Some(Date::today()..=Date::today().add_days(6)));
 
     let range_text = Computed::new(move || {
         let r = price.get();
@@ -360,11 +361,15 @@ fn PickersTab() -> impl IntoView {
                 Separator()
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("DatePicker").font(.headline)
+                    Text("DatePicker and DateRangePicker").font(.headline)
                     DatePicker("Start", start).frame(width: 300)
                     DatePicker("Due, not before the start", due, range: move || start.get()..)
                         .frame(width: 300)
-                    DatePicker(start).style(CalendarDatePickerStyle)
+                    DateRangePicker("Stay", stay, range: Date::today()..).frame(width: 300)
+                    HStack(alignment: .top, spacing: 32) {
+                        DatePicker(start).style(CalendarDatePickerStyle)
+                        DateRangePicker(stay).style(CalendarDatePickerStyle)
+                    }
                 }
             }
             .padding(20)

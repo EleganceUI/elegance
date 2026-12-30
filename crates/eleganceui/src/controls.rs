@@ -16,15 +16,15 @@ use elg_ui::GpuImageView;
 use elg_ui::GraphicsContext;
 use elg_ui::{
     AnimationValue, BasicView, CameraView, Capsule, Checkbox, Circle, ColorPicker, ComboBox,
-    CubicKeyframe, DatePicker, DisclosureGroup, GridItem, HGrid, HSplitView, HStack, Image,
-    IntoBinding, IntoDateBinding, IntoItemKey, IntoLabel, IntoNumberBinding,
-    IntoNumberRangeBinding, IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack,
-    LinearKeyframe, Link, LinkStyle, Menu, MenuBarView, MenuItem, MoveKeyframe, Number,
-    NumberInput, PhaseAnimator, Picker, Progress, Prop, RangeSlider, Routable, Router, ScrollView,
-    Separator, Slider, Slot, SpringKeyframe, Stepper, Submenu, Tab, TabBar, TabItem, TabView,
-    Table, TableColumn, TextArea, TextField, TimelineContext, TimelineView, Toggle, UrlPath, VGrid,
-    VSplitView, ValueKeyframeAnimator, VideoControls, VideoFeedView, VideoView, View,
-    WindowControls, canvas, keyframe_tracks_from_views,
+    CubicKeyframe, DatePicker, DateRangePicker, DisclosureGroup, GridItem, HGrid, HSplitView,
+    HStack, Image, IntoBinding, IntoDateBinding, IntoDateRangeBinding, IntoItemKey, IntoLabel,
+    IntoNumberBinding, IntoNumberRangeBinding, IntoProp, IntoView, KeyframeTrack, Label,
+    LazyHStack, LazyVStack, LinearKeyframe, Link, LinkStyle, Menu, MenuBarView, MenuItem,
+    MoveKeyframe, Number, NumberInput, PhaseAnimator, Picker, Progress, Prop, RangeSlider,
+    Routable, Router, ScrollView, Separator, Slider, Slot, SpringKeyframe, Stepper, Submenu, Tab,
+    TabBar, TabItem, TabView, Table, TableColumn, TextArea, TextField, TimelineContext,
+    TimelineView, Toggle, UrlPath, VGrid, VSplitView, ValueKeyframeAnimator, VideoControls,
+    VideoFeedView, VideoView, View, WindowControls, canvas, keyframe_tracks_from_views,
 };
 
 /// `WindowControls()` of the DSL: the buttons of a custom title bar, with the options of the
@@ -780,6 +780,23 @@ impl<L: IntoLabel, D: IntoDateBinding> ElgNew<(L, D)> for DatePicker {
 
     fn elg_new((label, selection): (L, D)) -> DatePicker {
         DatePicker::new(label, selection)
+    }
+}
+
+/// `DateRangePicker(days)` and `DateRangePicker("Label", days)` of the DSL.
+impl<D: IntoDateRangeBinding> ElgNew<(D,)> for DateRangePicker {
+    type Out = DateRangePicker;
+
+    fn elg_new((selection,): (D,)) -> DateRangePicker {
+        DateRangePicker::unlabeled(selection)
+    }
+}
+
+impl<L: IntoLabel, D: IntoDateRangeBinding> ElgNew<(L, D)> for DateRangePicker {
+    type Out = DateRangePicker;
+
+    fn elg_new((label, selection): (L, D)) -> DateRangePicker {
+        DateRangePicker::new(label, selection)
     }
 }
 

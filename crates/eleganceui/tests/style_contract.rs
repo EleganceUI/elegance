@@ -98,8 +98,10 @@ impl DatePickerStyle for CustomDatePickerStyle {
         self.0.set(true);
         let _ = (
             cfg.date(),
+            cfg.days(),
             cfg.text(),
             cfg.is_optional(),
+            cfg.is_range(),
             cfg.offers(Date::MIN),
             cfg.first_weekday(),
             cfg.is_open(),

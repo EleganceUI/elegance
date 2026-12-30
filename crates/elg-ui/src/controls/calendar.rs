@@ -14,6 +14,7 @@ use crate::events::focus::{FocusKey, FocusManager};
 use crate::events::target::EventBinding;
 use crate::events::{EventHandler, EventResult, KeyEvent, KeyKind};
 use crate::ext::{EventExt, LayoutExt, StyleExt, TextExt};
+use crate::graphics::canvas::canvas;
 use crate::graphics::image::Image;
 use crate::graphics::paint::DisplayList;
 use crate::graphics::shapes::Shape;
@@ -27,10 +28,10 @@ use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::update::watch_owned_children;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::Date;
-use elg_geometry::{Point, ProposedSize, Rect, Size, VerticalAlignment};
+use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size, VerticalAlignment};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::Key;
-use elg_reactive::{State, effect, untrack};
+use elg_reactive::{State, batch, effect, untrack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -70,6 +71,10 @@ struct Calendar {
     picker: DatePickerConfiguration,
     /// The day that the keys are at. The month that is shown is the one it is in.
     current: State<Date>,
+    /// The end of a range that was chosen first, until the other is.
+    begun: State<Option<Date>>,
+    /// The other end that it would have, which is the day that the pointer or the keys went to last.
+    reached: State<Option<Date>>,
     /// The day it was when the calendar appeared.
     today: Date,
     environment: EnvironmentValues,
@@ -78,25 +83,29 @@ struct Calendar {
 impl Calendar {
     fn new(picker: DatePickerConfiguration, environment: &EnvironmentValues) -> Self {
         let today = Date::today();
-        let chosen = untrack(|| picker.date());
-        let start = untrack(|| picker.settings().range.nearest(chosen.unwrap_or(today)));
+        let chosen = untrack(|| picker.chosen());
+        let first = chosen.map_or(today, |(first, _)| first);
+        let start = untrack(|| picker.settings().range.nearest(first));
         let current = State::new(start);
         let (follows, last) = (picker.clone(), Cell::new(chosen));
 
         // What an app chooses is shown, and the month that the user went to stays when anything else changes.
         effect(move || {
-            let chosen = follows.date();
+            let chosen = follows.chosen();
 
             if last.replace(chosen) != chosen
-                && let Some(chosen) = chosen
+                && let Some((first, last)) = chosen
+                && !(first..=last).contains(&current.peek())
             {
-                current.set(chosen);
+                current.set(first);
             }
         });
 
         Self {
             picker,
             current,
+            begun: State::new(None),
+            reached: State::new(None),
             today,
             environment: environment.clone(),
         }
@@ -122,6 +131,59 @@ impl Calendar {
         let nearest = untrack(|| self.picker.settings().range.nearest(date));
 
         self.current.set(nearest);
+    }
+
+    /// The first and the last day that are marked: those that are chosen, or while a range has only one end, those that it
+    /// would have. A tracked read.
+    fn marked(&self) -> Option<(Date, Date)> {
+        let Some(begun) = self.begun.get() else {
+            return self.picker.chosen();
+        };
+        let other = self.reached.get().unwrap_or(begun);
+
+        Some((begun.min(other), begun.max(other)))
+    }
+
+    /// Whether a day is one of the two that a range has as its ends, or the one that is chosen. A tracked read.
+    fn is_end(&self, date: Date) -> bool {
+        self.marked()
+            .is_some_and(|(first, last)| date == first || date == last)
+    }
+
+    /// Chooses a day: at once, or as an end of a range.
+    fn choose(&self, date: Date) {
+        let (is_range, can_choose) = untrack(|| {
+            let picker = &self.picker;
+
+            (
+                picker.is_range(),
+                picker.is_enabled() && picker.offers(date),
+            )
+        });
+
+        if !is_range {
+            self.picker.select(Some(date));
+        } else if can_choose {
+            batch(|| {
+                self.current.set(date);
+                self.reached.set(None);
+
+                match self.begun.peek() {
+                    Some(begun) => {
+                        self.begun.set(None);
+                        self.picker.select_days(begun.min(date)..=begun.max(date));
+                    }
+                    None => self.begun.set(Some(date)),
+                }
+            });
+        }
+    }
+
+    /// Goes on with a range that has only one end, to the day that the pointer or the keys are at.
+    fn reach(&self, date: Date) {
+        if self.begun.peek().is_some() {
+            self.reached.set(Some(date));
+        }
     }
 
     /// Whether there is a day to choose in the month that is `months` from the one shown. A tracked read.
@@ -158,7 +220,13 @@ impl Calendar {
             Key::Home => week(),
             Key::End => week().add_days(6),
             Key::Enter | Key::Space => {
-                self.picker.select(Some(current));
+                self.choose(current);
+
+                return true;
+            }
+            Key::Escape if self.begun.peek().is_some() => {
+                self.begun.set(None);
+                self.reached.set(None);
 
                 return true;
             }
@@ -166,6 +234,7 @@ impl Calendar {
         };
 
         self.go(next);
+        self.reach(self.current.peek());
 
         true
     }
@@ -263,14 +332,22 @@ impl Calendar {
     fn days(&self, spacing: f32, takes_focus: bool) -> View {
         let shows_current = State::new(false);
         let elements: DayElements = Rc::new(RefCell::new(vec![None; DAYS]));
+        let is_range = untrack(|| self.picker.is_range());
         let weeks = (0..DAYS).step_by(7).map(|first| {
             let days = (first..first + 7).map(|index| self.day(index, shows_current, &elements));
+            let week = HStack::new().spacing(spacing).children(days).into_view();
 
-            HStack::new().spacing(spacing).children(days)
+            if is_range {
+                week.background_view(self.band(first, spacing))
+            } else {
+                week
+            }
         });
+        let reached = self.reached;
+        let weeks = VStack::new().spacing(spacing).children(weeks).into_view();
 
         View::new(DaysNode {
-            content: VStack::new().spacing(spacing).children(weeks).into_view(),
+            content: weeks.on_pointer_leave(move || reached.set(None)),
             calendar: self.clone(),
             elements,
             shows_current,
@@ -278,26 +355,69 @@ impl Calendar {
         })
     }
 
+    /// What joins the days of a range in the week that begins `first` days after the first one shown.
+    fn band(&self, first: usize, spacing: f32) -> View {
+        let calendar = self.clone();
+        let radius = length_here("classic.radius.date_picker.day");
+
+        canvas(move |context| {
+            let Some((begin, end)) = calendar.marked().filter(|(begin, end)| begin != end) else {
+                return;
+            };
+            let week = calendar.first().add_days(first as i32);
+            let (from, to) = (begin.days_since(week).max(0), end.days_since(week).min(6));
+
+            if from > to {
+                return;
+            }
+
+            let environment = &calendar.environment;
+            let size = context.size();
+            let width = (to - from) as f32 * (size.height + spacing) + size.height;
+            let left = from as f32 * (size.height + spacing);
+            let x = if environment.get::<LayoutDirectionKey>().is_rtl() {
+                size.width - left - width
+            } else {
+                left
+            };
+            let color = if calendar.picker.is_enabled() {
+                environment.get::<TintKey>()
+            } else {
+                environment.color(ThemeColor::Tertiary)
+            };
+
+            context.fill_rounded_rect(
+                Rect::new(x, 0.0, width, size.height),
+                CornerRadii::all(radius),
+                color.with_opacity(0.16),
+            );
+        })
+    }
+
     /// The day that is `index` days after the first one shown.
     fn day(&self, index: usize, shows_current: State<bool>, elements: &DayElements) -> View {
         let calendar = self.clone();
         let date = move || calendar.first().add_days(index as i32);
-        let (choose, offered, chosen) = (
-            self.picker.clone(),
-            self.picker.clone(),
-            self.picker.clone(),
+        let (choose, reach, offered) = (self.clone(), self.clone(), self.picker.clone());
+        let (ends, marked) = (self.clone(), self.clone());
+        let (of_text, of_choose, of_reach, of_offered, of_ends, of_marked, of_label) = (
+            date.clone(),
+            date.clone(),
+            date.clone(),
+            date.clone(),
+            date.clone(),
+            date.clone(),
+            date.clone(),
         );
-        let (of_text, of_choose, of_offered, of_chosen, of_label) = (
-            date.clone(),
-            date.clone(),
-            date.clone(),
-            date.clone(),
-            date.clone(),
-        );
-        let is_chosen: Rc<dyn Fn() -> bool> = Rc::new(move || chosen.date() == Some(of_chosen()));
+        let is_marked: Rc<dyn Fn() -> bool> = Rc::new(move || {
+            marked
+                .marked()
+                .is_some_and(|(first, last)| (first..=last).contains(&of_marked()))
+        });
         let current = self.current;
         let style = DayStyle {
-            is_chosen: is_chosen.clone(),
+            is_chosen: Rc::new(move || ends.is_end(of_ends())),
+            is_marked: is_marked.clone(),
             is_today: {
                 let (date, today) = (date.clone(), self.today);
 
@@ -313,13 +433,14 @@ impl Calendar {
         let button = View::new(DayNode {
             button: Button::new(
                 Text::new(Prop::from_fn(move || of_text().day().to_string())),
-                move || choose.select(Some(untrack(&of_choose))),
+                move || choose.choose(untrack(&of_choose)),
             )
             .style(style)
             .into_view(),
             index,
             elements: elements.clone(),
         })
+        .on_pointer_enter(move || reach.reach(untrack(&of_reach)))
         .disabled(Prop::from_fn(move || !offered.offers(of_offered())))
         .focusable(false);
 
@@ -328,7 +449,7 @@ impl Calendar {
             AccessibilitySpec {
                 role: Some(AccessRole::ListBoxOption),
                 label: Some(Prop::from_fn(move || long_text(of_label()))),
-                selected: Some(is_chosen),
+                selected: Some(is_marked),
                 ..AccessibilitySpec::default()
             },
         )
@@ -582,9 +703,11 @@ impl ButtonStyle for StepButtonStyle {
     }
 }
 
-/// A day: filled while it is chosen, in the tint where it is today, and faint outside of the month.
+/// A day: filled while it is chosen or an end of a range, in the tint where it is today, and faint outside of the month.
 struct DayStyle {
     is_chosen: Rc<dyn Fn() -> bool>,
+    /// It is chosen, or between the ends of a range.
+    is_marked: Rc<dyn Fn() -> bool>,
     is_today: Rc<dyn Fn() -> bool>,
     is_in_month: Rc<dyn Fn() -> bool>,
     /// The keys are at it.
@@ -607,8 +730,9 @@ impl ButtonStyle for DayStyle {
             )
         });
         let state = button.clone();
-        let (is_chosen, is_today, is_in_month) = (
+        let (is_chosen, is_marked, is_today, is_in_month) = (
             self.is_chosen.clone(),
+            self.is_marked.clone(),
             self.is_today.clone(),
             self.is_in_month.clone(),
         );
@@ -616,7 +740,12 @@ impl ButtonStyle for DayStyle {
             if is_chosen() {
                 environment.color(ThemeColor::OnAccent)
             } else if !state.is_enabled() || !is_in_month() {
-                environment.color(ThemeColor::Tertiary)
+                // Enough to be read on the band of a range.
+                environment.color(if state.is_enabled() && is_marked() {
+                    ThemeColor::Secondary
+                } else {
+                    ThemeColor::Tertiary
+                })
             } else if is_today() {
                 environment.get::<TintKey>()
             } else {

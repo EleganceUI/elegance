@@ -1,4 +1,4 @@
-//! Choosing a day: a button with the day on it that opens a calendar, or the calendar itself.
+//! Choosing a day or a range of days: a button with them on it that opens a calendar, or the calendar itself.
 
 use crate::controls::button::{BorderedButtonStyle, Button, IntoLabel, PlainButtonStyle};
 use crate::controls::calendar::{CalendarNode, calendar_width, day_font};
@@ -61,37 +61,123 @@ impl DateValue for Option<Date> {
     }
 }
 
-/// A binding whose type is not known any more.
-trait Dates {
-    fn read(&self) -> Option<Date>;
-    fn write(&self, date: Option<Date>);
+/// What a [`DateRangePicker`] can edit: the first and the last day as a `RangeInclusive` or a pair, or an `Option` of them,
+/// which can be cleared.
+pub trait DateRange: Clone + 'static {
+    /// Whether there can be no days.
+    const IS_OPTIONAL: bool;
+
+    /// The first and the last day.
+    fn ends(&self) -> Option<(Date, Date)>;
+
+    /// What holds these days, if it can.
+    fn from_ends(ends: Option<(Date, Date)>) -> Option<Self>;
 }
 
-impl<T: DateValue> Dates for Binding<T> {
-    fn read(&self) -> Option<Date> {
-        self.get().date()
+impl DateRange for RangeInclusive<Date> {
+    const IS_OPTIONAL: bool = false;
+
+    fn ends(&self) -> Option<(Date, Date)> {
+        Some((*self.start(), *self.end()))
     }
 
-    fn write(&self, date: Option<Date>) {
-        if let Some(value) = T::from_date(date) {
-            self.set(value);
+    fn from_ends(ends: Option<(Date, Date)>) -> Option<Self> {
+        ends.map(|(first, last)| first..=last)
+    }
+}
+
+impl DateRange for (Date, Date) {
+    const IS_OPTIONAL: bool = false;
+
+    fn ends(&self) -> Option<(Date, Date)> {
+        Some(*self)
+    }
+
+    fn from_ends(ends: Option<(Date, Date)>) -> Option<Self> {
+        ends
+    }
+}
+
+impl<R: DateRange> DateRange for Option<R> {
+    const IS_OPTIONAL: bool = true;
+
+    fn ends(&self) -> Option<(Date, Date)> {
+        self.as_ref().and_then(R::ends)
+    }
+
+    fn from_ends(ends: Option<(Date, Date)>) -> Option<Self> {
+        Some(R::from_ends(ends))
+    }
+}
+
+/// A binding whose type is not known any more, of the first and the last day.
+trait Days {
+    fn read(&self) -> Option<(Date, Date)>;
+    fn write(&self, days: Option<(Date, Date)>);
+}
+
+struct OneDay<T: 'static>(Binding<T>);
+
+impl<T: DateValue> Days for OneDay<T> {
+    fn read(&self) -> Option<(Date, Date)> {
+        self.0.get().date().map(|date| (date, date))
+    }
+
+    fn write(&self, days: Option<(Date, Date)>) {
+        if let Some(value) = T::from_date(days.map(|(first, _)| first)) {
+            self.0.set(value);
         }
     }
+}
+
+struct RangeOfDays<R: 'static>(Binding<R>);
+
+impl<R: DateRange> Days for RangeOfDays<R> {
+    fn read(&self) -> Option<(Date, Date)> {
+        // One that ends before it begins has no days.
+        self.0.get().ends().filter(|(first, last)| first <= last)
+    }
+
+    fn write(&self, days: Option<(Date, Date)>) {
+        if let Some(value) = R::from_ends(days) {
+            self.0.set(value);
+        }
+    }
+}
+
+/// The days that a control edits.
+#[derive(Clone)]
+struct DateSelection {
+    days: Rc<dyn Days>,
+    is_optional: bool,
+    is_range: bool,
 }
 
 /// The day that a control edits, whether there can be none or not.
 #[derive(Clone)]
-pub struct DateBinding {
-    dates: Rc<dyn Dates>,
-    is_optional: bool,
-}
+pub struct DateBinding(DateSelection);
 
 impl DateBinding {
     fn new<T: DateValue>(binding: Binding<T>) -> Self {
-        Self {
-            dates: Rc::new(binding),
+        Self(DateSelection {
+            days: Rc::new(OneDay(binding)),
             is_optional: T::IS_OPTIONAL,
-        }
+            is_range: false,
+        })
+    }
+}
+
+/// The first and the last day that a control edits, whether there can be none or not.
+#[derive(Clone)]
+pub struct DateRangeBinding(DateSelection);
+
+impl DateRangeBinding {
+    fn new<R: DateRange>(binding: Binding<R>) -> Self {
+        Self(DateSelection {
+            days: Rc::new(RangeOfDays(binding)),
+            is_optional: R::IS_OPTIONAL,
+            is_range: true,
+        })
     }
 }
 
@@ -101,11 +187,23 @@ pub trait IntoDateBinding {
     fn into_date_binding(self) -> DateBinding;
 }
 
+/// What a [`DateRangePicker`] takes: a state or a binding of a [`DateRange`], such as `State<Option<RangeInclusive<Date>>>`,
+/// or a computed one or a closure, which it only shows.
+pub trait IntoDateRangeBinding {
+    fn into_date_range_binding(self) -> DateRangeBinding;
+}
+
 macro_rules! date_bindings {
     ($($holder:ident: $($bound:ident)*),*) => {$(
         impl<T: DateValue + $($bound)*> IntoDateBinding for $holder<T> {
             fn into_date_binding(self) -> DateBinding {
                 DateBinding::new(IntoBinding::<T>::into_binding(self))
+            }
+        }
+
+        impl<R: DateRange + $($bound)*> IntoDateRangeBinding for $holder<R> {
+            fn into_date_range_binding(self) -> DateRangeBinding {
+                DateRangeBinding::new(IntoBinding::<R>::into_binding(self))
             }
         }
     )*};
@@ -116,6 +214,12 @@ date_bindings!(State: PartialEq, Binding:, Computed:);
 impl<T: DateValue, F: Fn() -> T + 'static> IntoDateBinding for F {
     fn into_date_binding(self) -> DateBinding {
         DateBinding::new(self.into_binding())
+    }
+}
+
+impl<R: DateRange, F: Fn() -> R + 'static> IntoDateRangeBinding for F {
+    fn into_date_range_binding(self) -> DateRangeBinding {
+        DateRangeBinding::new(self.into_binding())
     }
 }
 
@@ -158,7 +262,7 @@ impl DateBounds {
     }
 }
 
-/// What can say which days a [`DatePicker`] offers: a range of dates such as `today..`, or a closure that returns one and
+/// What can say which days a [`DatePicker`] or a [`DateRangePicker`] offers: a range of dates such as `today..`, or a closure that returns one and
 /// follows the state it reads.
 pub trait IntoDateBounds {
     fn into_date_bounds(self) -> DateBounds;
@@ -194,11 +298,28 @@ impl<R: RangeBounds<Date>, F: Fn() -> R + 'static> IntoDateBounds for F {
 /// What an app says about a date picker, but for its label and style.
 #[derive(Clone)]
 pub(super) struct DatePickerSettings {
-    selection: DateBinding,
+    selection: DateSelection,
     pub(super) range: DateBounds,
     first_weekday: Weekday,
-    format: Rc<dyn Fn(Date) -> String>,
+    /// Of the first and the last day.
+    format: Rc<dyn Fn(Date, Date) -> String>,
     placeholder: Prop<String>,
+}
+
+impl DatePickerSettings {
+    fn new(
+        selection: DateSelection,
+        format: impl Fn(Date, Date) -> String + 'static,
+        placeholder: &str,
+    ) -> Self {
+        Self {
+            selection,
+            range: (..).into_date_bounds(),
+            first_weekday: Weekday::Monday,
+            format: Rc::new(format),
+            placeholder: Prop::Value(placeholder.to_owned()),
+        }
+    }
 }
 
 struct DatePickerShared {
@@ -208,7 +329,7 @@ struct DatePickerShared {
     label_slot: Option<ViewSlot>,
 }
 
-/// What a [`DatePickerStyle`] draws a date picker from.
+/// What a [`DatePickerStyle`] draws a [`DatePicker`] or a [`DateRangePicker`] from.
 #[derive(Clone)]
 pub struct DatePickerConfiguration {
     shared: Rc<DatePickerShared>,
@@ -228,17 +349,27 @@ impl DatePickerConfiguration {
         self.shared.label_slot.as_ref().map(ViewSlot::view)
     }
 
-    /// The day that is chosen. A tracked read.
+    /// The day that is chosen, which is the first where it is a range. A tracked read.
     pub fn date(&self) -> Option<Date> {
-        self.settings().selection.dates.read()
+        self.chosen().map(|(first, _)| first)
     }
 
-    /// The day that is chosen as text, or the placeholder where there is none. A tracked read.
+    /// The days that are chosen, from the first to the last: just the one where it is not a range. A tracked read.
+    pub fn days(&self) -> Option<RangeInclusive<Date>> {
+        self.chosen().map(|(first, last)| first..=last)
+    }
+
+    /// The first and the last day that are chosen. A tracked read.
+    pub(super) fn chosen(&self) -> Option<(Date, Date)> {
+        self.settings().selection.days.read()
+    }
+
+    /// What is chosen as text, or the placeholder where there is nothing. A tracked read.
     pub fn text(&self) -> String {
         let settings = self.settings();
 
-        match settings.selection.dates.read() {
-            Some(date) => (settings.format)(date),
+        match settings.selection.days.read() {
+            Some((first, last)) => (settings.format)(first, last),
             None => {
                 let environment = self.shared.environment.borrow().clone();
 
@@ -248,16 +379,34 @@ impl DatePickerConfiguration {
     }
 
     /// Chooses a day, or none, and closes the calendar if it is in a popover. A day that is not offered is left out, as is
-    /// none where there has to be one.
+    /// none where there has to be one. Where it is a range, the day is all of it.
     pub fn select(&self, date: Option<Date>) {
+        self.choose(date.map(|date| (date, date)));
+    }
+
+    /// Chooses the days from the first to the last, as [`select`](Self::select) does one: `today.add_days(-6)..=today`.
+    /// Where it is not a range, that is the first of them.
+    pub fn select_days(&self, days: RangeInclusive<Date>) {
+        let (first, last) = days.into_inner();
+
+        if first <= last {
+            let is_range = untrack(|| self.is_range());
+
+            self.choose(Some((first, if is_range { last } else { first })));
+        }
+    }
+
+    fn choose(&self, days: Option<(Date, Date)>) {
         let settings = untrack(|| self.settings());
-        let is_offered = match date {
-            Some(date) => untrack(|| settings.range.contains(date)),
+        let is_offered = match days {
+            Some((first, last)) => {
+                untrack(|| settings.range.contains(first) && settings.range.contains(last))
+            }
             None => settings.selection.is_optional,
         };
 
         if is_offered && untrack(|| self.is_enabled()) {
-            settings.selection.dates.write(date);
+            settings.selection.days.write(days);
             self.open.set(false);
         }
     }
@@ -267,9 +416,14 @@ impl DatePickerConfiguration {
         self.settings().range.contains(date)
     }
 
-    /// Whether there can be no day, so that it can be cleared. A tracked read.
+    /// Whether there can be nothing chosen, so that it can be cleared. A tracked read.
     pub fn is_optional(&self) -> bool {
         self.settings().selection.is_optional
+    }
+
+    /// Whether it is a range of days that is chosen, as in a [`DateRangePicker`]. A tracked read.
+    pub fn is_range(&self) -> bool {
+        self.settings().selection.is_range
     }
 
     /// The day that weeks begin on. A tracked read.
@@ -305,6 +459,8 @@ impl DatePickerConfiguration {
 
     /// The month with the day that is chosen, to choose one from. The arrow keys go from day to day, Page Up and Page Down
     /// from month to month, and with Shift from year to year.
+    ///
+    /// A range is chosen by its two ends, in either order, and Escape gives up one that has only the first.
     pub fn calendar(&self) -> View {
         View::new(CalendarNode {
             picker: self.clone(),
@@ -313,7 +469,7 @@ impl DatePickerConfiguration {
     }
 }
 
-/// How a date picker looks.
+/// How a [`DatePicker`] and a [`DateRangePicker`] look.
 pub trait DatePickerStyle: 'static {
     fn make_body(&self, picker: DatePickerConfiguration) -> View;
 }
@@ -329,88 +485,127 @@ crate::environment::define_style_key! {
 }
 
 /// Chooses a day: `DatePicker("Due", due)` for a `State<Date>`, or a `State<Option<Date>>`, which can be cleared.
-pub struct DatePicker {
-    label: Option<View>,
-    settings: DatePickerSettings,
-    style: Option<AnyDatePickerStyle>,
-}
+pub struct DatePicker(DatePickerNode);
+
+/// Chooses a range of days by its first and its last: `DateRangePicker("Stay", stay)` for a
+/// `State<RangeInclusive<Date>>` or a `State<(Date, Date)>`, or for a state of an `Option` of them, which can be cleared.
+///
+/// It looks as the [`DatePickerStyle`] says, as a [`DatePicker`] does.
+pub struct DateRangePicker(DatePickerNode);
 
 #[crate::dot_helpers]
 impl DatePicker {
     pub fn new(label: impl IntoLabel, selection: impl IntoDateBinding) -> Self {
-        Self {
-            label: Some(label.into_label()),
-            ..Self::unlabeled(selection)
-        }
+        Self::unlabeled(selection).labeled(label)
     }
 
     pub fn unlabeled(selection: impl IntoDateBinding) -> Self {
-        Self {
-            label: None,
-            settings: DatePickerSettings {
-                selection: selection.into_date_binding(),
-                range: (..).into_date_bounds(),
-                first_weekday: Weekday::Monday,
-                format: Rc::new(short_text),
-                placeholder: Prop::Value("No date".to_owned()),
-            },
-            style: None,
-        }
-    }
-
-    /// The days that can be chosen: a range such as `Date::today()..`, or a closure that returns one. All of them unless
-    /// set.
-    pub fn range(mut self, range: impl IntoDateBounds) -> Self {
-        self.settings.range = range.into_date_bounds();
-
-        self
-    }
-
-    /// The day that weeks begin on: Monday unless set.
-    pub fn first_weekday(mut self, weekday: impl Into<Weekday>) -> Self {
-        self.settings.first_weekday = weekday.into();
-
-        self
+        Self(DatePickerNode::new(DatePickerSettings::new(
+            selection.into_date_binding().0,
+            |date, _| short_text(date),
+            "No date",
+        )))
     }
 
     /// How the day is written on the button: `30 Dec 2026` unless set.
     pub fn format(mut self, format: impl Fn(Date) -> String + 'static) -> Self {
-        self.settings.format = Rc::new(format);
-
-        self
-    }
-
-    /// What the button says where there is no day.
-    pub fn placeholder(mut self, placeholder: impl IntoProp<String>) -> Self {
-        self.settings.placeholder = placeholder.into_prop();
-
-        self
-    }
-
-    /// Overrides the style of this date picker.
-    pub fn style(mut self, style: impl DatePickerStyle) -> Self {
-        self.style = Some(AnyDatePickerStyle::new(style));
+        self.0.settings.format = Rc::new(move |date, _| format(date));
 
         self
     }
 }
 
-impl IntoView for DatePicker {
-    fn into_view(self) -> View {
-        View::new(DatePickerNode {
-            label: self.label,
-            settings: self.settings,
-            style: self.style,
-        })
+#[crate::dot_helpers]
+impl DateRangePicker {
+    pub fn new(label: impl IntoLabel, selection: impl IntoDateRangeBinding) -> Self {
+        Self::unlabeled(selection).labeled(label)
+    }
+
+    pub fn unlabeled(selection: impl IntoDateRangeBinding) -> Self {
+        Self(DatePickerNode::new(DatePickerSettings::new(
+            selection.into_date_range_binding().0,
+            short_range,
+            "No dates",
+        )))
+    }
+
+    /// How the first and the last day are written on the button: `24 – 30 Dec 2026` unless set.
+    pub fn format(mut self, format: impl Fn(Date, Date) -> String + 'static) -> Self {
+        self.0.settings.format = Rc::new(format);
+
+        self
     }
 }
 
-impl BasicView for DatePicker {}
+/// What the two pickers have in common.
+macro_rules! date_picker_options {
+    ($($picker:ident),*) => {$(
+        #[crate::dot_helpers]
+        impl $picker {
+            /// The days that there are to choose from: a range such as `Date::today()..`, or a closure that returns one.
+            /// All of them unless set.
+            pub fn range(mut self, range: impl IntoDateBounds) -> Self {
+                self.0.settings.range = range.into_date_bounds();
+
+                self
+            }
+
+            /// The day that weeks begin on: Monday unless set.
+            pub fn first_weekday(mut self, weekday: impl Into<Weekday>) -> Self {
+                self.0.settings.first_weekday = weekday.into();
+
+                self
+            }
+
+            /// What the button says where nothing is chosen.
+            pub fn placeholder(mut self, placeholder: impl IntoProp<String>) -> Self {
+                self.0.settings.placeholder = placeholder.into_prop();
+
+                self
+            }
+
+            /// Overrides the style of this picker.
+            pub fn style(mut self, style: impl DatePickerStyle) -> Self {
+                self.0.style = Some(AnyDatePickerStyle::new(style));
+
+                self
+            }
+        }
+
+        impl $picker {
+            fn labeled(mut self, label: impl IntoLabel) -> Self {
+                self.0.label = Some(label.into_label());
+
+                self
+            }
+        }
+
+        impl IntoView for $picker {
+            fn into_view(self) -> View {
+                View::new(self.0)
+            }
+        }
+
+        impl BasicView for $picker {}
+    )*};
+}
+
+date_picker_options!(DatePicker, DateRangePicker);
 
 struct DatePickerNode {
     label: Option<View>,
     settings: DatePickerSettings,
     style: Option<AnyDatePickerStyle>,
+}
+
+impl DatePickerNode {
+    fn new(settings: DatePickerSettings) -> Self {
+        Self {
+            label: None,
+            settings,
+            style: None,
+        }
+    }
 }
 
 impl ViewNode for DatePickerNode {
@@ -457,7 +652,9 @@ impl ViewNode for DatePickerNode {
             return false;
         };
 
-        if self.label.is_some() != old.label.is_some() {
+        let is_range = |node: &Self| node.settings.selection.is_range;
+
+        if self.label.is_some() != old.label.is_some() || is_range(self) != is_range(old) {
             return false;
         }
 
@@ -487,6 +684,25 @@ fn short_text(date: Date) -> String {
     format!("{} {} {}", date.day(), &date.month_name()[..3], date.year())
 }
 
+/// `24 – 30 Dec 2026`: the month and the year once where both days have the same.
+fn short_range(first: Date, last: Date) -> String {
+    let month = |date: Date| (date.year(), date.month());
+    let text = short_text(first);
+    let begin = if first == last {
+        return text;
+    } else if month(first) == month(last) {
+        first.day().to_string()
+    } else if first.year() == last.year() {
+        text.trim_end_matches(char::is_numeric)
+            .trim_end()
+            .to_owned()
+    } else {
+        text
+    };
+
+    format!("{begin} – {}", short_text(last))
+}
+
 /// `body` after the label of the picker, if it has one.
 fn labeled(picker: &DatePickerConfiguration) -> Option<View> {
     let state = picker.clone();
@@ -496,7 +712,7 @@ fn labeled(picker: &DatePickerConfiguration) -> Option<View> {
     })
 }
 
-/// The day on a bordered button that opens a calendar, with the label before it: the default.
+/// What is chosen on a bordered button that opens a calendar, with the label before it: the default.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DefaultDatePickerStyle;
 
@@ -567,7 +783,7 @@ fn calendar_panel(picker: &DatePickerConfiguration) -> View {
         actions = actions.child(action(
             "Clear",
             None,
-            Prop::from_fn(move || has.date().is_none()),
+            Prop::from_fn(move || has.days().is_none()),
         ));
     }
 
