@@ -242,6 +242,39 @@ fn a_view_reads_where_the_controls_of_the_system_are_and_follows_them_and_a_wind
 }
 
 #[test]
+fn the_first_frame_of_a_window_leaves_room_for_the_controls_of_the_system() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let traffic_lights = elg_geometry::Rect::new(20.0, 12.0, 54.0, 14.0);
+    let seen = Rc::new(Cell::new(None));
+    let noted = seen.clone();
+
+    h.control.initial_system_controls.set(traffic_lights);
+    h.app.window(
+        WindowDesc::new("First")
+            .size(60, 40)
+            .title_bar(TitleBar::Integrated),
+        Counting::new(Rc::default(), move |number, request| {
+            if number == 1 {
+                noted.set(Some(request.window.system_controls_frame()));
+            }
+
+            handle.quit();
+
+            false
+        }),
+    );
+
+    assert!(h.run().is_ok());
+    assert_eq!(seen.get(), Some(traffic_lights));
+}
+
+#[test]
 fn a_window_that_did_not_ask_for_integrated_controls_asks_the_platform_for_no_place_and_is_not_asked_about_them()
  {
     if !have_gpu() {

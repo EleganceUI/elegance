@@ -52,6 +52,14 @@ impl Run<'_> {
                 .window(id)
                 .and_then(|window| window.position()),
         );
+
+        // Each turn asks for them again, but the first frame is drawn before one ends.
+        if desc.title_bar == elg_platform::TitleBar::Integrated
+            && let Some(window) = self.platform().window(id)
+        {
+            state.facts.set_controls(window.system_controls_frame());
+        }
+
         let monitors = self.platform().monitors();
         self.app.shared.set_monitors(monitors);
 
