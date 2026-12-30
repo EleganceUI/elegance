@@ -356,7 +356,31 @@ pub fn edit_key(role: MenuRole) -> Option<KeyboardShortcut> {
     }
 }
 
-fn key_name(key: Key) -> String {
+/// The sign that Apple's menus have for a key that types nothing.
+fn apple_sign(key: Key) -> Option<&'static str> {
+    Some(match key {
+        Key::Enter => "↩",
+        Key::Escape => "⎋",
+        Key::Backspace => "⌫",
+        Key::Delete => "⌦",
+        Key::Tab => "⇥",
+        Key::Home => "↖",
+        Key::End => "↘",
+        Key::PageUp => "⇞",
+        Key::PageDown => "⇟",
+        Key::Left => "←",
+        Key::Right => "→",
+        Key::Up => "↑",
+        Key::Down => "↓",
+        _ => return None,
+    })
+}
+
+fn key_name(key: Key, apple: bool) -> String {
+    if apple && let Some(sign) = apple_sign(key) {
+        return sign.to_owned();
+    }
+
     match key {
         Key::Letter(c) => c.to_string(),
         Key::Digit(d) => d.to_string(),
@@ -381,8 +405,8 @@ fn key_name(key: Key) -> String {
     }
 }
 
-/// A shortcut as it is written next to an item: `Ctrl+Shift+Z`, and `⇧⌘Z` with Apple's keys (a page in a browser
-/// on a Mac: macOS shows its menus itself).
+/// A shortcut as it is written next to an item: `Ctrl+Shift+Z` and `Backspace`, and `⇧⌘Z` and `⌫` with Apple's keys
+/// (a page in a browser on a Mac: macOS shows its menus itself).
 pub fn shortcut_text(shortcut: &KeyboardShortcut) -> String {
     shortcut_text_for(shortcut, elg_platform::apple_keys())
 }
@@ -412,7 +436,7 @@ fn key_labels_for(shortcut: &KeyboardShortcut, apple: bool) -> Vec<String> {
         .zip(marks)
         .filter(|(is_held, _)| *is_held)
         .map(|(_, mark)| mark.to_owned())
-        .chain(Some(key_name(shortcut.key)).filter(|name| !name.is_empty()))
+        .chain(Some(key_name(shortcut.key, apple)).filter(|name| !name.is_empty()))
         .collect()
 }
 
@@ -1219,6 +1243,29 @@ mod tests {
             shortcut_text_for(&every, false).replace("Win+", "Super+"),
             "Ctrl+Alt+Shift+Super+F5"
         );
+    }
+
+    #[test]
+    fn a_key_that_types_nothing_is_a_sign_with_apples_keys_and_a_word_with_the_others() {
+        let text =
+            |key, apple| shortcut_text_for(&shortcut(key, false, false, false, false), apple);
+
+        for (key, sign, word) in [
+            (Key::Enter, "↩", "Enter"),
+            (Key::Escape, "⎋", "Esc"),
+            (Key::Backspace, "⌫", "Backspace"),
+            (Key::Delete, "⌦", "Del"),
+            (Key::Tab, "⇥", "Tab"),
+            (Key::Up, "↑", "Up"),
+            (Key::PageDown, "⇟", "PgDn"),
+            // Apple's menus have a word for it too.
+            (Key::Space, "Space", "Space"),
+        ] {
+            assert_eq!(
+                (text(key, true), text(key, false)),
+                (sign.into(), word.into())
+            );
+        }
     }
 
     #[test]

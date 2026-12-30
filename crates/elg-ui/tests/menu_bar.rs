@@ -200,7 +200,11 @@ fn a_shortcut_is_the_first_enabled_item_that_has_it_and_is_written_with_its_modi
             key: Key::PageDown,
             modifiers: Modifiers::default()
         }),
-        "PgDn"
+        if elg_platform::apple_keys() {
+            "⇟"
+        } else {
+            "PgDn"
+        }
     );
 }
 
