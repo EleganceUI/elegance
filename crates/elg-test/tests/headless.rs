@@ -893,3 +893,27 @@ fn popovers_open_in_the_default_floating_layer_and_clock_and_pixels_guard_bad_in
     assert_eq!(pixels.at(0, 0), Some([1, 2, 3, 255]));
     assert_eq!(pixels.at(1, 0), None);
 }
+
+#[test]
+fn a_test_clock_says_which_day_it_is_until_it_is_dropped() {
+    use elg_core::Date;
+
+    let day = |text: &str| text.parse::<Date>().expect("a date");
+    let real = Date::today();
+    let outer = TestClock::start();
+
+    assert!(Date::today() >= real);
+    outer.set_today(day("2001-12-30"));
+
+    {
+        let inner = TestClock::start();
+
+        assert_eq!(Date::today(), day("2001-12-30"));
+        inner.set_today(day("2000-02-29"));
+        assert_eq!(Date::today(), day("2000-02-29"));
+    }
+
+    assert_eq!(Date::today(), day("2001-12-30"));
+    drop(outer);
+    assert!(Date::today() >= real);
+}

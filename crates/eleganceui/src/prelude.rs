@@ -52,6 +52,8 @@ pub use elg_app::{TitleBar, WindowMaterial};
 // The thread of the UI and the version of the library.
 pub use crate::version;
 pub use elg_core::post_to_ui_thread;
+// The days of the calendar, which a date picker edits.
+pub use elg_core::{Date, ParseDateError, Weekday};
 // The errors of a run, which `main` returns and the handler of an app is given.
 pub use elg_app::AppError;
 pub use elg_core::{AppCode, Error, ErrorAction, ErrorKind};
