@@ -8,6 +8,7 @@ use crate::scroll::ScrollIndicators;
 use crate::styles::theme::{ColorScheme, Theme, ThemeColor};
 use crate::styles::tokens::{ShadowToken, TokenSet};
 use crate::text::font::{Font, Weight};
+pub use elg_core::Number;
 use elg_geometry::{BorderWidth, CornerRadii, EdgeInsets, Edges, Rect, Size, Transform2D};
 use elg_paint::{
     AngularGradient, BackdropFill, Color, EllipticalGradient, LinearGradient, RadialGradient,
@@ -744,55 +745,3 @@ impl<F: Fn() -> R + 'static, R: IntoRadii> IntoProp<CornerRadii> for F {
         Prop::from_fn(move || self().into_radii())
     }
 }
-
-/// A number of any type: a length in points, where a plain `12` or `12.0` reads naturally, as in
-/// `VStack(spacing: 12)`, or what a control such as a [`Slider`](crate::Slider) edits.
-pub trait Number: Copy {
-    /// Whether it only holds whole numbers.
-    const IS_WHOLE: bool;
-
-    fn to_f32(self) -> f32;
-    fn to_f64(self) -> f64;
-
-    /// The number of this type that is the nearest to `number`.
-    fn from_f64(number: f64) -> Self;
-}
-
-macro_rules! numbers {
-    ($is_whole:literal, $nearest:expr, $($t:ty),*) => {$(
-        impl Number for $t {
-            const IS_WHOLE: bool = $is_whole;
-
-            fn to_f32(self) -> f32 {
-                self as f32
-            }
-
-            fn to_f64(self) -> f64 {
-                self as f64
-            }
-
-            // Of what is beyond the ends of the type, `as` makes the ends of whole numbers, and infinity of the others.
-            fn from_f64(number: f64) -> Self {
-                let nearest: fn(f64) -> f64 = $nearest;
-
-                (nearest(number) as $t).clamp(<$t>::MIN, <$t>::MAX)
-            }
-        }
-    )*};
-}
-
-numbers!(
-    true,
-    f64::round,
-    i8,
-    i16,
-    i32,
-    i64,
-    isize,
-    u8,
-    u16,
-    u32,
-    u64,
-    usize
-);
-numbers!(false, |number| number, f32, f64);
