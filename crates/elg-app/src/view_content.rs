@@ -132,6 +132,10 @@ impl WindowHost for WindowHandle {
     fn title_bar(&self) -> TitleBar {
         WindowHandle::title_bar(self)
     }
+
+    fn system_controls_frame(&self) -> elg_geometry::Rect {
+        WindowHandle::system_controls_frame(self)
+    }
 }
 
 /// The shape of the mouse pointer for a style that views gave.

@@ -2,6 +2,7 @@
 //! minimize and maximize it, and are drawn dimmed while it is not active.
 
 use crate::environment::{EnvironmentKey, EnvironmentValues};
+use elg_geometry::Rect;
 use elg_platform::TitleBar;
 use std::rc::Rc;
 
@@ -44,6 +45,12 @@ pub trait WindowHost {
 
     /// What the frame of the window is.
     fn title_bar(&self) -> TitleBar;
+
+    /// Where the controls that the window system draws over the content are, in points from its top left corner. Empty
+    /// where it draws none there.
+    fn system_controls_frame(&self) -> Rect {
+        Rect::default()
+    }
 }
 
 /// The window that a view is in: a handle that does nothing for a view outside any window, and for
@@ -127,6 +134,16 @@ impl WindowRef {
         self.0
             .as_ref()
             .map_or(TitleBar::System, |host| host.title_bar())
+    }
+
+    /// Where the controls that the window system draws over the content of the window are, in points from its top left
+    /// corner, for a title bar of the app's own to leave room for them: the traffic lights of macOS with
+    /// [`TitleBar::Integrated`]. Empty where the system draws none over the content, while the window is fullscreen, and
+    /// outside any window. A tracked read.
+    pub fn system_controls_frame(&self) -> Rect {
+        self.0
+            .as_ref()
+            .map_or_else(Rect::default, |host| host.system_controls_frame())
     }
 }
 

@@ -13,7 +13,7 @@ use elg_reactive::Scope;
 use elg_render::{FrameMailbox, RenderCommand, RenderThread};
 use elg_ui::{
     EventExt, HStack, IntoView, LayoutExt, Rectangle, ShapeExt, Spacer, VStack, WindowControls,
-    WindowControlsStyle,
+    WindowControlsStyle, WindowRef,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -191,10 +191,15 @@ fn a_view_reads_where_the_controls_of_the_system_are_and_follows_them_and_a_wind
                 1 => {
                     let record = record.clone();
                     let reading = window.clone();
+                    // As a view has the window, which says the same.
+                    let from_a_view = WindowRef::new(Rc::new(window.clone()));
 
                     scope.run(|| {
                         elg_reactive::effect(move || {
-                            record.borrow_mut().push(reading.system_controls_frame());
+                            let frame = from_a_view.system_controls_frame();
+
+                            assert_eq!(frame, reading.system_controls_frame());
+                            record.borrow_mut().push(frame);
                         });
                     });
 
