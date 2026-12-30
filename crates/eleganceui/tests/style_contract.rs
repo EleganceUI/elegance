@@ -92,6 +92,31 @@ impl ColorPickerStyle for CustomColorPickerStyle {
     }
 }
 
+struct CustomDatePickerStyle(Rc<Cell<bool>>);
+impl DatePickerStyle for CustomDatePickerStyle {
+    fn make_body(&self, cfg: DatePickerConfiguration) -> View {
+        self.0.set(true);
+        let _ = (
+            cfg.date(),
+            cfg.text(),
+            cfg.is_optional(),
+            cfg.offers(Date::MIN),
+            cfg.first_weekday(),
+            cfg.is_open(),
+            cfg.is_enabled(),
+        );
+        let (open_binding, content) = (cfg.open_binding(), cfg.clone());
+        let (opener, chooser) = (cfg.clone(), cfg.clone());
+
+        Button::new(
+            cfg.label().unwrap_or_else(|| Text::new("Pick").into_view()),
+            move || opener.set_open(true),
+        )
+        .on_click(move |_| chooser.select(None))
+        .popover(open_binding, move || content.calendar())
+    }
+}
+
 struct CustomComboBoxStyle(Rc<Cell<bool>>);
 impl ComboBoxStyle for CustomComboBoxStyle {
     fn make_body(&self, cfg: ComboBoxConfiguration) -> View {
@@ -420,6 +445,7 @@ fn external_consumer_can_implement_and_mount_all_public_styles() {
         btn_called,
         chk_called,
         cp_called,
+        dp_called,
         cb_called,
         disc_called,
         link_called,
@@ -452,11 +478,13 @@ fn external_consumer_can_implement_and_mount_all_public_styles() {
         flag(),
         flag(),
         flag(),
+        flag(),
     );
 
     let checked = State::new(false);
     let color = State::new(Color::rgb(0.2, 0.4, 0.8));
     let combo = State::new(String::from("Alpha"));
+    let day = State::new(None::<Date>);
     let num = State::new(5.0_f64);
     let pick = State::new(0_usize);
     let range = State::new(0.2_f32..=0.8_f32);
@@ -475,6 +503,7 @@ fn external_consumer_can_implement_and_mount_all_public_styles() {
         .child(Button::new("Press", || {}).style(CustomButtonStyle(btn_called.clone())))
         .child(Checkbox::new("Check", checked).style(CustomCheckboxStyle(chk_called.clone())))
         .child(ColorPicker::new("Color", color).style(CustomColorPickerStyle(cp_called.clone())))
+        .child(DatePicker::new("Day", day).style(CustomDatePickerStyle(dp_called.clone())))
         .child(
             ComboBox::new("Pick", combo, ["Alpha", "Beta"])
                 .style(CustomComboBoxStyle(cb_called.clone())),
@@ -534,6 +563,7 @@ fn external_consumer_can_implement_and_mount_all_public_styles() {
         ("ButtonStyle", btn_called),
         ("CheckboxStyle", chk_called),
         ("ColorPickerStyle", cp_called),
+        ("DatePickerStyle", dp_called),
         ("ComboBoxStyle", cb_called),
         ("DisclosureGroupStyle", disc_called),
         ("LinkStyle", link_called),

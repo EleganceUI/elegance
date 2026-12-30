@@ -532,6 +532,27 @@ fn range_slider_combo_box_color_picker_and_table_work_in_the_dsl() {
 }
 
 #[test]
+fn a_date_picker_takes_a_day_or_an_option_of_one_with_a_range_of_days() {
+    let start = State::new(Date::today());
+    let due = State::new(None::<Date>);
+    let view = elg! {
+        VStack(alignment: .leading, spacing: 8) {
+            DatePicker("Start", start)
+            DatePicker("Due", due, range: move || start.get().., first_weekday: .sunday, placeholder: "Never")
+            DatePicker(due)
+                .range(..=Date::today())
+                .format(|date| date.to_string())
+                .style(CalendarDatePickerStyle)
+            DatePicker("Shown", move || start.get().add_months(1)).disabled(true)
+        }
+        .control_style(AnyDatePickerStyle::new(DefaultDatePickerStyle))
+    };
+    let (width, height) = size_of(view.into_view());
+
+    assert!(width > 0.0 && height > 250.0, "({width}, {height})");
+}
+
+#[test]
 fn accessibility_live_region_supports_leading_dot_and_reactive_values_in_elg() {
     let mode = State::new(LiveRegion::Polite);
     let urgent = State::new(false);

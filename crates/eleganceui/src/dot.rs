@@ -29,6 +29,7 @@ use eleganceui_macros::dots;
 use elg_animation::{
     Animation, KeyframeProperty, ReducedMotionPolicy, Spring, TimelineSchedule, Transition,
 };
+use elg_core::Weekday;
 use elg_geometry::{
     Alignment, Axis, BorderWidth, CornerStyle, Edges, FillRule, HorizontalAlignment,
     LayoutDirection, LineCap, LineJoin, StrokeAlignment, VerticalAlignment,
@@ -586,6 +587,16 @@ impl Default for LengthNames {
 
 impl DotValues for Prop<Length> {
     type Values = LengthNames;
+}
+
+dots! {
+    monday { Weekday => Weekday::Monday }
+    tuesday { Weekday => Weekday::Tuesday }
+    wednesday { Weekday => Weekday::Wednesday }
+    thursday { Weekday => Weekday::Thursday }
+    friday { Weekday => Weekday::Friday }
+    saturday { Weekday => Weekday::Saturday }
+    sunday { Weekday => Weekday::Sunday }
 }
 
 #[cfg(feature = "webview")]
