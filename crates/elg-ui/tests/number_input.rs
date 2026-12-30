@@ -4,15 +4,18 @@
 mod common;
 
 use common::Window;
+use elg_geometry::Size;
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Key, Modifiers};
-use elg_reactive::State;
+use elg_reactive::{Binding, State};
 use elg_render::display::{Clip, Command, PathCommand, RectCommand};
 use elg_ui::{
     BoxNumberInputStyle, EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind, LayoutExt,
     NumberInput, PlainNumberInputStyle, PointerStyle, Text, TextInputEvent, ThemeColor, TintKey,
-    default_format, default_parse,
+    build_accessibility_tree, default_format, default_parse,
 };
+use std::cell::RefCell;
+use std::rc::Rc;
 
 fn near(a: f32, b: f32) -> bool {
     (a - b).abs() < 0.01
@@ -675,4 +678,82 @@ fn a_huge_number_of_decimals_is_held_to_a_number_that_fits() {
     let mut window = window(NumberInput::new(value).decimals(i32::MAX));
 
     assert!(shown(&mut window).len() <= 40);
+}
+
+#[test]
+fn a_mixed_number_is_a_dash_until_a_number_is_typed_which_is_set_even_if_it_is_the_one_it_had() {
+    let mixed = State::new(true);
+    let set = Rc::new(RefCell::new(Vec::new()));
+    let told = set.clone();
+    let value = Binding::new(
+        || 10.0_f64,
+        move |number| {
+            told.borrow_mut().push(number);
+            mixed.set(false);
+        },
+    );
+    let mut window = window(NumberInput::new(value).mixed(mixed));
+
+    assert_eq!(shown(&mut window), glyphs_of("–"));
+
+    // There is no number to step or scrub from: not with the arrows, the pointer or the keys.
+    window.click(104.0, 11.0);
+    window.down(40.0, 16.0);
+    window.move_to(80.0, 16.0);
+    window.up(80.0, 16.0);
+    focus_field(&mut window);
+    key(&mut window, Key::Up, Modifiers::default());
+    blur(&mut window);
+    assert!(set.borrow().is_empty());
+
+    focus_field(&mut window);
+    type_(&mut window, "10");
+    blur(&mut window);
+    assert_eq!(*set.borrow(), [10.0]);
+    assert_eq!(shown(&mut window), glyphs_of("10"));
+
+    // Mixed again, as when something else is selected too.
+    mixed.set(true);
+    assert_eq!(shown(&mut window), glyphs_of("–"));
+}
+
+#[test]
+fn what_is_typed_over_a_mixed_number_is_stepped_from() {
+    let mixed = State::new(true);
+    let value = State::new(1.0_f64);
+    let mut window = window(NumberInput::new(value).mixed(mixed));
+
+    focus_field(&mut window);
+    type_(&mut window, "20");
+    key(&mut window, Key::Up, Modifiers::default());
+
+    assert_eq!(value.get(), 21.0);
+}
+
+#[test]
+fn a_mixed_number_is_no_number_to_a_screen_reader_which_can_set_it() {
+    let mixed = State::new(true);
+    let window = window(NumberInput::new(State::new(1.0_f64)).mixed(mixed));
+    let told = || {
+        let tree = build_accessibility_tree(
+            &window.tree,
+            window.root,
+            "test",
+            Size::new(200.0, 60.0),
+            window.focus.focused(),
+        );
+        let info = &tree
+            .nodes
+            .iter()
+            .find(|node| node.info.role == elg_ui::AccessRole::Stepper)
+            .expect("the number input")
+            .info;
+
+        (info.numeric, info.can_adjust, info.can_set_value)
+    };
+
+    assert_eq!(told(), (None, false, true));
+
+    mixed.set(false);
+    assert_eq!(told(), (Some(1.0), true, true));
 }
