@@ -130,15 +130,15 @@ fn members() -> View {
 - `.background(style)` / `.background_in(style, shape)`: fills behind the view with a `Color`, `ThemeColor`, gradient, or `ShapeStyle`.
 - `.background_view(view)` / `.background_aligned(view, alignment)` / `.background_view_with(...)`: places any view behind this view.
 - `.overlay(view)` / `.overlay_aligned(view, alignment)` / `.overlay_with(...)`: places any view in front of this view.
-- `.border(style, width)` / `.hairline_border(style)` / `.hairline_border_edges(...)` / `.border_in(style, width, shape)` / `.border_edges(...)` / `.border_styled(...)` / `.border_styled_in(...)` / `.border_with(...)`: strokes borders around the view.
-- `.outline(style, width)` / `.outline_with(...)` / `.outline_styled(...)`: draws an outer stroke outside the view bounds.
+- `.border(style, width)` / `.border_with(style, width, |b| ...)`: strokes a border around the view, in a `shape`, along some `edges`, or in dashes. A width of `.hairline` is one pixel.
+- `.outline(style, width)` / `.outline_with(...)`: draws an outer stroke outside the view bounds.
 - `.mask(mask)` / `.mask_aligned(mask, alignment)` / `.mask_with(...)`: clips opacity to a shape or view mask.
 - `.backdrop_blur(radius)` / `.backdrop_blur_in(radius, shape, options)` / `.backdrop_blur_with(radius, |b| ...)`: frosted-glass blur of content behind the view.
 
 ## Visual Effects, Clipping & Transforms (`StyleExt`)
 
 - `.opacity(alpha)`: fades the view (`0.0..=1.0`).
-- `.corner_radius(r)` / `.corner_radii(radii)` / `.continuous_corner_radius(r)` / `.clip_shape(shape)` / `.clipped()`: clips drawing and hit testing.
+- `.corner_radius(radii)` / `.corner_radius_with(radii, |c| ...)` (another radius for some corners, and `style: .continuous`) / `.clip_shape(shape)` / `.clipped()`: clips drawing and hit testing.
 - `.shadow(shadow)` / `.shadow_with(...)` / `.inner_shadow(shadow)` / `.inner_shadow_with(...)`: drop and inner shadows.
 - `.blur(radius)` / `.blur_with(...)`: Gaussian blur.
 - `.offset(x, y)`: translates drawn position without moving layout position.
@@ -166,8 +166,7 @@ fn members() -> View {
 
 ## Focus & Focus Rings (`EventExt`)
 
-- `.focus_scope()` / `.focus_scope_with(|o| ...)`: creates a focus scope (`FocusScopeKey`) that restores prior focus on unmount.
-- `.focus_trap()` / `.focus_trap_with(|o| ...)`: keeps Tab traversal inside a modal or panel.
+- `.focus_scope()` / `.focus_scope_with(|o| ...)`: creates a focus scope (`FocusScopeKey`) that restores prior focus on unmount, and keeps Tab traversal inside a modal or panel while `trap` is true.
 - `.focus_visible(binding)`: observes keyboard focus visibility.
 - `.focus_ring(style)` / `.focus_ring_with(|r| ...)`: customizes the focus ring for the subtree.
 
@@ -175,7 +174,7 @@ fn members() -> View {
 
 - `.animation(animation, watching)`: implicitly animates layout moves and animatable properties when `watching` changes.
 - `.animates_layout(bool)`: opts a subtree out of enclosing layout animations.
-- `.keyframe_animator(timeline)` / `.keyframe_animator_with(...)` / `.keyframe_animator_on(...)` / `.keyframe_animator_when(...)`: multi-track keyframe timelines.
+- `.keyframe_animator(timeline)` / `.keyframe_animator_with(timeline, |o| ...)`: multi-track keyframe timelines, played on mount, each time `trigger` changes, or while `active` is true.
 - `.matched_geometry(id, namespace)` / `.matched_geometry_with(...)`: shared-element geometry morphing across views.
 
 ## Typography & Fonts (`TextExt`)

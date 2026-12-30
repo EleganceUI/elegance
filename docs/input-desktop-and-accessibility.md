@@ -38,7 +38,7 @@ Accept files or text dragged from outside the application with `.on_drop_with(|o
 
 ## Clipboard, Files & Platform Services (`eleganceui::files`, `eleganceui::platform`)
 
-- **Rich clipboard (`ClipboardKey`):** Read and write plain text, HTML, RGBA `ClipboardImage`, and file lists via `Environment::<ClipboardKey>::new().get()`.
+- **Rich clipboard (`ClipboardKey`):** Read and write plain text, HTML, RGBA `ClipboardImage`, and file lists via `Environment::<ClipboardKey>::new().get()`, or `WindowHandle::clipboard()` outside of the views.
 - **File dialogs:** `files::choose_files`, `files::choose_folders`, `files::choose_save_file`. Read the chosen files with `files::read_file(&path)`, as with dropped files, and list a chosen folder with `files::read_folder(&path)`; both work on every platform. On the web `choose_files` and `choose_folders` open the browser's picker, which the browser allows only right after a click, a tap or a key, so call them from the handler of a button. A page gets one folder with a copy of the files in it, and cannot write to it. `choose_save_file` is not supported on the web, where a page gets no path to save to: it logs that and answers with nothing.
 - **System integration:** `platform::notify` (OS notifications), `platform::set_badge`, `platform::set_progress`, `platform::TrayIcon` (system tray with menus), `platform::open_url`, `platform::open_path`, `platform::reveal_in_file_manager`.
 - **Deep links:** Handle OS URL launches (`myapp://...`) with `App::on_open_urls` (forwarded automatically to mounted `Router` views).
@@ -46,8 +46,7 @@ Accept files or text dragged from outside the application with `.on_drop_with(|o
 ## Focus Management (`EventExt`)
 
 - `.focusable(true)` and `.focused(binding)` opt views into Tab traversal and two-way focus binding.
-- `.focus_scope()` / `.focus_scope_with(...)` provides a `FocusHandle` via `FocusScopeKey` and restores previous focus on unmount.
-- `.focus_trap()` confines keyboard Tab navigation inside modals, sheets, and alerts.
+- `.focus_scope()` / `.focus_scope_with(...)` provides a `FocusHandle` via `FocusScopeKey` and restores previous focus on unmount. With `trap: is_open` it confines keyboard Tab navigation, as in a modal, and takes focus while it does.
 - `.focus_visible(binding)` tracks whether keyboard focus indicators should show, and `.focus_ring(...)` customizes the focus ring appearance.
 
 ## Accessibility, Live Regions & Adaptive Preferences
