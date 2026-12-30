@@ -57,7 +57,7 @@ impl Run<'_> {
 
     /// Whether a popup opened, or moved, so that the room around its panel is over the pointer, which is still in
     /// `window`: the system says at once that the pointer left that, and it did not for what is seen. Where a press
-    /// outside of the popup closes it, nothing behind it is hovered.
+    /// outside of one of the popups there closes it, nothing behind it is hovered.
     fn opened_over_pointer(&mut self, window: WindowId) -> bool {
         let at = self
             .live_index(window)
@@ -71,12 +71,13 @@ impl Run<'_> {
             .filter(|live| !live.closed)
             .filter_map(|live| live.popup.as_mut())
             .filter(|popup| popup.parent == window && !popup.covered && popup.holds(at))
-            .filter(|popup| !popup.dismiss.outside_click)
             .collect();
         let is_behind = !over.is_empty()
-            && over
-                .iter()
-                .all(|popup| is_in_margin(popup, (at.0 - popup.frame.0, at.1 - popup.frame.1)));
+            && over.iter().all(|popup| {
+                let at = (at.0 - popup.frame.0, at.1 - popup.frame.1);
+
+                !popup.dismiss.outside_click && is_in_margin(popup, at)
+            });
 
         if is_behind && let Some(popup) = over.last_mut() {
             popup.gave_behind = true;
@@ -95,6 +96,17 @@ impl Run<'_> {
         while let Some((behind, corner)) = self.behind_margin(window, &mut event) {
             if let Some(position) = position_of(&mut event) {
                 *position = (position.0 + corner.0, position.1 + corner.1);
+            }
+
+            // What is seen there is seen through the room around this popup, and not through that of the one that the
+            // pointer comes from, whose window can say later that it left.
+            if matches!(event, InputEvent::PointerMoved { .. }) {
+                self.live
+                    .iter_mut()
+                    .filter(|live| live.id != window)
+                    .filter_map(|live| live.popup.as_mut())
+                    .filter(|popup| popup.shows_pointer_of(behind))
+                    .for_each(|popup| popup.gave_behind = false);
             }
 
             window = behind;
@@ -123,6 +135,9 @@ impl Run<'_> {
             return None;
         }
 
+        // While a menu is open, or what else a press outside closes, what the pointer does in a window that is not a popup
+        // hovers nothing.
+        let hovers = gave_behind || self.top_menu().is_none() || self.is_popup(parent);
         let left = matches!(event, InputEvent::PointerLeft);
         let is_behind = if left {
             gave_behind
@@ -136,7 +151,7 @@ impl Run<'_> {
         };
 
         if let Some(popup) = &mut self.live[index].popup {
-            popup.gave_behind = is_behind && !left;
+            popup.gave_behind = is_behind && !left && hovers;
 
             match event {
                 InputEvent::PointerButton { pressed: true, .. } => {
@@ -149,11 +164,10 @@ impl Run<'_> {
         }
 
         if !left && is_behind != gave_behind {
-            if is_behind {
-                self.live[index].pointer = None;
-                self.deliver_to(index, &InputEvent::PointerLeft);
-            } else {
+            if !is_behind {
                 self.pointer_left(parent);
+            } else if self.live[index].pointer.take().is_some() {
+                self.deliver_to(index, &InputEvent::PointerLeft);
             }
         }
 
@@ -165,6 +179,12 @@ impl Run<'_> {
         let (window, event) = self.pass_behind(window, InputEvent::PointerLeft);
 
         self.deliver_input(window, event);
+    }
+
+    pub(super) fn is_popup(&self, window: WindowId) -> bool {
+        self.live
+            .iter()
+            .any(|live| live.id == window && live.popup.is_some())
     }
 
     /// Whether `at`, in the points of `window`, is in it.

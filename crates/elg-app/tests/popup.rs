@@ -784,6 +784,140 @@ fn what_the_pointer_does_in_the_room_around_a_popups_panel_is_for_what_is_behind
     );
 }
 
+/// A popup near a point in the middle of the window, `x` further to the right.
+struct Beside {
+    x: f32,
+    /// A press outside of it closes it, and it takes what the pointer does.
+    is_modal: bool,
+    /// The turn of the loop in which it opens.
+    opens: usize,
+}
+
+/// Whether the pointer is over the view behind `popups` in the end, where `events` are sent with the turns of the loop.
+fn is_hovered_behind(popups: &[Beside], events: Vec<(usize, Event)>) -> bool {
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let is_over = Rc::new(Cell::new(false));
+    let hovered = is_over.clone();
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let mut view = ZStack::new().child(
+        Rectangle
+            .fill(Color::hex(0xDDDDDD))
+            .on_hover_change(move |inside| hovered.set(inside)),
+    );
+    let mut opens = Vec::new();
+
+    for popup in popups {
+        let shown = State::new(false);
+        let mut options = FloatingOptions::default();
+
+        options.dismiss.outside_click = popup.is_modal;
+        opens.push((popup.opens, shown));
+        view = view.child(
+            Rectangle
+                .frame(50.0, 20.0)
+                .floating(shown.binding(), blue, options)
+                .padding_with(|padding| padding.leading(2.0 * popup.x)),
+        );
+    }
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Popups").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(view.into_view()),
+            turns: 0,
+            act: Box::new(move |turn| {
+                for (_, shown) in opens.iter().filter(|(opens, _)| *opens == turn) {
+                    shown.set(true);
+                }
+
+                for (_, event) in events.iter().filter(|(at, _)| *at == turn) {
+                    log.send(event.clone());
+                }
+
+                if turn == 20 {
+                    handle.quit();
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    is_over.get()
+}
+
+#[test]
+fn what_is_behind_popups_is_hovered_only_where_none_of_them_takes_the_pointer() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let [main, first, second] = [1, 2, 3].map(elg_platform::WindowId);
+    let moved = |window: elg_platform::WindowId, at: (f32, f32)| Event::Input {
+        window,
+        event: InputEvent::PointerMoved {
+            position: at,
+            modifiers: elg_app::Modifiers::default(),
+            source: elg_app::PointerSource::Mouse,
+        },
+    };
+    let left = |window: elg_platform::WindowId| Event::Input {
+        window,
+        event: InputEvent::PointerLeft,
+    };
+    let popup = |x: f32, is_modal: bool, opens: usize| Beside { x, is_modal, opens };
+
+    // The room around the first panel comes over a pointer that is still, and then the panel of a modal popup does.
+    let still = |others: &[Beside]| {
+        let popups: Vec<Beside> = std::iter::once(popup(0.0, false, 7))
+            .chain(others.iter().map(|other| popup(other.x, other.is_modal, 7)))
+            .collect();
+
+        is_hovered_behind(
+            &popups,
+            vec![(5, moved(main, (166.0, 180.0))), (12, left(main))],
+        )
+    };
+
+    assert!(still(&[]));
+    assert!(!still(&[popup(-40.0, true, 7)]));
+
+    // The pointer goes into the room around a modal popup, and its window says so before the other says that it left.
+    assert!(!is_hovered_behind(
+        &[popup(0.0, true, 7)],
+        vec![
+            (5, moved(main, (100.0, 100.0))),
+            (12, moved(first, (5.0, 34.0))),
+            (12, left(main)),
+        ],
+    ));
+
+    // It goes from the room around one popup into that around the next, and the window of that says so first.
+    let from_one_to_the_next = |then: Option<Event>| {
+        let mut events = vec![
+            (12, moved(first, (97.0, 34.0))),
+            (12, moved(second, (5.0, 34.0))),
+            (12, left(first)),
+        ];
+
+        events.extend(then.map(|event| (14, event)));
+
+        is_hovered_behind(&[popup(0.0, false, 5), popup(100.0, false, 7)], events)
+    };
+
+    assert!(from_one_to_the_next(None));
+    assert!(!from_one_to_the_next(Some(left(second))));
+}
+
 /// A menu button in a window of 400 by 300, whose menu has two items that count what they run.
 fn menu_view(chosen: &Rc<std::cell::Cell<u32>>) -> elg_ui::View {
     menu_view_of(chosen, None)

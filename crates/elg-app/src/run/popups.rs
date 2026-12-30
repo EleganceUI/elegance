@@ -252,10 +252,7 @@ impl Run<'_> {
     pub(super) fn replace_popups_of(&mut self, window: WindowId) {
         // Menus do not follow: they close, as they are the user's passing business. Those behind a sheet are a part of
         // the window for now, and follow as all that is behind it does.
-        let moved_is_popup = self
-            .live
-            .iter()
-            .any(|w| w.id == window && w.popup.is_some());
+        let moved_is_popup = self.is_popup(window);
         let menus = self.live.iter().any(|w| {
             !w.closed
                 && w.popup
