@@ -1,8 +1,9 @@
-//! The range slider: a dual-thumb interval control bound to `(f32, f32)` or `RangeInclusive<f32>`.
+//! The range slider: a dual-thumb interval control of a range of numbers of any type.
 //! A style draws the track, active fill segment, and thumbs, which the range slider places itself.
 
 use crate::accessibility::{AccessRole, AccessibilityActionKind, AccessibilitySpec};
-use crate::controls::control::{IntoBinding, length_here};
+use crate::controls::control::length_here;
+use crate::controls::numeric::{IntoNumberRangeBinding, NumberRangeBinding};
 use crate::controls::slider_core::{
     SliderDrag, SliderDragHooks, SliderRange, fraction_for_x, knob_fill, knob_thumb, knob_track,
     track_span,
@@ -22,9 +23,8 @@ use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
-use elg_reactive::{Binding, State, untrack};
+use elg_reactive::{State, untrack};
 use std::cell::{Cell, RefCell};
-use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 /// Which thumb of a [`RangeSlider`] is being interacted with.
@@ -37,13 +37,14 @@ pub enum RangeThumb {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Bounds {
     range: SliderRange,
-    min_distance: f32,
+    min_distance: f64,
+    is_whole: bool,
 }
 
 impl Bounds {
-    fn new(min: f32, max: f32, step: f32, min_distance: f32) -> Self {
-        let range = SliderRange::new(min, max, step);
-        let span = (range.max - range.min).max(f32::EPSILON);
+    fn new(is_whole: bool, min: f64, max: f64, step: f64, min_distance: f64) -> Self {
+        let range = SliderRange::of(is_whole, min, max, step);
+        let span = (range.max - range.min).max(f64::EPSILON);
         let min_distance = if min_distance.is_finite() {
             min_distance.clamp(0.0, span)
         } else {
@@ -53,10 +54,11 @@ impl Bounds {
         Self {
             range,
             min_distance,
+            is_whole,
         }
     }
 
-    fn normalize(self, low: f32, high: f32) -> (f32, f32) {
+    fn normalize(self, low: f64, high: f64) -> (f64, f64) {
         let a = if low.is_finite() {
             low.clamp(self.range.min, self.range.max)
         } else {
@@ -77,11 +79,11 @@ impl Bounds {
         (lo, hi)
     }
 
-    fn fraction(self, value: f32) -> f32 {
+    fn fraction(self, value: f64) -> f32 {
         self.range.fraction(value)
     }
 
-    fn snap(self, value: f32) -> f32 {
+    fn snap(self, value: f64) -> f64 {
         self.range.settle(value)
     }
 }
@@ -159,93 +161,57 @@ crate::environment::define_style_key! {
     key_doc = "The style of the range sliders below, which is read when a range slider is made.",
 }
 
-/// Deferred binding for a range slider so `RangeInclusive<f32>` does not allocate an adapter
-/// binding eagerly in view constructors or on repeated updates.
-#[derive(Clone, Copy)]
-enum RangeValue {
-    Tuple(Binding<(f32, f32)>),
-    Inclusive(Binding<RangeInclusive<f32>>),
-}
-
-impl RangeValue {
-    fn get(self) -> (f32, f32) {
-        match self {
-            Self::Tuple(binding) => binding.get(),
-            Self::Inclusive(binding) => {
-                let range = binding.get();
-                (*range.start(), *range.end())
-            }
-        }
-    }
-
-    fn set(self, (lo, hi): (f32, f32)) {
-        match self {
-            Self::Tuple(binding) => binding.set((lo, hi)),
-            Self::Inclusive(binding) => binding.set(lo..=hi),
-        }
-    }
-}
-
 type EditingCallback = Rc<dyn Fn(bool)>;
 
-/// A dual-thumb slider bound to an interval (`RangeInclusive<f32>` or `(f32, f32)`).
+/// A slider of two numbers, with a thumb for each: a `RangeInclusive` or a pair of numbers of any type.
 pub struct RangeSlider {
-    value: RangeValue,
-    min: Prop<f32>,
-    max: Prop<f32>,
-    step: Prop<f32>,
-    min_distance: Prop<f32>,
+    value: NumberRangeBinding,
+    min: Prop<f64>,
+    max: Prop<f64>,
+    step: Prop<f64>,
+    min_distance: Prop<f64>,
     on_editing_changed: Option<EditingCallback>,
     style: Option<AnyRangeSliderStyle>,
 }
 
 #[crate::dot_helpers]
 impl RangeSlider {
-    /// Creates a range slider bound to a `RangeInclusive<f32>` state or binding.
-    pub fn new(range: impl IntoBinding<RangeInclusive<f32>>) -> Self {
-        Self::with_value(RangeValue::Inclusive(range.into_binding()))
-    }
-
-    /// Creates a range slider bound directly to a `(f32, f32)` state or binding.
-    pub fn tuple(range: impl IntoBinding<(f32, f32)>) -> Self {
-        Self::with_value(RangeValue::Tuple(range.into_binding()))
-    }
-
-    fn with_value(value: RangeValue) -> Self {
+    /// A range slider of a `RangeInclusive` or a pair of numbers of any type, from 0 to 1.
+    pub fn new(range: impl IntoNumberRangeBinding) -> Self {
         Self {
-            value,
-            min: 0.0_f32.into_prop(),
-            max: 1.0_f32.into_prop(),
-            step: 0.0_f32.into_prop(),
-            min_distance: 0.0_f32.into_prop(),
+            value: range.into_number_range_binding(),
+            min: Prop::Value(0.0),
+            max: Prop::Value(1.0),
+            step: Prop::Value(0.0),
+            min_distance: Prop::Value(0.0),
             on_editing_changed: None,
             style: None,
         }
     }
 
     /// The value at the leading end (defaults to `0.0`).
-    pub fn min(mut self, min: impl IntoProp<f32>) -> Self {
+    pub fn min(mut self, min: impl IntoProp<f64>) -> Self {
         self.min = min.into_prop();
 
         self
     }
 
     /// The value at the trailing end (defaults to `1.0`).
-    pub fn max(mut self, max: impl IntoProp<f32>) -> Self {
+    pub fn max(mut self, max: impl IntoProp<f64>) -> Self {
         self.max = max.into_prop();
 
         self
     }
 
-    /// Step granularity between allowed values; `0.0` for continuous.
-    pub fn step(mut self, step: impl IntoProp<f32>) -> Self {
+    /// The distance between the values it can take; 0 for any, which is 1 for whole numbers.
+    pub fn step(mut self, step: impl IntoProp<f64>) -> Self {
         self.step = step.into_prop();
 
         self
     }
 
     /// Minimum allowed gap between low and high values (defaults to `0.0`).
-    pub fn min_distance(mut self, distance: impl IntoProp<f32>) -> Self {
+    pub fn min_distance(mut self, distance: impl IntoProp<f64>) -> Self {
         self.min_distance = distance.into_prop();
 
         self
@@ -283,11 +249,11 @@ impl IntoView for RangeSlider {
 impl BasicView for RangeSlider {}
 
 struct RangeSliderNode {
-    value: RangeValue,
-    min: Prop<f32>,
-    max: Prop<f32>,
-    step: Prop<f32>,
-    min_distance: Prop<f32>,
+    value: NumberRangeBinding,
+    min: Prop<f64>,
+    max: Prop<f64>,
+    step: Prop<f64>,
+    min_distance: Prop<f64>,
     on_editing_changed: Option<EditingCallback>,
     style: Option<AnyRangeSliderStyle>,
 }
@@ -300,9 +266,11 @@ impl RangeSliderNode {
             self.step.clone(),
             self.min_distance.clone(),
         );
+        let is_whole = self.value.is_whole();
 
         Prop::from_environment(move |env| {
             Bounds::new(
+                is_whole,
                 min_p.get(env),
                 max_p.get(env),
                 step_p.get(env),
@@ -311,8 +279,8 @@ impl RangeSliderNode {
         })
     }
 
-    fn state_prop(&self, bounds_prop: Prop<Bounds>) -> Prop<(Bounds, f32, f32)> {
-        let value = self.value;
+    fn state_prop(&self, bounds_prop: Prop<Bounds>) -> Prop<(Bounds, f64, f64)> {
+        let value = self.value.clone();
 
         Prop::from_environment(move |env| {
             let b = bounds_prop.get(env);
@@ -324,7 +292,7 @@ impl RangeSliderNode {
 }
 
 struct Shared {
-    value: Cell<RangeValue>,
+    value: RefCell<NumberRangeBinding>,
     bounds: Cell<Bounds>,
     bounds_prop: RefCell<Prop<Bounds>>,
     thumb_width: Cell<f32>,
@@ -344,14 +312,18 @@ impl Shared {
         untrack(|| !env.get::<DisabledKey>() && !env.get::<RedactedKey>())
     }
 
-    fn normalized(&self) -> (f32, f32) {
-        let value = self.value.get();
+    fn value(&self) -> NumberRangeBinding {
+        self.value.borrow().clone()
+    }
+
+    fn normalized(&self) -> (f64, f64) {
+        let value = self.value();
         let (lo, hi) = untrack(|| value.get());
 
         self.bounds.get().normalize(lo, hi)
     }
 
-    fn set_thumb(&self, thumb: RangeThumb, raw: f32) {
+    fn set_thumb(&self, thumb: RangeThumb, raw: f64) {
         let b = self.bounds.get();
         let (lo, hi) = self.normalized();
         let snapped = b.snap(raw);
@@ -366,7 +338,7 @@ impl Shared {
             }
         };
         if (next.0 - lo).abs() > 1e-6 || (next.1 - hi).abs() > 1e-6 {
-            self.value.get().set(next);
+            self.value().set(next);
         }
     }
 
@@ -385,11 +357,15 @@ impl Shared {
                 let enabled = describe_shared.enabled();
 
                 info.role = AccessRole::Slider;
-                info.value = format!("{lo:.2}..={hi:.2}");
-                info.numeric = Some(f64::from(active));
-                info.minimum = Some(f64::from(bounds.range.min));
-                info.maximum = Some(f64::from(bounds.range.max));
-                info.step = Some(f64::from(bounds.range.increment()));
+                info.value = if bounds.is_whole {
+                    format!("{lo}..={hi}")
+                } else {
+                    format!("{lo:.2}..={hi:.2}")
+                };
+                info.numeric = Some(active);
+                info.minimum = Some(bounds.range.min);
+                info.maximum = Some(bounds.range.max);
+                info.step = Some(bounds.range.increment());
                 info.disabled = !enabled;
                 info.can_adjust = enabled;
                 info.can_set_value = enabled;
@@ -410,7 +386,7 @@ impl Shared {
                 let target = match action.kind {
                     AccessibilityActionKind::Increment => current + bounds.range.increment(),
                     AccessibilityActionKind::Decrement => current - bounds.range.increment(),
-                    AccessibilityActionKind::SetNumeric => action.number as f32,
+                    AccessibilityActionKind::SetNumeric => action.number,
                     _ => return None,
                 };
                 let shared = perform_shared.clone();
@@ -751,7 +727,7 @@ impl ViewNode for RangeSliderNode {
         let initial_bounds = untrack(|| bounds_prop.get(&environment));
 
         let shared = Rc::new(Shared {
-            value: Cell::new(self.value),
+            value: RefCell::new(self.value.clone()),
             bounds: Cell::new(initial_bounds),
             bounds_prop: RefCell::new(bounds_prop.clone()),
             thumb_width: Cell::new(18.0),
@@ -769,7 +745,7 @@ impl ViewNode for RangeSliderNode {
                 let shared = shared.clone();
                 Rc::new(move || {
                     shared.version.get();
-                    let value = shared.value.get();
+                    let value = shared.value();
                     let bounds_prop = shared.bounds_prop.borrow().clone();
                     let env = shared.environment.borrow().clone();
                     let (lo, hi) = value.get();
@@ -782,7 +758,7 @@ impl ViewNode for RangeSliderNode {
                 let shared = shared.clone();
                 Rc::new(move || {
                     shared.version.get();
-                    let value = shared.value.get();
+                    let value = shared.value();
                     let bounds_prop = shared.bounds_prop.borrow().clone();
                     let env = shared.environment.borrow().clone();
                     let (lo, hi) = value.get();
@@ -947,7 +923,7 @@ impl ViewNode for RangeSliderNode {
 
         let bounds_prop = self.bounds_prop();
 
-        shared.value.set(self.value);
+        *shared.value.borrow_mut() = self.value.clone();
         *shared.bounds_prop.borrow_mut() = bounds_prop.clone();
         *shared.environment.borrow_mut() = environment;
         *shared.on_editing_changed.borrow_mut() = self.on_editing_changed.clone();
@@ -968,7 +944,7 @@ impl ViewNode for RangeSliderNode {
             Prop::from_environment(|env| env.token_length("classic.size.slider.default_width")),
         );
         ok &= context.rebind::<RangeSliderElement, Ring>(id, "ring", Ring::prop());
-        ok &= context.rebind::<RangeSliderElement, (Bounds, f32, f32)>(
+        ok &= context.rebind::<RangeSliderElement, (Bounds, f64, f64)>(
             id,
             "state",
             self.state_prop(bounds_prop),

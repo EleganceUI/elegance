@@ -1,7 +1,8 @@
 //! The slider: a value in a range picked by dragging a thumb along a track, or with the keys. A
 //! style draws its three parts, which the slider places itself.
 
-use crate::controls::control::{IntoBinding, length_here};
+use crate::controls::control::length_here;
+use crate::controls::numeric::{IntoNumberBinding, NumberBinding};
 use crate::controls::slider_core::{
     SliderDrag, SliderDragHooks, SliderRange, fraction_for_x, knob_fill, knob_thumb, knob_track,
     track_span,
@@ -23,7 +24,7 @@ use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
-use elg_reactive::{Binding, State, untrack};
+use elg_reactive::{State, untrack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -100,20 +101,20 @@ type EditingCallback = Rc<dyn Fn(bool)>;
 /// that is open. The slider writes the value inside the range, and on a step counted from the
 /// smallest value.
 pub struct Slider {
-    value: Binding<f32>,
-    min: Prop<f32>,
-    max: Prop<f32>,
-    step: Prop<f32>,
+    value: NumberBinding,
+    min: Prop<f64>,
+    max: Prop<f64>,
+    step: Prop<f64>,
     on_editing_changed: Option<EditingCallback>,
     style: Option<AnySliderStyle>,
 }
 
 #[crate::dot_helpers]
 impl Slider {
-    /// A slider from 0 to 1.
-    pub fn new(value: impl IntoBinding<f32>) -> Self {
+    /// A slider of a number of any type, from 0 to 1.
+    pub fn new(value: impl IntoNumberBinding) -> Self {
         Self {
-            value: value.into_binding(),
+            value: value.into_number_binding(),
             min: Prop::Value(0.0),
             max: Prop::Value(1.0),
             step: Prop::Value(0.0),
@@ -123,21 +124,21 @@ impl Slider {
     }
 
     /// The value at the leading end.
-    pub fn min(mut self, min: impl IntoProp<f32>) -> Self {
+    pub fn min(mut self, min: impl IntoProp<f64>) -> Self {
         self.min = min.into_prop();
 
         self
     }
 
     /// The value at the trailing end; one that is not above the smallest is the smallest plus 1.
-    pub fn max(mut self, max: impl IntoProp<f32>) -> Self {
+    pub fn max(mut self, max: impl IntoProp<f64>) -> Self {
         self.max = max.into_prop();
 
         self
     }
 
-    /// The distance between the values it can take; 0 for any.
-    pub fn step(mut self, step: impl IntoProp<f32>) -> Self {
+    /// The distance between the values it can take; 0 for any, which is 1 for a whole number.
+    pub fn step(mut self, step: impl IntoProp<f64>) -> Self {
         self.step = step.into_prop();
 
         self
@@ -175,10 +176,10 @@ impl IntoView for Slider {
 impl BasicView for Slider {}
 
 struct SliderNode {
-    value: Binding<f32>,
-    min: Prop<f32>,
-    max: Prop<f32>,
-    step: Prop<f32>,
+    value: NumberBinding,
+    min: Prop<f64>,
+    max: Prop<f64>,
+    step: Prop<f64>,
     on_editing_changed: Option<EditingCallback>,
     style: Option<AnySliderStyle>,
 }
@@ -193,14 +194,14 @@ impl SliderNode {
         AccessibilitySpec {
             describe: Some(Rc::new(move |info| {
                 let range = shared_for_describe.range.get();
-                let value = shared_for_describe.value.get();
+                let value = shared_for_describe.value();
                 let environment = shared_for_describe.environment.borrow().clone();
 
                 info.role = AccessRole::Slider;
-                info.numeric = Some(f64::from(untrack(|| value.get())));
-                info.minimum = Some(f64::from(range.min));
-                info.maximum = Some(f64::from(range.max));
-                info.step = Some(f64::from(range.increment()));
+                info.numeric = Some(untrack(|| value.get()));
+                info.minimum = Some(range.min);
+                info.maximum = Some(range.max);
+                info.step = Some(range.increment());
                 info.disabled = untrack(|| environment.get::<DisabledKey>());
                 info.can_adjust = !info.disabled;
                 info.can_set_value = !info.disabled;
@@ -214,12 +215,12 @@ impl SliderNode {
                 }
 
                 let range = shared.range.get();
-                let value = shared.value.get();
+                let value = shared.value();
                 let now = untrack(|| value.get());
                 let target = match action.kind {
                     AccessibilityActionKind::Increment => now + range.increment(),
                     AccessibilityActionKind::Decrement => now - range.increment(),
-                    AccessibilityActionKind::SetNumeric => action.number as f32,
+                    AccessibilityActionKind::SetNumeric => action.number,
                     _ => return None,
                 };
 
@@ -232,9 +233,11 @@ impl SliderNode {
     /// The range the app gives now, as a prop.
     fn range(&self) -> Prop<SliderRange> {
         let (min, max, step) = (self.min.clone(), self.max.clone(), self.step.clone());
+        let is_whole = self.value.is_whole();
 
         Prop::from_environment(move |environment| {
-            SliderRange::new(
+            SliderRange::of(
+                is_whole,
                 min.get(environment),
                 max.get(environment),
                 step.get(environment),
@@ -253,7 +256,7 @@ impl ViewNode for SliderNode {
         let range = self.range();
         let (pressed, hovered, focused) = (State::new(false), State::new(false), State::new(false));
         let shared = Rc::new(Shared {
-            value: Cell::new(self.value),
+            value: RefCell::new(self.value.clone()),
             range: Cell::new(SliderRange::new(0.0, 1.0, 0.0)),
             range_prop: RefCell::new(range.clone()),
             thumb_width: Cell::new(0.0),
@@ -268,7 +271,7 @@ impl ViewNode for SliderNode {
             Rc::new(move || {
                 shared.version.get();
 
-                let value = shared.value.get();
+                let value = shared.value();
                 let range = shared.range_prop.borrow().clone();
                 let environment = shared.environment.borrow().clone();
 
@@ -391,7 +394,7 @@ impl ViewNode for SliderNode {
 
         let range = self.range();
 
-        shared.value.set(self.value);
+        *shared.value.borrow_mut() = self.value.clone();
         *shared.range_prop.borrow_mut() = range.clone();
         *shared.environment.borrow_mut() = environment;
         *shared.on_editing_changed.borrow_mut() = self.on_editing_changed.clone();
@@ -514,7 +517,7 @@ impl SliderNode {
 
 /// What the element and its handler both need: the handler is given the frame and nothing else.
 struct Shared {
-    value: Cell<Binding<f32>>,
+    value: RefCell<NumberBinding>,
     range: Cell<SliderRange>,
     range_prop: RefCell<Prop<SliderRange>>,
     /// The width of the thumb, from the last arrangement.
@@ -522,6 +525,12 @@ struct Shared {
     environment: RefCell<EnvironmentValues>,
     on_editing_changed: RefCell<Option<EditingCallback>>,
     version: State<u64>,
+}
+
+impl Shared {
+    fn value(&self) -> NumberBinding {
+        self.value.borrow().clone()
+    }
 }
 
 struct SliderElement {
@@ -693,10 +702,9 @@ impl SliderState {
     }
 
     /// Writes `value`, on a step and inside the range.
-    fn write(&self, value: f32) {
+    fn write(&self, value: f64) {
         self.shared
-            .value
-            .get()
+            .value()
             .set(self.shared.range.get().settle(value));
     }
 }
@@ -767,7 +775,7 @@ impl EventHandler for SliderHandler {
         }
 
         let range = self.state.shared.range.get();
-        let now = untrack(|| self.state.shared.value.get().get());
+        let now = untrack(|| self.state.shared.value().get());
         let Some(target) = range.key_target(now, event.key) else {
             return EventResult::NONE;
         };

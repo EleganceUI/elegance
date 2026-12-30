@@ -356,7 +356,7 @@ fn a_live_number_input_applies_valid_numbers_in_range_as_they_are_typed() {
 #[test]
 fn up_and_down_step_from_what_is_typed_and_shift_makes_ten_steps() {
     let size = State::new(12.0_f32);
-    let mut window = window(NumberInput::float(size).step(0.5));
+    let mut window = window(NumberInput::new(size).step(0.5));
 
     focus_field(&mut window);
     key(&mut window, Key::Up, Modifiers::default());
@@ -379,7 +379,7 @@ fn up_and_down_step_from_what_is_typed_and_shift_makes_ten_steps() {
 #[test]
 fn a_whole_number_input_steps_and_clamps_to_its_range_and_holds_whole_numbers() {
     let guests = State::new(7_i32);
-    let mut window = window(NumberInput::integer(guests).min(1.0).max(8.0));
+    let mut window = window(NumberInput::new(guests).min(1.0).max(8.0));
 
     focus_field(&mut window);
     key(&mut window, Key::Up, Modifiers::default());
@@ -396,6 +396,26 @@ fn a_whole_number_input_steps_and_clamps_to_its_range_and_holds_whole_numbers() 
     key(&mut window, Key::Enter, Modifiers::default());
     assert_eq!(guests.get(), 5);
     assert_eq!(shown(&mut window), glyphs_of("5"));
+}
+
+#[test]
+fn a_number_input_takes_any_number_and_stays_in_what_its_type_holds() {
+    let count = State::new(3_u32);
+    let mut window_ = window(NumberInput::new(count));
+
+    focus_field(&mut window_);
+    type_(&mut window_, "-5");
+    key(&mut window_, Key::Enter, Modifiers::default());
+    assert_eq!(count.get(), 0);
+    assert_eq!(shown(&mut window_), glyphs_of("0"));
+
+    let small = State::new(3_i8);
+    let mut window_ = window(NumberInput::new(small));
+
+    focus_field(&mut window_);
+    type_(&mut window_, "500");
+    key(&mut window_, Key::Enter, Modifiers::default());
+    assert_eq!(small.get(), 127);
 }
 
 #[test]
@@ -642,7 +662,7 @@ fn a_disabled_number_input_is_not_scrubbed_and_a_click_does_not_edit_it() {
 #[test]
 fn a_whole_number_stays_inside_a_range_that_has_a_fraction_at_its_end() {
     let value = State::new(1_i32);
-    let mut window = window(NumberInput::integer(value).min(0.5).max(2.6));
+    let mut window = window(NumberInput::new(value).min(0.5).max(2.6));
 
     focus_field(&mut window);
     type_(&mut window, "9");

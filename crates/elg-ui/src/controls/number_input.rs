@@ -2,9 +2,10 @@
 //! dragging. A style draws the box around the field and the arrows.
 
 use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle};
-use crate::controls::control::{IntoBinding, length_here};
+use crate::controls::control::length_here;
 use crate::controls::numeric::{
-    NumericValue, StepperAccessHooks, StepperAccessSnapshot, stepper_accessibility,
+    IntoNumberBinding, NumberBinding, StepperAccessHooks, StepperAccessSnapshot,
+    stepper_accessibility,
 };
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::{IntoProp, Number, Prop};
@@ -167,8 +168,7 @@ type Parse = Rc<dyn Fn(&str) -> Option<f64>>;
 /// when the field is left, unless it is live. Its look is the style's, a box with arrows stacked at
 /// its end.
 pub struct NumberInput {
-    value: NumericValue,
-    integer: bool,
+    value: NumberBinding,
     min: Prop<f64>,
     max: Prop<f64>,
     step: Prop<f64>,
@@ -184,25 +184,11 @@ pub struct NumberInput {
 
 #[crate::dot_helpers]
 impl NumberInput {
-    /// A number input of a number of floating point.
-    pub fn new(value: impl IntoBinding<f64>) -> Self {
-        Self::with(NumericValue::F64(value.into_binding()), false)
-    }
-
-    /// One of a number of `f32`.
-    pub fn float(value: impl IntoBinding<f32>) -> Self {
-        Self::with(NumericValue::F32(value.into_binding()), false)
-    }
-
-    /// One of a whole number: it is set to whole numbers only, and shows no decimals.
-    pub fn integer(value: impl IntoBinding<i32>) -> Self {
-        Self::with(NumericValue::I32(value.into_binding()), true)
-    }
-
-    fn with(value: NumericValue, integer: bool) -> Self {
+    /// A number input of a number of any type: `NumberInput(count)`. One of a whole number is set to whole numbers only, and
+    /// shows no decimals.
+    pub fn new(value: impl IntoNumberBinding) -> Self {
         Self {
-            value,
-            integer,
+            value: value.into_number_binding(),
             min: Prop::Value(f64::NEG_INFINITY),
             max: Prop::Value(f64::INFINITY),
             step: Prop::Value(1.0),
@@ -440,7 +426,7 @@ impl ViewNode for NumberInput {
             return false;
         };
 
-        if self.integer != old.integer {
+        if self.value.is_whole() != old.value.is_whole() {
             return false;
         }
 
@@ -483,7 +469,7 @@ impl Logic {
 /// Updatable configuration held by [`Logic`] so parent re-renders can swap bindings, bounds, and
 /// formatting without remounting the inner text field or losing typed input.
 struct LogicConfig {
-    value: NumericValue,
+    value: NumberBinding,
     min: Prop<f64>,
     max: Prop<f64>,
     step: Prop<f64>,
@@ -500,7 +486,7 @@ struct LogicConfig {
 impl LogicConfig {
     fn new(input: &NumberInput, environment: EnvironmentValues) -> Self {
         Self {
-            value: input.value,
+            value: input.value.clone(),
             min: input.min.clone(),
             max: input.max.clone(),
             step: input.step.clone(),
@@ -530,7 +516,7 @@ struct Logic {
 impl Logic {
     fn new(input: &NumberInput, environment: EnvironmentValues) -> Self {
         Self {
-            integer: input.integer,
+            integer: input.value.is_whole(),
             config: RefCell::new(LogicConfig::new(input, environment)),
             version: State::new(0),
             text: State::new(String::new()),
@@ -541,13 +527,13 @@ impl Logic {
     fn value_get(&self) -> f64 {
         self.version.get();
 
-        let value = self.config.borrow().value;
+        let value = self.config.borrow().value.clone();
 
         value.get()
     }
 
     fn value_set(&self, number: f64) {
-        let value = self.config.borrow().value;
+        let value = self.config.borrow().value.clone();
 
         value.set(number);
     }
@@ -611,14 +597,18 @@ impl Logic {
     fn min(&self) -> f64 {
         self.version.get();
 
-        let (prop, environment) = {
+        let (value, prop, environment) = {
             let config = self.config.borrow();
 
-            (config.min.clone(), config.environment.clone())
+            (
+                config.value.clone(),
+                config.min.clone(),
+                config.environment.clone(),
+            )
         };
         let min = prop.get(&environment);
 
-        if min.is_nan() { f64::NEG_INFINITY } else { min }
+        value.least(if min.is_nan() { f64::NEG_INFINITY } else { min })
     }
 
     fn max(&self) -> f64 {

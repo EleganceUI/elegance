@@ -87,7 +87,7 @@ fn url_link_uses_environment_open_url_handler_and_destination_builder() {
 #[test]
 fn stepper_increments_decrements_clamps_wraps_and_responds_to_keys() {
     let value = State::new(2i32);
-    let stepper = Stepper::integer(value).min(1).max(3).step(1);
+    let stepper = Stepper::new(value).min(1).max(3).step(1);
 
     let mut window = Window::sized(stepper, 120.0, 40.0);
     let access = access_of(&window, 120.0, 40.0);
@@ -124,15 +124,43 @@ fn stepper_increments_decrements_clamps_wraps_and_responds_to_keys() {
 
     // Wrap-around mode steps from max back to min.
     let wrapped = State::new(3i32);
-    let mut wrap_window = Window::sized(
-        Stepper::integer(wrapped).min(1).max(3).wrap(true),
-        120.0,
-        40.0,
-    );
+    let mut wrap_window =
+        Window::sized(Stepper::new(wrapped).min(1).max(3).wrap(true), 120.0, 40.0);
     click_center(&mut wrap_window, 48.0, 13.0);
     assert_eq!(wrapped.get(), 1);
     click_center(&mut wrap_window, 16.0, 13.0);
     assert_eq!(wrapped.get(), 3);
+}
+
+#[test]
+fn a_stepper_takes_any_number_and_one_without_negative_numbers_ends_at_0() {
+    let value = State::new(1_usize);
+    let mut window = Window::sized(Stepper::new(value), 120.0, 40.0);
+
+    click_center(&mut window, 16.0, 13.0);
+    assert_eq!(value.get(), 0);
+
+    let access = access_of(&window, 120.0, 40.0);
+    let stepper = access
+        .nodes
+        .iter()
+        .find(|node| node.info.role == AccessRole::Stepper)
+        .expect("a stepper");
+
+    assert_eq!(stepper.info.minimum, Some(0.0));
+    assert_eq!(stepper.info.maximum, None);
+    click_center(&mut window, 16.0, 13.0);
+    assert_eq!(value.get(), 0);
+
+    // The step keeps the digits of `f64`.
+    let value = State::new(0.0_f64);
+    let mut window = Window::sized(Stepper::new(value).step(0.1).max(0.25), 120.0, 40.0);
+
+    click_center(&mut window, 48.0, 13.0);
+    assert_eq!(value.get(), 0.1);
+    click_center(&mut window, 48.0, 13.0);
+    click_center(&mut window, 48.0, 13.0);
+    assert_eq!(value.get(), 0.25);
 }
 
 #[test]

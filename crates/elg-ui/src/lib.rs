@@ -66,6 +66,9 @@ pub use controls::number_input::{
     AnyNumberInputStyle, BoxNumberInputStyle, NumberInput, NumberInputConfiguration,
     NumberInputStyle, NumberInputStyleKey, PlainNumberInputStyle, default_format, default_parse,
 };
+pub use controls::numeric::{
+    IntoNumberBinding, IntoNumberRangeBinding, NumberBinding, NumberRange, NumberRangeBinding,
+};
 pub use controls::picker::{
     AnyPickerStyle, Picker, PickerConfiguration, PickerStyle, PickerStyleKey, RadioPickerStyle,
     SegmentedPickerStyle,

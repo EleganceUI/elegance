@@ -1,48 +1,187 @@
-//! Shared numeric binding adapters, range/step bounds, and stepper accessibility helpers for
+//! The numbers that controls edit, whatever their type, and range/step bounds and stepper accessibility helpers for
 //! [`Stepper`](crate::Stepper) and [`NumberInput`](crate::NumberInput).
 
 use crate::accessibility::{AccessRole, AccessibilityActionKind, AccessibilitySpec};
-use elg_reactive::{Binding, untrack};
+use crate::controls::control::IntoBinding;
+use crate::environment::prop::Number;
+use elg_reactive::{Binding, Computed, State, untrack};
+use std::ops::RangeInclusive;
 use std::rc::Rc;
 
-/// Deferred numeric binding so `f32`/`i32` adapters are allocated inside the mounted scope on
-/// `lower` rather than eagerly in view constructors.
-#[derive(Clone, Copy)]
-pub(crate) enum NumericValue {
-    F64(Binding<f64>),
-    F32(Binding<f32>),
-    I32(Binding<i32>),
+/// A number of any type that a control edits, as one of `f64`. It holds the binding of the app, as one that converts would
+/// have to be made in the scope of the control.
+#[derive(Clone)]
+pub struct NumberBinding {
+    numbers: Rc<dyn Numbers<f64>>,
+    is_whole: bool,
+    has_negatives: bool,
 }
 
-impl NumericValue {
-    /// Reads the current numeric value as `f64` (tracked).
-    pub(crate) fn get(self) -> f64 {
-        match self {
-            Self::F64(binding) => binding.get(),
-            Self::F32(binding) => f64::from(binding.get()),
-            Self::I32(binding) => f64::from(binding.get()),
+impl NumberBinding {
+    fn new<T: Number + 'static>(binding: Binding<T>) -> Self {
+        Self {
+            numbers: Rc::new(binding),
+            is_whole: T::IS_WHOLE,
+            has_negatives: T::from_f64(-1.0).to_f64() < 0.0,
         }
     }
 
-    /// Writes `number` to the underlying binding with finite-checked, range-clamped conversion.
-    pub(crate) fn set(self, number: f64) {
-        if !number.is_finite() {
-            return;
+    /// The number now. A tracked read.
+    pub(crate) fn get(&self) -> f64 {
+        self.numbers.read()
+    }
+
+    /// Sets it to what its type holds that is nearest to `number`; what is not a finite number is left out.
+    pub(crate) fn set(&self, number: f64) {
+        if number.is_finite() {
+            self.numbers.write(number);
+        }
+    }
+
+    pub(crate) fn is_whole(&self) -> bool {
+        self.is_whole
+    }
+
+    /// `min`, or 0 where it is below that and the type of the number has no negative ones.
+    pub(crate) fn least(&self, min: f64) -> f64 {
+        if self.has_negatives {
+            min
+        } else {
+            min.max(0.0)
+        }
+    }
+}
+
+/// The two ends of a range of numbers of any type that a control edits.
+#[derive(Clone)]
+pub struct NumberRangeBinding {
+    ends: Rc<dyn Numbers<(f64, f64)>>,
+    is_whole: bool,
+}
+
+impl NumberRangeBinding {
+    fn new<R: NumberRange>(binding: Binding<R>) -> Self {
+        Self {
+            ends: Rc::new(RangeEnds(binding)),
+            is_whole: R::Number::IS_WHOLE,
+        }
+    }
+
+    pub(crate) fn get(&self) -> (f64, f64) {
+        self.ends.read()
+    }
+
+    pub(crate) fn set(&self, ends: (f64, f64)) {
+        self.ends.write(ends);
+    }
+
+    pub(crate) fn is_whole(&self) -> bool {
+        self.is_whole
+    }
+}
+
+/// A binding whose type is not known any more.
+trait Numbers<N> {
+    fn read(&self) -> N;
+    fn write(&self, numbers: N);
+}
+
+impl<T: Number + 'static> Numbers<f64> for Binding<T> {
+    fn read(&self) -> f64 {
+        self.get().to_f64()
+    }
+
+    fn write(&self, number: f64) {
+        self.set(T::from_f64(number));
+    }
+}
+
+struct RangeEnds<R: 'static>(Binding<R>);
+
+impl<R: NumberRange> Numbers<(f64, f64)> for RangeEnds<R> {
+    fn read(&self) -> (f64, f64) {
+        let (low, high) = self.0.get().ends();
+
+        (low.to_f64(), high.to_f64())
+    }
+
+    fn write(&self, (low, high): (f64, f64)) {
+        self.0
+            .set(R::between(Number::from_f64(low), Number::from_f64(high)));
+    }
+}
+
+/// What holds the two ends of a range: a `RangeInclusive`, or a pair of the lowest and the highest.
+pub trait NumberRange: Clone + 'static {
+    type Number: Number;
+
+    fn between(low: Self::Number, high: Self::Number) -> Self;
+    fn ends(&self) -> (Self::Number, Self::Number);
+}
+
+impl<T: Number + 'static> NumberRange for RangeInclusive<T> {
+    type Number = T;
+
+    fn between(low: T, high: T) -> Self {
+        low..=high
+    }
+
+    fn ends(&self) -> (T, T) {
+        (*self.start(), *self.end())
+    }
+}
+
+impl<T: Number + 'static> NumberRange for (T, T) {
+    type Number = T;
+
+    fn between(low: T, high: T) -> Self {
+        (low, high)
+    }
+
+    fn ends(&self) -> (T, T) {
+        *self
+    }
+}
+
+/// What a control that edits a number takes: a state or a binding of a number of any type, or a computed one or a closure,
+/// which it only shows.
+pub trait IntoNumberBinding {
+    fn into_number_binding(self) -> NumberBinding;
+}
+
+/// What a control that edits a range takes: a state or a binding of a [`NumberRange`] of numbers of any type, or a computed
+/// one or a closure, which it only shows.
+pub trait IntoNumberRangeBinding {
+    fn into_number_range_binding(self) -> NumberRangeBinding;
+}
+
+macro_rules! number_bindings {
+    ($($holder:ident: $($bound:ident)*),*) => {$(
+        impl<T: Number + $($bound +)* 'static> IntoNumberBinding for $holder<T> {
+            fn into_number_binding(self) -> NumberBinding {
+                NumberBinding::new(IntoBinding::<T>::into_binding(self))
+            }
         }
 
-        match self {
-            Self::F64(binding) => binding.set(number),
-            Self::F32(binding) => {
-                binding.set(number.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32);
-            }
-            Self::I32(binding) => {
-                binding.set(
-                    number
-                        .round()
-                        .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32,
-                );
+        impl<R: NumberRange + $($bound)*> IntoNumberRangeBinding for $holder<R> {
+            fn into_number_range_binding(self) -> NumberRangeBinding {
+                NumberRangeBinding::new(IntoBinding::<R>::into_binding(self))
             }
         }
+    )*};
+}
+
+number_bindings!(State: PartialEq, Binding:, Computed:);
+
+impl<T: Number + 'static, F: Fn() -> T + 'static> IntoNumberBinding for F {
+    fn into_number_binding(self) -> NumberBinding {
+        NumberBinding::new(self.into_binding())
+    }
+}
+
+impl<R: NumberRange, F: Fn() -> R + 'static> IntoNumberRangeBinding for F {
+    fn into_number_range_binding(self) -> NumberRangeBinding {
+        NumberRangeBinding::new(self.into_binding())
     }
 }
 
