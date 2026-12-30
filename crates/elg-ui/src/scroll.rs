@@ -628,6 +628,8 @@ impl ScrollPosition {
         let offset = target.offset.peek();
 
         state.target = offset;
+        state.motion_x.stop();
+        state.motion_y.stop();
         state.offset_x.set(offset.x, None);
         state.offset_y.set(offset.y, None);
         state.pinned = target.place.is_at_end;
@@ -1987,6 +1989,12 @@ impl ViewNode for ScrollView {
                     target.state = Some(Rc::downgrade(&state));
 
                     drop(target);
+
+                    // What the last position asked for is not for this one, and it is known before that is resumed
+                    // whether the view follows the end.
+                    s.request = None;
+                    s.glide = None;
+                    s.sticks_to_end = untrack(|| self.sticks_to_end.get(context.environment()));
                     new_pos.resume(&mut s);
                     invalidate_layout = true;
                     notify_lists = s.lists.clone();
