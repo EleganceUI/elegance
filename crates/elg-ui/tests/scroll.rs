@@ -838,3 +838,47 @@ fn a_position_finds_the_item_of_a_list_that_makes_all_of_them() {
     assert_eq!(asked(&|| position.scroll_to(80)), 388.0);
     set_frame_time(0.0);
 }
+
+#[test]
+fn an_item_is_found_across_a_view_that_scrolls_both_ways() {
+    let position = ScrollPosition::new();
+    let cards = |keys: std::ops::Range<i32>, width: f32| {
+        VStack::new().spacing(0.0).child(ForEach::new(
+            keys.collect::<Vec<i32>>(),
+            |card| *card,
+            move |_| square().frame(width, 40.0),
+        ))
+    };
+    // A board of four columns with ten cards each, and a card below them that is as wide as all of it.
+    let board = (0..4).fold(elg_ui::HStack::new().spacing(0.0), |board, column| {
+        board.child(cards(column * 10..column * 10 + 10, 120.0))
+    });
+    let content = VStack::new()
+        .spacing(0.0)
+        .child(board)
+        .child(cards(40..41, 480.0));
+    let window = Window::sized(
+        ScrollView::new(content)
+            .axes(ScrollAxes::Both)
+            .position(position.clone()),
+        200.0,
+        100.0,
+    );
+    let asked = |ask: &dyn Fn()| {
+        ask();
+        window.relayout();
+
+        let shown = offset(&window);
+
+        (shown.x, shown.y)
+    };
+
+    // Up to the edges that are nearer, with a margin.
+    assert_eq!(asked(&|| position.reveal(25)), (168.0, 148.0));
+    assert_eq!(asked(&|| position.reveal(13)), (112.0, 112.0));
+    // At the top, and across no further than it takes.
+    assert_eq!(asked(&|| position.scroll_to(14)), (112.0, 160.0));
+    assert_eq!(asked(&|| position.scroll_to(30)), (280.0, 0.0));
+    // Going across shows no more of one that is wider than the view.
+    assert_eq!(asked(&|| position.reveal(40)), (280.0, 340.0));
+}

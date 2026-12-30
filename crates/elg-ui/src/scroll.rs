@@ -384,7 +384,9 @@ impl ScrollPosition {
     }
 
     /// Scrolls the item of a list inside it, which has this key, to the top, without gliding: of a lazy list, or of a
-    /// [`ForEach`](crate::ForEach) in any other view. Nothing happens if no list inside has the key.
+    /// [`ForEach`](crate::ForEach) in any other view. Nothing happens if no list inside has the key. A view that scrolls
+    /// both ways goes across no further than it takes for an item of a [`ForEach`](crate::ForEach) to be in sight, and
+    /// stays where it is for one of a lazy list.
     pub fn scroll_to(&self, key: impl IntoItemKey) {
         self.ask_for_item(key, ItemPlace::Top);
     }
@@ -1095,16 +1097,37 @@ impl ScrollState {
         target
     }
 
-    /// Scrolls to an item, which is at `place` in the content. One of a list that lays out along `axis` stays where it is
-    /// across that. Returns whether that is somewhere else.
-    fn scroll_to_item(&mut self, place: Rect, axis: Axis, to: ItemPlace) -> bool {
+    /// The same for an item that is found on the way along another axis: one that is longer than the view stays where it is
+    /// as soon as some of it is in sight.
+    fn offset_that_finds(&self, place: Rect) -> Point {
+        let shows = self.offset_that_shows(place);
+        let find = |start: f32, length: f32, view: f32, current: f32, shows: f32| {
+            let is_seen = start < current + view && start + length > current;
+
+            if length > view && is_seen {
+                current
+            } else {
+                shows
+            }
+        };
+        let (at, view) = (self.target, self.viewport);
+
+        Point::new(
+            find(place.x, place.width, view.width, at.x, shows.x),
+            find(place.y, place.height, view.height, at.y, shows.y),
+        )
+    }
+
+    /// Scrolls to an item, which is at `place` in the content, as `to` says along `axis`. Across that the view goes to
+    /// `across`. Returns whether that is somewhere else.
+    fn scroll_to_item(&mut self, place: Rect, axis: Axis, across: Point, to: ItemPlace) -> bool {
         let wanted = match to {
             ItemPlace::Top => Point::new(place.x, place.y),
             ItemPlace::InSight => self.offset_that_shows(place),
         };
         let target = match axis {
-            Axis::Vertical => Point::new(self.target.x, wanted.y),
-            Axis::Horizontal => Point::new(wanted.x, self.target.y),
+            Axis::Vertical => Point::new(across.x, wanted.y),
+            Axis::Horizontal => Point::new(wanted.x, across.y),
         };
         let moved = self.scroll_to(target, None);
 
@@ -2230,7 +2253,10 @@ impl ScrollElement {
             return;
         };
         let mut state = self.state.borrow_mut();
-        let moved = state.scroll_to_item(place.translated(-bounds.x, -bounds.y), range.axis, to);
+        // The place across the list is that of all of it.
+        let across = state.target;
+        let place = place.translated(-bounds.x, -bounds.y);
+        let moved = state.scroll_to_item(place, range.axis, across, to);
         let is_done = settle <= 1 || to == ItemPlace::InSight && !moved && range.is_measured;
 
         if let Some(position) = &state.position {
@@ -2275,7 +2301,10 @@ impl ScrollElement {
             Axis::Horizontal
         };
 
-        state.scroll_to_item(place.translated(-bounds.x, -bounds.y), axis, to)
+        let place = place.translated(-bounds.x, -bounds.y);
+        let across = state.offset_that_finds(place);
+
+        state.scroll_to_item(place, axis, across, to)
     }
 
     /// The item that a scroll position was asked for, where it is to be, and for how many more layouts it is aimed at.
