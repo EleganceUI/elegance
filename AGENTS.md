@@ -79,7 +79,8 @@ by `dx serve --hot-patch` (`subsecond`), and there is no module that is loaded a
 
 Anything that is specific to an operating system lives in `elg-platform`, except `elg_core::Os`,
 which says which system this is for the crates below the platform (menu words and shortcuts,
-where files are kept). Do not write `cfg!(target_os = ...)` or `#[cfg(windows)]` anywhere else.
+where files are kept), and the local date of `elg_core::Date::today`, which a clock of the tests stands in for and which has
+one small function for each system in `elg-core`'s `date.rs`. Do not write `cfg!(target_os = ...)` or `#[cfg(windows)]` anywhere else.
 The web is the one other case, and `target_arch = "wasm32"` is written only where the web differs and
 nothing else can say so: in `elg-platform` (the `web` module and the seam of `system`), in the clock and log
 seams of `elg-core` (and its check that unwinding is on, which the web has not), in `elg-net` (which has no
