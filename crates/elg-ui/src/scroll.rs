@@ -2468,8 +2468,15 @@ impl ScrollHandler {
         }
     }
 
-    /// Another frame is wanted, as what is shown moved.
+    /// Another frame is wanted, as what is shown moved. It was a person who moved it, so an item that it was scrolled to
+    /// is not aimed at any more.
     fn moved(&self) {
+        if let Some(position) = &self.state.borrow().position {
+            let request = &mut position.target.borrow_mut().request;
+
+            request.take_if(|request| matches!(request, Request::Item { .. }));
+        }
+
         let (tree, id) = {
             let state = self.state.borrow();
 

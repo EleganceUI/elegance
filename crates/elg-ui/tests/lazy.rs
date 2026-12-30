@@ -732,3 +732,30 @@ impl ClickForTest for elg_ui::View {
         self.on_click(move |_| action())
     }
 }
+
+#[test]
+fn a_view_that_a_person_scrolls_is_not_taken_back_to_the_row_that_was_asked_for() {
+    let position = ScrollPosition::new();
+    let mut window = Window::sized(
+        ScrollView::new(LazyVStack::new(rows(1000, &Rc::default())).spacing(0.0))
+            .position(position.clone()),
+        20.0,
+        100.0,
+    );
+
+    position.scroll_to(500);
+    refresh(&mut window);
+
+    let mut event = elg_ui::ScrollEvent::new(Point::new(5.0, 5.0), 0.0, 300.0);
+
+    event.precise = true;
+    window.events.scroll(event);
+
+    for _ in 0..8 {
+        refresh(&mut window);
+    }
+
+    let offset = position.offset().y;
+
+    assert!(near(offset, 10_300.0), "{offset}");
+}
