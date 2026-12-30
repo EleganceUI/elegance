@@ -6,7 +6,7 @@ use crate::tree::{ElementId, ElementKind, TreeRef};
 use crate::view::{LowerContext, View, ViewNode};
 use elg_animation::{Animated, Animation, ImplicitAnimation, Transition};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
-use elg_paint::UnitPoint;
+use elg_paint::{ColorMatrix, UnitPoint};
 use elg_reactive::{Binding, State, effect};
 use std::cell::{Ref, RefCell};
 use std::rc::Rc;
@@ -109,6 +109,24 @@ impl TransitionElement {
             removing: false,
         }
     }
+
+    fn content(layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
+        layout.children(id).first().copied()
+    }
+
+    /// Whether the view is drawn as it is, and not on its way.
+    fn is_in_place(&self) -> bool {
+        self.progress.current() >= 1.0 && !self.removing
+    }
+
+    /// The transition, or what stands for it where motion is reduced.
+    fn transition_in(&self, layout: &Layout<'_>, id: ElementId) -> Transition {
+        if layout.is_reduced_motion(id) {
+            self.transition.reduced()
+        } else {
+            self.transition
+        }
+    }
 }
 
 impl ElementKind for TransitionElement {
@@ -145,8 +163,21 @@ impl ElementKind for TransitionElement {
         layout.children(id).first().copied()
     }
 
+    /// That of the view, and while it is on its way also that of the transition.
+    fn z_index(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
+        let own = Self::content(layout, id).map_or(0.0, |content| layout.z_index(content));
+
+        if !self.removing && !self.progress.animating() {
+            return own;
+        }
+
+        let transition = self.transition_in(layout, id);
+
+        own + transition.pose(0.0, self.removing, Size::default()).z_index
+    }
+
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
-        let Some(content) = layout.children(id).first().copied() else {
+        let Some(content) = Self::content(layout, id) else {
             return;
         };
         let progress = self.progress.current();
@@ -162,33 +193,36 @@ impl ElementKind for TransitionElement {
             list.animating = true;
         }
 
-        if progress >= 1.0 && !self.removing {
+        if self.is_in_place() {
             layout.paint(content, list);
 
             return;
         }
 
         let bounds = layout.frame_of(id);
-        let transition = if layout.is_reduced_motion(id) {
-            self.transition.reduced()
-        } else {
-            self.transition
-        };
-        let pose = transition.pose(progress, self.removing, bounds.size());
+        let pose = self
+            .transition_in(layout, id)
+            .pose(progress, self.removing, bounds.size());
         let mut inside = list.scratch();
 
         layout.paint(content, &mut inside);
 
-        let scale = if (pose.scale - 1.0).abs() <= f32::EPSILON {
-            1.0
-        } else {
-            pose.scale
+        let scale = |scale: f32| {
+            if (scale - 1.0).abs() <= f32::EPSILON {
+                1.0
+            } else {
+                scale
+            }
         };
         let effect = CompositeEffect {
             offset: Point::new(pose.x, pose.y),
             opacity: pose.opacity,
-            scale_x: scale,
-            scale_y: scale,
+            scale_x: scale(pose.scale_x),
+            scale_y: scale(pose.scale_y),
+            rotation: pose.rotation,
+            blur: pose.blur,
+            color_matrix: (pose.brightness != 0.0)
+                .then(|| ColorMatrix::brightness(pose.brightness)),
             anchor: UnitPoint::new(pose.anchor_x, pose.anchor_y),
             ..CompositeEffect::default()
         };

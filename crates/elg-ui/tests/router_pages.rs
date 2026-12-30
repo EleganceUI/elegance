@@ -531,7 +531,9 @@ fn a_page_slides_in_over_the_one_below_and_back_out() {
 
     let log = Log::default();
     let mut window = routed(&log, |router| {
-        router.page_slide().animation(Animation::linear(1.0))
+        router
+            .transition(Transition::page_slide())
+            .animation(Animation::linear(1.0))
     });
     let navigator = log.navigator("/");
 
@@ -574,7 +576,9 @@ fn a_page_that_slides_with_a_bounce_stops_at_its_place() {
 
     let log = Log::default();
     let mut window = routed(&log, |router| {
-        router.page_slide().animation(Animation::spring(0.5, 0.2))
+        router
+            .transition(Transition::page_slide())
+            .animation(Animation::spring(0.5, 0.2))
     });
     let navigator = log.navigator("/");
     let mut time = 100.0;
@@ -868,7 +872,9 @@ fn another_swipe_does_not_wait_for_the_end_of_a_slide_that_is_all_but_over() {
 
     let log = Log::default();
     let mut window = routed(&log, |router| {
-        router.page_slide().animation(Animation::linear(1.0))
+        router
+            .transition(Transition::page_slide())
+            .animation(Animation::linear(1.0))
     });
     let navigator = log.navigator("/");
 

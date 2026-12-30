@@ -350,6 +350,7 @@ dots! {
     skew_y { KeyframeProperty => KeyframeProperty::SkewY }
     blur { KeyframeProperty => KeyframeProperty::Blur }
     slide { Transition => Transition::slide() }
+    page_slide { Transition => Transition::page_slide() }
     animation { TimelineSchedule => TimelineSchedule::animation() }
     pause_animation { ReducedMotionPolicy => ReducedMotionPolicy::PauseAnimation }
     pause_all { ReducedMotionPolicy => ReducedMotionPolicy::PauseAll }

@@ -61,6 +61,20 @@ fn transitions_and_animations_are_dot_values() {
     };
 
     assert_eq!(size_of(view.into_view()), (10.0, 10.0));
+
+    // One of your own is said in place.
+    let own = elg! {
+        VStack {
+            Rectangle()
+                .frame(10, 10)
+                .transition(opacity: 0, scale: 0.8, rotation: -8, anchor: .top_leading)
+            Rectangle().frame(10, 10).transition(slide_to: .bottom, z_index: 1)
+            Rectangle().frame(10, 10).transition(.page_slide)
+        }
+        .spacing(0)
+    };
+
+    assert_eq!(size_of(own.into_view()), (10.0, 30.0));
 }
 
 #[test]

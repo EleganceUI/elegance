@@ -221,7 +221,7 @@ Every component has these, one that derives nothing included. On a component the
 - `.layout_value::<K>(value)`: passes custom data to a `ContainerLayout`.
 - `.z_index(z)`: sibling draw order.
 - `.id(key)`: resets mounted identity and local state whenever `key` changes.
-- `.transition(transition)`: enter/exit transition inside `with_animation`, `If`, `ForEach`, or `Slot`.
+- `.transition(transition)`: enter/exit transition inside `with_animation`, `If`, `ForEach`, or `Slot`; `.transition(opacity: 0, rotation: -8, blur: 6)` is one of your own.
 
 ## Accessibility (`AccessibilityExt`)
 

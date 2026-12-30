@@ -1218,6 +1218,7 @@ dependencies = [
 name = "elg-animation"
 version = "0.1.0"
 dependencies = [
+ "eleganceui-macros",
  "elg-core",
  "elg-geometry",
  "elg-reactive",

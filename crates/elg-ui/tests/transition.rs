@@ -5,9 +5,10 @@ mod common;
 use common::{Window, square};
 use elg_animation::{Animation, Transition, set_frame_time, with_animation};
 use elg_geometry::Size;
+use elg_paint::{Color, ShapeStyle};
 use elg_reactive::State;
 use elg_render::display::Command;
-use elg_ui::{ForEach, If, LayoutExt, Placement, VStack};
+use elg_ui::{ForEach, If, LayoutExt, Placement, Rectangle, ShapeExt, VStack, View, ZStack};
 
 fn layout(window: &mut Window) {
     window.frame();
@@ -281,6 +282,145 @@ fn an_item_that_comes_into_an_empty_list_in_an_animated_change_fades_in() {
 
     assert_eq!(fading.len(), 1, "{fading:?}");
     assert!((fading[0] - 0.5).abs() < 0.05, "{fading:?}");
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_transition_of_ones_own_turns_and_blurs_the_view_on_its_way() {
+    set_frame_time(100.0);
+
+    let on = State::new(false);
+    let mut window = Window::fill(
+        VStack::new().child(If::new(
+            on,
+            square()
+                .frame(40.0, 40.0)
+                .transition_with(|away| away.opacity(0).rotation(90).blur(8)),
+        )),
+    );
+
+    layout(&mut window);
+    with_animation(Animation::linear(1.0), || on.set(true));
+    layout(&mut window);
+    set_frame_time(100.5);
+
+    let commands = window.tree.paint(window.root, 1.0).commands;
+    let Some(Command::Layer(layer)) = commands.first() else {
+        panic!("it is drawn as one: {commands:?}");
+    };
+
+    assert!((layer.opacity - 0.5).abs() < 0.01);
+    assert!((layer.blur - 4.0).abs() < 0.01);
+    assert!(layer.transform.is_some(), "it is turned");
+
+    set_frame_time(102.0);
+
+    let commands = window.tree.paint(window.root, 1.0).commands;
+
+    assert!(matches!(commands.first(), Some(Command::Rect(_))));
+
+    set_frame_time(0.0);
+}
+
+const FIRST: Color = Color::new(1.0, 0.0, 0.0, 1.0);
+const SECOND: Color = Color::new(0.0, 0.0, 1.0, 1.0);
+
+/// Two pages of 100 points, one in the place of the other, that come and go with `transition`.
+fn pages(second: State<bool>, transition: impl Fn() -> Transition) -> Window {
+    let page = |color: Color| -> View {
+        Rectangle
+            .fill(color)
+            .frame(100.0, 100.0)
+            .transition(transition())
+            .into()
+    };
+
+    Window::fill(ZStack::new().child(If::new(second, page(SECOND)).otherwise(page(FIRST))))
+}
+
+/// The left edges of what is drawn, from the one at the back to the one in front.
+fn drawn(window: &Window) -> Vec<(f32, bool)> {
+    fn collect(commands: &[Command], into: &mut Vec<(f32, bool)>) {
+        for command in commands {
+            match command {
+                Command::Layer(layer) => collect(&layer.children, into),
+                Command::Rect(rect) => {
+                    let ShapeStyle::Color(color) = rect.fill else {
+                        continue;
+                    };
+
+                    into.push((rect.rect.x.round(), color.b > color.r));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let mut found = Vec::new();
+
+    collect(&window.tree.paint(window.root, 1.0).commands, &mut found);
+
+    found
+}
+
+#[test]
+fn a_page_slides_over_another_outside_of_a_router_too() {
+    set_frame_time(100.0);
+
+    let second = State::new(false);
+    let mut window = pages(second, Transition::page_slide);
+
+    layout(&mut window);
+    with_animation(Animation::linear(1.0), || second.set(true));
+    layout(&mut window);
+    set_frame_time(100.5);
+
+    // The first one has gone half of its third, and the second half of its width, in front of it.
+    assert_eq!(drawn(&window), [(-15.0, false), (50.0, true)]);
+
+    set_frame_time(0.0);
+
+    // The way back: the second goes from over the first.
+    set_frame_time(100.0);
+
+    let second = State::new(true);
+    let mut window = pages(second, || Transition::page_slide().reversed());
+
+    layout(&mut window);
+    with_animation(Animation::linear(1.0), || second.set(false));
+    layout(&mut window);
+    set_frame_time(100.5);
+
+    assert_eq!(drawn(&window), [(-15.0, false), (50.0, true)]);
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_view_that_goes_behind_another_is_there_until_that_has_come() {
+    set_frame_time(100.0);
+
+    let second = State::new(false);
+    let mut window = pages(second, || {
+        Transition::asymmetric(
+            Transition::new(|away| away.slide_y(1)),
+            Transition::new(|away| away.z_index(-1)),
+        )
+    });
+
+    layout(&mut window);
+    with_animation(Animation::linear(1.0), || second.set(true));
+    layout(&mut window);
+    set_frame_time(100.5);
+
+    assert_eq!(drawn(&window), [(0.0, false), (0.0, true)]);
+
+    set_frame_time(102.0);
+    window.tree.paint(window.root, 1.0);
+    layout(&mut window);
+
+    assert_eq!(drawn(&window), [(0.0, true)]);
 
     set_frame_time(0.0);
 }
