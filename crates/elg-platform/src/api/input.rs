@@ -1,6 +1,8 @@
 //! What the user does with a window, as the platform tells it: the pointer, the wheel, keys and
 //! text. Positions are in points of the window's content, from its top left corner, y down.
 
+use std::cell::Cell;
+
 /// Which of the keys that change what other keys mean are held. The left and the right key of a
 /// kind are not told apart, and lock keys are not here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -10,6 +12,34 @@ pub struct Modifiers {
     pub alt: bool,
     /// Command on macOS, the Windows key elsewhere.
     pub super_key: bool,
+}
+
+thread_local! {
+    static HELD: Cell<Modifiers> = const {
+        Cell::new(Modifiers {
+            shift: false,
+            control: false,
+            alt: false,
+            super_key: false,
+        })
+    };
+}
+
+impl Modifiers {
+    /// Those that the user holds now, as the windows of the app last heard: for an action that gets no event, as that of
+    /// a button, a link or an item of a menu that opens something elsewhere with Shift. An event has its own, which are
+    /// those of when it happened.
+    ///
+    /// It is no tracked read: what reads it does not run again as a key goes down.
+    pub fn held() -> Self {
+        HELD.get()
+    }
+
+    /// Says that these are held now, and no others: done with what each event of a window says.
+    #[doc(hidden)]
+    pub fn set_held(self) {
+        HELD.set(self);
+    }
 }
 
 /// Whether the keyboard is used as on Apple's systems: Command makes shortcuts, Option moves by words, and shortcuts

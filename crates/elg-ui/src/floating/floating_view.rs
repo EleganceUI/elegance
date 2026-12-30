@@ -1,6 +1,7 @@
 //! A view that opens content near itself, in the layer of the window, while a binding says so.
 
 use crate::environment::{EnvironmentScope, EnvironmentValues};
+use crate::events::last_input;
 use crate::ext::ModifierFn;
 use crate::floating::FloatingBoundary;
 use crate::floating::floating_layer::{
@@ -40,6 +41,14 @@ pub(crate) struct FloatingKind {
     /// Renders full-window inside the window's floating layer (modal sheets and alerts), never in
     /// a separate OS popup window.
     pub full_window: bool,
+}
+
+impl FloatingKind {
+    /// Whether focus goes to the first thing in it that takes it, as it opens now: a menu that the keys opened, and not
+    /// one of a press.
+    fn starts_at_first(&self) -> bool {
+        self.menu && last_input::was_key()
+    }
 }
 
 /// What the style of a popup says of how it comes and goes, either from the environment of its
@@ -198,12 +207,7 @@ impl Shared {
             presence.generation += 1;
         }
 
-        *self.opened_at.borrow_mut() = self
-            .kind
-            .borrow()
-            .at
-            .as_ref()
-            .and_then(|at| at.borrow().clone());
+        *self.opened_at.borrow_mut() = self.where_it_opens();
         self.was_in_sight.set(false);
 
         if self.open_in_window_of_its_own() {
@@ -259,12 +263,39 @@ impl Shared {
             opened_at,
             motion: self.resolve_motion(&environment),
             full_window: kind.full_window,
+            starts_at_first: kind.starts_at_first(),
             before,
         });
 
         self.token.set(Some(token));
         *self.layer.borrow_mut() = Some(layer);
         *self.panel_content.borrow_mut() = Some((element, built));
+    }
+
+    /// The place in the view that the content is near, if it is not to be near all of it.
+    fn where_it_opens(self: &Rc<Self>) -> Option<OpenedAt> {
+        let kind = self.kind.borrow();
+        let at = kind.at.as_ref().and_then(|at| at.borrow().clone());
+
+        if at.is_some() || self.options.borrow().at.is_none() {
+            return at;
+        }
+
+        let shared = Rc::downgrade(self);
+
+        Some(OpenedAt::followed(
+            self.element.get()?,
+            Point::default(),
+            Rc::new(move || shared.upgrade()?.place_in_the_options()),
+        ))
+    }
+
+    /// Where the place in the view is that the options say the content is near. A tracked read.
+    fn place_in_the_options(&self) -> Option<Rect> {
+        let at = self.options.borrow().at.clone()?;
+        let environment = self.context.borrow().environment().clone();
+
+        Some(at.get(&environment))
     }
 
     /// Asks the host of popup windows to show the content, if there is one and the content is for
@@ -313,6 +344,7 @@ impl Shared {
             environment,
             dismiss: options.dismiss,
             leaves_keys: kind.leaves_keys,
+            starts_at_first: kind.starts_at_first(),
             exit,
             since: layer.map_or(0, |layer| layer.next()),
             on_close: self.closed_by_user(),
@@ -649,6 +681,26 @@ impl ViewNode for FloatingNode {
             untrack(|| following.set_presented(presented, reopen));
         });
 
+        // What is shown goes with a place in the view that moves without the view being drawn again. While nothing is, the
+        // place is not looked at.
+        let moving = Rc::downgrade(&shared);
+        let tree = context.tree().downgrade();
+
+        effect(move || {
+            swapped.get();
+
+            let place = moving
+                .upgrade()
+                .filter(|shared| shared.is_presented.get().get())
+                .and_then(|shared| shared.place_in_the_options());
+
+            if place.is_some()
+                && let Some(tree) = tree.upgrade()
+            {
+                tree.invalidate_paint(id);
+            }
+        });
+
         // Ends with the scope above, before the elements go: what it shows goes first.
         on_scope_end(move || shared.end());
 
@@ -680,6 +732,7 @@ impl ViewNode for FloatingNode {
         let is_open = shared.presence.borrow().open;
         if is_open
             && (self.options.boundary != old.options.boundary
+                || self.options.at.is_some() != old.options.at.is_some()
                 || self.kind.full_window != old.kind.full_window
                 || self.kind.menu != old.kind.menu)
         {

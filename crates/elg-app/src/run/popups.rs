@@ -98,6 +98,11 @@ impl Run<'_> {
         if request.menu {
             content = content.menu_navigation();
         }
+
+        if request.starts_at_first {
+            content = content.starts_at_first();
+        }
+
         let desc = elg_platform::WindowDesc {
             title: String::new(),
             size: (1.0, 1.0),
@@ -130,6 +135,8 @@ impl Run<'_> {
             scope: Some(scope),
             frame: (0.0, 0.0, 1.0, 1.0),
             stale: true,
+            gave_behind: false,
+            press_behind: None,
         };
 
         if self
@@ -245,10 +252,7 @@ impl Run<'_> {
     pub(super) fn replace_popups_of(&mut self, window: WindowId) {
         // Menus do not follow: they close, as they are the user's passing business. Those behind a sheet are a part of
         // the window for now, and follow as all that is behind it does.
-        let moved_is_popup = self
-            .live
-            .iter()
-            .any(|w| w.id == window && w.popup.is_some());
+        let moved_is_popup = self.is_popup(window);
         let menus = self.live.iter().any(|w| {
             !w.closed
                 && w.popup
@@ -310,12 +314,8 @@ impl Run<'_> {
         else {
             return false;
         };
-        let (_, _, width, height) = popup.frame;
 
-        position.0 < POPUP_MARGIN
-            || position.1 < POPUP_MARGIN
-            || position.0 > width - POPUP_MARGIN
-            || position.1 > height - POPUP_MARGIN
+        margin::is_in_margin(popup, *position)
     }
 
     /// A press anywhere outside a popup (or its descendant popups) closes the popups that a press

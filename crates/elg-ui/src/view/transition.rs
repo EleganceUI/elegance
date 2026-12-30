@@ -282,8 +282,18 @@ impl TreeRef {
     }
 
     /// The element starts to leave with `animation`. False when there is nothing to animate: it is
-    /// not a transition, or there is no animation, and it is to be removed now.
+    /// not a transition, or one that removes it in place, or there is no animation, and it is to be removed now.
     pub(crate) fn transition_out(&self, id: ElementId, animation: Option<&Animation>) -> bool {
+        let in_place = self
+            .with_kind_mut::<TransitionElement, _>(id, |element| {
+                element.transition.removes_in_place()
+            })
+            .unwrap_or(true);
+
+        if in_place {
+            return false;
+        }
+
         let started = self.start_leaving(id, animation);
 
         if started {
@@ -294,7 +304,8 @@ impl TreeRef {
         started
     }
 
-    /// [`transition_out`](Self::transition_out) of an element that lives on out of sight.
+    /// [`transition_out`](Self::transition_out) of an element that lives on out of sight, also of one that shows nothing
+    /// of its going: it is there until the animation is over.
     pub(crate) fn start_leaving(&self, id: ElementId, animation: Option<&Animation>) -> bool {
         let Some(animation) = animation else {
             return false;

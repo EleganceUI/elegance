@@ -28,7 +28,7 @@ pub trait OverlayExt<Out = Self>: Sized {
     }
 
     /// The same, with the options that `options` sets on the defaults: `.popover(shown, content,
-    /// edge: .trailing)` in `elg!`.
+    /// edge: .trailing)` in `elg!`, or `at: word` for a place in the view.
     fn popover_with<V: IntoView>(
         self,
         is_presented: impl IntoBinding<bool>,

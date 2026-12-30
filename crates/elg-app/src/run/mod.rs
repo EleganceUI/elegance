@@ -47,6 +47,7 @@ mod frames;
 mod gate;
 mod input;
 mod joined;
+mod margin;
 mod menus;
 mod popups;
 mod render_thread;

@@ -369,6 +369,7 @@ pub(crate) fn alert_over(
                 out_of_sight: false,
             },
             motion: options.motion,
+            ..FloatingOptions::default()
         },
         FloatingKind {
             style_motion: Some(style_motion),

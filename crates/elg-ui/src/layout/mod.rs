@@ -11,10 +11,10 @@ pub(crate) mod reads;
 pub(crate) mod size_observer;
 
 use crate::graphics::paint::DisplayList;
-use crate::tree::{ElementId, Tree};
+use crate::tree::{ElementId, ItemRange, Tree};
 use elg_animation::{Animated, Animation, ImplicitAnimation, layout_animation};
 use elg_geometry::{
-    Alignment, Axis, LayoutDirection, Point, ProposedSize, Rect, Size, VerticalAlignment,
+    Alignment, LayoutDirection, Point, ProposedSize, Rect, Size, VerticalAlignment,
 };
 use elg_reactive::untrack;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -211,14 +211,25 @@ impl<'a> Layout<'a> {
         self.tree.invalidate_layout(id);
     }
 
-    /// Where the item `key` of a list inside the element is along the list, if one has it.
-    pub fn item_offset(
+    /// Where the item `key` of the lazy list `id` is along the list, if it is one that has it.
+    pub fn item_range(
         &mut self,
         id: ElementId,
         key: &crate::view::foreach::ItemKey,
-    ) -> Option<(Axis, f32)> {
+    ) -> Option<ItemRange> {
         self.tree
-            .with_taken(id, |_, kind| kind.item_offset(key))
+            .with_taken(id, |_, kind| kind.item_range(key))
+            .flatten()
+    }
+
+    /// The element of the item `key` of the list `id`, if that makes all of its items and has it.
+    pub fn item_element(
+        &mut self,
+        id: ElementId,
+        key: &crate::view::foreach::ItemKey,
+    ) -> Option<ElementId> {
+        self.tree
+            .with_taken(id, |_, kind| kind.item_element(key))
             .flatten()
     }
 

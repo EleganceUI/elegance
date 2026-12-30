@@ -234,10 +234,12 @@ struct Model {
     get: Rc<dyn Fn() -> Vec<ItemKey>>,
     set: Rc<dyn Fn(Vec<ItemKey>)>,
     activate: Option<Activate>,
+    activates_on_click: Prop<bool>,
+    wraps: Prop<bool>,
 }
 
 impl Model {
-    fn new<S: Selection>(selection: S, activate: Option<ActivateKey<S::Key>>) -> Self {
+    fn new<S: Selection>(selection: S, does: &Behavior<S::Key>) -> Self {
         let selection = Rc::new(selection);
         let reading = selection.clone();
 
@@ -253,13 +255,15 @@ impl Model {
             set: Rc::new(move |keys| {
                 selection.set_keys(keys.iter().filter_map(S::Key::from_item_key).collect());
             }),
-            activate: activate.map(|activate| {
+            activate: does.on_activate.clone().map(|activate| {
                 Rc::new(move |key: &ItemKey| {
                     if let Some(key) = S::Key::from_item_key(key) {
                         activate(&key);
                     }
                 }) as Activate
             }),
+            activates_on_click: does.activates_on_click.clone(),
+            wraps: does.wraps.clone(),
         }
     }
 }
@@ -746,42 +750,67 @@ impl RowSelection {
             return false;
         }
 
-        let target_key = {
-            let keys = self.keys.borrow();
-
-            // With nothing in the list the key is still the list's.
-            let Some(last) = keys.len().checked_sub(1) else {
-                return true;
-            };
-
-            drop(keys);
-
-            let index = self.current_index();
-            let target = match key {
-                Key::Home => 0,
-                Key::End => last,
-                Key::PageDown => {
-                    let page = self.page_step();
-
-                    index.map_or(0, |index| (index + page).min(last))
-                }
-                Key::PageUp => {
-                    let page = self.page_step();
-
-                    index.map_or(last, |index| index.saturating_sub(page))
-                }
-                key if key == forward => index.map_or(0, |index| (index + 1).min(last)),
-                _ => index.map_or(last, |index| index.saturating_sub(1)),
-            };
-
-            self.keys.borrow().get(target).cloned()
-        };
-
-        if let Some(target_key) = target_key {
-            self.move_to(&target_key, extend);
-        }
+        self.go(
+            match key {
+                Key::Home => Step::First,
+                Key::End => Step::Last,
+                Key::PageUp => Step::PageBack,
+                Key::PageDown => Step::PageForward,
+                key if key == back => Step::Back,
+                _ => Step::Forward,
+            },
+            extend,
+        );
 
         true
+    }
+
+    /// Moves the cursor among the rows, if there are any.
+    fn go(&self, step: Step, extend: bool) {
+        let Some(last) = self.keys.borrow().len().checked_sub(1) else {
+            return;
+        };
+        let index = self.current_index();
+        // A range goes no further than the list.
+        let wraps = !extend && self.is_on(|model| &model.wraps);
+        let target = match (step, index) {
+            (Step::First, _) => 0,
+            (Step::Last, _) => last,
+            // With no row yet the first one or the last one, which is nearest.
+            (Step::Forward | Step::PageForward, None) => 0,
+            (Step::Back | Step::PageBack, None) => last,
+            (Step::Forward, Some(index)) if index >= last => {
+                if wraps {
+                    0
+                } else {
+                    last
+                }
+            }
+            (Step::Back, Some(0)) => {
+                if wraps {
+                    last
+                } else {
+                    0
+                }
+            }
+            (Step::Forward, Some(index)) => index + 1,
+            (Step::Back, Some(index)) => index - 1,
+            (Step::PageForward, Some(index)) => (index + self.page_step()).min(last),
+            (Step::PageBack, Some(index)) => index.saturating_sub(self.page_step()),
+        };
+        let target = self.keys.borrow().get(target).cloned();
+
+        if let Some(target) = target {
+            self.move_to(&target, extend);
+        }
+    }
+
+    /// Whether an option of the selection is on where the rows are.
+    fn is_on(&self, option: impl Fn(&Model) -> &Prop<bool>) -> bool {
+        let option = option(&self.model.borrow()).clone();
+        let environment = self.environment.borrow().clone();
+
+        untrack(|| option.get(&environment))
     }
 
     /// Handles navigation and activation keys routed from a connected text field:
@@ -812,46 +841,15 @@ impl RowSelection {
             return false;
         }
 
-        if !matches!(event.key, Key::Up | Key::Down | Key::PageUp | Key::PageDown) {
-            return false;
-        }
-
-        self.step_driven(event.key, modifiers.shift)
-    }
-
-    fn step_driven(&self, key: Key, extend: bool) -> bool {
-        let target_key = {
-            let keys = self.keys.borrow();
-
-            let Some(last) = keys.len().checked_sub(1) else {
-                return true;
-            };
-
-            drop(keys);
-
-            let index = self.current_index();
-            let target = match key {
-                Key::Down => index.map_or(0, |index| (index + 1).min(last)),
-                Key::Up => index.map_or(last, |index| index.saturating_sub(1)),
-                Key::PageDown => {
-                    let page = self.page_step();
-
-                    index.map_or(0, |index| (index + page).min(last))
-                }
-                Key::PageUp => {
-                    let page = self.page_step();
-
-                    index.map_or(last, |index| index.saturating_sub(page))
-                }
-                _ => return false,
-            };
-
-            self.keys.borrow().get(target).cloned()
+        let step = match event.key {
+            Key::Up => Step::Back,
+            Key::Down => Step::Forward,
+            Key::PageUp => Step::PageBack,
+            Key::PageDown => Step::PageForward,
+            _ => return false,
         };
 
-        if let Some(target_key) = target_key {
-            self.move_to(&target_key, extend);
-        }
+        self.go(step, modifiers.shift);
 
         true
     }
@@ -870,6 +868,17 @@ impl RowSelection {
             activate(key);
         }
     }
+}
+
+/// Where a key moves the cursor to.
+#[derive(Clone, Copy)]
+enum Step {
+    First,
+    Last,
+    Back,
+    Forward,
+    PageBack,
+    PageForward,
 }
 
 /// An item as a row: its view is the row, made by the style, and takes the presses.
@@ -1103,6 +1112,21 @@ struct RowShared {
 }
 
 impl RowShared {
+    /// Whether one click on the row activates it. One that adds the row to a selection of several does not.
+    fn activates_on_click(&self, modifiers: &Modifiers) -> bool {
+        let selection = self.selection.borrow();
+        let adds = selection.multiple() && (modifiers.shift || has_primary(modifiers));
+
+        !adds && selection.is_on(|model| &model.activates_on_click)
+    }
+
+    fn activate(&self) {
+        let selection = self.selection.borrow().clone();
+        let key = self.key.borrow().clone();
+
+        selection.activate(&key);
+    }
+
     fn enabled(&self) -> bool {
         self.version.get();
 
@@ -1196,6 +1220,7 @@ impl ViewNode for RowNode {
                 hovered,
                 enabled: enabled.clone(),
                 pending_touch: None,
+                is_pressed: false,
             })
         });
 
@@ -1217,6 +1242,10 @@ impl ViewNode for RowNode {
                 let key = access_click.key.borrow().clone();
 
                 selection.click(&key, &Modifiers::default());
+
+                if access_click.activates_on_click(&Modifiers::default()) {
+                    access_click.activate();
+                }
             })),
             ..AccessibilitySpec::default()
         };
@@ -1320,12 +1349,15 @@ struct RowHandler {
     hovered: State<bool>,
     enabled: Rc<dyn Fn() -> bool>,
     pending_touch: Option<(u32, Modifiers)>,
+    /// The mouse is down on the row, which is activated if it comes up there.
+    is_pressed: bool,
 }
 
 impl EventHandler for RowHandler {
     fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
         if event.kind == PointerKind::Cancel {
             self.pending_touch = None;
+            self.is_pressed = false;
 
             return EventResult::NONE;
         }
@@ -1363,8 +1395,10 @@ impl EventHandler for RowHandler {
 
                     selection.click(&key, &modifiers);
 
-                    if clicks == 2 && modifiers == Modifiers::default() {
-                        selection.activate(&key);
+                    if self.shared.activates_on_click(&modifiers)
+                        || clicks == 2 && modifiers == Modifiers::default()
+                    {
+                        self.shared.activate();
                     }
 
                     return EventResult {
@@ -1375,6 +1409,15 @@ impl EventHandler for RowHandler {
                 }
                 _ => return EventResult::NONE,
             }
+        }
+
+        // As a button does it: where the mouse is let go of elsewhere nothing happens.
+        if event.kind == PointerKind::Up && std::mem::take(&mut self.is_pressed) {
+            if (self.enabled)() && crate::events::contains(frame, event.location) {
+                self.shared.activate();
+            }
+
+            return EventResult::consumed();
         }
 
         if event.kind != PointerKind::Down {
@@ -1390,8 +1433,10 @@ impl EventHandler for RowHandler {
 
         selection.click(&key, &event.modifiers);
 
-        if event.click_count == 2 && event.modifiers == Modifiers::default() {
-            selection.activate(&key);
+        if self.shared.activates_on_click(&event.modifiers) {
+            self.is_pressed = true;
+        } else if event.click_count == 2 && event.modifiers == Modifiers::default() {
+            self.shared.activate();
         }
 
         EventResult {
@@ -1866,9 +1911,36 @@ impl ViewNode for RowsScope {
     }
 }
 
+/// What a selection does with its rows besides selecting them.
+pub(crate) struct Behavior<K> {
+    on_activate: Option<ActivateKey<K>>,
+    activates_on_click: Prop<bool>,
+    wraps: Prop<bool>,
+}
+
+impl<K> Clone for Behavior<K> {
+    fn clone(&self) -> Self {
+        Self {
+            on_activate: self.on_activate.clone(),
+            activates_on_click: self.activates_on_click.clone(),
+            wraps: self.wraps.clone(),
+        }
+    }
+}
+
+impl<K> Default for Behavior<K> {
+    fn default() -> Self {
+        Self {
+            on_activate: None,
+            activates_on_click: false.into_prop(),
+            wraps: false.into_prop(),
+        }
+    }
+}
+
 /// What a selection does besides selecting.
 pub struct SelectionOptions<K> {
-    on_activate: Option<ActivateKey<K>>,
+    does: Behavior<K>,
     row_style: Option<AnyRowStyle>,
     controller: Option<SelectionController>,
 }
@@ -1876,7 +1948,7 @@ pub struct SelectionOptions<K> {
 impl<K> Default for SelectionOptions<K> {
     fn default() -> Self {
         Self {
-            on_activate: None,
+            does: Behavior::default(),
             row_style: None,
             controller: None,
         }
@@ -1887,7 +1959,24 @@ impl<K> Default for SelectionOptions<K> {
 impl<K: 'static> SelectionOptions<K> {
     /// Called with the key of the row that Enter or a double click activates.
     pub fn on_activate(mut self, on_activate: impl FnMut(&K) + 'static) -> Self {
-        self.on_activate = Some(callback::action_with(on_activate));
+        self.does.on_activate = Some(callback::action_with(on_activate));
+
+        self
+    }
+
+    /// Whether one click activates a row, as in a palette or in a list of what a word is completed to; the row is
+    /// selected as the mouse goes down, and activated as it comes up. A click with a key that adds the row to a selection
+    /// of several only does that.
+    pub fn activates_on_click(mut self, activates: impl IntoProp<bool>) -> Self {
+        self.does.activates_on_click = activates.into_prop();
+
+        self
+    }
+
+    /// Whether the arrow that goes past one end of the list goes on at the other. A range that Shift makes ends at the
+    /// ends, as do Page Up and Page Down.
+    pub fn wraps(mut self, wraps: impl IntoProp<bool>) -> Self {
+        self.does.wraps = wraps.into_prop();
 
         self
     }
@@ -1911,12 +2000,12 @@ impl<K: 'static> SelectionOptions<K> {
 pub(crate) fn make_selection<S: Selection>(
     content: View,
     selection: S,
-    activate: Option<ActivateKey<S::Key>>,
+    does: Behavior<S::Key>,
     controller: Option<SelectionController>,
 ) -> View {
     View::new(SelectionNode {
         content,
-        make: Rc::new(move |_| Model::new(selection.clone(), activate.clone())),
+        make: Rc::new(move |_| Model::new(selection.clone(), &does)),
         controller,
     })
 }
@@ -1927,13 +2016,13 @@ pub(crate) fn selected_with<S: Selection>(
     options: SelectionOptions<S::Key>,
 ) -> impl ModifierFn {
     let SelectionOptions {
-        on_activate,
+        does,
         row_style,
         controller,
     } = options;
 
     move |content: View| {
-        let selected = make_selection(content, selection, on_activate, controller);
+        let selected = make_selection(content, selection, does, controller);
 
         match row_style {
             Some(style) => selected.environment::<RowStyleKey>(style),

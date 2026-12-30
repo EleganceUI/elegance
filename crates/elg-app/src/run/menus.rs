@@ -56,10 +56,7 @@ impl Run<'_> {
         let Some(top) = self.top_menu() else {
             return false;
         };
-        let in_popup = self
-            .live
-            .iter()
-            .any(|w| w.id == window && w.popup.is_some());
+        let in_popup = self.is_popup(window);
 
         match event {
             InputEvent::Key {

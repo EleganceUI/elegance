@@ -11,7 +11,7 @@ use elg_platform::Key;
 use elg_reactive::{Scope, State, effect};
 use elg_render::display::{Command, RectCommand, Scroll};
 use elg_ui::{
-    EventExt, If, KeyKind, LayoutExt, ScrollAxes, ScrollEvent, ScrollFit, ScrollPosition,
+    EventExt, ForEach, If, KeyKind, LayoutExt, ScrollAxes, ScrollEvent, ScrollFit, ScrollPosition,
     ScrollView, Spacer, VStack,
 };
 use std::cell::Cell;
@@ -796,4 +796,89 @@ fn a_position_keeps_the_offset_of_a_view_that_is_gone_to_give_it_to_the_next() {
     position.scroll_to_offset(position.offset(), false);
 
     assert_eq!(offset(&view()).y, 90.0);
+}
+
+#[test]
+fn a_position_finds_the_item_of_a_list_that_makes_all_of_them() {
+    let position = ScrollPosition::new();
+    let list = ForEach::new(
+        (0..50).collect::<Vec<i32>>(),
+        |row| *row,
+        |_| square().frame(20.0, 20.0),
+    );
+    let content = VStack::new()
+        .spacing(0.0)
+        .child(square().frame(20.0, 60.0))
+        .child(list);
+    let window = Window::sized(
+        ScrollView::new(content).position(position.clone()),
+        20.0,
+        100.0,
+    );
+    let asked = |ask: &dyn Fn()| {
+        ask();
+        window.relayout();
+
+        // It says so before the view is drawn there.
+        let told = (position.offset().y, position.visual_offset().y);
+        let shown = offset(&window).y;
+
+        assert!(near(told.0, shown) && near(told.1, shown), "{told:?}");
+
+        shown
+    };
+
+    assert_eq!(asked(&|| position.scroll_to(10)), 260.0);
+    // In sight, above, and below it.
+    assert_eq!(asked(&|| position.reveal(12)), 260.0);
+    assert_eq!(asked(&|| position.reveal(5)), 152.0);
+    assert_eq!(asked(&|| position.reveal(20)), 388.0);
+    // One that is not in the list.
+    assert_eq!(asked(&|| position.reveal(80)), 388.0);
+    assert_eq!(asked(&|| position.scroll_to(80)), 388.0);
+    set_frame_time(0.0);
+}
+
+#[test]
+fn an_item_is_found_across_a_view_that_scrolls_both_ways() {
+    let position = ScrollPosition::new();
+    let cards = |keys: std::ops::Range<i32>, width: f32| {
+        VStack::new().spacing(0.0).child(ForEach::new(
+            keys.collect::<Vec<i32>>(),
+            |card| *card,
+            move |_| square().frame(width, 40.0),
+        ))
+    };
+    // A board of four columns with ten cards each, and a card below them that is as wide as all of it.
+    let board = (0..4).fold(elg_ui::HStack::new().spacing(0.0), |board, column| {
+        board.child(cards(column * 10..column * 10 + 10, 120.0))
+    });
+    let content = VStack::new()
+        .spacing(0.0)
+        .child(board)
+        .child(cards(40..41, 480.0));
+    let window = Window::sized(
+        ScrollView::new(content)
+            .axes(ScrollAxes::Both)
+            .position(position.clone()),
+        200.0,
+        100.0,
+    );
+    let asked = |ask: &dyn Fn()| {
+        ask();
+        window.relayout();
+
+        let shown = offset(&window);
+
+        (shown.x, shown.y)
+    };
+
+    // Up to the edges that are nearer, with a margin.
+    assert_eq!(asked(&|| position.reveal(25)), (168.0, 148.0));
+    assert_eq!(asked(&|| position.reveal(13)), (112.0, 112.0));
+    // At the top, and across no further than it takes.
+    assert_eq!(asked(&|| position.scroll_to(14)), (112.0, 160.0));
+    assert_eq!(asked(&|| position.scroll_to(30)), (280.0, 0.0));
+    // Going across shows no more of one that is wider than the view.
+    assert_eq!(asked(&|| position.reveal(40)), (280.0, 340.0));
 }

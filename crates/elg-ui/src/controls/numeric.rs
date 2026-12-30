@@ -157,7 +157,8 @@ impl NumericBounds {
 
 /// Snapshot of numeric state exposed to assistive technology for stepper controls.
 pub(crate) struct StepperAccessSnapshot {
-    pub value: f64,
+    /// None where it stands for several numbers that differ, which can be set and not stepped.
+    pub value: Option<f64>,
     pub minimum: Option<f64>,
     pub maximum: Option<f64>,
     pub step: f64,
@@ -187,12 +188,12 @@ pub(crate) fn stepper_accessibility(hooks: StepperAccessHooks) -> AccessibilityS
                 let state = describe_snapshot();
 
                 info.role = AccessRole::Stepper;
-                info.numeric = Some(state.value);
+                info.numeric = state.value;
                 info.minimum = state.minimum.filter(|min| min.is_finite());
                 info.maximum = state.maximum.filter(|max| max.is_finite());
                 info.step = Some(state.step);
                 info.disabled = state.disabled;
-                info.can_adjust = !state.disabled;
+                info.can_adjust = !state.disabled && state.value.is_some();
                 info.can_set_value = !state.disabled;
             });
         })),

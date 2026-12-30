@@ -13,7 +13,8 @@ use objc2_app_kit::{
     NSMenu, NSMenuItem, NSRunningApplication,
 };
 use objc2_foundation::NSString;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
 
 define_class!(
     // SAFETY: NSObject has no rules for a subclass, and this has no `Drop`.
@@ -131,6 +132,61 @@ thread_local! {
     /// What the app's items send their action to. An item does not keep its target: this does, for as long as the
     /// thread lives.
     static TARGET: OnceCell<Retained<MenuTarget>> = const { OnceCell::new() };
+
+    /// The main menu that was made last.
+    static MADE: RefCell<Option<Made>> = const { RefCell::new(None) };
+}
+
+struct Made {
+    bar: Retained<MainMenu>,
+    /// The items of its menus by their ids. AppKit puts items of its own among them.
+    items: HashMap<u32, Retained<NSMenuItem>>,
+}
+
+/// Changes which items of the main menu can be chosen, and their marks, to those of `menus`, which has the same items.
+/// Gives whether it did: not where the main menu is no longer the one that was made here.
+pub(super) fn update(menus: &[MenuEntry]) -> bool {
+    fn change(items: &HashMap<u32, Retained<NSMenuItem>>, entries: &[MenuEntry]) {
+        for entry in entries {
+            if let Some(item) = items.get(&entry.id) {
+                show_state(item, entry);
+            }
+
+            change(items, &entry.submenu);
+        }
+    }
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let now = NSApplication::sharedApplication(mtm).mainMenu();
+
+    MADE.with(|made| {
+        let made = made.borrow();
+        let Some(made) = made.as_ref() else {
+            return false;
+        };
+        let is_shown = now.is_some_and(|now| {
+            let bar: &NSMenu = &made.bar;
+
+            std::ptr::eq(&*now, bar)
+        });
+
+        if is_shown {
+            change(&made.items, menus);
+        }
+
+        is_shown
+    })
+}
+
+/// Whether the item can be chosen, and its mark.
+fn show_state(item: &NSMenuItem, entry: &MenuEntry) {
+    item.setEnabled(entry.enabled);
+    item.setState(match entry.checked {
+        Some(true) => NSControlStateValueOn,
+        _ => NSControlStateValueOff,
+    });
 }
 
 /// Makes `menus` the main menu of the app. Not on the main thread, which AppKit's menus belong to, nothing is done.
@@ -146,6 +202,7 @@ pub(super) fn set(menus: &[MenuEntry]) {
         app: &app,
         target: &target,
         name: &name,
+        items: RefCell::default(),
     };
     let mut keys = Vec::new();
 
@@ -160,6 +217,10 @@ pub(super) fn set(menus: &[MenuEntry]) {
     }
 
     app.setMainMenu(Some(&bar));
+
+    let items = maker.items.take();
+
+    MADE.with(|made| made.replace(Some(Made { bar, items })));
 }
 
 /// The name that the app goes by: the bundle's where it has one, its program's file name where it has not.
@@ -179,6 +240,8 @@ struct Maker<'a> {
     app: &'a NSApplication,
     target: &'a MenuTarget,
     name: &'a str,
+    /// Those that were made so far, by their ids.
+    items: RefCell<HashMap<u32, Retained<NSMenuItem>>>,
 }
 
 impl Maker<'_> {
@@ -204,12 +267,12 @@ impl Maker<'_> {
         };
 
         item.setKeyEquivalentModifierMask(modifiers);
-        item.setEnabled(entry.enabled);
         item.setTag(entry.id as isize);
-        item.setState(match entry.checked {
-            Some(true) => NSControlStateValueOn,
-            _ => NSControlStateValueOff,
-        });
+        show_state(&item, entry);
+
+        if entry.id != 0 {
+            self.items.borrow_mut().insert(entry.id, item.clone());
+        }
 
         if action == Some(sel!(chosen:)) {
             let target: &AnyObject = self.target.as_ref();

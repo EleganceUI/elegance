@@ -11,6 +11,7 @@ pub(crate) mod focus_ring;
 pub(crate) mod focus_scope;
 pub(crate) mod gestures;
 pub(crate) mod handlers;
+pub(crate) mod last_input;
 pub(crate) mod target;
 
 use elg_geometry::{Point, Rect};

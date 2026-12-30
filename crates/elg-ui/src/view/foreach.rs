@@ -18,7 +18,7 @@ use elg_reactive::{
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 /// What names an item among the others: a number or a text.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -471,10 +471,11 @@ impl ViewNode for Fragment {
         };
 
         let exiting = ExitingChildren::default();
+        let children: Rc<RefCell<Vec<Child>>> = Rc::default();
         let holder = context.tree().insert(FragmentElement {
             exiting: exiting.clone(),
+            items: Rc::downgrade(&children),
         });
-        let children: Rc<RefCell<Vec<Child>>> = Rc::default();
 
         exiting.register_sync(context.tree(), holder);
 
@@ -751,6 +752,7 @@ fn mount(context: &LowerContext, item: &ForEachItem, body: RowBody, occurrence: 
 /// stacks them in a column.
 struct FragmentElement {
     exiting: ExitingChildren,
+    items: Weak<RefCell<Vec<Child>>>,
 }
 
 impl FragmentElement {
@@ -775,6 +777,16 @@ impl ElementKind for FragmentElement {
 
     fn exiting_children(&self) -> Vec<ElementId> {
         self.exiting.ids()
+    }
+
+    fn item_element(&self, key: &ItemKey) -> Option<ElementId> {
+        let items = self.items.upgrade()?;
+
+        items
+            .borrow()
+            .iter()
+            .find(|item| item.occurrence == 0 && item.key == *key)
+            .map(|item| item.element)
     }
 
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {

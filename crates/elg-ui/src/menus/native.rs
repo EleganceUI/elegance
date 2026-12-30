@@ -5,7 +5,6 @@
 use super::menu_bar::{MenuItemShown, MenuRole, find_menu_item, match_shortcut};
 use crate::keymap::Keymap;
 use elg_platform::{MenuEntry, MenuShortcut, SystemMenuRole};
-use std::collections::HashMap;
 
 /// What the role is to the system, and whether the system can do it by itself.
 fn system_role(role: MenuRole) -> (SystemMenuRole, bool) {
@@ -43,10 +42,9 @@ pub(super) struct KeysOfTheApp<'a> {
     pub beside: &'a [MenuItemShown],
 }
 
-/// The entries of `shown`, with the marks of `checks`; `source` is what they were shown from.
+/// The entries of `shown`; `source` is what they were shown from.
 pub(super) fn entries(
     shown: &[MenuItemShown],
-    checks: &HashMap<u32, bool>,
     source: &[super::menu_bar::MenuBarItem],
     app: &KeysOfTheApp<'_>,
 ) -> Vec<MenuEntry> {
@@ -71,9 +69,7 @@ pub(super) fn entries(
                 title: item.title.clone(),
                 separator: item.separator,
                 enabled: item.enabled,
-                checked: item
-                    .checked
-                    .map(|initial| checks.get(&item.id).copied().unwrap_or(initial)),
+                checked: item.checked,
                 shortcut: only.map(|shortcut| MenuShortcut {
                     key: shortcut.key,
                     modifiers: shortcut.modifiers,
@@ -88,7 +84,7 @@ pub(super) fn entries(
                     || is_bound && (!by_system || app_can(item.role)),
                 role,
                 by_system,
-                submenu: entries(&item.submenu, checks, source, app),
+                submenu: entries(&item.submenu, source, app),
             }
         })
         .collect()

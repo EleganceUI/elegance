@@ -11,7 +11,7 @@ pub(crate) mod popup_host;
 pub(crate) mod sheet;
 pub(crate) mod tooltip;
 
-use crate::environment::prop::Number;
+use crate::environment::prop::{IntoProp, Number, Prop};
 use elg_geometry::{Point, Rect, Size};
 
 /// The side of its anchor that floating content is put on.
@@ -213,6 +213,8 @@ pub(crate) fn floating_card(
 #[derive(Clone, Default)]
 pub struct FloatingOptions {
     pub placement: FloatingPlacement,
+    /// The place in the view that it is near instead of all of it.
+    pub at: Option<Prop<Rect>>,
     pub boundary: FloatingBoundary,
     pub dismiss: FloatingDismiss,
     /// What it does as it comes and goes; none: it is there at once and goes at once.
@@ -279,6 +281,15 @@ impl FloatingOptions {
         let position = position.into();
 
         self.placement.position = Some(position);
+
+        self
+    }
+
+    /// The place in the view that it is near instead of all of it, from the top left corner of the view: a word, or a
+    /// point of a chart. It goes with a place that moves while it is open, and is dismissed as for a view when that is
+    /// scrolled out of sight.
+    pub fn at(mut self, at: impl IntoProp<Rect>) -> Self {
+        self.at = Some(at.into_prop());
 
         self
     }

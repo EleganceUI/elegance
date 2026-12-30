@@ -631,6 +631,293 @@ fn a_press_in_the_room_around_a_popups_panel_is_outside_it_and_one_in_the_panel_
     assert_eq!(destroyed, 1);
 }
 
+/// What the window of a popup that leaves the rest of the window usable passes on: how often the view behind it was
+/// clicked, and whether the pointer is over that, after `act`.
+fn behind_the_window_of_a_popup(act: impl Fn(&Control) + 'static) -> (u32, bool) {
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let shown = State::new(true);
+    let clicks = Rc::new(Cell::new(0));
+    let is_over = Rc::new(Cell::new(false));
+    let (counted, hovered) = (clicks.clone(), is_over.clone());
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let mut options = FloatingOptions::default();
+
+    options.dismiss.outside_click = false;
+
+    let view = ZStack::new()
+        .child(
+            Rectangle
+                .fill(Color::hex(0xDDDDDD))
+                .on_click(move |_| counted.set(counted.get() + 1))
+                .on_hover_change(move |inside| hovered.set(inside)),
+        )
+        .child(
+            Rectangle
+                .frame(50.0, 20.0)
+                .floating(shown.binding(), blue, options),
+        );
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Popups").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(view.into_view()),
+            turns: 0,
+            act: Box::new(move |turn| {
+                match turn {
+                    6 => act(&log),
+                    10 => handle.quit(),
+                    _ => {}
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    (clicks.get(), is_over.get())
+}
+
+#[test]
+fn what_the_pointer_does_in_the_room_around_a_popups_panel_is_for_what_is_behind_it() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    // The popup is the second window: a panel of 80 by 40 in the middle of 108 by 68, from (161, 146) in the first.
+    let (popup, beside, panel) = (elg_platform::WindowId(2), (5.0, 34.0), (54.0, 34.0));
+    let moved_in = |window: elg_platform::WindowId, at: (f32, f32)| Event::Input {
+        window,
+        event: InputEvent::PointerMoved {
+            position: at,
+            modifiers: elg_app::Modifiers::default(),
+            source: elg_app::PointerSource::Mouse,
+        },
+    };
+    let moved = move |at: (f32, f32)| moved_in(popup, at);
+
+    assert_eq!(
+        behind_the_window_of_a_popup(move |control| {
+            control.send(moved(beside));
+            control.send(pointer(popup, true, beside));
+            control.send(pointer(popup, false, beside));
+        }),
+        (1, true)
+    );
+
+    // On the panel it is the popup's again.
+    assert_eq!(
+        behind_the_window_of_a_popup(move |control| {
+            control.send(moved(beside));
+            control.send(moved(panel));
+            control.send(pointer(popup, true, panel));
+            control.send(pointer(popup, false, panel));
+        }),
+        (0, false)
+    );
+
+    // A press stays with who got it, wherever it ends.
+    assert_eq!(
+        behind_the_window_of_a_popup(move |control| {
+            control.send(pointer(popup, true, panel));
+            control.send(moved(beside));
+            control.send(pointer(popup, false, beside));
+        }),
+        (0, false)
+    );
+
+    // A popup that opens with that room over a pointer that is still takes the pointer from the window for the system,
+    // and not for what is seen.
+    let main = elg_platform::WindowId(1);
+    let left = |window: elg_platform::WindowId| Event::Input {
+        window,
+        event: InputEvent::PointerLeft,
+    };
+
+    for (then, stays) in [
+        (None, true),
+        (Some(moved(panel)), false),
+        (Some(left(popup)), false),
+    ] {
+        let then = Cell::new(then);
+
+        assert_eq!(
+            behind_the_window_of_a_popup(move |control| {
+                control.send(moved_in(main, (166.0, 180.0)));
+                control.send(left(main));
+
+                if let Some(event) = then.take() {
+                    control.send(event);
+                }
+            }),
+            (0, stays)
+        );
+    }
+
+    // The panel itself takes it.
+    assert_eq!(
+        behind_the_window_of_a_popup(move |control| {
+            control.send(moved_in(main, (215.0, 180.0)));
+            control.send(left(main));
+        }),
+        (0, false)
+    );
+
+    // Leaving the window of the popup is leaving what is behind it.
+    assert_eq!(
+        behind_the_window_of_a_popup(move |control| {
+            control.send(moved(beside));
+            control.send(Event::Input {
+                window: popup,
+                event: InputEvent::PointerLeft,
+            });
+        }),
+        (0, false)
+    );
+}
+
+/// A popup near a point in the middle of the window, `x` further to the right.
+struct Beside {
+    x: f32,
+    /// A press outside of it closes it, and it takes what the pointer does.
+    is_modal: bool,
+    /// The turn of the loop in which it opens.
+    opens: usize,
+}
+
+/// Whether the pointer is over the view behind `popups` in the end, where `events` are sent with the turns of the loop.
+fn is_hovered_behind(popups: &[Beside], events: Vec<(usize, Event)>) -> bool {
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let is_over = Rc::new(Cell::new(false));
+    let hovered = is_over.clone();
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let mut view = ZStack::new().child(
+        Rectangle
+            .fill(Color::hex(0xDDDDDD))
+            .on_hover_change(move |inside| hovered.set(inside)),
+    );
+    let mut opens = Vec::new();
+
+    for popup in popups {
+        let shown = State::new(false);
+        let mut options = FloatingOptions::default();
+
+        options.dismiss.outside_click = popup.is_modal;
+        opens.push((popup.opens, shown));
+        view = view.child(
+            Rectangle
+                .frame(50.0, 20.0)
+                .floating(shown.binding(), blue, options)
+                .padding_with(|padding| padding.leading(2.0 * popup.x)),
+        );
+    }
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Popups").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(view.into_view()),
+            turns: 0,
+            act: Box::new(move |turn| {
+                for (_, shown) in opens.iter().filter(|(opens, _)| *opens == turn) {
+                    shown.set(true);
+                }
+
+                for (_, event) in events.iter().filter(|(at, _)| *at == turn) {
+                    log.send(event.clone());
+                }
+
+                if turn == 20 {
+                    handle.quit();
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    is_over.get()
+}
+
+#[test]
+fn what_is_behind_popups_is_hovered_only_where_none_of_them_takes_the_pointer() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let [main, first, second] = [1, 2, 3].map(elg_platform::WindowId);
+    let moved = |window: elg_platform::WindowId, at: (f32, f32)| Event::Input {
+        window,
+        event: InputEvent::PointerMoved {
+            position: at,
+            modifiers: elg_app::Modifiers::default(),
+            source: elg_app::PointerSource::Mouse,
+        },
+    };
+    let left = |window: elg_platform::WindowId| Event::Input {
+        window,
+        event: InputEvent::PointerLeft,
+    };
+    let popup = |x: f32, is_modal: bool, opens: usize| Beside { x, is_modal, opens };
+
+    // The room around the first panel comes over a pointer that is still, and then the panel of a modal popup does.
+    let still = |others: &[Beside]| {
+        let popups: Vec<Beside> = std::iter::once(popup(0.0, false, 7))
+            .chain(others.iter().map(|other| popup(other.x, other.is_modal, 7)))
+            .collect();
+
+        is_hovered_behind(
+            &popups,
+            vec![(5, moved(main, (166.0, 180.0))), (12, left(main))],
+        )
+    };
+
+    assert!(still(&[]));
+    assert!(!still(&[popup(-40.0, true, 7)]));
+
+    // The pointer goes into the room around a modal popup, and its window says so before the other says that it left.
+    assert!(!is_hovered_behind(
+        &[popup(0.0, true, 7)],
+        vec![
+            (5, moved(main, (100.0, 100.0))),
+            (12, moved(first, (5.0, 34.0))),
+            (12, left(main)),
+        ],
+    ));
+
+    // It goes from the room around one popup into that around the next, and the window of that says so first.
+    let from_one_to_the_next = |then: Option<Event>| {
+        let mut events = vec![
+            (12, moved(first, (97.0, 34.0))),
+            (12, moved(second, (5.0, 34.0))),
+            (12, left(first)),
+        ];
+
+        events.extend(then.map(|event| (14, event)));
+
+        is_hovered_behind(&[popup(0.0, false, 5), popup(100.0, false, 7)], events)
+    };
+
+    assert!(from_one_to_the_next(None));
+    assert!(!from_one_to_the_next(Some(left(second))));
+}
+
 /// A menu button in a window of 400 by 300, whose menu has two items that count what they run.
 fn menu_view(chosen: &Rc<std::cell::Cell<u32>>) -> elg_ui::View {
     menu_view_of(chosen, None)
@@ -697,6 +984,25 @@ fn with_menu_open_of(
     max_height: Option<f32>,
     act: impl Fn(&Control) + 'static,
 ) -> (u32, usize, usize) {
+    let window = elg_platform::WindowId(1);
+
+    with_menu_opened_by(
+        // The button is in the middle of the window.
+        move |control| {
+            control.send(pointer(window, true, (200.0, 150.0)));
+            control.send(pointer(window, false, (200.0, 150.0)));
+        },
+        max_height,
+        act,
+    )
+}
+
+/// The same, where `open` is what opens the menu.
+fn with_menu_opened_by(
+    open: impl Fn(&Control) + 'static,
+    max_height: Option<f32>,
+    act: impl Fn(&Control) + 'static,
+) -> (u32, usize, usize) {
     let mut h = Harness::new();
 
     h.control.popups_supported.set(true);
@@ -710,7 +1016,6 @@ fn with_menu_open_of(
     let noted = left.clone();
     let counted = chosen.clone();
     let view = menu_view_of(&chosen, max_height);
-    let window = elg_platform::WindowId(1);
 
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(4));
@@ -725,11 +1030,7 @@ fn with_menu_open_of(
             turns: 0,
             act: Box::new(move |turn| {
                 match turn {
-                    // The button is in the middle of the window.
-                    6 => {
-                        log.send(pointer(window, true, (200.0, 150.0)));
-                        log.send(pointer(window, false, (200.0, 150.0)));
-                    }
+                    6 => open(&log),
                     14 => act(&log),
                     20 => {
                         *noted.borrow_mut() = (
@@ -769,6 +1070,34 @@ fn a_menu_is_a_popup_that_is_given_the_keys_and_closes_when_an_item_is_chosen() 
     assert_eq!(made, 1, "the menu is a window of its own");
     assert_eq!(chosen, 1);
     assert_eq!(destroyed, 1);
+}
+
+#[test]
+fn a_menu_in_a_window_of_its_own_starts_at_its_first_item_where_a_key_opened_it() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let window = elg_platform::WindowId(1);
+    let enter = move |control: &Control| control.send(key(window, elg_app::Key::Enter));
+
+    // Enter on the button, and then once more in the menu.
+    let (chosen, made, destroyed) = with_menu_opened_by(
+        move |control| {
+            control.send(key(window, elg_app::Key::Tab));
+            enter(control);
+        },
+        None,
+        enter,
+    );
+
+    assert_eq!((chosen, made, destroyed), (1, 1, 1));
+
+    // In one that a press opened Enter has nothing to choose.
+    let (chosen, ..) = with_menu_open(enter);
+
+    assert_eq!(chosen, 0);
 }
 
 #[test]

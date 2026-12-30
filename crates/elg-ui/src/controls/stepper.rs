@@ -353,7 +353,7 @@ impl ViewNode for StepperNode {
                 let bounds = snap_shared.bounds();
 
                 StepperAccessSnapshot {
-                    value: snap_shared.value_get(),
+                    value: Some(snap_shared.value_get()),
                     minimum: bounds.min,
                     maximum: bounds.max,
                     step: bounds.step,

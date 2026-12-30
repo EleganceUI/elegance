@@ -271,6 +271,56 @@ fn right_opens_a_submenu_left_closes_it_and_escape_closes_one_level_at_a_time() 
 }
 
 #[test]
+fn a_menu_that_a_key_opened_starts_at_its_first_item_and_so_does_its_submenu() {
+    let log: Rc<RefCell<Vec<&'static str>>> = Rc::default();
+    let inner = log.clone();
+    let menu = move || {
+        let inner = inner.clone();
+
+        Menu::new()
+            .child(MenuItem::new("Undo", || {}).disabled(true))
+            .child(Submenu::new("More", move || {
+                let inner = inner.clone();
+
+                Menu::new()
+                    .child(MenuItem::new("Inner", move || {
+                        inner.borrow_mut().push("inner")
+                    }))
+                    .into_view()
+            }))
+            .into_view()
+    };
+    let mut window = Window::sized(
+        window_layer(common::menu_button("File", menu)),
+        400.0,
+        300.0,
+    );
+
+    layout(&mut window);
+    key(&mut window, Key::Tab);
+    window.press(Key::Enter);
+    layout(&mut window);
+
+    let row = |window: &Window, index: usize| Some(rows(window)[index].0);
+
+    assert_eq!(rows(&window).len(), 2);
+    assert_eq!(window.focus.focused(), row(&window, 1), "the first enabled");
+
+    key(&mut window, Key::Right);
+
+    assert_eq!(window.focus.focused(), row(&window, 2), "of the submenu");
+
+    key(&mut window, Key::Left);
+
+    assert_eq!(window.focus.focused(), row(&window, 1), "back at its row");
+
+    key(&mut window, Key::Right);
+    key(&mut window, Key::Enter);
+
+    assert_eq!(*log.borrow(), ["inner"]);
+}
+
+#[test]
 fn choosing_an_item_of_a_submenu_closes_all_the_menus() {
     let Opened { mut window, log } = with_menu_button();
 
@@ -964,7 +1014,7 @@ fn views_inside_menu_items_and_submenus_read_highlighted_and_destructive_from_en
     assert_eq!(danger_state.get(), (false, true));
     assert_eq!(submenu_state.get(), (true, false));
 
-    key(&mut window, Key::Right);
+    click_row(&mut window, 3);
     assert_eq!(rows(&window).len(), 5);
     assert!(
         !child_highlighted.get(),

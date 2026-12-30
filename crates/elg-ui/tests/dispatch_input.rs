@@ -3,8 +3,11 @@
 mod common;
 
 use common::{Window, square};
-use elg_platform::{GesturePhase, InputEvent, Key, Modifiers, PointerButton};
-use elg_ui::{EventExt, EventHandler, EventResult, MagnifyEvent, RotateEvent, ScrollEvent};
+use elg_platform::{GesturePhase, InputEvent, Key, Modifiers, PointerButton, PointerSource};
+use elg_ui::{
+    Button, EventExt, EventHandler, EventResult, LayoutExt, MagnifyEvent, PlainButtonStyle,
+    RotateEvent, ScrollEvent,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -159,5 +162,46 @@ fn each_thing_the_platform_reports_goes_to_the_dispatcher_as_the_event_it_is() {
             "text Commit(\"é\")",
             "text Composition { text: \"k\", cursor: 1 }",
         ]
+    );
+}
+
+#[test]
+fn an_action_that_gets_no_event_can_ask_which_modifiers_are_held() {
+    let held = Rc::new(RefCell::new(Vec::new()));
+    let heard = held.clone();
+    let mut window = Window::fill(
+        Button::new(square().frame(100.0, 100.0), move || {
+            heard.borrow_mut().push(Modifiers::held());
+        })
+        .style(PlainButtonStyle),
+    );
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    let press = |window: &mut Window, modifiers: Modifiers| {
+        for pressed in [true, false] {
+            window.events.input(&InputEvent::PointerButton {
+                pressed,
+                position: (50.0, 50.0),
+                button: PointerButton::Left,
+                clicks: 1,
+                modifiers,
+                source: PointerSource::Mouse,
+            });
+        }
+    };
+
+    press(&mut window, shift);
+    press(&mut window, Modifiers::default());
+
+    // By a key too, which came up with nothing else held.
+    window.focus.focus_next();
+    window.press_with(Key::Space, shift);
+
+    assert_eq!(
+        *held.borrow(),
+        [shift, Modifiers::default(), shift],
+        "as each was done"
     );
 }

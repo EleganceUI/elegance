@@ -109,6 +109,8 @@ pub(crate) struct NewPanel {
     pub opened_at: Option<OpenedAt>,
     pub motion: Option<PopupMotion>,
     pub full_window: bool,
+    /// The first thing in it that takes focus has it from the start.
+    pub starts_at_first: bool,
     /// Where focus was before the content was made ([`FloatingLayer::save_focus`]): what is in it can ask for focus as
     /// it is made.
     pub before: Option<SavedFocus>,
@@ -290,6 +292,12 @@ impl FloatingLayer {
             && let (Some(focus), Some(before)) = (&*self.0.focus.borrow(), &panel.before)
         {
             focus.move_into(element, before.shows());
+        }
+
+        if panel.starts_at_first
+            && let Some(focus) = &*self.0.focus.borrow()
+        {
+            focus.focus_first(element);
         }
 
         // What a container shows is closed by the window's layer: it has an entry for it.

@@ -4,6 +4,7 @@ mod common;
 
 use common::Window;
 use elg_platform::{Key, Modifiers, primary_modifier};
+use elg_reactive::{State, flush_effects};
 use elg_ui::{
     EnvironmentExt, EventExt, HStack, If, IntoView, KeyBinding, KeySequence, KeyboardShortcut,
     Keymap, LayoutExt, MenuBar, MenuBarConfiguration, MenuBarItem, MenuBarKey, MenuBarPlacement,
@@ -200,7 +201,11 @@ fn a_shortcut_is_the_first_enabled_item_that_has_it_and_is_written_with_its_modi
             key: Key::PageDown,
             modifiers: Modifiers::default()
         }),
-        "PgDn"
+        if elg_platform::apple_keys() {
+            "⇟"
+        } else {
+            "PgDn"
+        }
     );
 }
 
@@ -774,4 +779,133 @@ fn a_menu_in_the_window_opens_with_the_keys_that_a_command_was_given_since() {
     click(&mut window);
 
     assert!(shows(&window, "F6"));
+}
+
+#[test]
+fn an_item_follows_a_state_and_the_menu_that_it_is_in_stays_open() {
+    let (can_save, shows_grid) = (State::new(false), State::new(true));
+    let saved = Rc::new(Cell::new(0));
+    let counted = saved.clone();
+    let bar = MenuBar::new();
+
+    bar.set_standard(false);
+    bar.set(vec![
+        MenuBarItem::new("File").submenu([
+            MenuBarItem::new("Save")
+                .enabled(can_save)
+                .shortcut(KeyboardShortcut::primary(Key::Letter('S')))
+                .action(move || counted.set(counted.get() + 1)),
+            MenuBarItem::new("Grid")
+                .checked(shows_grid)
+                .toggled(move |on| shows_grid.set(on)),
+        ]),
+    ]);
+
+    let mut window = Window::sized(
+        window_layer(bar.wrap(elg_ui::Text::new("Content").into_view())),
+        300.0,
+        200.0,
+    );
+    let press_save = |window: &mut Window| {
+        let save = window.tree.frame(rows(window)[0]).unwrap();
+
+        window.click(save.x + 5.0, save.y + 5.0);
+        window.frame();
+    };
+    let save_with_keys = || {
+        bar.choose_shortcut(&KeyboardShortcut::primary(Key::Letter('S')));
+        saved.get()
+    };
+    let native = || {
+        let items = &bar.native_menus()[0].submenu;
+
+        (items[0].enabled, items[1].checked)
+    };
+
+    window.frame();
+    window.relayout();
+    window.click(10.0, 10.0);
+    window.frame();
+    window.relayout();
+    press_save(&mut window);
+
+    let open = rows(&window);
+
+    assert_eq!((open.len(), save_with_keys()), (2, 0));
+
+    if elg_platform::apple_keys() {
+        assert_eq!(native(), (false, Some(true)));
+    }
+
+    let revision = bar.revision();
+
+    can_save.set(true);
+    window.frame();
+    window.relayout();
+
+    assert!(bar.revision() > revision, "the system is told");
+    assert_eq!(rows(&window), open, "the same rows");
+
+    // The app changes the mark, and choosing the item asks it to.
+    let source = bar.current_source();
+
+    bar.choose(&source, 3);
+    flush_effects();
+
+    assert!(!shows_grid.get());
+
+    if elg_platform::apple_keys() {
+        assert_eq!(native(), (true, Some(false)));
+    }
+
+    assert_eq!(save_with_keys(), 1);
+    press_save(&mut window);
+    assert_eq!(saved.get(), 2);
+}
+
+#[test]
+fn a_mark_that_follows_a_state_is_not_turned_by_choosing_alone() {
+    let bar = MenuBar::new();
+    let shows_grid = State::new(false);
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let told = asked.clone();
+
+    bar.set_standard(false);
+    bar.set(vec![
+        MenuBarItem::new("View").submenu([MenuBarItem::new("Grid")
+            .checked(shows_grid)
+            .toggled(move |on| told.borrow_mut().push(on))]),
+    ]);
+
+    let source = bar.current_source();
+
+    bar.choose(&source, 2);
+    flush_effects();
+    bar.choose(&source, 2);
+
+    assert_eq!(
+        *asked.borrow(),
+        [true, true],
+        "it is still off, as the state says"
+    );
+}
+
+#[test]
+fn an_item_of_menus_that_were_replaced_follows_nothing_more() {
+    let bar = MenuBar::new();
+    let can_save = State::new(false);
+    let given = |title: &str| {
+        vec![MenuBarItem::new("File").submenu([MenuBarItem::new(title).enabled(can_save)])]
+    };
+
+    bar.set_standard(false);
+    bar.set(given("Save"));
+    bar.set(vec![MenuBarItem::new("Edit")]);
+
+    let revision = bar.revision();
+
+    can_save.set(true);
+    flush_effects();
+
+    assert_eq!(bar.revision(), revision);
 }

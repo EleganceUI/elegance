@@ -63,6 +63,8 @@ pub struct ViewContent {
     transparent: bool,
     /// Whether the arrows, Home and End move among what takes focus, as in a menu.
     menu_navigation: bool,
+    /// The first view that takes focus has it from the start.
+    starts_at_first: bool,
     /// Where focus was when a sheet opened in front of this content.
     covered_focus: Option<elg_ui::SavedFocus>,
     /// How the view is made again: for content that was made from a function of the app, which is
@@ -129,6 +131,10 @@ impl WindowHost for WindowHandle {
 
     fn title_bar(&self) -> TitleBar {
         WindowHandle::title_bar(self)
+    }
+
+    fn system_controls_frame(&self) -> elg_geometry::Rect {
+        WindowHandle::system_controls_frame(self)
     }
 }
 
@@ -248,6 +254,7 @@ impl ViewContent {
             access: None,
             transparent: false,
             menu_navigation: false,
+            starts_at_first: false,
             covered_focus: None,
             root: None,
             #[cfg(feature = "hotreload")]
@@ -383,6 +390,14 @@ impl ViewContent {
         self
     }
 
+    /// The same content, in which the first view that takes focus has it from the start, as in a menu that was opened
+    /// with the keys.
+    pub fn starts_at_first(mut self) -> Self {
+        self.starts_at_first = true;
+
+        self
+    }
+
     /// The same content in `environment` instead of the default one.
     pub fn with_environment(mut self, mut environment: EnvironmentValues) -> Self {
         if !environment.contains::<ColorSchemeKey>() {
@@ -463,6 +478,10 @@ impl ViewContent {
         events.set_menu_navigation(self.menu_navigation);
         events.set_opened_from(opened_from);
         events.set_keymap(self.app_events.keymap());
+
+        if self.starts_at_first {
+            events.focus().focus_first(layer);
+        }
 
         self.events = Some(events);
         self.mount = Some(mount);

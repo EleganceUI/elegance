@@ -272,7 +272,9 @@ pub use text::{
     Text, TextAlignment, TextFontFeature as FontFeature, TextTruncationMode as TruncationMode,
 };
 pub use tree::frame::{Frame, build_frame};
-pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, WeakTreeRef};
+pub use tree::{
+    Change, DispatchGuard, ElementId, ElementKind, ItemRange, Tree, TreeRef, WeakTreeRef,
+};
 pub use view::branch::If;
 pub use view::children::Children;
 pub use view::foreach::{ForEach, IntoItemKey, ItemKey};

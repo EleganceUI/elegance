@@ -81,7 +81,11 @@ impl Run<'_> {
                     live.state.facts.set_maximized(maximized);
                 }
             }
-            Event::Input { window, event } => self.deliver_input(window, event),
+            Event::Input { window, event } => {
+                if let Some((window, event)) = self.through_margins(window, event) {
+                    self.deliver_input(window, event);
+                }
+            }
             Event::CloseRequested(window) => {
                 // What the system asks of a popup is what the user closing it is.
                 match self.popup_close_of(window) {
@@ -238,11 +242,7 @@ impl Run<'_> {
     /// What floats near a window that cannot be seen is closed, as the user's: it would stay over
     /// whatever is there.
     pub(super) fn close_popups_near(&mut self, window: WindowId) {
-        if self
-            .live
-            .iter()
-            .any(|w| w.id == window && w.popup.is_some())
-        {
+        if self.is_popup(window) {
             return;
         }
 

@@ -43,6 +43,7 @@ pub struct NumberInputConfiguration {
     can_increment: Rc<dyn Fn() -> bool>,
     can_decrement: Rc<dyn Fn() -> bool>,
     shows_buttons: Rc<dyn Fn() -> bool>,
+    mixed: Rc<dyn Fn() -> bool>,
     focused: State<bool>,
     hovered: State<bool>,
     enabled: Rc<dyn Fn() -> bool>,
@@ -78,6 +79,11 @@ impl NumberInputConfiguration {
         (self.shows_buttons)()
     }
 
+    /// Whether it stands for several numbers that differ.
+    pub fn is_mixed(&self) -> bool {
+        (self.mixed)()
+    }
+
     pub fn is_focused(&self) -> bool {
         self.focused.get()
     }
@@ -110,6 +116,8 @@ crate::environment::define_style_key! {
 const MOST_DIGITS: usize = 30;
 /// The most digits that a number without a number of decimals shows after the point.
 const MOST_DECIMALS: usize = 6;
+/// What is in the place of the number where it stands for several that differ.
+const MIXED: &str = "–";
 /// How far the pointer goes before a press scrubs.
 const SCRUB_SLOP: f32 = 3.0;
 /// How far a scrub goes for a step.
@@ -168,6 +176,7 @@ pub struct NumberInput {
     format: Option<Format>,
     parse: Option<Parse>,
     live: Prop<bool>,
+    mixed: Prop<bool>,
     shows_buttons: Prop<bool>,
     scrubs: Prop<bool>,
     style: Option<AnyNumberInputStyle>,
@@ -201,6 +210,7 @@ impl NumberInput {
             format: None,
             parse: None,
             live: Prop::Value(false),
+            mixed: Prop::Value(false),
             shows_buttons: Prop::Value(true),
             scrubs: Prop::Value(true),
             style: None,
@@ -272,6 +282,14 @@ impl NumberInput {
         self
     }
 
+    /// The number stands for several that differ, as the widths of all that is selected: it shows a dash, and a number that
+    /// is typed is set, one that the value has already too. Until then there is no number to step or scrub from.
+    pub fn mixed(mut self, mixed: impl IntoProp<bool>) -> Self {
+        self.mixed = mixed.into_prop();
+
+        self
+    }
+
     /// Whether the style shows the buttons of the steps; they are by default.
     pub fn shows_buttons(mut self, shows: impl IntoProp<bool>) -> Self {
         self.shows_buttons = shows.into_prop();
@@ -315,7 +333,12 @@ impl ViewNode for NumberInput {
 
         logic.follow_value(focused);
 
-        let field = TextField::new("", logic.text_binding())
+        let placeholder = {
+            let logic = logic.clone();
+
+            Prop::from_fn(move || if logic.mixed() { MIXED } else { "" }.to_owned())
+        };
+        let field = TextField::new(placeholder, logic.text_binding())
             .on_submit({
                 let logic = logic.clone();
 
@@ -355,17 +378,30 @@ impl ViewNode for NumberInput {
             can_increment: Rc::new({
                 let logic = logic.clone();
 
-                move || !logic.disabled() && logic.value_get() < logic.effective_bounds().1
+                move || {
+                    !logic.disabled()
+                        && !logic.mixed()
+                        && logic.value_get() < logic.effective_bounds().1
+                }
             }),
             can_decrement: Rc::new({
                 let logic = logic.clone();
 
-                move || !logic.disabled() && logic.value_get() > logic.effective_bounds().0
+                move || {
+                    !logic.disabled()
+                        && !logic.mixed()
+                        && logic.value_get() > logic.effective_bounds().0
+                }
             }),
             shows_buttons: Rc::new({
                 let logic = logic.clone();
 
                 move || logic.shows_buttons()
+            }),
+            mixed: Rc::new({
+                let logic = logic.clone();
+
+                move || logic.mixed()
             }),
             focused,
             hovered,
@@ -431,7 +467,7 @@ impl Logic {
 
         stepper_accessibility(StepperAccessHooks {
             snapshot: Rc::new(move || StepperAccessSnapshot {
-                value: snap_logic.value_get(),
+                value: (!snap_logic.mixed()).then(|| snap_logic.value_get()),
                 minimum: Some(snap_logic.min()),
                 maximum: Some(snap_logic.max()),
                 step: snap_logic.step(),
@@ -455,6 +491,7 @@ struct LogicConfig {
     format: Option<Format>,
     parse: Option<Parse>,
     live: Prop<bool>,
+    mixed: Prop<bool>,
     shows_buttons: Prop<bool>,
     scrubs: Prop<bool>,
     environment: EnvironmentValues,
@@ -471,6 +508,7 @@ impl LogicConfig {
             format: input.format.clone(),
             parse: input.parse.clone(),
             live: input.live.clone(),
+            mixed: input.mixed.clone(),
             shows_buttons: input.shows_buttons.clone(),
             scrubs: input.scrubs.clone(),
             environment,
@@ -553,6 +591,18 @@ impl Logic {
             let config = self.config.borrow();
 
             (config.live.clone(), config.environment.clone())
+        };
+
+        prop.get(&environment)
+    }
+
+    fn mixed(&self) -> bool {
+        self.version.get();
+
+        let (prop, environment) = {
+            let config = self.config.borrow();
+
+            (config.mixed.clone(), config.environment.clone())
         };
 
         prop.get(&environment)
@@ -664,6 +714,15 @@ impl Logic {
         default_format(value, decimals)
     }
 
+    /// The text of the number, or none where there is not one number.
+    fn shown(&self) -> String {
+        if self.mixed() {
+            String::new()
+        } else {
+            self.format(self.value_get())
+        }
+    }
+
     fn parse(&self, text: &str) -> Option<f64> {
         let parse = self.config.borrow().parse.clone();
         let parsed = match parse {
@@ -681,7 +740,7 @@ impl Logic {
         let focus = focused;
 
         effect(move || {
-            let shown = logic.format(logic.value_get());
+            let shown = logic.shown();
 
             if !untrack(|| focus.get()) {
                 logic.text.set(shown);
@@ -707,7 +766,7 @@ impl Logic {
                 self.value_set(self.clamped(typed));
             }
 
-            self.text.set(self.format(self.value_get()));
+            self.text.set(self.shown());
         });
     }
 
@@ -724,21 +783,21 @@ impl Logic {
             }
 
             self.dirty.set(false);
-            self.text.set(self.format(self.value_get()));
+            self.text.set(self.shown());
         });
     }
 
-    /// Steps from what is typed, if it is a number, and else from the number.
+    /// Steps from what is typed, if it is a number, and else from the number, if there is one.
     fn step_by(&self, steps: f64) {
         untrack(|| {
-            let mut base = self.value_get();
-
-            if self.dirty.get()
-                && let Some(typed) = self.parse(&self.text.get())
-            {
-                base = typed;
-            }
-
+            let typed = self
+                .dirty
+                .get()
+                .then(|| self.parse(&self.text.get()))
+                .flatten();
+            let Some(base) = typed.or_else(|| (!self.mixed()).then(|| self.value_get())) else {
+                return;
+            };
             let next = base + steps * self.step();
 
             if next.is_finite() {
@@ -801,7 +860,7 @@ impl ScrubArea {
         let shown = {
             let (logic, focused) = (logic.clone(), focused);
 
-            Prop::from_fn(move || logic.scrubs() && !focused.get())
+            Prop::from_fn(move || logic.scrubs() && !logic.mixed() && !focused.get())
         };
 
         when(shown, View::new(Self { logic, focused }))
