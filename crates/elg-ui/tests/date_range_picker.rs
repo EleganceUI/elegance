@@ -203,6 +203,25 @@ fn the_button_shows_the_range_and_closes_the_calendar_with_its_other_end() {
     assert!(window.click_by_label("24 \u{2013} 31 Dec 2026"));
     assert_eq!(marked(&window).expect("the range").2, 8);
 
+    // The first Escape gives up the end that was chosen, and the next closes the calendar.
+    window.press_key(Key::Enter);
+    window.press_key(Key::Down);
+    assert_eq!(
+        marked(&window).expect("up to the keys").0,
+        "Thursday, 24 December 2026"
+    );
+    assert_eq!(marked(&window).expect("up to the keys").2, 8);
+    window.press_key(Key::Left);
+    assert_eq!(marked(&window).expect("up to the keys").2, 7);
+    window.press_key(Key::Escape);
+    finish_animations(&mut window);
+    assert_eq!(marked(&window).expect("the range").2, 8);
+    window.press_key(Key::Escape);
+    finish_animations(&mut window);
+    assert!(window.find_by_label("December 2026").is_none());
+    assert_eq!(stay.get(), Some(days("2026-12-24", "2026-12-31")));
+
+    assert!(window.click_by_label("24 \u{2013} 31 Dec 2026"));
     assert!(window.click_by_label("Clear"));
     assert_eq!(stay.get(), None);
 }
