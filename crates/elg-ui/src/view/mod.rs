@@ -3,6 +3,7 @@
 pub(crate) mod branch;
 pub(crate) mod children;
 pub(crate) mod foreach;
+pub(crate) mod foreach_items;
 pub(crate) mod identity;
 pub(crate) mod lifecycle;
 pub(crate) mod matched;

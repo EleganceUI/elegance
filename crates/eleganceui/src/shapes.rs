@@ -1,7 +1,7 @@
 //! The shapes that are made by a call of the DSL and are not types of the UI layer: `RoundedRectangle(8)`,
 //! `PathShape(path, options)` and `CustomShape(draw, .non_zero)`.
 
-use crate::dsl::ElgNew;
+use crate::dsl::{Element, ElgNew};
 use elg_geometry::{CornerStyle, FillRule, Path, Rect};
 pub use elg_ui::IntoRadii;
 use elg_ui::{PathShapeOptions, Shape};
@@ -12,17 +12,17 @@ pub struct RoundedRectangle {
     _private: (),
 }
 
-impl<R: IntoRadii> ElgNew<(R,)> for RoundedRectangle {
+impl Element for RoundedRectangle {
     type Out = Shape;
+}
 
+impl<R: IntoRadii> ElgNew<(R,)> for RoundedRectangle {
     fn elg_new((radii,): (R,)) -> Shape {
         Shape::rounded_rectangle_radii(radii.into_radii())
     }
 }
 
 impl<R: IntoRadii, S: Into<CornerStyle>> ElgNew<(R, S)> for RoundedRectangle {
-    type Out = Shape;
-
     fn elg_new((radii, style): (R, S)) -> Shape {
         Shape::rounded_rectangle_with_style(radii.into_radii(), style.into())
     }
@@ -33,9 +33,11 @@ pub struct PathShape {
     _private: (),
 }
 
-impl ElgNew<(Path, PathShapeOptions)> for PathShape {
+impl Element for PathShape {
     type Out = Shape;
+}
 
+impl ElgNew<(Path, PathShapeOptions)> for PathShape {
     fn elg_new((path, options): (Path, PathShapeOptions)) -> Shape {
         Shape::path(path, options)
     }
@@ -47,17 +49,17 @@ pub struct CustomShape {
     _private: (),
 }
 
-impl<F: Fn(Rect) -> Path + 'static> ElgNew<(F,)> for CustomShape {
+impl Element for CustomShape {
     type Out = Shape;
+}
 
+impl<F: Fn(Rect) -> Path + 'static> ElgNew<(F,)> for CustomShape {
     fn elg_new((path,): (F,)) -> Shape {
         Shape::custom(path, FillRule::NonZero)
     }
 }
 
 impl<F: Fn(Rect) -> Path + 'static, R: Into<FillRule>> ElgNew<(F, R)> for CustomShape {
-    type Out = Shape;
-
     fn elg_new((path, rule): (F, R)) -> Shape {
         Shape::custom(path, rule.into())
     }

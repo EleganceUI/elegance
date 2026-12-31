@@ -1,26 +1,41 @@
 //! The views as elements of `elg!`: how each is made from the positional arguments of the DSL, and
 //! what its trailing block is.
 
-use crate::dsl::{Children, ChildrenExt, ElgNew};
-use elg_reactive::{Binding, Computed, State};
+use crate::dsl::{Children, ChildrenExt, ElgNew, elements};
 use elg_ui::{
-    Button, ForEach, GeometryProxy, GeometryReader, Grid, GridRow, HFlow, HStack, IntoItemKey,
-    IntoLabel, IntoProp, IntoView, LayoutAxes, Prop, Rectangle, Section, Spacer, Svg, SvgSource,
-    Text, VFlow, VStack, ViewThatFits, ZStack,
+    Button, GeometryProxy, GeometryReader, Grid, GridRow, HFlow, HStack, IntoLabel, IntoProp,
+    IntoView, LayoutAxes, Rectangle, Section, Spacer, Svg, SvgSource, Text, VFlow, VStack, View,
+    ViewThatFits, ZStack,
 };
-use std::rc::Rc;
+
+elements!(
+    Button,
+    GeometryReader,
+    Grid,
+    GridRow,
+    HFlow,
+    HStack,
+    Rectangle,
+    Section,
+    Spacer,
+    Svg,
+    Text,
+    VFlow,
+    VStack,
+    ViewThatFits,
+    ZStack,
+);
+
+#[cfg(feature = "webview")]
+elements!(elg_ui::WebView);
 
 impl<S: Into<SvgSource>> ElgNew<(S,)> for Svg {
-    type Out = Svg;
-
     fn elg_new((source,): (S,)) -> Svg {
         Svg::new(source)
     }
 }
 
 impl<S: IntoProp<String>> ElgNew<(S,)> for Text {
-    type Out = Text;
-
     fn elg_new((content,): (S,)) -> Text {
         Text::new(content)
     }
@@ -28,8 +43,6 @@ impl<S: IntoProp<String>> ElgNew<(S,)> for Text {
 
 /// `Text { Text("Build ") Link("output", open_log) }`: what is written is the block.
 impl ElgNew<()> for Text {
-    type Out = Text;
-
     fn elg_new((): ()) -> Text {
         Text::new("")
     }
@@ -44,8 +57,6 @@ impl ChildrenExt for Text {
 /// `Button(action: save) { Label("Save", "floppy-disk") }`: the label and the action are named
 /// arguments or the block.
 impl ElgNew<()> for Button {
-    type Out = Button;
-
     fn elg_new((): ()) -> Button {
         Button::default()
     }
@@ -58,24 +69,18 @@ impl ChildrenExt for Button {
 }
 
 impl<L: IntoLabel, F: FnMut() + 'static> ElgNew<(L, F)> for Button {
-    type Out = Button;
-
     fn elg_new((label, action): (L, F)) -> Button {
         Button::new(label, action)
     }
 }
 
 impl ElgNew<()> for Spacer {
-    type Out = Spacer;
-
     fn elg_new((): ()) -> Spacer {
         Spacer::new()
     }
 }
 
 impl ElgNew<()> for Rectangle {
-    type Out = Rectangle;
-
     fn elg_new((): ()) -> Rectangle {
         Rectangle
     }
@@ -84,8 +89,6 @@ impl ElgNew<()> for Rectangle {
 macro_rules! container_views {
     ($($container:ident),*) => {$(
         impl ElgNew<()> for $container {
-            type Out = $container;
-
             fn elg_new((): ()) -> $container {
                 $container::new()
             }
@@ -113,143 +116,34 @@ container_views!(
 
 /// `ViewThatFits(.horizontal) { ... }` of the DSL: constrained to the given axes.
 impl<A: Into<LayoutAxes>> ElgNew<(A,)> for ViewThatFits {
-    type Out = ViewThatFits;
-
     fn elg_new((axes,): (A,)) -> ViewThatFits {
         ViewThatFits::in_axes(axes)
     }
 }
 
-/// `GeometryReader { geo in ... }` of the DSL, before its content block is given.
-pub struct GeometryReaderBuilder {
-    _private: (),
-}
-
+/// `GeometryReader { geo in ... }` of the DSL: the block is its content.
 impl ElgNew<()> for GeometryReader {
-    type Out = GeometryReaderBuilder;
-
-    fn elg_new((): ()) -> GeometryReaderBuilder {
-        GeometryReaderBuilder { _private: () }
-    }
-}
-
-impl GeometryReaderBuilder {
-    /// The view built from the reader's reactive [`GeometryProxy`].
-    pub fn elg_content<V: IntoView>(
-        self,
-        content: impl Fn(GeometryProxy) -> V + 'static,
-    ) -> GeometryReader {
-        GeometryReader::new(content)
+    fn elg_new((): ()) -> GeometryReader {
+        GeometryReader::new(|_| View::empty())
     }
 }
 
 /// `GeometryReader(|geo| ...)` of the DSL: direct closure form.
 impl<F: Fn(GeometryProxy) -> V + 'static, V: IntoView> ElgNew<(F,)> for GeometryReader {
-    type Out = GeometryReader;
-
     fn elg_new((content,): (F,)) -> GeometryReader {
         GeometryReader::new(content)
     }
 }
 
-/// What a `ForEach` of the DSL takes its items from, and the type of them.
-pub trait IntoItems {
-    type Item: Clone + PartialEq + 'static;
-
-    fn into_items(self) -> Prop<Vec<Self::Item>>;
-}
-
-impl<T: Clone + PartialEq + 'static> IntoItems for Vec<T> {
-    type Item = T;
-
-    fn into_items(self) -> Prop<Vec<T>> {
-        Prop::Value(self)
-    }
-}
-
-impl<T: Clone + PartialEq + 'static> IntoItems for State<Vec<T>> {
-    type Item = T;
-
-    fn into_items(self) -> Prop<Vec<T>> {
-        self.into_prop()
-    }
-}
-
-impl<T: Clone + PartialEq + 'static> IntoItems for Computed<Vec<T>> {
-    type Item = T;
-
-    fn into_items(self) -> Prop<Vec<T>> {
-        self.into_prop()
-    }
-}
-
-impl<T: Clone + PartialEq + 'static> IntoItems for Binding<Vec<T>> {
-    type Item = T;
-
-    fn into_items(self) -> Prop<Vec<T>> {
-        self.into_prop()
-    }
-}
-
-impl<T: Clone + PartialEq + 'static> IntoItems for Prop<Vec<T>> {
-    type Item = T;
-
-    fn into_items(self) -> Prop<Vec<T>> {
-        self
-    }
-}
-
-/// `ForEach(items)` of the DSL, before it is told what names an item.
-pub struct ForEachItems<T: 'static> {
-    items: Prop<Vec<T>>,
-}
-
-/// `ForEach(items, id: ...)`, before it is told what is made of an item.
-pub struct ForEachKeyed<T: 'static, K> {
-    items: Prop<Vec<T>>,
-    key: Rc<dyn Fn(&T) -> K>,
-}
-
-impl<I: IntoItems> ElgNew<(I,)> for ForEach {
-    type Out = ForEachItems<I::Item>;
-
-    fn elg_new((items,): (I,)) -> Self::Out {
-        ForEachItems {
-            items: items.into_items(),
-        }
-    }
-}
-
-impl<T: Clone + PartialEq + 'static> ForEachItems<T> {
-    /// What names an item among the others: a number or a text.
-    pub fn id<K: IntoItemKey>(self, key: impl Fn(&T) -> K + 'static) -> ForEachKeyed<T, K> {
-        ForEachKeyed {
-            items: self.items,
-            key: Rc::new(key),
-        }
-    }
-}
-
-impl<T: Clone + PartialEq + 'static, K: IntoItemKey + 'static> ForEachKeyed<T, K> {
-    /// The view of an item, from the block of the DSL: `ForEach(xs, id: ...) { x in ... }`.
-    pub fn elg_content<V: IntoView>(self, content: impl Fn(&T) -> V + 'static) -> ForEach {
-        let key = self.key;
-
-        ForEach::new(self.items, move |item| key(item), content)
-    }
-}
-
 #[cfg(feature = "webview")]
 impl<F: Fn() -> String + 'static> elg_ui::IntoWebViewSource for crate::dsl::Interpolated<F> {
-    fn into_webview_source(self) -> Prop<elg_ui::WebViewSource> {
-        Prop::from_fn(move || elg_ui::WebViewSource::Url((self.0)()))
+    fn into_webview_source(self) -> elg_ui::Prop<elg_ui::WebViewSource> {
+        elg_ui::Prop::from_fn(move || elg_ui::WebViewSource::Url((self.0)()))
     }
 }
 
 #[cfg(feature = "webview")]
 impl<S: elg_ui::IntoWebViewSource> ElgNew<(S,)> for elg_ui::WebView {
-    type Out = elg_ui::WebView;
-
     fn elg_new((source,): (S,)) -> elg_ui::WebView {
         elg_ui::WebView::new(source)
     }
@@ -257,8 +151,6 @@ impl<S: elg_ui::IntoWebViewSource> ElgNew<(S,)> for elg_ui::WebView {
 
 #[cfg(feature = "webview")]
 impl ElgNew<()> for elg_ui::WebView {
-    type Out = elg_ui::WebView;
-
     fn elg_new((): ()) -> elg_ui::WebView {
         elg_ui::WebView::blank()
     }

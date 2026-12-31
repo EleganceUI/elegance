@@ -497,6 +497,7 @@ pub struct GeometryReader {
     content: Rc<dyn Fn(GeometryProxy) -> View>,
 }
 
+#[crate::dot_helpers]
 impl GeometryReader {
     /// Creates a geometry reader whose `content` builds a child view using the reader's reactive
     /// [`GeometryProxy`].
@@ -504,6 +505,12 @@ impl GeometryReader {
         Self {
             content: Rc::new(move |proxy| content(proxy).into_view()),
         }
+    }
+
+    /// DSL block helper: `elg! { GeometryReader { geo in ... } }`.
+    #[doc(hidden)]
+    pub fn elg_content<V: IntoView>(self, content: impl Fn(GeometryProxy) -> V + 'static) -> Self {
+        Self::new(content)
     }
 }
 

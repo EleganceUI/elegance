@@ -30,7 +30,7 @@
 //!
 //! | Syntax / Macro | Meaning |
 //! |---|---|
-//! | `Name(a, b)` | `Name::elg_new((a, b))` via [`dsl::ElgNew`] |
+//! | `Name(a, b)` | `Name::elg_new((a, b))` via [`dsl::ElgNew`], which makes what [`dsl::Element`] says |
 //! | `Name(a, key: v)` | Constructs `Name(a)` then calls `.key(v)` |
 //! | `Name { ... }` | Gives an element the views of its block ([`ChildrenExt`]), or a closure (`{ item in ... }`) |
 //! | `ForEach(xs, id: \|x\| x.id) { x in ... }` | Keyed dynamic list with in-place reconciliation |
@@ -231,7 +231,8 @@ pub mod prop {
 pub mod __private {
     pub use crate::children::ChildrenExt;
     pub use crate::dsl::{
-        ElgNew, Interpolated, Missing, ReadPlain, ReadReactive, Reader, if_view, match_view,
+        Element, ElgNew, Interpolated, Missing, ReadPlain, ReadReactive, Reader, if_view,
+        match_view,
     };
     pub use crate::layout::{ChildrenOfElement, ChildrenOfLayout, LayoutArg};
     pub use elg_ui::__elg_only;
