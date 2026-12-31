@@ -332,6 +332,15 @@ pub trait WindowContent {
     /// user does is for it. Called as an event handler, like [`input`](Self::input).
     fn set_covered(&mut self, _covered: bool) {}
 
+    /// Whether a view in it has focus.
+    fn has_focus(&self) -> bool {
+        false
+    }
+
+    /// Focus went to another window that floats near this one, or that this one floats near, or came back from there: the
+    /// view that had it lets go, or has it again. Called as an event handler, like [`input`](Self::input).
+    fn set_focus_elsewhere(&mut self, _elsewhere: bool) {}
+
     /// Whether pressing at `point` (in points) moves the window: a view there is a drag area.
     fn drags_window_at(&self, _point: elg_geometry::Point) -> bool {
         false

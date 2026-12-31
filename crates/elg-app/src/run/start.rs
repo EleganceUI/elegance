@@ -100,6 +100,8 @@ impl Run<'_> {
             popup,
             swallowing_press: None,
             focused: false,
+            had_focus: false,
+            focus_is_elsewhere: false,
             see_through: desc.transparent || popup_made,
             draws_clear: desc.transparent || popup_made,
             background: None,

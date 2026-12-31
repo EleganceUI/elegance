@@ -51,7 +51,7 @@ impl Run<'_> {
     }
 
     /// The window that `window` was opened from, through all popups in between: itself where it is no popup.
-    fn window_around(&self, window: WindowId) -> WindowId {
+    pub(super) fn window_around(&self, window: WindowId) -> WindowId {
         let mut around = window;
 
         while let Some(popup) = self

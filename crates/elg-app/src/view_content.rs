@@ -66,8 +66,8 @@ pub struct ViewContent {
     menu_navigation: bool,
     /// The first view that takes focus has it from the start.
     starts_at_first: bool,
-    /// Where focus was when a sheet opened in front of this content.
-    covered_focus: Option<elg_ui::SavedFocus>,
+    /// Where focus was when a sheet opened in front of this content, or when it went to another window.
+    left_focus: Option<elg_ui::SavedFocus>,
     /// How the view is made again: for content that was made from a function of the app, which is
     /// patched while the app runs.
     root: Option<Rc<dyn Fn() -> View>>,
@@ -215,7 +215,7 @@ impl ViewContent {
             transparent: false,
             menu_navigation: false,
             starts_at_first: false,
-            covered_focus: None,
+            left_focus: None,
             root: None,
             #[cfg(feature = "hotreload")]
             patching: None,
@@ -648,24 +648,33 @@ impl WindowContent for ViewContent {
     }
 
     fn set_covered(&mut self, covered: bool) {
-        let Some(events) = &mut self.events else {
+        if covered && let Some(events) = &mut self.events {
+            events.pointer_left();
+        }
+
+        self.set_focus_elsewhere(covered);
+    }
+
+    fn has_focus(&self) -> bool {
+        self.events
+            .as_ref()
+            .is_some_and(|events| events.focus().focused().is_some())
+    }
+
+    fn set_focus_elsewhere(&mut self, elsewhere: bool) {
+        let Some(events) = &self.events else {
             return;
         };
+        let focus = events.focus();
 
-        if covered {
-            events.pointer_left();
-
-            let focus = events.focus();
-
-            self.covered_focus = Some(focus.save());
+        if elsewhere {
+            self.left_focus = Some(focus.save());
             focus.focus(None, false, false);
-        } else if let Some(saved) = self.covered_focus.take() {
-            let focus = events.focus();
-
+        } else if let Some(saved) = self.left_focus.take()
             // Where it was, unless focus went somewhere on its own since.
-            if focus.focused().is_none() {
-                focus.give_back(&saved);
-            }
+            && focus.focused().is_none()
+        {
+            focus.give_back(&saved);
         }
     }
 
