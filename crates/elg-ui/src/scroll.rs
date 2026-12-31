@@ -2739,7 +2739,12 @@ impl ScrollElement {
         // The place across the list is that of all of it.
         let across = state.target;
         let place = place.translated(-bounds.x, -bounds.y);
-        let moved = state.scroll_to_item(place, range.axis, across, to, aim, glide);
+        // Far into an item that is estimated to be shorter than that, the item would not show, and so never be measured.
+        let now = match to {
+            ItemPlace::Past(_) if !range.is_measured => ItemPlace::Past(0.0),
+            _ => to,
+        };
+        let moved = state.scroll_to_item(place, range.axis, across, now, aim, glide);
 
         state.aimed_at = Some(key.clone());
 
