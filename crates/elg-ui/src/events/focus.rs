@@ -52,7 +52,7 @@ impl EnvironmentKey for FocusVisibleKey {
     }
 }
 
-/// The nearest enclosing focus scope handle, set by `.focus_scope(...)` and `.focus_trap(...)`.
+/// The nearest enclosing focus scope handle, set by `.focus_scope(...)`.
 pub struct FocusScopeKey;
 
 impl EnvironmentKey for FocusScopeKey {
@@ -154,16 +154,15 @@ struct FocusHandleInner {
 /// A handle for programmatic focus traversal, inspection, saving, and restoration.
 ///
 /// A `FocusHandle` can be created with [`FocusHandle::new`] and attached to a view subtree via
-/// `.focus_scope_with(|o| o.handle(handle))` or `.focus_trap_with(active, |o| o.handle(handle))`,
-/// obtained from a [`FocusManager`] via [`FocusManager::handle`], or read from the environment
-/// via [`FocusHandle::from_environment`].
+/// `.focus_scope_with(|o| o.handle(handle))`, obtained from a [`FocusManager`] via
+/// [`FocusManager::handle`], or read from the environment via [`FocusHandle::from_environment`].
 #[derive(Clone, Default)]
 pub struct FocusHandle {
     inner: Rc<RefCell<FocusHandleInner>>,
 }
 
 impl FocusHandle {
-    /// Creates an unbound focus handle to pass to `.focus_scope_with` or `.focus_trap_with`.
+    /// Creates an unbound focus handle to pass to `.focus_scope_with`.
     pub fn new() -> Self {
         Self::default()
     }

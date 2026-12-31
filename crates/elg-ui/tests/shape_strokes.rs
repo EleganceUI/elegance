@@ -143,7 +143,7 @@ fn gradient_strokes_work_on_shapes_borders_and_outlines_with_anchored_paint_boun
         .expect("trimmed stroke anchors paint bounds");
     assert_eq!(paint_bounds, Rect::new(-4.0, -4.0, 108.0, 108.0));
 
-    // View `.border` and `.border_in` accept linear gradients.
+    // View `.border` accepts linear gradients.
     let bordered = Rectangle
         .fill(Color::WHITE)
         .frame(80.0, 40.0)
@@ -235,7 +235,7 @@ fn css_double_dotted_and_dashed_borders_render_on_views_and_shapes() {
     // Double solid border uses two concentric analytical rect bands inside the frame.
     let doubled = Rectangle
         .frame(60.0, 40.0)
-        .border_styled(blue(), StrokeStyle::double(6.0));
+        .border_with(blue(), 6.0, |o| o.double(true));
     let cmds = paint_view(&doubled, Size::new(60.0, 40.0));
     let border_rects: Vec<_> = rects(&cmds)
         .into_iter()
@@ -252,11 +252,9 @@ fn css_double_dotted_and_dashed_borders_render_on_views_and_shapes() {
     let dotted = Rectangle
         .fill(Color::WHITE)
         .frame(60.0, 40.0)
-        .border_styled_in(
-            blue(),
-            StrokeStyle::dotted(4.0, 4.0),
-            Shape::rounded_rectangle(8.0),
-        );
+        .border_with(blue(), 4.0, |o| {
+            o.style(StrokeStyle::dotted(4.0, 4.0)).corner_radius(8)
+        });
     let cmds = paint_view(&dotted, Size::new(60.0, 40.0));
     let path = first_path(&cmds);
 

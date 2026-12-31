@@ -9,8 +9,8 @@ use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Animated, Animation, Interpolate};
 use elg_geometry::{
-    BorderWidth, CornerRadii, CornerStyle, FillRule, LineCap, LineJoin, Path, Point, Polyline,
-    ProposedSize, Rect, Size, StrokeAlignment, StrokeStyle,
+    BorderWidth, CornerRadii, CornerStyle, Edges, FillRule, LineCap, LineJoin, Path, Point,
+    Polyline, ProposedSize, Rect, Size, StrokeAlignment, StrokeStyle,
 };
 use elg_paint::{Color, ShapeStyle};
 use elg_render::display::{Command, PathCommand, RectCommand};
@@ -142,11 +142,14 @@ pub(crate) struct ShapeStroke {
     alignment: StrokeAlignment,
     paint_order: StrokePaintOrder,
     style: StrokeStyle,
+    /// The sides that it is along; all of them for a path, which has none.
+    edges: Edges,
 }
 
 impl ShapeStroke {
     fn static_eq(&self, other: &Self) -> bool {
         self.alignment == other.alignment
+            && self.edges == other.edges
             && self.paint_order == other.paint_order
             && self.style.cap == other.style.cap
             && self.style.join == other.style.join
@@ -303,6 +306,7 @@ impl Shape {
             alignment: StrokeAlignment::Center,
             paint_order: StrokePaintOrder::AboveFill,
             style,
+            edges: Edges::ALL,
         });
 
         self
@@ -356,6 +360,7 @@ impl Shape {
             alignment,
             paint_order,
             style,
+            edges: Edges::ALL,
         });
 
         shape
@@ -374,6 +379,7 @@ impl Shape {
             alignment,
             paint_order: StrokePaintOrder::AboveFill,
             style,
+            edges: Edges::ALL,
         });
 
         self
@@ -399,6 +405,7 @@ impl Shape {
             alignment: StrokeAlignment::Inside,
             paint_order: StrokePaintOrder::AboveFill,
             style,
+            edges: Edges::ALL,
         });
 
         self
@@ -422,6 +429,7 @@ impl Shape {
             alignment: StrokeAlignment::Inside,
             paint_order: StrokePaintOrder::AboveFill,
             style,
+            edges: Edges::ALL,
         });
 
         self
@@ -453,6 +461,15 @@ impl Shape {
     pub fn dash_phase(mut self, phase: impl IntoProp<f32>) -> Self {
         if let Some(stroke) = &mut self.stroke {
             stroke.dash_phase = phase.into_prop();
+        }
+
+        self
+    }
+
+    /// Has the stroke along `edges` only, with the corners between them and at their ends.
+    pub(crate) fn stroke_edges(mut self, edges: Edges) -> Self {
+        if let Some(stroke) = &mut self.stroke {
+            stroke.edges = edges;
         }
 
         self
@@ -713,6 +730,95 @@ fn outline_contains(rect: Rect, radii: CornerRadii, point: Point) -> bool {
 fn rounded_rect_path(r: Rect, radii: CornerRadii, style: CornerStyle) -> Path {
     let mut path = Path::new();
     path.add_rounded_rect_radii(r, radii, style);
+    path
+}
+
+/// The parts of `outline`, that of a rectangle `rect` that may be rounded, which are along `edges`. Each goes on around the
+/// rounded corners at its ends, and by `beyond` further where a corner is sharp.
+fn along_edges(outline: &Path, rect: Rect, edges: Edges, beyond: f32, tolerance: f32) -> Path {
+    let mut path = Path::new();
+    let Some(points) = outline
+        .flatten(tolerance)
+        .into_iter()
+        .next()
+        .map(|line| line.points)
+    else {
+        return path;
+    };
+    let near = |a: f32, b: f32| (a - b).abs() <= tolerance.min(0.01);
+    let has = |edge| edges.contains(edge);
+    let piece = |index: usize| {
+        let (a, b) = (points[index], points[(index + 1) % points.len()]);
+        let on = |edge| match edge {
+            Edges::TOP => near(a.y, rect.min_y()) && near(b.y, rect.min_y()),
+            Edges::BOTTOM => near(a.y, rect.max_y()) && near(b.y, rect.max_y()),
+            Edges::LEADING => near(a.x, rect.min_x()) && near(b.x, rect.min_x()),
+            _ => near(a.x, rect.max_x()) && near(b.x, rect.max_x()),
+        };
+        let side = [Edges::TOP, Edges::TRAILING, Edges::BOTTOM, Edges::LEADING]
+            .into_iter()
+            .find(|edge| on(*edge));
+        // A corner is between two sides, and comes with either.
+        let is_in = side.map_or_else(
+            || {
+                let (x, y) = ((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+                let across = if x < rect.center().x {
+                    Edges::LEADING
+                } else {
+                    Edges::TRAILING
+                };
+                let down = if y < rect.center().y {
+                    Edges::TOP
+                } else {
+                    Edges::BOTTOM
+                };
+
+                has(across) || has(down)
+            },
+            has,
+        );
+
+        (a, b, side.is_some(), is_in)
+    };
+    let pieces: Vec<_> = (0..points.len())
+        .map(piece)
+        .filter(|(a, b, ..)| a != b)
+        .collect();
+    let count = pieces.len();
+    // It starts where there is none before, so that no part is cut in two.
+    let Some(start) = (0..count).find(|&i| pieces[i].3 && !pieces[(i + count - 1) % count].3)
+    else {
+        // The corners take up all of the sides that are left out: it goes all the way round.
+        return if pieces.first().is_some_and(|piece| piece.3) {
+            outline.clone()
+        } else {
+            path
+        };
+    };
+    let further = |from: Point, to: Point| {
+        let (dx, dy) = (to.x - from.x, to.y - from.y);
+        let k = beyond / (dx * dx + dy * dy).sqrt();
+
+        Point::new(to.x + dx * k, to.y + dy * k)
+    };
+
+    for step in 0..count {
+        let (a, b, is_side, is_in) = pieces[(start + step) % count];
+
+        if !is_in {
+            continue;
+        }
+
+        let starts = !pieces[(start + step + count - 1) % count].3;
+        let ends = !pieces[(start + step + 1) % count].3;
+
+        if starts {
+            path.move_to(if is_side { further(b, a) } else { a });
+        }
+
+        path.line_to(if ends && is_side { further(a, b) } else { b });
+    }
+
     path
 }
 
@@ -1014,10 +1120,12 @@ fn build_stroke_polygons(
     local: Rect,
     outset: f32,
     trim: Option<(f32, f32)>,
-    style: &StrokeStyle,
+    stroke: (&StrokeStyle, Edges),
     tolerance: f32,
 ) -> (Polygons, Option<Rect>) {
-    if !(style.width > 0.0 && style.width.is_finite()) {
+    let (style, edges) = stroke;
+
+    if !(style.width > 0.0 && style.width.is_finite()) || edges == Edges::NONE {
         return (Vec::new(), None);
     }
 
@@ -1052,7 +1160,10 @@ fn build_stroke_polygons(
     let stroke_at = |delta: f32, width: f32, out: &mut Polygons| {
         let (mid_rect, mid_radii) = adjust_outline(rect, radii, delta);
         if !drawable(mid_rect) {
-            if trim.is_none() && style.alignment == StrokeAlignment::Inside && style.dash.is_empty()
+            if trim.is_none()
+                && edges == Edges::ALL
+                && style.alignment == StrokeAlignment::Inside
+                && style.dash.is_empty()
             {
                 out.extend(polygons_with(
                     &rounded_rect_path(rect, radii, corner_style),
@@ -1062,6 +1173,9 @@ fn build_stroke_polygons(
             return;
         }
         let mut line = rounded_rect_path(mid_rect, mid_radii, corner_style);
+        if edges != Edges::ALL {
+            line = along_edges(&line, mid_rect, edges, (-delta).max(0.0), tolerance);
+        }
         if let Some((from, to)) = trim {
             line = line.trimmed(from, to);
         }
@@ -1149,6 +1263,12 @@ impl ShapeElement {
         }
     }
 
+    fn edges(&self) -> Edges {
+        self.stroke
+            .as_ref()
+            .map_or(Edges::ALL, |stroke| stroke.edges)
+    }
+
     fn effective_stroke_style(&self, scale: f32) -> Option<StrokeStyle> {
         let stroke = self.stroke.as_ref()?;
         let width = self.effective_stroke_width(scale);
@@ -1168,7 +1288,9 @@ impl ShapeElement {
         self.kind.is_path_like()
             || trim.is_some()
             || self.stroke.as_ref().is_some_and(|stroke| {
-                !stroke.style.dash.is_empty() || !matches!(stroke_paint, ShapeStyle::Color(_))
+                !stroke.style.dash.is_empty()
+                    || stroke.edges != Edges::ALL
+                    || !matches!(stroke_paint, ShapeStyle::Color(_))
             })
     }
 
@@ -1203,8 +1325,9 @@ impl ShapeElement {
             };
 
             let stroke = self.effective_stroke_style(scale).and_then(|style| {
+                let stroke = (&style, self.edges());
                 let (polygons, paint_bounds) =
-                    build_stroke_polygons(&self.kind, local, outset, trim, &style, tolerance);
+                    build_stroke_polygons(&self.kind, local, outset, trim, stroke, tolerance);
                 let (polygons, bounds) = command_polygons(&polygons)?;
 
                 Some((polygons, bounds, paint_bounds))
@@ -1322,9 +1445,10 @@ impl ShapeElement {
             outset,
         };
         let kind = &self.kind;
+        let stroke = (&style, self.edges());
         let polygons = self.stroke_area.polygons(key, || {
             let (polygons, _) =
-                build_stroke_polygons(kind, local, outset, trim, &style, FLATTEN_TOLERANCE);
+                build_stroke_polygons(kind, local, outset, trim, stroke, FLATTEN_TOLERANCE);
             polygons
         });
 

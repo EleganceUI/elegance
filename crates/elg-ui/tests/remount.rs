@@ -38,7 +38,7 @@ fn rows_pages_and_number_inputs_work_after_the_branch_they_are_in_went_and_came_
 
             Text::new(route.url().path()).into_view()
         }))
-        .child(NumberInput::float(size).step(0.5));
+        .child(NumberInput::new(size).step(0.5));
     let mut window = Window::fill(If::new(on, content));
 
     navigator.borrow().push_url("/left/at");

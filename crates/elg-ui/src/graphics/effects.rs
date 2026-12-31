@@ -10,7 +10,7 @@ use crate::layout::Layout;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Animated, Animation, Interpolate};
-use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size, Transform2D};
+use elg_geometry::{CornerRadii, CornerStyle, Point, ProposedSize, Rect, Size, Transform2D};
 use elg_paint::{BlendMode, Color, ColorMatrix, Shadow, UnitPoint};
 use elg_render::display::{Clip, Command, Layer};
 
@@ -51,6 +51,8 @@ pub struct Effects {
     pub clip_shape: Option<Shape>,
     /// Clips to a rounded rectangle whose corner radii can be uniform, per-corner, or reactive.
     pub corner_radii: Option<Prop<CornerRadii>>,
+    /// How those corners curve into the edges.
+    pub corner_style: CornerStyle,
     pub content_shape: Option<Shape>,
     /// False: the view and everything in it ignore the pointer.
     pub ignores_hits: bool,
@@ -173,6 +175,7 @@ impl AnchorOptions {
 struct EffectElement {
     /// The corners that it is clipped to, which `clip_shape` follows as they glide.
     corner_radii: Option<Animated<CornerRadii>>,
+    corner_style: CornerStyle,
     clip_shape: Option<ShapeKind>,
     content_shape: Option<ShapeKind>,
     allows_hit_testing: bool,
@@ -267,7 +270,7 @@ impl EffectElement {
         };
         // A spring goes past where it is going to.
         let radii = sanitize_radii(radii.current());
-        let shape = ShapeKind::RoundedRectangle(radii, elg_geometry::CornerStyle::Circular);
+        let shape = ShapeKind::RoundedRectangle(radii, self.corner_style);
 
         if self.clip_shape.as_ref() == Some(&shape) {
             return false;
@@ -658,6 +661,7 @@ impl ViewNode for Effected {
                 .corner_radii
                 .as_ref()
                 .map(|_| Animated::new(CornerRadii::default())),
+            corner_style: effects.corner_style,
             clip_shape: effects.clip_shape.as_ref().map(|s| s.kind().clone()),
             content_shape: effects.content_shape.as_ref().map(|s| s.kind().clone()),
             allows_hit_testing: !effects.ignores_hits,
@@ -949,11 +953,17 @@ impl ViewNode for Effected {
         let blend = effects.blend_mode.unwrap_or_default();
         let compositing_group = effects.compositing_group;
         let anchor = effects.anchor;
+        let corner_style = effects.corner_style;
 
         let updated = context
             .tree()
             .update_kind::<EffectElement>(id, |element| {
                 let mut paint = false;
+
+                if element.corner_style != corner_style {
+                    element.corner_style = corner_style;
+                    paint |= element.clip_to_corners();
+                }
 
                 if effects.corner_radii.is_none() && element.clip_shape != clip_shape {
                     element.clip_shape = clip_shape;
@@ -1193,10 +1203,11 @@ impl ShadowOptions {
     }
 }
 
-/// Per-corner radii built by naming the corners or edges to round:
-/// `.corner_radii(top_left: 12, top_right: 12)` or `.corner_radii(top: 12)`.
+/// The curve of rounded corners, and the corners that have another radius than the rest:
+/// `.corner_radius(12, bottom: 0)` or `.corner_radius(12, style: .continuous)`.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct CornerRadiiOptions {
+pub struct CornerRadiusOptions {
+    pub style: CornerStyle,
     pub top_left: Option<Prop<f32>>,
     pub top_right: Option<Prop<f32>>,
     pub bottom_right: Option<Prop<f32>>,
@@ -1204,7 +1215,14 @@ pub struct CornerRadiiOptions {
 }
 
 #[crate::dot_helpers]
-impl CornerRadiiOptions {
+impl CornerRadiusOptions {
+    /// How the corners curve into the edges: as a circle, or continuous, as those of the shapes of macOS and iOS.
+    pub fn style(mut self, style: impl Into<CornerStyle>) -> Self {
+        self.style = style.into();
+
+        self
+    }
+
     pub fn top_left(mut self, radius: impl IntoProp<f32>) -> Self {
         self.top_left = Some(radius.into_prop());
 
@@ -1230,78 +1248,72 @@ impl CornerRadiiOptions {
     }
 
     /// Top-left and top-right corners.
-    pub fn top(mut self, radius: impl IntoProp<f32>) -> Self {
+    pub fn top(self, radius: impl IntoProp<f32>) -> Self {
         let radius = radius.into_prop();
 
-        self.top_left = Some(radius.clone());
-        self.top_right = Some(radius);
-
-        self
+        self.top_left(radius.clone()).top_right(radius)
     }
 
     /// Bottom-left and bottom-right corners.
-    pub fn bottom(mut self, radius: impl IntoProp<f32>) -> Self {
+    pub fn bottom(self, radius: impl IntoProp<f32>) -> Self {
         let radius = radius.into_prop();
 
-        self.bottom_left = Some(radius.clone());
-        self.bottom_right = Some(radius);
-
-        self
+        self.bottom_left(radius.clone()).bottom_right(radius)
     }
 
     /// Top-left and bottom-left corners.
-    pub fn leading(mut self, radius: impl IntoProp<f32>) -> Self {
+    pub fn leading(self, radius: impl IntoProp<f32>) -> Self {
         let radius = radius.into_prop();
 
-        self.top_left = Some(radius.clone());
-        self.bottom_left = Some(radius);
-
-        self
+        self.top_left(radius.clone()).bottom_left(radius)
     }
 
     /// Top-right and bottom-right corners.
-    pub fn trailing(mut self, radius: impl IntoProp<f32>) -> Self {
+    pub fn trailing(self, radius: impl IntoProp<f32>) -> Self {
         let radius = radius.into_prop();
 
-        self.top_right = Some(radius.clone());
-        self.bottom_right = Some(radius);
-
-        self
+        self.top_right(radius.clone()).bottom_right(radius)
     }
 
-    /// Every corner.
-    pub fn all(mut self, radius: impl IntoProp<f32>) -> Self {
-        let radius = radius.into_prop();
+    /// The radii of all corners, where those that are not named have that of `rest`.
+    pub(crate) fn over(self, rest: Prop<CornerRadii>) -> Prop<CornerRadii> {
+        let corners = [
+            self.top_left,
+            self.top_right,
+            self.bottom_right,
+            self.bottom_left,
+        ];
 
-        self.top_left = Some(radius.clone());
-        self.top_right = Some(radius.clone());
-        self.bottom_right = Some(radius.clone());
-        self.bottom_left = Some(radius);
+        if corners.iter().all(Option::is_none) {
+            return rest;
+        }
 
-        self
-    }
+        let radii = move |rest: CornerRadii, named: [Option<f32>; 4]| {
+            CornerRadii::new(
+                named[0].unwrap_or(rest.top_left),
+                named[1].unwrap_or(rest.top_right),
+                named[2].unwrap_or(rest.bottom_right),
+                named[3].unwrap_or(rest.bottom_left),
+            )
+        };
+        let is_static = corners
+            .iter()
+            .flatten()
+            .all(|corner| corner.static_value().is_some());
 
-    pub(crate) fn into_prop(self) -> Prop<CornerRadii> {
-        let tl = self.top_left.unwrap_or(Prop::Value(0.0));
-        let tr = self.top_right.unwrap_or(Prop::Value(0.0));
-        let br = self.bottom_right.unwrap_or(Prop::Value(0.0));
-        let bl = self.bottom_left.unwrap_or(Prop::Value(0.0));
-
-        if let (Some(&tl), Some(&tr), Some(&br), Some(&bl)) = (
-            tl.static_value(),
-            tr.static_value(),
-            br.static_value(),
-            bl.static_value(),
-        ) {
-            return Prop::Value(CornerRadii::new(tl, tr, br, bl));
+        if let (Some(rest), true) = (rest.static_value(), is_static) {
+            return Prop::Value(radii(
+                *rest,
+                corners.map(|corner| corner.and_then(|corner| corner.static_value().copied())),
+            ));
         }
 
         Prop::from_environment(move |environment| {
-            CornerRadii::new(
-                tl.get(environment),
-                tr.get(environment),
-                br.get(environment),
-                bl.get(environment),
+            radii(
+                rest.get(environment),
+                corners
+                    .each_ref()
+                    .map(|corner| corner.as_ref().map(|corner| corner.get(environment))),
             )
         })
     }

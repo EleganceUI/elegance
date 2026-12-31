@@ -133,7 +133,7 @@ fn a_custom_modal_with_focus_trap_traps_tab_and_restores_focus_on_dismissal() {
         .child(button("cancel", said))
         .into_view()
         .on_key_press(Key::Escape, move || open.set(false))
-        .focus_trap(true);
+        .focus_scope_with(|o| o.trap(true));
 
     let view = ZStack::new()
         .alignment(Alignment::TOP_LEADING)
@@ -204,7 +204,7 @@ fn pointer_opened_modal_with_buttons_keeps_ring_hidden_until_tab_and_restores_wi
                 .child(button("two", said))
                 .into_view()
                 .on_key_press(Key::Escape, move || open.set(false))
-                .focus_trap(true),
+                .focus_scope_with(|o| o.trap(true)),
         ));
 
     let mut window = layered(view);
@@ -254,7 +254,7 @@ fn child_explicit_focused_binding_wins_over_trap_auto_focus_and_still_restores_o
                 .child(TextField::new("First", first))
                 .child(TextField::new("Second", second).focused(wanted.binding()))
                 .into_view()
-                .focus_trap(true),
+                .focus_scope_with(|o| o.trap(true)),
         ));
 
     let mut window = layered(view);
@@ -286,7 +286,7 @@ fn reactive_focus_trap_toggles_trapping_and_restores_focus_repeatedly() {
             .child(button("panel_a", said))
             .child(button("panel_b", said))
             .into_view()
-            .focus_trap(trapped),
+            .focus_scope_with(|o| o.trap(trapped)),
     );
 
     let mut window = layered(view);
@@ -357,10 +357,10 @@ fn nested_focus_traps_stack_and_restore_in_order() {
                         .child(button("yes", said))
                         .child(button("no", said))
                         .into_view()
-                        .focus_trap(true),
+                        .focus_scope_with(|o| o.trap(true)),
                 ))
                 .into_view()
-                .focus_trap(true),
+                .focus_scope_with(|o| o.trap(true)),
         ));
 
     let mut window = layered(view);
@@ -420,7 +420,7 @@ fn an_empty_focus_trap_prevents_tab_from_escaping_to_background() {
             Rectangle
                 .fill(Color::WHITE)
                 .frame(100.0, 100.0)
-                .focus_trap(true),
+                .focus_scope_with(|o| o.trap(true)),
         ));
 
     let mut window = layered(view);
@@ -468,7 +468,7 @@ fn focus_trap_options_and_hidden_traps_behave_cleanly() {
                 .child(button("inside_a", said))
                 .child(button("inside_b", said))
                 .into_view()
-                .focus_trap_with(true, |o| o.auto_focus(false).restore_focus(false)),
+                .focus_scope_with(|o| o.trap(true).auto_focus(false).restore_focus(false)),
         ));
 
     let mut window = layered(view);
@@ -497,7 +497,10 @@ fn focus_trap_options_and_hidden_traps_behave_cleanly() {
         ZStack::new()
             .alignment(Alignment::TOP_LEADING)
             .child(button("bg", said))
-            .child(when(shown, button("hidden_trap", said).focus_trap(true))),
+            .child(when(
+                shown,
+                button("hidden_trap", said).focus_scope_with(|o| o.trap(true)),
+            )),
     );
 
     key(&mut window, Key::Tab);
@@ -921,7 +924,7 @@ fn accessibility_tree_tracks_trapped_and_restored_focus_and_focus_action_sets_fo
                 .into_view()
                 .accessibility_role(AccessRole::Group)
                 .accessibility_label("Confirm Action")
-                .focus_trap(true),
+                .focus_scope_with(|o| o.trap(true)),
         ));
 
     let mut window = layered(view);
@@ -1011,9 +1014,9 @@ fn focus_scope_and_focus_visible_survive_in_place_reconciliation() {
             .frame(60.0, 30.0)
             .focusable(true)
             .focus_visible(visible)
-            .focus_trap_with(trapped, {
+            .focus_scope_with({
                 let handle = handle.clone();
-                move |o| o.handle(handle)
+                move |o| o.trap(trapped).handle(handle)
             })
             .accessibility_label(Prop::from_fn(move || label.get().to_owned())),
     );
@@ -1030,4 +1033,29 @@ fn focus_scope_and_focus_visible_survive_in_place_reconciliation() {
     assert!(visible.peek());
     assert!(handle.contains_focus());
     assert!(handle.is_attached());
+}
+
+#[test]
+fn a_scope_that_does_not_trap_yet_leaves_focus_where_it_is() {
+    let said = State::new(String::new());
+    let traps = State::new(false);
+    let shown = State::new(false);
+    let view = VStack::new().child(button("outside", said)).child(when(
+        shown,
+        button("inside", said).focus_scope_with(|o| o.trap(traps)),
+    ));
+    let mut window = layered(view);
+
+    key(&mut window, Key::Tab);
+    shown.set(true);
+    step(&mut window);
+    assert_eq!(activate_focused(&mut window, said), "outside");
+
+    // It goes in as the scope starts to trap, and back as that is over.
+    traps.set(true);
+    step(&mut window);
+    assert_eq!(activate_focused(&mut window, said), "inside");
+    traps.set(false);
+    step(&mut window);
+    assert_eq!(activate_focused(&mut window, said), "outside");
 }

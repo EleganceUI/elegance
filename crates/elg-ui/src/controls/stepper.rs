@@ -2,9 +2,10 @@
 //! label, range clamping, wrap-around, and keyboard support.
 
 use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle, IntoLabel};
-use crate::controls::control::{IntoBinding, enabled_cursor, enabled_foreground};
+use crate::controls::control::{enabled_cursor, enabled_foreground};
 use crate::controls::numeric::{
-    NumericBounds, NumericValue, StepperAccessHooks, StepperAccessSnapshot, stepper_accessibility,
+    IntoNumberBinding, NumberBinding, NumericBounds, StepperAccessHooks, StepperAccessSnapshot,
+    stepper_accessibility,
 };
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::{Number, Prop};
@@ -91,38 +92,18 @@ crate::environment::define_style_key! {
 /// A discrete increment/decrement control bound to a numeric value.
 pub struct Stepper {
     label: Option<View>,
-    value: NumericValue,
+    value: NumberBinding,
     bounds: NumericBounds,
     style: Option<AnyStepperStyle>,
 }
 
 #[crate::dot_helpers]
 impl Stepper {
-    /// A stepper editing a `f64` binding without a label.
-    pub fn new(value: impl IntoBinding<f64>) -> Self {
+    /// A stepper of a number of any type, without a label.
+    pub fn new(value: impl IntoNumberBinding) -> Self {
         Self {
             label: None,
-            value: NumericValue::F64(value.into_binding()),
-            bounds: NumericBounds::default(),
-            style: None,
-        }
-    }
-
-    /// A stepper editing an `f32` binding.
-    pub fn float(value: impl IntoBinding<f32>) -> Self {
-        Self {
-            label: None,
-            value: NumericValue::F32(value.into_binding()),
-            bounds: NumericBounds::default(),
-            style: None,
-        }
-    }
-
-    /// A stepper editing an `i32` binding.
-    pub fn integer(value: impl IntoBinding<i32>) -> Self {
-        Self {
-            label: None,
-            value: NumericValue::I32(value.into_binding()),
+            value: value.into_number_binding(),
             bounds: NumericBounds::default(),
             style: None,
         }
@@ -137,34 +118,35 @@ impl Stepper {
 
     /// Sets the lower bound.
     pub fn min(mut self, min: impl Number) -> Self {
-        self.bounds.min = Some(f64::from(min.to_f32()));
+        self.bounds.min = Some(min.to_f64());
 
         self
     }
 
     /// Sets the upper bound.
     pub fn max(mut self, max: impl Number) -> Self {
-        self.bounds.max = Some(f64::from(max.to_f32()));
+        self.bounds.max = Some(max.to_f64());
 
         self
     }
 
     /// Sets both minimum and maximum bounds from an inclusive range.
-    pub fn range(mut self, range: RangeInclusive<f64>) -> Self {
-        self.bounds.min = Some(*range.start());
-        self.bounds.max = Some(*range.end());
+    pub fn range(mut self, range: RangeInclusive<impl Number>) -> Self {
+        self.bounds.min = Some(range.start().to_f64());
+        self.bounds.max = Some(range.end().to_f64());
 
         self
     }
 
-    /// Sets the increment/decrement amount (defaults to `1.0`).
+    /// Sets the increment/decrement amount (defaults to `1.0`), which is at least 1 for whole numbers.
     pub fn step(mut self, step: impl Number) -> Self {
-        self.bounds.step = f64::from(step.to_f32());
+        self.bounds.step = step.to_f64();
 
         self
     }
 
-    /// When true (and both `min` and `max` are set), stepping past one end wraps to the other.
+    /// When true (and both `min` and `max` are set), stepping past one end wraps to the other. A number without negatives
+    /// has 0 as its `min` when no other is set.
     pub fn wrap(mut self, wrap: bool) -> Self {
         self.bounds.wrap = wrap;
 
@@ -183,8 +165,8 @@ impl IntoView for Stepper {
     fn into_view(self) -> View {
         View::new(StepperNode {
             label: self.label,
+            bounds: self.bounds.sanitized(&self.value),
             value: self.value,
-            bounds: self.bounds.sanitized(),
             style: self.style,
         })
     }
@@ -193,7 +175,7 @@ impl IntoView for Stepper {
 impl BasicView for Stepper {}
 
 struct StepperShared {
-    value: Cell<NumericValue>,
+    value: RefCell<NumberBinding>,
     bounds: Cell<NumericBounds>,
     environment: RefCell<EnvironmentValues>,
     version: State<u64>,
@@ -209,10 +191,14 @@ impl StepperShared {
         env.get::<DisabledKey>()
     }
 
+    fn value(&self) -> NumberBinding {
+        self.value.borrow().clone()
+    }
+
     fn value_get(&self) -> f64 {
         self.version.get();
 
-        self.value.get().get()
+        self.value().get()
     }
 
     fn bounds(&self) -> NumericBounds {
@@ -224,7 +210,7 @@ impl StepperShared {
 
 struct StepperNode {
     label: Option<View>,
-    value: NumericValue,
+    value: NumberBinding,
     bounds: NumericBounds,
     style: Option<AnyStepperStyle>,
 }
@@ -241,7 +227,7 @@ impl ViewNode for StepperNode {
             .unwrap_or_else(|| untrack(|| context.environment().get::<StepperStyleKey>()));
         let environment = context.environment().clone();
         let shared = Rc::new(StepperShared {
-            value: Cell::new(self.value),
+            value: RefCell::new(self.value.clone()),
             bounds: Cell::new(self.bounds),
             environment: RefCell::new(environment),
             version: State::new(0),
@@ -268,7 +254,7 @@ impl ViewNode for StepperNode {
             Rc::new(move || {
                 if !untrack(|| shared.disabled()) {
                     let bounds = shared.bounds.get();
-                    let value = shared.value.get();
+                    let value = shared.value();
                     let current = untrack(|| value.get());
 
                     if bounds.can_increment(current) {
@@ -282,7 +268,7 @@ impl ViewNode for StepperNode {
             Rc::new(move || {
                 if !untrack(|| shared.disabled()) {
                     let bounds = shared.bounds.get();
-                    let value = shared.value.get();
+                    let value = shared.value();
                     let current = untrack(|| value.get());
 
                     if bounds.can_decrement(current) {
@@ -308,7 +294,7 @@ impl ViewNode for StepperNode {
             }
 
             let bounds = key_shared.bounds.get();
-            let value = key_shared.value.get();
+            let value = key_shared.value();
 
             match event.key {
                 Key::Up | Key::Right => {
@@ -365,7 +351,7 @@ impl ViewNode for StepperNode {
             on_set_numeric: Rc::new(move |number| {
                 if number.is_finite() {
                     let bounds = set_shared.bounds.get();
-                    set_shared.value.get().set(bounds.clamp(number));
+                    set_shared.value().set(bounds.clamp(number));
                 }
             }),
         });
@@ -403,7 +389,7 @@ impl ViewNode for StepperNode {
             return false;
         };
 
-        shared.value.set(self.value);
+        *shared.value.borrow_mut() = self.value.clone();
         shared.bounds.set(self.bounds);
         *shared.environment.borrow_mut() = context.environment().clone();
 

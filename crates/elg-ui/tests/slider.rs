@@ -711,3 +711,46 @@ fn a_second_press_without_a_release_goes_on_the_same_drag() {
 
     assert_eq!(*told.borrow(), [true, false]);
 }
+
+#[test]
+fn a_whole_number_goes_in_steps_of_whole_numbers() {
+    let value = State::new(3_u8);
+    let mut window = Window::fill(Slider::new(value).max(10));
+
+    focused(&mut window);
+    key(&mut window, Key::Right);
+    assert_eq!(value.get(), 4);
+    key(&mut window, Key::Left);
+    key(&mut window, Key::Left);
+    assert_eq!(value.get(), 2);
+
+    // The fraction 0.68 is 6.8 on the way.
+    window.click(10.0 + 0.68 * 80.0, 10.0);
+    assert_eq!(value.get(), 7);
+
+    // A step that is not whole is the nearest that is.
+    let value = State::new(0_i64);
+    let mut window = Window::fill(Slider::new(value).max(100).step(2.6));
+
+    focused(&mut window);
+    key(&mut window, Key::Right);
+    assert_eq!(value.get(), 3);
+}
+
+#[test]
+fn a_number_of_f64_keeps_its_digits_and_the_range_can_be_of_another_type() {
+    let value = State::new(0.0_f64);
+    let most = State::new(1_u32);
+    let mut window = Window::fill(Slider::new(value).max(most).step(0.1));
+
+    focused(&mut window);
+    key(&mut window, Key::Right);
+    assert_eq!(value.get(), 0.1);
+
+    key(&mut window, Key::End);
+    assert_eq!(value.get(), 1.0);
+    most.set(2);
+    window.frame();
+    key(&mut window, Key::End);
+    assert_eq!(value.get(), 2.0);
+}

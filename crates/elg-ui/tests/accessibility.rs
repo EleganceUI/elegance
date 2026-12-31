@@ -199,7 +199,7 @@ fn sliders_steppers_and_progress_have_numbers_and_take_adjustments() {
     let window = Window::fill(
         VStack::new()
             .child(Slider::new(level.binding()).min(0.0).max(10.0).step(0.5))
-            .child(NumberInput::integer(count.binding()).min(1.0).max(8.0))
+            .child(NumberInput::new(count.binding()).min(1.0).max(8.0))
             .child(Progress::new(0.25))
             .child(Progress::indeterminate()),
     );

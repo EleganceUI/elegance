@@ -14,6 +14,48 @@ pub const MAX_PATH_SEGMENTS: usize = 128;
 /// Maximum number of query key-value pairs retained by [`UrlPath::parse`].
 pub const MAX_QUERY_PARAMS: usize = 128;
 
+/// What a query parameter is set to: one value (`"date"`), several (`["ui", "gpu"]` or a `Vec`), or one that there may
+/// not be (an `Option`), where `None` removes the parameter.
+pub trait IntoQueryValues {
+    fn into_query_values(self) -> Vec<String>;
+}
+
+impl IntoQueryValues for &str {
+    fn into_query_values(self) -> Vec<String> {
+        vec![self.to_owned()]
+    }
+}
+
+impl IntoQueryValues for &String {
+    fn into_query_values(self) -> Vec<String> {
+        vec![self.clone()]
+    }
+}
+
+impl IntoQueryValues for String {
+    fn into_query_values(self) -> Vec<String> {
+        vec![self]
+    }
+}
+
+impl IntoQueryValues for Option<String> {
+    fn into_query_values(self) -> Vec<String> {
+        self.into_iter().collect()
+    }
+}
+
+impl<S: Into<String>> IntoQueryValues for Vec<S> {
+    fn into_query_values(self) -> Vec<String> {
+        self.into_iter().map(Into::into).collect()
+    }
+}
+
+impl<S: Into<String>, const N: usize> IntoQueryValues for [S; N] {
+    fn into_query_values(self) -> Vec<String> {
+        self.into_iter().map(Into::into).collect()
+    }
+}
+
 /// A parsed, normalized application URL consisting of decoded path segments, multi-valued query
 /// parameters, and an optional hash fragment.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
@@ -240,43 +282,20 @@ impl UrlPath {
         self.is_below(section) || self.matches(section)
     }
 
-    /// Returns a copy with `key` set to a single `value` (replacing any prior occurrences of
-    /// `key`).
-    pub fn with_query(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+    /// Returns a copy with `key` set to `values`: one, several, or none, which removes it. They take the place of what
+    /// `key` was set to before.
+    pub fn with_query(mut self, key: impl Into<String>, values: impl IntoQueryValues) -> Self {
         let key = key.into();
-        let value = value.into();
-
-        if let Some(pos) = self.query.iter().position(|(k, _)| k == &key) {
-            self.query[pos].1 = value;
-            let mut idx = pos + 1;
-
-            while idx < self.query.len() {
-                if self.query[idx].0 == key {
-                    self.query.remove(idx);
-                } else {
-                    idx += 1;
-                }
-            }
-        } else {
-            self.query.push((key, value));
-        }
-
-        self
-    }
-
-    /// Returns a copy with all occurrences of `key` replaced by `values`.
-    pub fn with_query_values<I, S>(mut self, key: impl Into<String>, values: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        let key = key.into();
+        let place = self.query.iter().position(|(k, _)| k == &key);
 
         self.query.retain(|(k, _)| k != &key);
 
-        for value in values {
-            self.query.push((key.clone(), value.into()));
-        }
+        // Nothing before the first of them was removed.
+        let place = place.unwrap_or(self.query.len());
+        let values = values.into_query_values().into_iter();
+
+        self.query
+            .splice(place..place, values.map(|value| (key.clone(), value)));
 
         self
     }

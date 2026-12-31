@@ -524,7 +524,8 @@ fn a_border_that_becomes_a_hairline_on_the_way_to_a_width_is_not_drawn_on() {
     set_frame_time(100.0);
 
     let width = State::new(BorderWidth::Points(1.0));
-    let mut window = Window::fill(square().border_edges(Edges::BOTTOM, Color::BLACK, width));
+    let mut window =
+        Window::fill(square().border_with(Color::BLACK, width, |o| o.edges(Edges::BOTTOM)));
 
     frame(&mut window);
     with_animation(Animation::linear(1.0), || {
@@ -543,11 +544,9 @@ fn a_border_that_becomes_a_hairline_on_the_way_to_a_width_is_not_drawn_on() {
 #[test]
 fn a_border_on_one_edge_glides_to_its_width() {
     let heights = draws_on_the_way(|on| {
-        square().border_edges(
-            Edges::BOTTOM,
-            Color::BLACK,
-            Prop::from_fn(move || if on.get() { 9.0 } else { 1.0 }),
-        )
+        let width = Prop::from_fn(move || if on.get() { 9.0 } else { 1.0 });
+
+        square().border_with(Color::BLACK, width, |o| o.edges(Edges::BOTTOM))
     })
     .map(|commands| match commands.last() {
         Some(Command::Rect(rect)) => rect.rect.height,

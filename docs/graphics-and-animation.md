@@ -10,7 +10,7 @@ Built-in shapes implement `IntoShape` and `ShapeExt`:
 
 ## Visual Effects & 2D Canvas
 
-- **Surface effects:** `.background_in(...)`, `.border(...)`, `.hairline_border(...)`, `.outline(...)`, `.corner_radius(...)`, `.continuous_corner_radius(...)` (G2-smooth squircles), `.shadow(...)`, `.inner_shadow(...)`, `.blur(...)`, `.backdrop_blur(...)`, `.blend_mode(...)`, `.compositing_group()`, `.mask(...)`, and GPU color filters (`.brightness`, `.contrast`, `.saturation`, `.grayscale`, `.hue_rotation`, `.sepia`, `.color_invert`, `.color_multiply`).
+- **Surface effects:** `.background_in(...)`, `.border(...)` (in a shape, along some `edges`, or in dashes), `.outline(...)`, `.corner_radius(...)` (with `style: .continuous` for G2-smooth squircles), `.shadow(...)`, `.inner_shadow(...)`, `.blur(...)`, `.backdrop_blur(...)`, `.blend_mode(...)`, `.compositing_group()`, `.mask(...)`, and GPU color filters (`.brightness`, `.contrast`, `.saturation`, `.grayscale`, `.hue_rotation`, `.sepia`, `.color_invert`, `.color_multiply`).
 - **2D `Canvas`:** Immediate-mode GPU drawing via `canvas(|ctx: &mut GraphicsContext| { ... })` supporting fills, strokes, paths, rounded rects, gradients, text, clips, and transforms.
 
 ## Images, SVG, Icons & Media

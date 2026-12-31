@@ -456,7 +456,7 @@ fn per_corner_and_reactive_corner_radii_clip_painting_and_hit_testing() {
     assert!(!window.path_at(1.0, 1.0).is_empty());
     assert!(window.path_at(99.0, 99.0).is_empty());
 
-    // Uniform reactive f32 and named corner_radii_with also produce expected clip radii.
+    // Uniform reactive f32 and named corners also produce expected clip radii.
     let uniform = State::new(12.0_f32);
     let uniform_win = Window::sized(
         Rectangle
@@ -472,7 +472,7 @@ fn per_corner_and_reactive_corner_radii_clip_painting_and_hit_testing() {
         Rectangle
             .fill(Color::WHITE)
             .frame(60.0, 60.0)
-            .corner_radii_with(|o| o.top(16).bottom_right(4)),
+            .corner_radius_with(0, |o| o.top(16).bottom_right(4)),
         60.0,
         60.0,
     );

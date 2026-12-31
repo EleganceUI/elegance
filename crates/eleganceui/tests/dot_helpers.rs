@@ -18,7 +18,6 @@ fn the_helpers_of_the_modifiers_say_the_type_of_each_parameter() {
     target_is::<Prop<Length>>(view.__elg_dot_frame_0());
     target_is::<Prop<Length>>(view.__elg_dot_frame_1());
     target_is::<Prop<CornerRadii>>(view.__elg_dot_corner_radius_0());
-    target_is::<Prop<CornerRadii>>(view.__elg_dot_corner_radii_0());
     target_is::<CoordinateSpace>(view.__elg_dot_on_geometry_change_0());
     target_is::<LayoutAxes>(view.__elg_dot_container_relative_frame_0());
     target_is::<Prop<ShapeStyle>>(view.__elg_dot_background_0());

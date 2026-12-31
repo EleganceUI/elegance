@@ -233,28 +233,29 @@ fn rich_clipboard_round_trips_through_window_handle_and_view_environment() {
         Counting::new(seen, move |_, request| {
             let win = &request.window;
 
-            win.set_clipboard_html("<b>Elegance</b>", Some("Elegance"));
-            assert_eq!(win.clipboard_html().as_deref(), Some("<b>Elegance</b>"));
-            assert_eq!(win.clipboard_text().as_deref(), Some("Elegance"));
+            win.clipboard()
+                .set_html("<b>Elegance</b>", Some("Elegance"));
+            assert_eq!(win.clipboard().html().as_deref(), Some("<b>Elegance</b>"));
+            assert_eq!(win.clipboard().text().as_deref(), Some("Elegance"));
 
-            win.set_clipboard_image(&image_for_test);
-            assert_eq!(win.clipboard_image(), Some(image_for_test.clone()));
-            assert_eq!(win.clipboard_text(), None);
+            win.clipboard().set_image(&image_for_test);
+            assert_eq!(win.clipboard().image(), Some(image_for_test.clone()));
+            assert_eq!(win.clipboard().text(), None);
 
-            win.set_clipboard_files(&files_for_test);
-            assert_eq!(win.clipboard_files(), Some(files_for_test.clone()));
+            win.clipboard().set_files(&files_for_test);
+            assert_eq!(win.clipboard().files(), Some(files_for_test.clone()));
 
             // Error injection degrades gracefully to None without panicking.
             control.clipboard.set_fails(true);
-            assert_eq!(win.clipboard_html(), None);
-            assert_eq!(win.clipboard_image(), None);
-            assert_eq!(win.clipboard_files(), None);
-            win.set_clipboard_html("<p>fail</p>", None);
+            assert_eq!(win.clipboard().html(), None);
+            assert_eq!(win.clipboard().image(), None);
+            assert_eq!(win.clipboard().files(), None);
+            win.clipboard().set_html("<p>fail</p>", None);
             control.clipboard.set_fails(false);
 
-            win.clear_clipboard();
-            assert_eq!(win.clipboard_files(), None);
-            assert_eq!(win.clipboard_text(), None);
+            win.clipboard().clear();
+            assert_eq!(win.clipboard().files(), None);
+            assert_eq!(win.clipboard().text(), None);
 
             checks_done_build.set(true);
             handle_for_window.quit();

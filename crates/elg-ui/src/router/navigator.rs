@@ -4,7 +4,7 @@
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::router::routable::{Routable, RouteParam};
 use crate::router::slot::Presence;
-use crate::router::url_path::UrlPath;
+use crate::router::url_path::{IntoQueryValues, UrlPath};
 use elg_core::{AppCode, run_app_code};
 use elg_platform::{HistoryBackend, HistoryDirection, HistorySubscription};
 use elg_reactive::{Binding, DeferEffects, State, has_scope, on_scope_end, untrack, without_scope};
@@ -848,70 +848,24 @@ impl Navigator {
             .collect()
     }
 
-    /// Replaces query parameter `key` with `value` in place without adding a Back history entry
-    /// and without remounting the active view.
-    pub fn replace_query(&self, key: impl Into<String>, value: impl Into<String>) {
+    /// Sets the query parameter `key` to `values` in place, without adding a Back history entry and without
+    /// remounting the active view: one value, several, or none, which removes the parameter.
+    ///
+    /// ```ignore
+    /// nav.replace_query("sort", "date");
+    /// nav.replace_query("tag", ["ui", "gpu"]);
+    /// nav.replace_query("tag", None);
+    /// ```
+    pub fn replace_query(&self, key: impl Into<String>, values: impl IntoQueryValues) {
         if let Some(core) = self.core_of_shown_page() {
-            let next = core.current_url_peek().with_query(key, value);
-
-            core.navigate_replace(next);
+            core.navigate_replace(core.current_url_peek().with_query(key, values));
         }
     }
 
-    /// Updates query parameter `key` to `value` and pushes a new history entry, updating the
-    /// active view in place without remounting.
-    pub fn push_query(&self, key: impl Into<String>, value: impl Into<String>) {
+    /// [`replace_query`](Self::replace_query) that adds a history entry, for Back to undo it.
+    pub fn push_query(&self, key: impl Into<String>, values: impl IntoQueryValues) {
         if let Some(core) = self.core_of_shown_page() {
-            let next = core.current_url_peek().with_query(key, value);
-
-            core.navigate_push(next);
-        }
-    }
-
-    /// Replaces all occurrences of query parameter `key` with `values` in place without adding a
-    /// Back history entry.
-    pub fn replace_query_all<I, S>(&self, key: impl Into<String>, values: I)
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        if let Some(core) = self.core_of_shown_page() {
-            let next = core.current_url_peek().with_query_values(key, values);
-
-            core.navigate_replace(next);
-        }
-    }
-
-    /// Replaces all occurrences of query parameter `key` with `values` and pushes a new history
-    /// entry.
-    pub fn push_query_all<I, S>(&self, key: impl Into<String>, values: I)
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        if let Some(core) = self.core_of_shown_page() {
-            let next = core.current_url_peek().with_query_values(key, values);
-
-            core.navigate_push(next);
-        }
-    }
-
-    /// Removes all occurrences of query parameter `key` in place without adding a Back history
-    /// entry.
-    pub fn remove_query(&self, key: &str) {
-        if let Some(core) = self.core_of_shown_page() {
-            let next = core.current_url_peek().without_query(key);
-
-            core.navigate_replace(next);
-        }
-    }
-
-    /// Removes all occurrences of query parameter `key` and pushes a new history entry.
-    pub fn push_remove_query(&self, key: &str) {
-        if let Some(core) = self.core_of_shown_page() {
-            let next = core.current_url_peek().without_query(key);
-
-            core.navigate_push(next);
+            core.navigate_push(core.current_url_peek().with_query(key, values));
         }
     }
 

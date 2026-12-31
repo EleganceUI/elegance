@@ -1070,7 +1070,7 @@ impl RowStyle for HighlightRowStyle {
             .padding_insets(self.padding)
             .frame_with(across)
             .background_in(fill, Shape::rounded_rectangle(radius))
-            .border_in(ring, 2.0, Shape::rounded_rectangle(radius))
+            .border_with(ring, 2.0, |border| border.corner_radius(radius))
     }
 }
 

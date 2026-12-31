@@ -180,7 +180,7 @@ fn AppShell() -> impl IntoView {
 }
 ```
 
-- **Navigating programmatically:** Read the `Navigator` from `Environment::<RouterKey>::new().get()` (or pass a `Navigator` handle) for `.push(route)`, `.replace(route)`, `.back()`, `.forward()`, tracked `.current()`, `.can_go_back()`, `.can_go_forward()`, and query helpers (`.replace_query`, `.push_query`, `.remove_query`, `.query`, `.query_all`) that update the active view in place without remounting.
+- **Navigating programmatically:** Read the `Navigator` from `Environment::<RouterKey>::new().get()` (or pass a `Navigator` handle) for `.push(route)`, `.replace(route)`, `.back()`, `.forward()`, tracked `.current()`, `.can_go_back()`, `.can_go_forward()`, and query helpers (`.replace_query` and `.push_query`, which take one value, several or `None`, and `.query` and `.query_all`) that update the active view in place without remounting.
 - **Guards:** Attach `.on_before_navigate(|req| ...)` returning `NavigateAnswer::Proceed`, `NavigateAnswer::Stay` (with `req.proceed()` for async confirmation), or `NavigateAnswer::Redirect(...)`. A guard is asked when the path changes, not when only the query or the hash does.
 
 ### Links & Active State

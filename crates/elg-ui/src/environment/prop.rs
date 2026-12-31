@@ -186,7 +186,6 @@ macro_rules! closure_props {
 closure_props!(
     bool,
     f32,
-    f64,
     i32,
     i64,
     u32,
@@ -477,7 +476,7 @@ impl IntoProp<String> for std::borrow::Cow<'_, str> {
     }
 }
 
-// Numbers as lengths and sizes, and bounds and steps of number inputs (f64).
+// Numbers as lengths and sizes.
 macro_rules! number_props {
     ($($t:ty),*) => {$(
         impl IntoProp<f32> for $t {
@@ -534,6 +533,7 @@ impl<F: Fn() -> R + 'static, R: Into<Length>> IntoProp<Length> for F {
     }
 }
 
+// The bounds and steps of the controls that edit a number, also those that state holds.
 macro_rules! double_props {
     ($($t:ty),*) => {$(
         impl IntoProp<f64> for $t {
@@ -545,6 +545,40 @@ macro_rules! double_props {
 }
 
 double_props!(f32, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+
+macro_rules! reactive_double_props {
+    ($($t:ty),*) => {$(
+        reactive_double_props!(@each $t, State, Computed, Binding, Signal);
+    )*};
+    (@each $t:ty, $($holder:ident),*) => {$(
+        impl IntoProp<f64> for $holder<$t> {
+            fn into_prop(self) -> Prop<f64> {
+                Prop::from_fn(move || self.get().to_f64())
+            }
+        }
+    )*};
+}
+
+reactive_double_props!(f32, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+
+impl IntoProp<f64> for Prop<f32> {
+    fn into_prop(self) -> Prop<f64> {
+        match self {
+            Prop::Value(number) => Prop::Value(number.into()),
+            Prop::Reactive(function) => Prop::from_fn(move || function().into()),
+            Prop::FromEnvironment(function) => {
+                Prop::from_environment(move |environment| function(environment).into())
+            }
+        }
+    }
+}
+
+/// A closure that returns a number of any type.
+impl<F: Fn() -> R + 'static, R: Number> IntoProp<f64> for F {
+    fn into_prop(self) -> Prop<f64> {
+        Prop::from_fn(move || self().to_f64())
+    }
+}
 
 // A known fraction: `Progress(0.4)`.
 macro_rules! fraction_props {
@@ -707,20 +741,54 @@ impl<F: Fn() -> R + 'static, R: IntoRadii> IntoProp<CornerRadii> for F {
     }
 }
 
-/// A number of any type, as a length in points: what a view takes where a plain `12` or `12.0`
-/// reads naturally, as in `VStack(spacing: 12)`.
+/// A number of any type: a length in points, where a plain `12` or `12.0` reads naturally, as in
+/// `VStack(spacing: 12)`, or what a control such as a [`Slider`](crate::Slider) edits.
 pub trait Number: Copy {
+    /// Whether it only holds whole numbers.
+    const IS_WHOLE: bool;
+
     fn to_f32(self) -> f32;
+    fn to_f64(self) -> f64;
+
+    /// The number of this type that is the nearest to `number`.
+    fn from_f64(number: f64) -> Self;
 }
 
 macro_rules! numbers {
-    ($($t:ty),*) => {$(
+    ($is_whole:literal, $nearest:expr, $($t:ty),*) => {$(
         impl Number for $t {
+            const IS_WHOLE: bool = $is_whole;
+
             fn to_f32(self) -> f32 {
                 self as f32
+            }
+
+            fn to_f64(self) -> f64 {
+                self as f64
+            }
+
+            // Of what is beyond the ends of the type, `as` makes the ends of whole numbers, and infinity of the others.
+            fn from_f64(number: f64) -> Self {
+                let nearest: fn(f64) -> f64 = $nearest;
+
+                (nearest(number) as $t).clamp(<$t>::MIN, <$t>::MAX)
             }
         }
     )*};
 }
 
-numbers!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, f32, f64);
+numbers!(
+    true,
+    f64::round,
+    i8,
+    i16,
+    i32,
+    i64,
+    isize,
+    u8,
+    u16,
+    u32,
+    u64,
+    usize
+);
+numbers!(false, |number| number, f32, f64);

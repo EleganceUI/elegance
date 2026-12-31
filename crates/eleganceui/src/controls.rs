@@ -11,21 +11,21 @@ use elg_core::throw_usage;
 use elg_geometry::{Axis, HorizontalAlignment, VerticalAlignment};
 use elg_media::{Camera, VideoFeed, VideoPlayer};
 use elg_paint::Color;
-use elg_reactive::{Binding, Signal, State};
+use elg_reactive::Signal;
 use elg_ui::GpuImageView;
 use elg_ui::GraphicsContext;
 use elg_ui::{
     AnimationValue, BasicView, CameraView, Capsule, Checkbox, Circle, ColorPicker, ComboBox,
     CubicKeyframe, DisclosureGroup, GridItem, HGrid, HSplitView, HStack, Image, IntoBinding,
-    IntoItemKey, IntoLabel, IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack,
-    LinearKeyframe, Link, LinkStyle, Menu, MenuBarView, MenuItem, MoveKeyframe, Number,
-    NumberInput, PhaseAnimator, Picker, Progress, Prop, RangeSlider, Routable, Router, ScrollView,
-    Separator, Slider, Slot, SpringKeyframe, StackSeparators, Stepper, Submenu, Tab, TabBar,
-    TabItem, TabView, Table, TableColumn, TextArea, TextField, TimelineContext, TimelineView,
-    Toggle, UrlPath, VGrid, VSplitView, ValueKeyframeAnimator, VideoControls, VideoFeedView,
-    VideoView, View, WindowControls, canvas, keyframe_tracks_from_views,
+    IntoItemKey, IntoLabel, IntoNumberBinding, IntoNumberRangeBinding, IntoProp, IntoView,
+    KeyframeTrack, Label, LazyHStack, LazyVStack, LinearKeyframe, Link, LinkStyle, Menu,
+    MenuBarView, MenuItem, MoveKeyframe, Number, NumberInput, PhaseAnimator, Picker, Progress,
+    Prop, RangeSlider, Routable, Router, ScrollView, Separator, Slider, Slot, SpringKeyframe,
+    StackSeparators, Stepper, Submenu, Tab, TabBar, TabItem, TabView, Table, TableColumn, TextArea,
+    TextField, TimelineContext, TimelineView, Toggle, UrlPath, VGrid, VSplitView,
+    ValueKeyframeAnimator, VideoControls, VideoFeedView, VideoView, View, WindowControls, canvas,
+    keyframe_tracks_from_views,
 };
-use std::ops::RangeInclusive;
 
 /// `WindowControls()` of the DSL: the buttons of a custom title bar, with the options of the
 /// builder (`WindowControls::new().minimize(false)`) where they are wanted.
@@ -107,10 +107,10 @@ impl<B: IntoBinding<bool>> ElgNew<(B,)> for Checkbox {
     }
 }
 
-impl<B: IntoBinding<f32>> ElgNew<(B,)> for Slider {
+impl<N: IntoNumberBinding> ElgNew<(N,)> for Slider {
     type Out = Slider;
 
-    fn elg_new((value,): (B,)) -> Slider {
+    fn elg_new((value,): (N,)) -> Slider {
         Slider::new(value)
     }
 }
@@ -299,60 +299,11 @@ impl ElgNew<()> for EmptyView {
     }
 }
 
-/// Declares a source trait (`State<T>` / `Binding<T>` for `f64`, `f32`, `i32`) that dispatches to
-/// a control's `new`, `float`, and `integer` constructors.
-macro_rules! define_numeric_source {
-    ($trait:ident, $method:ident, $control:ident, $doc:literal) => {
-        #[doc = $doc]
-        pub trait $trait {
-            fn $method(self) -> $control;
-        }
-
-        impl $trait for State<f64> {
-            fn $method(self) -> $control {
-                $control::new(self)
-            }
-        }
-        impl $trait for Binding<f64> {
-            fn $method(self) -> $control {
-                $control::new(self)
-            }
-        }
-        impl $trait for State<f32> {
-            fn $method(self) -> $control {
-                $control::float(self)
-            }
-        }
-        impl $trait for Binding<f32> {
-            fn $method(self) -> $control {
-                $control::float(self)
-            }
-        }
-        impl $trait for State<i32> {
-            fn $method(self) -> $control {
-                $control::integer(self)
-            }
-        }
-        impl $trait for Binding<i32> {
-            fn $method(self) -> $control {
-                $control::integer(self)
-            }
-        }
-    };
-}
-
-define_numeric_source!(
-    NumberSource,
-    into_number_input,
-    NumberInput,
-    "What a `NumberInput` of the DSL edits: a state or binding of a whole number or one of floating point."
-);
-
-impl<S: NumberSource> ElgNew<(S,)> for NumberInput {
+impl<N: IntoNumberBinding> ElgNew<(N,)> for NumberInput {
     type Out = NumberInput;
 
-    fn elg_new((value,): (S,)) -> NumberInput {
-        value.into_number_input()
+    fn elg_new((value,): (N,)) -> NumberInput {
+        NumberInput::new(value)
     }
 }
 
@@ -632,26 +583,19 @@ impl ChildrenExt for Link {
     }
 }
 
-define_numeric_source!(
-    StepperSource,
-    into_stepper,
-    Stepper,
-    "What a `Stepper` of the DSL edits: a state or binding of `f64`, `f32`, or `i32`."
-);
-
-impl<S: StepperSource> ElgNew<(S,)> for Stepper {
+impl<N: IntoNumberBinding> ElgNew<(N,)> for Stepper {
     type Out = Stepper;
 
-    fn elg_new((value,): (S,)) -> Stepper {
-        value.into_stepper()
+    fn elg_new((value,): (N,)) -> Stepper {
+        Stepper::new(value)
     }
 }
 
-impl<L: IntoLabel, S: StepperSource> ElgNew<(L, S)> for Stepper {
+impl<L: IntoLabel, N: IntoNumberBinding> ElgNew<(L, N)> for Stepper {
     type Out = Stepper;
 
-    fn elg_new((label, value): (L, S)) -> Stepper {
-        value.into_stepper().label(label)
+    fn elg_new((label, value): (L, N)) -> Stepper {
+        Stepper::new(value).label(label)
     }
 }
 
@@ -782,40 +726,11 @@ impl<T: PartialEq + 'static> ChildrenExt for Tab<T> {
     }
 }
 
-/// What a `RangeSlider` of the DSL edits: a state or binding of `RangeInclusive<f32>` or `(f32, f32)`.
-pub trait RangeSliderSource {
-    fn into_range_slider(self) -> RangeSlider;
-}
-
-impl RangeSliderSource for State<RangeInclusive<f32>> {
-    fn into_range_slider(self) -> RangeSlider {
-        RangeSlider::new(self)
-    }
-}
-
-impl RangeSliderSource for Binding<RangeInclusive<f32>> {
-    fn into_range_slider(self) -> RangeSlider {
-        RangeSlider::new(self)
-    }
-}
-
-impl RangeSliderSource for State<(f32, f32)> {
-    fn into_range_slider(self) -> RangeSlider {
-        RangeSlider::tuple(self)
-    }
-}
-
-impl RangeSliderSource for Binding<(f32, f32)> {
-    fn into_range_slider(self) -> RangeSlider {
-        RangeSlider::tuple(self)
-    }
-}
-
-impl<S: RangeSliderSource> ElgNew<(S,)> for RangeSlider {
+impl<R: IntoNumberRangeBinding> ElgNew<(R,)> for RangeSlider {
     type Out = RangeSlider;
 
-    fn elg_new((range,): (S,)) -> RangeSlider {
-        range.into_range_slider()
+    fn elg_new((range,): (R,)) -> RangeSlider {
+        RangeSlider::new(range)
     }
 }
 

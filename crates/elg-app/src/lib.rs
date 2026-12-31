@@ -5,6 +5,7 @@ mod app;
 mod app_events;
 mod attention;
 mod backend;
+mod clipboard;
 mod closing;
 mod custom_frame;
 mod error;

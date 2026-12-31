@@ -10,9 +10,7 @@ use crate::events::drop::{DropOptions, taking_drops};
 use crate::events::event_element::{
     DisabledKey, HoverDelayKey, handler_ref, handling, handling_marking,
 };
-use crate::events::focus_scope::{
-    FocusScopeNode, FocusScopeOptions, FocusTrapOptions, FocusVisibleNode,
-};
+use crate::events::focus_scope::{FocusScopeNode, FocusScopeOptions, FocusVisibleNode};
 use crate::events::handlers::{
     ActivateHandler, ClickHandler, CommandHandler, FocusableHandler, FocusedNode,
     HoverBindingHandler, HoverPositionHandler, KeyContextHandler, PlainShortcutsHandler,
@@ -344,33 +342,10 @@ pub trait EventExt<Out = Self>: Sized {
         self.focus_scope_with(|options| options)
     }
 
-    /// Marks this view subtree as a focus scope with customized [`FocusScopeOptions`].
+    /// A focus scope as `options` say. With `trap`, Tab and Shift+Tab stay inside it, focus goes in, and comes back
+    /// after it: `.focus_scope(trap: is_open)` in `elg!`.
     fn focus_scope_with(self, options: impl FnOnce(FocusScopeOptions) -> FocusScopeOptions) -> Out {
         let options = options(FocusScopeOptions::default());
-
-        self.add_event(move |content| View::new(FocusScopeNode { content, options }))
-    }
-
-    /// Traps Tab / Shift+Tab traversal inside this view while `active` is true, moving focus
-    /// into the subtree on activation and restoring previous focus on deactivation or dismissal.
-    fn focus_trap(self, active: impl IntoProp<bool>) -> Out {
-        self.focus_trap_with(active, |options| options)
-    }
-
-    /// Traps Tab / Shift+Tab traversal inside this view while `active` is true, with customized
-    /// [`FocusTrapOptions`].
-    fn focus_trap_with(
-        self,
-        active: impl IntoProp<bool>,
-        options: impl FnOnce(FocusTrapOptions) -> FocusTrapOptions,
-    ) -> Out {
-        let trap_options = options(FocusTrapOptions::default());
-        let options = FocusScopeOptions {
-            trap: active.into_prop(),
-            auto_focus: trap_options.auto_focus,
-            restore_focus: trap_options.restore_focus,
-            handle: trap_options.handle,
-        };
 
         self.add_event(move |content| View::new(FocusScopeNode { content, options }))
     }

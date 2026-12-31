@@ -66,6 +66,9 @@ pub use controls::number_input::{
     AnyNumberInputStyle, BoxNumberInputStyle, NumberInput, NumberInputConfiguration,
     NumberInputStyle, NumberInputStyleKey, PlainNumberInputStyle, default_format, default_parse,
 };
+pub use controls::numeric::{
+    IntoNumberBinding, IntoNumberRangeBinding, NumberBinding, NumberRange, NumberRangeBinding,
+};
 pub use controls::picker::{
     AnyPickerStyle, Picker, PickerConfiguration, PickerStyle, PickerStyleKey, RadioPickerStyle,
     SegmentedPickerStyle,
@@ -122,7 +125,7 @@ pub use events::focus::{
     FocusHandle, FocusKey, FocusManager, FocusScopeKey, FocusVisibleKey, SavedFocus, TextInputState,
 };
 pub use events::focus_ring::{FocusRingKey, FocusRingStyle, FocusRingTokens};
-pub use events::focus_scope::{FocusScopeOptions, FocusTrapOptions};
+pub use events::focus_scope::FocusScopeOptions;
 pub use events::gestures::{
     DragAxis, DragEvent, DragGesture, DragOptions, Gesture, LongPressGesture, LongPressOptions,
     MagnifyGesture, PhasedGesture, RotateGesture, TwoFingerDoubleTapGesture,
@@ -172,7 +175,7 @@ pub use graphics::decoration::{
     BackdropOptions, BorderOptions, DecorationOptions, FillMask, IntoMask, OutlineOptions, ViewMask,
 };
 pub use graphics::effects::{
-    AnchorOptions, BlurOptions, ColorFilter, CornerRadiiOptions, Effects, FewerEffectsKey,
+    AnchorOptions, BlurOptions, ColorFilter, CornerRadiusOptions, Effects, FewerEffectsKey,
     HitTestTransformedKey, ShadowOptions,
 };
 pub use graphics::icon::{Icon, icon};
@@ -226,10 +229,11 @@ pub use menus::menu_bar_style::{
 };
 pub use menus::menu_picker::MenuPickerStyle;
 pub use router::{
-    DeepLinkChannel, DeepLinkKey, GuardHandle, LayoutLayer, LayoutStack, MAX_PATH_SEGMENTS,
-    MAX_QUERY_PARAMS, MAX_URL_LENGTH, NavigateAnswer, NavigateRequest, NavigationDirection,
-    NavigationGuard, Navigator, OpenInNewWindowHandler, OpenInNewWindowKey, Routable, RouteParam,
-    RouteRestParam, Router, RouterKey, Slot, UntypedRoute, UrlPath, route_helpers,
+    DeepLinkChannel, DeepLinkKey, GuardHandle, IntoQueryValues, LayoutLayer, LayoutStack,
+    MAX_PATH_SEGMENTS, MAX_QUERY_PARAMS, MAX_URL_LENGTH, NavigateAnswer, NavigateRequest,
+    NavigationDirection, NavigationGuard, Navigator, OpenInNewWindowHandler, OpenInNewWindowKey,
+    Routable, RouteParam, RouteRestParam, Router, RouterKey, Slot, UntypedRoute, UrlPath,
+    route_helpers,
 };
 pub use scroll::{
     ScrollAxes, ScrollFit, ScrollMetrics, ScrollPhase, ScrollPosition, ScrollSnapBehavior,

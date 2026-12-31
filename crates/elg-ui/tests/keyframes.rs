@@ -112,8 +112,9 @@ fn triggered_keyframe_animator_stays_idle_until_trigger_changes_and_replays() {
             .segment(LinearKeyframe::new(90.0, 1.0))
             .into_track(),
     );
-    let view =
-        square().keyframe_animator_on_with(timeline, trigger, |o| o.anchor(UnitPoint::TOP_LEADING));
+    let view = square().keyframe_animator_with(timeline, |o| {
+        o.trigger(trigger).anchor(UnitPoint::TOP_LEADING)
+    });
     let (tree, mounted) = mount_and_layout(&view);
 
     // Idle before trigger changes.
@@ -162,7 +163,7 @@ fn when_active_keyframe_animator_plays_while_true_and_resets_when_false() {
             .segment(MoveKeyframe::new(15.0))
             .into_track(),
     );
-    let view = square().keyframe_animator_when_with(timeline, playing, |o| o.repeating(true));
+    let view = square().keyframe_animator_with(timeline, |o| o.active(playing).repeating(true));
     let (tree, mounted) = mount_and_layout(&view);
 
     let off = tree.paint(mounted.root(), 1.0);

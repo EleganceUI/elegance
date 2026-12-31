@@ -586,7 +586,7 @@ fn stepper_updates_bounds_and_label_in_place_preserving_button_focus() {
     let value = State::new(5_i32);
 
     let mut window = updatable(version, 220.0, 40.0, move |v| {
-        Stepper::integer(value)
+        Stepper::new(value)
             .label(if v == 0 { "Copies" } else { "Pages" })
             .min(0)
             .max(if v == 0 { 10 } else { 20 })

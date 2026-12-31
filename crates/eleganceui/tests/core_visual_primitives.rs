@@ -24,7 +24,7 @@ fn dsl_supports_gradient_text_per_edge_hairline_borders_continuous_corners_and_s
                 Text("Item")
             }
             .padding(8)
-            .border_edges(.bottom, .outline, .hairline)
+            .border(.outline, .hairline, edges: .bottom)
 
             RoundedRectangle(16, .continuous)
                 .fill(.surface)
@@ -39,7 +39,7 @@ fn dsl_supports_gradient_text_per_edge_hairline_borders_continuous_corners_and_s
             Rectangle()
                 .fill(.surface)
                 .frame(100, 40)
-                .continuous_corner_radius(10)
+                .corner_radius(10, style: .continuous)
                 .border(.outline, .hairline)
         }
     }

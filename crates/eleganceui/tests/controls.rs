@@ -624,3 +624,29 @@ fn field_driven_selection_works_in_the_dsl() {
     assert!(width > 0.0 && height > 0.0, "({width}, {height})");
     assert!(!controller.is_attached(), "detached once unmounted");
 }
+
+#[test]
+fn the_controls_of_numbers_say_no_type() {
+    let (count, size, ratio) = (State::new(3), State::new(4_usize), State::new(0.5));
+    let (span, pair) = (State::new(2..=8), State::new((0.2_f64, 0.8)));
+
+    let view = elg! {
+        VStack(spacing: 8) {
+            NumberInput(count, min: 0, max: size)
+            NumberInput(size)
+            NumberInput(ratio, step: 0.1)
+            Stepper(count, min: 0, max: 9)
+            Stepper("Size", size, step: 2)
+            Slider(count, min: 0, max: 9)
+            Slider(ratio)
+            Slider(move || count.get() + 1, max: move || size.get())
+            RangeSlider(span, max: 10)
+            RangeSlider(pair)
+        }
+    };
+
+    let (width, height) = size_of(view.into_view());
+
+    assert!(width > 0.0 && height > 0.0);
+    assert_eq!((count.get(), size.get()), (3, 4));
+}

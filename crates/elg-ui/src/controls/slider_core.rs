@@ -20,18 +20,18 @@ use std::rc::Rc;
 /// step (`0.0` for continuous).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SliderRange {
-    pub(crate) min: f32,
-    pub(crate) max: f32,
-    pub(crate) step: f32,
+    pub(crate) min: f64,
+    pub(crate) max: f64,
+    pub(crate) step: f64,
 }
 
 impl SliderRange {
     /// Normalizes app-provided `(min, max, step)`. Non-finite minimums become `0.0`; non-finite or
     /// non-increasing maximums become `min + 1.0` (or the next representable float above `min`);
     /// non-positive or non-finite steps become `0.0`.
-    pub(crate) fn new(min: f32, max: f32, step: f32) -> Self {
+    pub(crate) fn new(min: f64, max: f64, step: f64) -> Self {
         // Far enough in from the ends of what a float holds that the length of the range is finite.
-        let limit = f32::MAX / 4.0;
+        let limit = f64::MAX / 4.0;
         let min = if min.is_finite() {
             min.clamp(-limit, limit)
         } else {
@@ -54,9 +54,23 @@ impl SliderRange {
         Self { min, max, step }
     }
 
+    /// [`new`](Self::new) for a number that may be a whole one, which goes in steps of whole numbers.
+    pub(crate) fn of(is_whole: bool, min: f64, max: f64, step: f64) -> Self {
+        let range = Self::new(min, max, step);
+
+        Self {
+            step: if is_whole {
+                range.step.round().max(1.0)
+            } else {
+                range.step
+            },
+            ..range
+        }
+    }
+
     /// Position of `value` within `[min, max]`, clamped to `0.0..=1.0`.
-    pub(crate) fn fraction(self, value: f32) -> f32 {
-        let fraction = (value - self.min) / (self.max - self.min);
+    pub(crate) fn fraction(self, value: f64) -> f32 {
+        let fraction = ((value - self.min) / (self.max - self.min)) as f32;
 
         if fraction.is_nan() {
             0.0
@@ -66,12 +80,12 @@ impl SliderRange {
     }
 
     /// Value corresponding to a `0.0..=1.0` fraction along the range.
-    pub(crate) fn value_at(self, fraction: f32) -> f32 {
-        self.min + fraction * (self.max - self.min)
+    pub(crate) fn value_at(self, fraction: f32) -> f64 {
+        self.min + f64::from(fraction) * (self.max - self.min)
     }
 
     /// Snaps `value` to the nearest step from `min` (when `step > 0`) and clamps inside `[min, max]`.
-    pub(crate) fn settle(self, value: f32) -> f32 {
+    pub(crate) fn settle(self, value: f64) -> f64 {
         if value.is_nan() {
             return self.min;
         }
@@ -86,7 +100,7 @@ impl SliderRange {
     }
 
     /// Arrow-key step: `step`, or one twentieth of the range.
-    pub(crate) fn increment(self) -> f32 {
+    pub(crate) fn increment(self) -> f64 {
         if self.step > 0.0 {
             self.step
         } else {
@@ -95,12 +109,12 @@ impl SliderRange {
     }
 
     /// Page Up / Page Down step: one tenth of the range, at least one increment.
-    pub(crate) fn page(self) -> f32 {
+    pub(crate) fn page(self) -> f64 {
         self.increment().max((self.max - self.min) / 10.0)
     }
 
     /// Target value for a slider navigation key from `current`, or `None` for other keys.
-    pub(crate) fn key_target(self, current: f32, key: Key) -> Option<f32> {
+    pub(crate) fn key_target(self, current: f64, key: Key) -> Option<f64> {
         let current = if current.is_nan() { self.min } else { current };
 
         let target = match key {
@@ -118,10 +132,10 @@ impl SliderRange {
 }
 
 /// The smallest finite float strictly above `value`.
-fn next_above(value: f32) -> f32 {
+fn next_above(value: f64) -> f64 {
     let bits = value.to_bits();
 
-    f32::from_bits(if value >= 0.0 { bits + 1 } else { bits - 1 })
+    f64::from_bits(if value >= 0.0 { bits + 1 } else { bits - 1 })
 }
 
 /// Horizontal track start coordinate and usable travel length inside `bounds` for `thumb_width`.

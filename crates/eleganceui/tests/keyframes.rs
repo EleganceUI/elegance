@@ -38,11 +38,11 @@ fn keyframe_timeline_and_animator_work_in_elg_dsl_with_dot_shorthand() {
             Rectangle()
                 .fill(.accent)
                 .frame(40, 40)
-                .keyframe_animator_on(timeline.clone(), trigger, delay: 0.05)
+                .keyframe_animator(timeline.clone(), trigger: trigger, delay: 0.05)
             Rectangle()
                 .fill(.accent)
                 .frame(40, 40)
-                .keyframe_animator_when(timeline, active, repeating: true, autoreverses: true)
+                .keyframe_animator(timeline, active: active, repeating: true, autoreverses: true)
         }
     }
     .into_view();

@@ -1,5 +1,6 @@
 //! A window that shows a view.
 
+use crate::clipboard::WindowClipboard;
 use crate::window::{Built, FrameRequest, WindowContent, WindowHandle};
 use crate::{AppEvents, AppHandle, AppKey};
 use elg_animation::ReducedMotionScope;
@@ -8,12 +9,12 @@ use elg_geometry::{SafeAreaInsets, Size};
 use elg_platform::{Cursor, InputEvent, TitleBar};
 use elg_reactive::{State, flush_effects, without_scope};
 use elg_ui::{
-    ClipboardBackend, ClipboardHandle, ClipboardKey, ColorSchemeKey, DisabledKey,
-    DynamicTypeScaleKey, ElementId, EnvironmentExt, EnvironmentValues, EventDispatcher,
-    FewerEffectsKey, FloatingLayer, FocusKey, FocusManager, Fonts, FontsKey, IntoView, KeyEvent,
-    KeyKind, KeyTaken, KeyboardShortcut, MenuBar, MenuBarKey, MenuRequest, Mount, OpenedFromKey,
-    PointerStyle, PopupHostKey, ReducedMotionKey, SafeAreaInsetsKey, TextInputState, ThemeColor,
-    TreeRef, View, WindowHost, WindowKey, WindowRef, build_frame, window_layer,
+    ClipboardHandle, ClipboardKey, ColorSchemeKey, DisabledKey, DynamicTypeScaleKey, ElementId,
+    EnvironmentExt, EnvironmentValues, EventDispatcher, FewerEffectsKey, FloatingLayer, FocusKey,
+    FocusManager, Fonts, FontsKey, IntoView, KeyEvent, KeyKind, KeyTaken, KeyboardShortcut,
+    MenuBar, MenuBarKey, MenuRequest, Mount, OpenedFromKey, PointerStyle, PopupHostKey,
+    ReducedMotionKey, SafeAreaInsetsKey, TextInputState, ThemeColor, TreeRef, View, WindowHost,
+    WindowKey, WindowRef, build_frame, window_layer,
 };
 use std::rc::Rc;
 
@@ -153,47 +154,6 @@ fn cursor_of(style: PointerStyle) -> Cursor {
         PointerStyle::ResizeNwse => Cursor::ResizeNwse,
         PointerStyle::ResizeNesw => Cursor::ResizeNesw,
         PointerStyle::NotAllowed => Cursor::NotAllowed,
-    }
-}
-
-/// The clipboard of a window, for the views in it.
-struct WindowClipboard(WindowHandle);
-
-impl ClipboardBackend for WindowClipboard {
-    fn text(&self) -> Option<String> {
-        self.0.clipboard_text()
-    }
-
-    fn set_text(&self, text: &str) {
-        self.0.set_clipboard_text(text);
-    }
-
-    fn html(&self) -> Option<String> {
-        self.0.clipboard_html()
-    }
-
-    fn set_html(&self, html: &str, alt_text: Option<&str>) {
-        self.0.set_clipboard_html(html, alt_text);
-    }
-
-    fn image(&self) -> Option<elg_platform::ClipboardImage> {
-        self.0.clipboard_image()
-    }
-
-    fn set_image(&self, image: &elg_platform::ClipboardImage) {
-        self.0.set_clipboard_image(image);
-    }
-
-    fn files(&self) -> Option<Vec<std::path::PathBuf>> {
-        self.0.clipboard_files()
-    }
-
-    fn set_files(&self, paths: &[std::path::PathBuf]) {
-        self.0.set_clipboard_files(paths);
-    }
-
-    fn clear(&self) {
-        self.0.clear_clipboard();
     }
 }
 
@@ -541,7 +501,7 @@ impl ViewContent {
         }
 
         if let Some(text) = self.events.as_mut().and_then(EventDispatcher::take_copied) {
-            window.set_clipboard_text(&text);
+            window.clipboard().set_text(&text);
         }
 
         redraw
@@ -551,7 +511,7 @@ impl ViewContent {
     fn connect_clipboard(&self, window: &WindowHandle) {
         if !self.clipboard.is_connected() {
             self.clipboard
-                .connect(Rc::new(WindowClipboard(window.clone())));
+                .connect(Rc::new(WindowClipboard::new(window.clone())));
         }
     }
 
@@ -750,7 +710,7 @@ impl WindowContent for ViewContent {
         }
 
         if let Some(text) = events.take_copied() {
-            window.set_clipboard_text(&text);
+            window.clipboard().set_text(&text);
         }
 
         redraw

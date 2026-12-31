@@ -1,7 +1,7 @@
 //! The modifiers that move a view.
 
 use crate::ext::ModifierFn;
-use crate::graphics::keyframes::{KeyframeAnimatorOptions, TriggerMode, keyframed};
+use crate::graphics::keyframes::{KeyframeAnimatorOptions, keyframed};
 use crate::layout::matched_geometry::{MatchedGeometryNode, MatchedGeometryOptions, Namespace};
 use crate::view::transition::{
     AnimationValue, ImplicitAnimationNode, LayoutAnimationNode, MakeWatcher,
@@ -44,65 +44,23 @@ pub trait AnimationExt<Out = Self>: Sized {
         self.add_animation(move |content| View::new(LayoutAnimationNode { content, animates }))
     }
 
-    /// Plays `timeline` once on mount. Pass `repeating: true`, `autoreverses: true`, `delay: ...`,
-    /// or `anchor: ...` in `elg!`, or use [`keyframe_animator_with`](Self::keyframe_animator_with).
+    /// Plays `timeline` once on mount.
     fn keyframe_animator(self, timeline: KeyframeTimeline) -> Out {
         self.keyframe_animator_with(timeline, |options| options)
     }
 
-    /// Plays `timeline` on mount with custom [`KeyframeAnimatorOptions`].
+    /// Plays `timeline` when and as `options` say: on mount, each time a value changes
+    /// (`.keyframe_animator(shake, trigger: tries)` in `elg!`), or for as long as something is so
+    /// (`.keyframe_animator(pulse, active: is_busy, repeating: true)`).
     fn keyframe_animator_with(
         self,
         timeline: KeyframeTimeline,
         options: impl FnOnce(KeyframeAnimatorOptions) -> KeyframeAnimatorOptions,
     ) -> Out {
-        let options = options(KeyframeAnimatorOptions::default());
-
-        self.add_animation(keyframed(timeline, options, TriggerMode::AutoPlay))
-    }
-
-    /// Replays `timeline` from the start whenever `trigger` changes.
-    fn keyframe_animator_on(
-        self,
-        timeline: KeyframeTimeline,
-        trigger: impl AnimationValue + Clone,
-    ) -> Out {
-        self.keyframe_animator_on_with(timeline, trigger, |options| options)
-    }
-
-    /// Replays `timeline` from the start whenever `trigger` changes, with custom options.
-    fn keyframe_animator_on_with(
-        self,
-        timeline: KeyframeTimeline,
-        trigger: impl AnimationValue + Clone,
-        options: impl FnOnce(KeyframeAnimatorOptions) -> KeyframeAnimatorOptions,
-    ) -> Out {
-        let options = options(KeyframeAnimatorOptions::default());
-        let mode = TriggerMode::OnChange(Rc::new(move || trigger.clone().into_watcher()));
-
-        self.add_animation(keyframed(timeline, options, mode))
-    }
-
-    /// Plays `timeline` while `active` is `true` and resets to neutral when `false`.
-    fn keyframe_animator_when(
-        self,
-        timeline: KeyframeTimeline,
-        active: impl IntoProp<bool>,
-    ) -> Out {
-        self.keyframe_animator_when_with(timeline, active, |options| options)
-    }
-
-    /// Plays `timeline` while `active` is `true` with custom options.
-    fn keyframe_animator_when_with(
-        self,
-        timeline: KeyframeTimeline,
-        active: impl IntoProp<bool>,
-        options: impl FnOnce(KeyframeAnimatorOptions) -> KeyframeAnimatorOptions,
-    ) -> Out {
-        let options = options(KeyframeAnimatorOptions::default());
-        let mode = TriggerMode::WhileActive(active.into_prop());
-
-        self.add_animation(keyframed(timeline, options, mode))
+        self.add_animation(keyframed(
+            timeline,
+            options(KeyframeAnimatorOptions::default()),
+        ))
     }
 
     /// Matches this view's geometry with other views sharing `id` in `namespace` using the default
