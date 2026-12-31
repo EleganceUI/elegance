@@ -1,10 +1,12 @@
 //! A thread-local test clock that controls both `elg_core::seconds_now` and
 //! `elg_animation::frame_time`, restoring the previous clock state when dropped.
 
+use elg_core::Date;
 use std::cell::Cell;
 
 thread_local! {
     static CURRENT_OVERRIDE: Cell<Option<f64>> = const { Cell::new(None) };
+    static CURRENT_DATE: Cell<Option<Date>> = const { Cell::new(None) };
     static RUNNING: Cell<Option<Running>> = const { Cell::new(None) };
     static NEXT_NUMBER: Cell<u64> = const { Cell::new(0) };
 }
@@ -31,6 +33,7 @@ pub struct TestClock {
     previous_override: Option<f64>,
     previous_running: Option<Running>,
     previous_frame_time: f64,
+    previous_date: Option<Date>,
 }
 
 impl TestClock {
@@ -59,7 +62,14 @@ impl TestClock {
             previous_override,
             previous_running,
             previous_frame_time,
+            previous_date: CURRENT_DATE.with(Cell::get),
         }
+    }
+
+    /// Makes [`Date::today`] this day on the current thread, until the clock is dropped. The clock does not move it.
+    pub fn set_today(&self, date: Date) {
+        CURRENT_DATE.with(|slot| slot.set(Some(date)));
+        elg_core::set_today_override(Some(date));
     }
 
     /// The current time on this thread, in seconds.
@@ -103,5 +113,8 @@ impl Drop for TestClock {
         let _ = RUNNING.try_with(|slot| slot.set(running));
         elg_core::set_time_override(previous);
         elg_animation::set_frame_time(frame_time);
+
+        let _ = CURRENT_DATE.try_with(|slot| slot.set(self.previous_date));
+        elg_core::set_today_override(self.previous_date);
     }
 }

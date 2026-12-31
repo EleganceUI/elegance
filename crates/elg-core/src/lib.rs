@@ -1,4 +1,4 @@
-//! Foundations shared by every Elegance crate: errors, logging, numeric helpers, UTF-8, and the
+//! Foundations shared by every Elegance crate: errors, logging, numeric helpers, days, UTF-8, and the
 //! UI-thread plumbing (task queue and app-error reporting).
 
 // Where a panic can be caught, errors from app code are reported by catching it. WebAssembly has no
@@ -10,6 +10,7 @@ compile_error!(
 
 pub mod app_errors;
 pub mod cache_folder;
+pub mod date;
 pub mod disk_cache;
 pub mod dot;
 pub mod error;
@@ -33,6 +34,7 @@ pub use app_errors::{
     AppException, OutOfMemory, app_frame_ended, begin_app_errors, end_app_errors,
     handle_app_errors, has_app_errors, report_app_exception, reporting_app_errors, run_app_code,
 };
+pub use date::{Date, ParseDateError, Weekday, set_today_override, set_today_source};
 pub use error::{AppCode, Error, ErrorAction, ErrorKind, Result, throw_usage};
 pub use log::{
     LogLevel, internal_error, log_error, log_internal_error, log_message, log_warning,

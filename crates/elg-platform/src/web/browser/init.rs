@@ -1,7 +1,7 @@
 //! What a page needs before anything runs: the clock, the place for log lines, and what a panic
 //! says. A panic ends the program on the web, so it must be told where it can be read.
 
-use elg_core::{LogLevel, set_clock_source, set_log_sink};
+use elg_core::{Date, LogLevel, set_clock_source, set_log_sink, set_today_source};
 use wasm_bindgen::{JsCast, JsValue};
 
 /// Sets up the page for the program, once: seconds are `performance.now()`, log lines go to the
@@ -14,6 +14,7 @@ pub fn init(mount: &str) {
         return;
     }
 
+    set_today_source(today);
     set_log_sink(log);
     elg_core::profile::set_profiler(&ZoneTimes);
 
@@ -33,6 +34,17 @@ fn now() -> f64 {
     web_sys::window()
         .and_then(|window| window.performance())
         .map_or(0.0, |performance| performance.now() / 1000.0)
+}
+
+/// The day it is in the time zone of the browser.
+fn today() -> Option<Date> {
+    let now = js_sys::Date::new_0();
+
+    Date::new(
+        now.get_full_year() as i32,
+        now.get_month() + 1,
+        now.get_date(),
+    )
 }
 
 fn log(level: LogLevel, message: &str) {

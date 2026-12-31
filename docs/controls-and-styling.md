@@ -33,7 +33,7 @@ elg! {
 }
 ```
 
-See [Styling & Theming Contract](styling-and-theming.md) for the complete matrix of all 23 `*Style` traits, `Theme`, `Tokens`, and `TokenSet`.
+See [Styling & Theming Contract](styling-and-theming.md) for the complete matrix of all 24 `*Style` traits, `Theme`, `Tokens`, and `TokenSet`.
 
 ## Core Controls
 
@@ -45,6 +45,8 @@ See [Styling & Theming Contract](styling-and-theming.md) for the complete matrix
 - **`Picker`:** Selection among typed options (`SegmentedPickerStyle`, `RadioPickerStyle`, `MenuPickerStyle`).
 - **`ComboBox`:** Editable text field paired with a filterable popup option list, which scrolls over its `max_height` (`240` unless set).
 - **`ColorPicker`:** Swatch button with HSV square, hue/opacity sliders, and hex input.
+- **`DatePicker`:** A day (`Date`, or `Option<Date>`, which can be cleared) on a button that opens a calendar, or the calendar in place (`CalendarDatePickerStyle`). `range` says which days it offers: `Date::today()..`, or a closure that follows state. `first_weekday`, `format` and `placeholder` adapt it to the language of the app.
+- **`DateRangePicker`:** The first and the last day of a range (`RangeInclusive<Date>` or `(Date, Date)`, or an `Option` of them), chosen by its two ends in either order in the same calendar, with the options and the styles of `DatePicker`.
 - **`Progress`:** Determinate (`0.0..=1.0`) or indeterminate progress indicator (`DefaultProgressStyle`, `LinearProgressStyle`, `CircularProgressStyle` with `.size`, `.line_width`, `.sweep`, `.period`).
 - **`DisclosureGroup`:** Collapsible section (controlled via `Binding<bool>` or uncontrolled); collapsed content is not mounted until expanded.
 - **`TabView`:** A bar of tabs with the content of the selected one, on any side (`TabPlacement`: `Top`, `Bottom`, `Leading`, `Trailing`). Matches tabs by value across updates so the open tab preserves its state, scroll position, and focus when other tabs are added, removed, or reordered. See [Tabs](#tabs-tabview-tabbar).

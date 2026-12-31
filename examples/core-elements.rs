@@ -288,6 +288,9 @@ fn PickersTab() -> impl IntoView {
     let strict_choice = State::new(String::from("Vulkan"));
     let accent = State::new(Color::new(0.22, 0.56, 0.98, 0.85));
     let opaque = State::new(Color::rgb(0.92, 0.36, 0.24));
+    let start = State::new(Date::today());
+    let due = State::new(None::<Date>);
+    let stay = State::new(Some(Date::today()..=Date::today().add_days(6)));
 
     let range_text = Computed::new(move || {
         let r = price.get();
@@ -353,6 +356,20 @@ fn PickersTab() -> impl IntoView {
                     ColorPicker("Opaque tint", opaque)
                         .supports_opacity(false)
                         .frame(width: 300)
+                }
+
+                Separator()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("DatePicker and DateRangePicker").font(.headline)
+                    DatePicker("Start", start).frame(width: 300)
+                    DatePicker("Due, not before the start", due, range: move || start.get()..)
+                        .frame(width: 300)
+                    DateRangePicker("Stay", stay, range: Date::today()..).frame(width: 300)
+                    HStack(alignment: .top, spacing: 32) {
+                        DatePicker(start).style(CalendarDatePickerStyle)
+                        DateRangePicker(stay).style(CalendarDatePickerStyle)
+                    }
                 }
             }
             .padding(20)

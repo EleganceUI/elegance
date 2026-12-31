@@ -54,6 +54,12 @@ pub use controls::combo_box::{
     DefaultComboBoxStyle,
 };
 pub use controls::control::IntoBinding;
+pub use controls::date_picker::{
+    AnyDatePickerStyle, CalendarDatePickerStyle, DateBinding, DateBounds, DatePicker,
+    DatePickerConfiguration, DatePickerStyle, DatePickerStyleKey, DateRange, DateRangeBinding,
+    DateRangePicker, DateValue, DefaultDatePickerStyle, IntoDateBinding, IntoDateBounds,
+    IntoDateRangeBinding,
+};
 pub use controls::disclosure::{
     AnyDisclosureGroupStyle, DefaultDisclosureGroupStyle, DisclosureGroup,
     DisclosureGroupConfiguration, DisclosureGroupStyle, DisclosureGroupStyleKey,

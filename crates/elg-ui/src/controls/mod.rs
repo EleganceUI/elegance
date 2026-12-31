@@ -1,10 +1,12 @@
 //! Controls: buttons, toggles, pickers, sliders, number input, progress and selectable rows.
 
 pub(crate) mod button;
+mod calendar;
 pub(crate) mod checkbox;
 pub(crate) mod color_picker;
 pub(crate) mod combo_box;
 pub(crate) mod control;
+pub(crate) mod date_picker;
 pub(crate) mod disclosure;
 pub(crate) mod link;
 pub(crate) mod number_input;

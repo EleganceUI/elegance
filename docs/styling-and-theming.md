@@ -76,6 +76,7 @@ Every styleable control follows one uniform extension contract:
 | `Checkbox` | `CheckboxStyle` | `CheckboxConfiguration` | `Checkbox::style` | `AnyCheckboxStyle` / `CheckboxStyleKey` |
 | `ColorPicker` | `ColorPickerStyle` | `ColorPickerConfiguration` | `ColorPicker::style` | `AnyColorPickerStyle` / `ColorPickerStyleKey` |
 | `ComboBox` | `ComboBoxStyle` | `ComboBoxConfiguration` | `ComboBox::style` | `AnyComboBoxStyle` / `ComboBoxStyleKey` |
+| `DatePicker`, `DateRangePicker` | `DatePickerStyle` | `DatePickerConfiguration` | `DatePicker::style`, `DateRangePicker::style` | `AnyDatePickerStyle` / `DatePickerStyleKey` |
 | `DisclosureGroup` | `DisclosureGroupStyle` | `DisclosureGroupConfiguration` | `DisclosureGroup::style` | `AnyDisclosureGroupStyle` / `DisclosureGroupStyleKey` |
 | `Link` | `LinkStyle` | `LinkConfiguration` | `Link::style` | `AnyLinkStyle` / `LinkStyleKey` |
 | `NumberInput` | `NumberInputStyle` | `NumberInputConfiguration` | `NumberInput::style` | `AnyNumberInputStyle` / `NumberInputStyleKey` |
