@@ -274,17 +274,22 @@ fn constructor_impl(imp: &syn::ItemImpl) -> syn::Result<TokenStream> {
             "#[component(constructor)] requires fn new() -> Self (return type must be Self)",
         ));
     }
-    let cfg = imp
+    let cfg: Vec<_> = imp
         .attrs
         .iter()
         .chain(&method.attrs)
-        .filter(|a| a.path().is_ident("cfg") || a.path().is_ident("cfg_attr"));
+        .filter(|a| a.path().is_ident("cfg") || a.path().is_ident("cfg_attr"))
+        .collect();
     let ty = &imp.self_ty;
     let (generics, _, where_clause) = imp.generics.split_for_impl();
     Ok(quote! {
         #(#cfg)*
-        impl #generics ::eleganceui::dsl::ElgNew<()> for #ty #where_clause {
+        impl #generics ::eleganceui::dsl::Element for #ty #where_clause {
             type Out = Self;
+        }
+
+        #(#cfg)*
+        impl #generics ::eleganceui::dsl::ElgNew<()> for #ty #where_clause {
             fn elg_new(_: ()) -> Self::Out {
                 Self::new()
             }

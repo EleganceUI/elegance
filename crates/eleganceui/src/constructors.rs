@@ -7,11 +7,11 @@
 
 #![allow(non_snake_case)]
 
-use crate::dsl::ElgNew;
+use crate::dsl::{Element, ElgNew};
 
 macro_rules! constructor {
     ($name:ident for $ty:ty;) => {
-        pub fn $name() -> <$ty as ElgNew<()>>::Out
+        pub fn $name() -> <$ty as Element>::Out
         where
             $ty: ElgNew<()>,
         {
@@ -19,7 +19,7 @@ macro_rules! constructor {
         }
     };
     ($name:ident for $ty:ty; $($arg:ident: $generic:ident),+) => {
-        pub fn $name<$($generic),+>($($arg: $generic),+) -> <$ty as ElgNew<($($generic,)+)>>::Out
+        pub fn $name<$($generic),+>($($arg: $generic),+) -> <$ty as Element>::Out
         where
             $ty: ElgNew<($($generic,)+)>,
         {

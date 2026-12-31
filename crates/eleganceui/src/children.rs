@@ -26,6 +26,7 @@ use elg_ui::Children;
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not take a block of children",
     label = "this has a `{{ .. }}` block",
+    note = "a modifier among the arguments, such as `on_appear: ..`, makes a `View`: write it after the block, `Name {{ .. }}.on_appear(..)`",
     note = "a component takes a block with a prop `children: Children`, and a struct with such a field and `#[derive(ChildrenExt)]`"
 )]
 pub trait ChildrenExt<Out = Self>: Sized {

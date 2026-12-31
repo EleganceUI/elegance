@@ -1,7 +1,7 @@
 //! The controls, shapes and menus as elements of `elg!`: `Toggle("Wi-Fi", wifi)`, `Slider(volume)`,
 //! `TextField("Name", name)`, `Image("star")` and the rest, made from their positional arguments.
 
-use crate::dsl::{Children, ChildrenExt, ElgNew};
+use crate::dsl::{Children, ChildrenExt, Element, ElgNew, elements};
 use crate::images::IntoImage;
 use elg_animation::{
     Animation, Interpolate, KeyframeProperty, KeyframeTimeline, ReducedMotionPolicy,
@@ -27,11 +27,54 @@ use elg_ui::{
     VideoFeedView, VideoView, View, WindowControls, canvas, keyframe_tracks_from_views,
 };
 
+elements!(
+    CameraView,
+    Capsule,
+    Checkbox,
+    Circle,
+    ColorPicker,
+    ComboBox,
+    CubicKeyframe,
+    DatePicker,
+    DateRangePicker,
+    DisclosureGroup,
+    GpuImageView,
+    HGrid,
+    HSplitView,
+    Image,
+    KeyframeTimeline,
+    KeyframeTrack,
+    Label,
+    LinearKeyframe,
+    Menu,
+    MenuBarView,
+    MenuItem,
+    MoveKeyframe,
+    NumberInput,
+    Progress,
+    RangeSlider,
+    ScrollView,
+    Separator,
+    Slider,
+    Slot,
+    SpringKeyframe,
+    Stepper,
+    Submenu,
+    TabItem,
+    TextArea,
+    TextField,
+    Toggle,
+    VGrid,
+    VSplitView,
+    VideoControls,
+    VideoFeedView,
+    VideoView,
+    WindowControls,
+);
+
 /// `WindowControls()` of the DSL: the buttons of a custom title bar, with the options of the
 /// builder (`WindowControls::new().minimize(false)`) where they are wanted.
 impl ElgNew<()> for WindowControls {
-    type Out = WindowControls;
-
     fn elg_new((): ()) -> WindowControls {
         WindowControls::new()
     }
@@ -39,24 +82,18 @@ impl ElgNew<()> for WindowControls {
 
 /// `MenuBarView()` of the DSL: the menu bar of the app, at the place that it is given.
 impl ElgNew<()> for MenuBarView {
-    type Out = MenuBarView;
-
     fn elg_new((): ()) -> MenuBarView {
         MenuBarView::new()
     }
 }
 
 impl ElgNew<()> for Capsule {
-    type Out = Capsule;
-
     fn elg_new((): ()) -> Capsule {
         Capsule
     }
 }
 
 impl ElgNew<()> for Circle {
-    type Out = Circle;
-
     fn elg_new((): ()) -> Circle {
         Circle
     }
@@ -67,68 +104,60 @@ pub struct Canvas {
     _private: (),
 }
 
-impl<F: Fn(&mut GraphicsContext) + 'static> ElgNew<(F,)> for Canvas {
+impl Element for Canvas {
     type Out = View;
+}
 
+impl<F: Fn(&mut GraphicsContext) + 'static> ElgNew<(F,)> for Canvas {
     fn elg_new((draw,): (F,)) -> View {
         canvas(draw)
     }
 }
 
 impl<L: IntoLabel, B: IntoBinding<bool>> ElgNew<(L, B)> for Toggle {
-    type Out = Toggle;
-
     fn elg_new((label, is_on): (L, B)) -> Toggle {
         Toggle::new(label, is_on)
     }
 }
 
 impl<B: IntoBinding<bool>> ElgNew<(B,)> for Toggle {
-    type Out = Toggle;
-
     fn elg_new((is_on,): (B,)) -> Toggle {
         Toggle::unlabeled(is_on)
     }
 }
 
 impl<L: IntoLabel, B: IntoBinding<bool>> ElgNew<(L, B)> for Checkbox {
-    type Out = Checkbox;
-
     fn elg_new((label, is_checked): (L, B)) -> Checkbox {
         Checkbox::new(label, is_checked)
     }
 }
 
 impl<B: IntoBinding<bool>> ElgNew<(B,)> for Checkbox {
-    type Out = Checkbox;
-
     fn elg_new((is_checked,): (B,)) -> Checkbox {
         Checkbox::unlabeled(is_checked)
     }
 }
 
 impl<N: IntoNumberBinding> ElgNew<(N,)> for Slider {
-    type Out = Slider;
-
     fn elg_new((value,): (N,)) -> Slider {
         Slider::new(value)
     }
 }
 
 impl ElgNew<()> for Progress {
-    type Out = Progress;
-
     fn elg_new((): ()) -> Progress {
         Progress::indeterminate()
     }
 }
 
 impl<P: IntoProp<f32>> ElgNew<(P,)> for Progress {
-    type Out = Progress;
-
     fn elg_new((fraction,): (P,)) -> Progress {
         Progress::new(fraction)
     }
+}
+
+impl<T: PartialEq + Clone + 'static> Element for Picker<T> {
+    type Out = Self;
 }
 
 impl<T, B, I, L> ElgNew<(B, I)> for Picker<T>
@@ -138,24 +167,18 @@ where
     I: IntoIterator<Item = (T, L)>,
     L: IntoLabel,
 {
-    type Out = Picker<T>;
-
     fn elg_new((selection, options): (B, I)) -> Picker<T> {
         Picker::new(selection, options)
     }
 }
 
 impl ElgNew<()> for ScrollView {
-    type Out = ScrollView;
-
     fn elg_new((): ()) -> ScrollView {
         ScrollView::new(View::empty())
     }
 }
 
 impl<V: IntoView> ElgNew<(V,)> for ScrollView {
-    type Out = ScrollView;
-
     fn elg_new((content,): (V,)) -> ScrollView {
         ScrollView::new(content)
     }
@@ -169,16 +192,12 @@ impl ChildrenExt for ScrollView {
 }
 
 impl ElgNew<()> for Separator {
-    type Out = Separator;
-
     fn elg_new((): ()) -> Separator {
         Separator::new()
     }
 }
 
 impl<A: Into<Axis>> ElgNew<(A,)> for Separator {
-    type Out = Separator;
-
     fn elg_new((axis,): (A,)) -> Separator {
         match axis.into() {
             Axis::Horizontal => Separator::horizontal(),
@@ -190,48 +209,36 @@ impl<A: Into<Axis>> ElgNew<(A,)> for Separator {
 /// `Image("star")`, `Image(asset!("logo.png"))`, `Image(path)`: the picture of anything that is one
 /// (see [`IntoImage`]).
 impl<I: IntoImage> ElgNew<(I,)> for Image {
-    type Out = Image;
-
     fn elg_new((source,): (I,)) -> Image {
         source.into_image()
     }
 }
 
 impl<S: IntoProp<String>, I: IntoImage> ElgNew<(S, I)> for Label {
-    type Out = Label;
-
     fn elg_new((title, icon): (S, I)) -> Label {
         Label::new(title, icon.into_image())
     }
 }
 
 impl<P: IntoProp<String>, B: IntoBinding<String>> ElgNew<(P, B)> for TextField {
-    type Out = TextField;
-
     fn elg_new((placeholder, text): (P, B)) -> TextField {
         TextField::new(placeholder, text)
     }
 }
 
 impl<P: IntoProp<String>, B: IntoBinding<String>> ElgNew<(P, B)> for TextArea {
-    type Out = TextArea;
-
     fn elg_new((placeholder, text): (P, B)) -> TextArea {
         TextArea::new(placeholder, text)
     }
 }
 
 impl ElgNew<()> for MenuItem {
-    type Out = MenuItem;
-
     fn elg_new((): ()) -> MenuItem {
         MenuItem::default()
     }
 }
 
 impl<L: IntoLabel, F: FnMut() + 'static> ElgNew<(L, F)> for MenuItem {
-    type Out = MenuItem;
-
     fn elg_new((label, action): (L, F)) -> MenuItem {
         MenuItem::new(label, action)
     }
@@ -244,16 +251,12 @@ impl ChildrenExt for MenuItem {
 }
 
 impl<L: IntoLabel, V: IntoView, F: Fn() -> V + 'static> ElgNew<(L, F)> for Submenu {
-    type Out = Submenu;
-
     fn elg_new((label, menu): (L, F)) -> Submenu {
         Submenu::new(label, move || menu().into_view())
     }
 }
 
 impl ElgNew<()> for Menu {
-    type Out = Menu;
-
     fn elg_new((): ()) -> Menu {
         Menu::new()
     }
@@ -268,8 +271,6 @@ impl ChildrenExt for Menu {
 macro_rules! split_views {
     ($($split:ident),*) => {$(
         impl ElgNew<()> for $split {
-            type Out = $split;
-
             fn elg_new((): ()) -> $split {
                 $split::new()
             }
@@ -291,17 +292,17 @@ pub struct EmptyView {
     _private: (),
 }
 
-impl ElgNew<()> for EmptyView {
+impl Element for EmptyView {
     type Out = View;
+}
 
+impl ElgNew<()> for EmptyView {
     fn elg_new((): ()) -> View {
         View::empty()
     }
 }
 
 impl<N: IntoNumberBinding> ElgNew<(N,)> for NumberInput {
-    type Out = NumberInput;
-
     fn elg_new((value,): (N,)) -> NumberInput {
         NumberInput::new(value)
     }
@@ -341,9 +342,11 @@ macro_rules! lazy_stacks {
             }
         }
 
-        impl ElgNew<()> for $stack {
+        impl Element for $stack {
             type Out = $builder;
+        }
 
+        impl ElgNew<()> for $stack {
             fn elg_new((): ()) -> $builder {
                 $builder::default()
             }
@@ -389,8 +392,6 @@ macro_rules! line_grids {
     ($($grid:ident),*) => {$(
         /// `VGrid`/`HGrid` of the DSL: the sizes of the tracks, and the views of the block flow into them.
         impl<I: IntoIterator<Item = GridItem>> ElgNew<(I,)> for $grid {
-            type Out = $grid;
-
             fn elg_new((items,): (I,)) -> $grid {
                 $grid::new(items)
             }
@@ -409,16 +410,12 @@ line_grids!(VGrid, HGrid);
 macro_rules! media_views {
     ($($view:ident($source:ty)),* $(,)?) => {$(
         impl ElgNew<(&$source,)> for $view {
-            type Out = $view;
-
             fn elg_new((source,): (&$source,)) -> $view {
                 $view::new(source)
             }
         }
 
         impl ElgNew<($source,)> for $view {
-            type Out = $view;
-
             fn elg_new((source,): ($source,)) -> $view {
                 $view::new(&source)
             }
@@ -434,10 +431,12 @@ media_views!(
     VideoControls(VideoPlayer),
 );
 
+impl Element for elg_ui::If {
+    type Out = View;
+}
+
 /// `If(condition, then)` of the DSL: `then` while the condition is true, and nothing while it is not.
 impl<C: IntoProp<bool>, T: IntoView> ElgNew<(C, T)> for elg_ui::If {
-    type Out = View;
-
     fn elg_new((condition, then): (C, T)) -> View {
         elg_ui::If::new(condition, then).into_view()
     }
@@ -445,8 +444,6 @@ impl<C: IntoProp<bool>, T: IntoView> ElgNew<(C, T)> for elg_ui::If {
 
 /// `If(condition, then, otherwise)` of the DSL.
 impl<C: IntoProp<bool>, T: IntoView, E: IntoView> ElgNew<(C, T, E)> for elg_ui::If {
-    type Out = View;
-
     fn elg_new((condition, then, otherwise): (C, T, E)) -> View {
         elg_ui::If::new(condition, then)
             .otherwise(otherwise)
@@ -456,17 +453,17 @@ impl<C: IntoProp<bool>, T: IntoView, E: IntoView> ElgNew<(C, T, E)> for elg_ui::
 
 /// `Slot()` of the DSL: route layout outlet.
 impl ElgNew<()> for Slot {
-    type Out = Slot;
-
     fn elg_new((): ()) -> Slot {
         Slot::new()
     }
 }
 
+impl<R: Routable> Element for Router<R> {
+    type Out = Self;
+}
+
 /// `Router::<AppRoute>()` and `Router::<AppRoute> { route in ... }` of the DSL.
 impl<R: Routable> ElgNew<()> for Router<R> {
-    type Out = Router<R>;
-
     fn elg_new((): ()) -> Router<R> {
         Router::new()
     }
@@ -551,10 +548,12 @@ impl ChildrenExt for LinkBuilder {
     }
 }
 
+impl Element for Link {
+    type Out = LinkBuilder;
+}
+
 /// `Link(action: ..) { .. }` and `Link(to: ..) { .. }` of the DSL.
 impl ElgNew<()> for Link {
-    type Out = LinkBuilder;
-
     fn elg_new((): ()) -> LinkBuilder {
         LinkBuilder(Link::default())
     }
@@ -562,18 +561,14 @@ impl ElgNew<()> for Link {
 
 /// `Link("Settings", to: AppRoute::Settings)` and `Link("Docs", destination: "https://...")`.
 impl<L: IntoLabel> ElgNew<(L,)> for Link {
-    type Out = LinkBuilder;
-
     fn elg_new((label,): (L,)) -> LinkBuilder {
         LinkBuilder(Link::default().label(label))
     }
 }
 
 impl<L: IntoLabel, F: FnMut() + 'static> ElgNew<(L, F)> for Link {
-    type Out = Link;
-
-    fn elg_new((label, action): (L, F)) -> Link {
-        Link::new(label, action)
+    fn elg_new((label, action): (L, F)) -> LinkBuilder {
+        LinkBuilder(Link::new(label, action))
     }
 }
 
@@ -584,16 +579,12 @@ impl ChildrenExt for Link {
 }
 
 impl<N: IntoNumberBinding> ElgNew<(N,)> for Stepper {
-    type Out = Stepper;
-
     fn elg_new((value,): (N,)) -> Stepper {
         Stepper::new(value)
     }
 }
 
 impl<L: IntoLabel, N: IntoNumberBinding> ElgNew<(L, N)> for Stepper {
-    type Out = Stepper;
-
     fn elg_new((label, value): (L, N)) -> Stepper {
         Stepper::new(value).label(label)
     }
@@ -601,8 +592,6 @@ impl<L: IntoLabel, N: IntoNumberBinding> ElgNew<(L, N)> for Stepper {
 
 /// `DisclosureGroup("Title") { ... }` (uncontrolled) of the DSL.
 impl<L: IntoLabel> ElgNew<(L,)> for DisclosureGroup {
-    type Out = DisclosureGroup;
-
     fn elg_new((label,): (L,)) -> DisclosureGroup {
         DisclosureGroup::uncontrolled(label)
     }
@@ -610,8 +599,6 @@ impl<L: IntoLabel> ElgNew<(L,)> for DisclosureGroup {
 
 /// `DisclosureGroup("Title", is_expanded) { ... }` (controlled) of the DSL.
 impl<L: IntoLabel, B: IntoBinding<bool>> ElgNew<(L, B)> for DisclosureGroup {
-    type Out = DisclosureGroup;
-
     fn elg_new((label, is_expanded): (L, B)) -> DisclosureGroup {
         DisclosureGroup::new(label, is_expanded)
     }
@@ -623,14 +610,16 @@ impl ChildrenExt for DisclosureGroup {
     }
 }
 
+impl<T: PartialEq + Clone + 'static> Element for TabView<T> {
+    type Out = Self;
+}
+
 /// `TabView(selection) { Tab(id, "Label") { ... } }` of the DSL.
 impl<T, B> ElgNew<(B,)> for TabView<T>
 where
     T: PartialEq + Clone + 'static,
     B: IntoBinding<T>,
 {
-    type Out = TabView<T>;
-
     fn elg_new((selection,): (B,)) -> TabView<T> {
         TabView::new(selection)
     }
@@ -642,14 +631,16 @@ impl<T: PartialEq + Clone + 'static> ChildrenExt for TabView<T> {
     }
 }
 
+impl<T: PartialEq + Clone + 'static> Element for TabBar<T> {
+    type Out = Self;
+}
+
 /// `TabBar(selection) { TabItem(id) { ... } Button("+", add) }` of the DSL.
 impl<T, B> ElgNew<(B,)> for TabBar<T>
 where
     T: PartialEq + Clone + 'static,
     B: IntoBinding<T>,
 {
-    type Out = TabBar<T>;
-
     fn elg_new((selection,): (B,)) -> TabBar<T> {
         TabBar::new(selection)
     }
@@ -657,8 +648,6 @@ where
 
 /// `TabBar { TabItem(to: route) { ... } }` of the DSL, for tabs that are pages of a router.
 impl ElgNew<()> for TabBar<()> {
-    type Out = TabBar<()>;
-
     fn elg_new((): ()) -> TabBar<()> {
         TabBar::of_routes()
     }
@@ -672,8 +661,6 @@ impl<T: PartialEq + Clone + 'static> ChildrenExt for TabBar<T> {
 
 /// `TabItem(value) { ... }` inside a `TabBar`, with the views of the block side by side.
 impl<T: PartialEq + 'static> ElgNew<(T,)> for TabItem {
-    type Out = TabItem;
-
     fn elg_new((value,): (T,)) -> TabItem {
         TabItem::new(value)
     }
@@ -681,8 +668,6 @@ impl<T: PartialEq + 'static> ElgNew<(T,)> for TabItem {
 
 /// `TabItem(to: route) { ... }` inside a `TabBar` that has no selection.
 impl ElgNew<()> for TabItem {
-    type Out = TabItem;
-
     fn elg_new((): ()) -> TabItem {
         TabItem::default()
     }
@@ -711,10 +696,12 @@ fn side_by_side(children: Children) -> View {
         .into_view()
 }
 
+impl<T: PartialEq + 'static> Element for Tab<T> {
+    type Out = Self;
+}
+
 /// `Tab(value, "Label") { ... }` inside a `TabView`.
 impl<T: PartialEq + 'static, L: IntoLabel> ElgNew<(T, L)> for Tab<T> {
-    type Out = Tab<T>;
-
     fn elg_new((value, label): (T, L)) -> Tab<T> {
         Tab::new(value, label)
     }
@@ -727,8 +714,6 @@ impl<T: PartialEq + 'static> ChildrenExt for Tab<T> {
 }
 
 impl<R: IntoNumberRangeBinding> ElgNew<(R,)> for RangeSlider {
-    type Out = RangeSlider;
-
     fn elg_new((range,): (R,)) -> RangeSlider {
         RangeSlider::new(range)
     }
@@ -742,8 +727,6 @@ where
     I: IntoIterator<Item = S>,
     S: Into<String>,
 {
-    type Out = ComboBox;
-
     fn elg_new((placeholder, value, options): (P, B, I)) -> ComboBox {
         ComboBox::new(placeholder, value, options)
     }
@@ -751,16 +734,12 @@ where
 
 /// `ColorPicker(color)` and `ColorPicker("Label", color)` of the DSL.
 impl<B: IntoBinding<Color>> ElgNew<(B,)> for ColorPicker {
-    type Out = ColorPicker;
-
     fn elg_new((color,): (B,)) -> ColorPicker {
         ColorPicker::unlabeled(color)
     }
 }
 
 impl<L: IntoLabel, B: IntoBinding<Color>> ElgNew<(L, B)> for ColorPicker {
-    type Out = ColorPicker;
-
     fn elg_new((label, color): (L, B)) -> ColorPicker {
         ColorPicker::new(label, color)
     }
@@ -768,16 +747,12 @@ impl<L: IntoLabel, B: IntoBinding<Color>> ElgNew<(L, B)> for ColorPicker {
 
 /// `DatePicker(date)` and `DatePicker("Label", date)` of the DSL.
 impl<D: IntoDateBinding> ElgNew<(D,)> for DatePicker {
-    type Out = DatePicker;
-
     fn elg_new((selection,): (D,)) -> DatePicker {
         DatePicker::unlabeled(selection)
     }
 }
 
 impl<L: IntoLabel, D: IntoDateBinding> ElgNew<(L, D)> for DatePicker {
-    type Out = DatePicker;
-
     fn elg_new((label, selection): (L, D)) -> DatePicker {
         DatePicker::new(label, selection)
     }
@@ -785,19 +760,19 @@ impl<L: IntoLabel, D: IntoDateBinding> ElgNew<(L, D)> for DatePicker {
 
 /// `DateRangePicker(days)` and `DateRangePicker("Label", days)` of the DSL.
 impl<D: IntoDateRangeBinding> ElgNew<(D,)> for DateRangePicker {
-    type Out = DateRangePicker;
-
     fn elg_new((selection,): (D,)) -> DateRangePicker {
         DateRangePicker::unlabeled(selection)
     }
 }
 
 impl<L: IntoLabel, D: IntoDateRangeBinding> ElgNew<(L, D)> for DateRangePicker {
-    type Out = DateRangePicker;
-
     fn elg_new((label, selection): (L, D)) -> DateRangePicker {
         DateRangePicker::new(label, selection)
     }
+}
+
+impl<T: Clone + PartialEq + 'static> Element for Table<T> {
+    type Out = Self;
 }
 
 /// `Table(items, id) { TableColumn(...) }` of the DSL.
@@ -808,8 +783,6 @@ where
     K: IntoItemKey,
     F: Fn(&T) -> K + 'static,
 {
-    type Out = Table<T>;
-
     fn elg_new((items, id): (P, F)) -> Table<T> {
         Table::new(items, id)
     }
@@ -821,12 +794,14 @@ impl<T: Clone + PartialEq + 'static> ChildrenExt for Table<T> {
     }
 }
 
+impl<T: 'static> Element for TableColumn<T> {
+    type Out = Self;
+}
+
 /// `TableColumn("Title", |row: &T| ...)` inside a `Table`.
 impl<T: 'static, L: IntoLabel, V: IntoView, F: Fn(&T) -> V + 'static> ElgNew<(L, F)>
     for TableColumn<T>
 {
-    type Out = TableColumn<T>;
-
     fn elg_new((title, cell): (L, F)) -> TableColumn<T> {
         TableColumn::new(title, cell)
     }
@@ -834,8 +809,6 @@ impl<T: 'static, L: IntoLabel, V: IntoView, F: Fn(&T) -> V + 'static> ElgNew<(L,
 
 /// `KeyframeTimeline { KeyframeTrack(.offset_y) { ... } }` of the DSL.
 impl ElgNew<()> for KeyframeTimeline {
-    type Out = KeyframeTimeline;
-
     fn elg_new((): ()) -> KeyframeTimeline {
         KeyframeTimeline::new()
     }
@@ -850,8 +823,6 @@ impl ChildrenExt for KeyframeTimeline {
 /// `KeyframeTrack(.offset_y) { LinearKeyframe(...); SpringKeyframe(...) }` inside a
 /// `KeyframeTimeline`.
 impl<P: Into<KeyframeProperty>> ElgNew<(P,)> for KeyframeTrack {
-    type Out = KeyframeTrack;
-
     fn elg_new((property,): (P,)) -> KeyframeTrack {
         KeyframeTrack::new(property)
     }
@@ -866,16 +837,12 @@ impl ChildrenExt for KeyframeTrack {
 /// `LinearKeyframe(target, duration: 0.2)` or `LinearKeyframe(target, 0.2)` inside a
 /// `KeyframeTrack`.
 impl<V: Number> ElgNew<(V,)> for LinearKeyframe {
-    type Out = LinearKeyframe;
-
     fn elg_new((target,): (V,)) -> LinearKeyframe {
         LinearKeyframe::new(target, 0.25)
     }
 }
 
 impl<V: Number, D: Number> ElgNew<(V, D)> for LinearKeyframe {
-    type Out = LinearKeyframe;
-
     fn elg_new((target, duration): (V, D)) -> LinearKeyframe {
         LinearKeyframe::new(target, duration)
     }
@@ -884,16 +851,12 @@ impl<V: Number, D: Number> ElgNew<(V, D)> for LinearKeyframe {
 /// `CubicKeyframe(target, duration: 0.3)` or `CubicKeyframe(target, 0.3)` inside a
 /// `KeyframeTrack`.
 impl<V: Number> ElgNew<(V,)> for CubicKeyframe {
-    type Out = CubicKeyframe;
-
     fn elg_new((target,): (V,)) -> CubicKeyframe {
         CubicKeyframe::new(target, 0.25)
     }
 }
 
 impl<V: Number, D: Number> ElgNew<(V, D)> for CubicKeyframe {
-    type Out = CubicKeyframe;
-
     fn elg_new((target, duration): (V, D)) -> CubicKeyframe {
         CubicKeyframe::new(target, duration)
     }
@@ -902,16 +865,12 @@ impl<V: Number, D: Number> ElgNew<(V, D)> for CubicKeyframe {
 /// `SpringKeyframe(target, duration: 0.4, spring: .bouncy)` or `SpringKeyframe(target, 0.4)`
 /// inside a `KeyframeTrack`.
 impl<V: Number> ElgNew<(V,)> for SpringKeyframe {
-    type Out = SpringKeyframe;
-
     fn elg_new((target,): (V,)) -> SpringKeyframe {
         SpringKeyframe::new(target, 0.4)
     }
 }
 
 impl<V: Number, D: Number> ElgNew<(V, D)> for SpringKeyframe {
-    type Out = SpringKeyframe;
-
     fn elg_new((target, duration): (V, D)) -> SpringKeyframe {
         SpringKeyframe::new(target, duration)
     }
@@ -919,8 +878,6 @@ impl<V: Number, D: Number> ElgNew<(V, D)> for SpringKeyframe {
 
 /// `MoveKeyframe(target)` inside a `KeyframeTrack`.
 impl<V: Number> ElgNew<(V,)> for MoveKeyframe {
-    type Out = MoveKeyframe;
-
     fn elg_new((target,): (V,)) -> MoveKeyframe {
         MoveKeyframe::new(target)
     }
@@ -965,9 +922,11 @@ impl TimelineViewBuilder {
     }
 }
 
-impl ElgNew<()> for TimelineView {
+impl Element for TimelineView {
     type Out = TimelineViewBuilder;
+}
 
+impl ElgNew<()> for TimelineView {
     fn elg_new((): ()) -> TimelineViewBuilder {
         TimelineViewBuilder {
             schedule: TimelineSchedule::animation(),
@@ -977,8 +936,6 @@ impl ElgNew<()> for TimelineView {
 }
 
 impl<S: Into<TimelineSchedule>> ElgNew<(S,)> for TimelineView {
-    type Out = TimelineViewBuilder;
-
     fn elg_new((schedule,): (S,)) -> TimelineViewBuilder {
         TimelineViewBuilder {
             schedule: schedule.into(),
@@ -1094,13 +1051,15 @@ impl<P: Clone + PartialEq + 'static> PhaseAnimatorBuilder<P> {
     }
 }
 
+impl<P: Clone + PartialEq + 'static> Element for PhaseAnimator<P> {
+    type Out = PhaseAnimatorBuilder<P>;
+}
+
 impl<P, I> ElgNew<(I,)> for PhaseAnimator<P>
 where
     P: Clone + PartialEq + 'static,
     I: IntoIterator<Item = P>,
 {
-    type Out = PhaseAnimatorBuilder<P>;
-
     fn elg_new((phases,): (I,)) -> PhaseAnimatorBuilder<P> {
         PhaseAnimatorBuilder {
             phases: phases.into_iter().collect(),
@@ -1188,11 +1147,13 @@ impl<T: Interpolate + PartialEq + 'static> ValueKeyframeAnimatorBuilder<T> {
     }
 }
 
+impl<T: Interpolate + PartialEq + 'static> Element for ValueKeyframeAnimator<T> {
+    type Out = ValueKeyframeAnimatorBuilder<T>;
+}
+
 impl<T: Interpolate + PartialEq + 'static> ElgNew<(ValueTimeline<T>,)>
     for ValueKeyframeAnimator<T>
 {
-    type Out = ValueKeyframeAnimatorBuilder<T>;
-
     fn elg_new((timeline,): (ValueTimeline<T>,)) -> ValueKeyframeAnimatorBuilder<T> {
         ValueKeyframeAnimatorBuilder {
             timeline,

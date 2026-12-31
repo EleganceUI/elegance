@@ -4,8 +4,8 @@
 //! ChildrenExt::children(Name::elg_new((a, b)).key(v), Children::of_block([...]))
 //! ```
 //!
-//! so any type can be an element: implement [`ElgNew`] for its positional arguments (one impl per
-//! overload, by tuple), builder methods for its named arguments, and
+//! so any type can be an element: implement [`Element`] for what it makes, [`ElgNew`] for its
+//! positional arguments (one impl per overload, by tuple), builder methods for its named arguments, and
 //! [`ChildrenExt`] if it takes a trailing block. A block that starts with `item in` calls an inherent `elg_content(move |item|
 //! ...)` method instead (`ForEach`).
 //!
@@ -20,12 +20,49 @@ use elg_ui::{If, IntoLabel, IntoProp, IntoView, Match, Prop, Text, View};
 pub use crate::children::ChildrenExt;
 pub use elg_ui::Children;
 
-/// Makes an element from its positional arguments, as a tuple.
-pub trait ElgNew<Args> {
+/// What the name of an element makes in `elg!`: the element itself, or a builder of it.
+///
+/// It is the same for every overload of [`ElgNew`]. That way an editor knows what is made while an argument is
+/// still being written, when no overload fits yet (`Button(ti`), and can complete the named arguments.
+pub trait Element {
     type Out;
+}
 
+/// Makes an element from its positional arguments, as a tuple.
+///
+/// ```
+/// use eleganceui::dsl::{ElgNew, Element};
+///
+/// struct Metric {
+///     label: String,
+/// }
+///
+/// impl Element for Metric {
+///     type Out = Self;
+/// }
+///
+/// impl ElgNew<(&str,)> for Metric {
+///     fn elg_new((label,): (&str,)) -> Self {
+///         Self {
+///             label: label.into(),
+///         }
+///     }
+/// }
+/// ```
+pub trait ElgNew<Args>: Element {
     fn elg_new(args: Args) -> Self::Out;
 }
+
+/// The elements that make themselves.
+macro_rules! elements {
+    ($($element:ty),* $(,)?) => {$(
+        impl $crate::dsl::Element for $element {
+            type Out = Self;
+        }
+    )*};
+}
+
+pub(crate) use elements;
 
 /// `"Count: {count}"` in `elg!`: text that formats again when state it reads changes. It is a
 /// reactive string where Elegance takes one (`Text`, accessibility labels), a reactive text as a

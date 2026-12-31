@@ -460,8 +460,11 @@ fn of_function(attr: TokenStream, mut function: ItemFn) -> syn::Result<TokenStre
             #(#derives)*
             #vis struct #name;
 
+            impl #private::Element for #name {
+                type Out = Self;
+            }
+
             impl #private::ElgNew<()> for #name {
-                type Out = #name;
                 fn elg_new(_: ()) -> #name {
                     #name
                 }
@@ -504,8 +507,7 @@ fn of_function(attr: TokenStream, mut function: ItemFn) -> syn::Result<TokenStre
         }
     });
     let defaults = params.iter().map(|p| quote!(#p = #private::Missing));
-    let missing = params.iter().map(|_| quote!(#private::Missing));
-    let missing2 = missing.clone();
+    let missing: Vec<_> = params.iter().map(|_| quote!(#private::Missing)).collect();
     let initial = props.iter().map(|p| {
         let field = &p.name;
         match &p.default {
@@ -616,8 +618,11 @@ fn of_function(attr: TokenStream, mut function: ItemFn) -> syn::Result<TokenStre
             }
         }
 
-        impl #private::ElgNew<()> for #name<#(#missing2),*> {
+        impl #private::Element for #name<#(#missing),*> {
             type Out = Self;
+        }
+
+        impl #private::ElgNew<()> for #name<#(#missing),*> {
             fn elg_new(_: ()) -> Self {
                 Self::new()
             }
