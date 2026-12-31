@@ -14,10 +14,11 @@ use crate::events::{
 use crate::floating::opened_from::OpenedFrom;
 use crate::keymap::Keymap;
 use crate::tree::{ElementId, TreeRef};
+use elg_animation::frame_time;
 use elg_core::{AppCode, report_app_exception, run_app_code, seconds_now};
 use elg_geometry::{Point, Rect};
 use elg_platform::{
-    DropEvent, GesturePhase, InputEvent, Key, Modifiers, PointerButton, PointerSource,
+    CLICK_TIME, DropEvent, GesturePhase, InputEvent, Key, Modifiers, PointerButton, PointerSource,
     primary_modifier,
 };
 use elg_reactive::{DeferEffects, flush_effects};
@@ -54,6 +55,14 @@ struct Companion {
     active: bool,
 }
 
+/// A key that went down.
+struct KeyPress {
+    key: Key,
+    time: f64,
+    /// How many presses of it came one right after the other, up to this one.
+    count: u32,
+}
+
 /// The input of one window, as it reaches the views in it.
 ///
 /// Each method that takes an event says whether the window needs a new frame. Handlers run while
@@ -67,6 +76,8 @@ pub struct EventDispatcher {
     /// Who took the last key.
     key_taken: KeyTaken,
     keymap: Option<Keymap>,
+    /// The press of a key that the next one may be the second of.
+    last_press: Option<KeyPress>,
     /// When a sequence of keys that began in this window has waited long enough.
     sequence_until: Option<f64>,
     /// What the popup that the window is was opened from.
@@ -149,6 +160,7 @@ impl EventDispatcher {
             consumed: false,
             key_taken: KeyTaken::default(),
             keymap: None,
+            last_press: None,
             sequence_until: None,
             opened_from: None,
             hovers: Vec::new(),
@@ -381,10 +393,11 @@ impl EventDispatcher {
     ///
     /// What the app made of the key before it is seen first, also where both come before the next frame: a text that
     /// it emptied does not come back with the next letter.
-    pub fn key(&mut self, event: KeyEvent) -> bool {
+    pub fn key(&mut self, mut event: KeyEvent) -> bool {
         elg_core::elg_zone!("key");
 
         event.modifiers.set_held();
+        event.press_count = self.count_press(&event);
         flush_effects();
 
         if event.kind == KeyKind::Down {

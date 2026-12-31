@@ -13,8 +13,8 @@ use crate::events::focus_ring::Ring;
 use crate::events::target::EventBinding;
 use crate::events::{
     ClickEvent, ClickOptions, EventHandler, EventPhase, EventResult, FocusRole, HoverDelay,
-    KeyEvent, KeyKind, PointerEvent, PointerKind, PointerStyle, ScrollEvent, TextInputEvent,
-    contains,
+    KeyEvent, KeyKind, PointerEvent, PointerKind, PointerStyle, PressEvent, ScrollEvent,
+    TextInputEvent, contains,
 };
 use crate::ext::ModifierFn;
 use crate::tree::{Change, ElementId};
@@ -609,20 +609,23 @@ impl EventHandler for WindowDragHandler {
     }
 }
 
+/// What `on_press` runs.
+pub(crate) type PressAction = Rc<dyn Fn(&PressEvent)>;
+
 /// A left click inside, or Space or Enter while it has focus, while enabled.
-pub(crate) struct ActivateHandler {
-    pub(crate) action: Rc<dyn Fn()>,
+pub(crate) struct PressHandler {
+    pub(crate) action: PressAction,
     pub(crate) environment: crate::environment::EnvironmentValues,
     pub(crate) pressed: bool,
 }
 
-impl ActivateHandler {
+impl PressHandler {
     fn enabled(&self) -> bool {
         untrack(|| !self.environment.get::<DisabledKey>())
     }
 }
 
-impl EventHandler for ActivateHandler {
+impl EventHandler for PressHandler {
     fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
         if event.kind == PointerKind::Cancel {
             self.pressed = false;
@@ -648,7 +651,7 @@ impl EventHandler for ActivateHandler {
                 let pressed = std::mem::take(&mut self.pressed);
 
                 if pressed && contains(frame, event.location) && self.enabled() {
-                    (self.action)();
+                    (self.action)(&event.into());
                 }
 
                 EventResult::consumed()
@@ -669,7 +672,7 @@ impl EventHandler for ActivateHandler {
         }
 
         if !event.repeat {
-            (self.action)();
+            (self.action)(&event.into());
         }
 
         EventResult::consumed()
@@ -918,6 +921,18 @@ fn follow_focus(context: &LowerContext, id: ElementId, shared: Rc<FocusedShared>
 
     focus.watch(id, move |within| watch_shared.binding.get().set(within));
 
+    // What the app gives focus to is scrolled to once it is laid out, as it can have been made just now.
+    let reached = focus.clone();
+
+    context.tree().register_sync(
+        id,
+        Rc::new(move || {
+            if reached.contains_focus(id) {
+                reached.reveal_focused();
+            }
+        }),
+    );
+
     // The focus manager has the new focus before it says so, so the write that a change of focus
     // makes finds nothing to do here.
     let is_made = Cell::new(false);
@@ -953,6 +968,11 @@ fn follow_focus(context: &LowerContext, id: ElementId, shared: Rc<FocusedShared>
 
         if let Some(tree) = tree.upgrade() {
             tree.invalidate_paint(id);
+
+            if wanted {
+                tree.request_sync(id);
+                tree.invalidate_layout(id);
+            }
         }
     });
 }

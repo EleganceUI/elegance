@@ -28,6 +28,7 @@ pub mod windowing;
 
 pub use api::controls;
 pub(crate) use api::translate;
+pub use api::translate::CLICK_TIME;
 pub use api::{
     AccessNode, AccessRole, AccessSnapshot, AccessibilityAction, AccessibilityActionKind,
     AccessibilityInfo, Clipboard, ClipboardImage, Cursor, DropEvent, Event, GesturePhase, Handles,

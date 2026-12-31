@@ -4,7 +4,6 @@ use crate::controls::row_selection::{
     Behavior, Selection, SelectionOptions, make_selection, selected_with,
 };
 use crate::environment::environment_ext::environment_value;
-use crate::events::callback;
 use crate::events::drag_drop::{DraggableOptions, DropDestinationOptions, dragging, dropping};
 use crate::events::drop::{DropOptions, taking_drops};
 use crate::events::event_element::{
@@ -12,11 +11,12 @@ use crate::events::event_element::{
 };
 use crate::events::focus_scope::{FocusScopeNode, FocusScopeOptions, FocusVisibleNode};
 use crate::events::handlers::{
-    ActivateHandler, ClickHandler, CommandHandler, FocusableHandler, FocusedNode,
-    HoverBindingHandler, HoverPositionHandler, KeyContextHandler, PlainShortcutsHandler,
+    ClickHandler, CommandHandler, FocusableHandler, FocusedNode, HoverBindingHandler,
+    HoverPositionHandler, KeyContextHandler, PlainShortcutsHandler, PressHandler,
     WindowDragHandler, hovering, key_in, key_press, mark_in_control, pointer_in, pointer_styled,
     scroll_in, text_input_in,
 };
+use crate::events::{PressEvent, callback};
 use crate::ext::ModifierFn;
 use crate::{
     ClickEvent, ClickOptions, DragEvent, DragGesture, EventHandler, EventPhase, FocusRingKey,
@@ -173,13 +173,26 @@ pub trait EventExt<Out = Self>: Sized {
         self.on_click_with(action, |options| options.count(2))
     }
 
-    /// Runs `action` on a click, or on Space or Enter with focus, while the view is enabled.
-    fn on_activate(self, action: impl FnMut() + 'static) -> Out {
-        let action = callback::action(action);
+    /// Runs `action` when the view is pressed: with a click, with Space or Enter while it has focus, or by a screen reader,
+    /// for which the view is a button named by the text inside. It is told which it was, with which modifiers, and how many
+    /// presses came one right after the other.
+    ///
+    /// On a control, such as a button, it runs after what the control does itself.
+    ///
+    /// ```ignore
+    /// // Two quick presses do not also answer what the first one asked.
+    /// Button::default().title("Delete").on_press(|press| {
+    ///     if press.count == 1 {
+    ///         delete();
+    ///     }
+    /// })
+    /// ```
+    fn on_press(self, action: impl FnMut(&PressEvent) + 'static) -> Out {
+        let action = callback::action_with(action);
 
         self.add_event(handling_marking(
             move |context: &LowerContext| {
-                handler_ref(ActivateHandler {
+                handler_ref(PressHandler {
                     action: action.clone(),
                     environment: context.environment().clone(),
                     pressed: false,

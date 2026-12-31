@@ -813,12 +813,10 @@ fn menu_button_stays_open_and_updates_items_preserving_focus() {
     assert!(all_labels(&window).iter().any(|l| l == "second-0"));
 
     // Highlight first item via keyboard navigation.
-    window.events.key(elg_ui::KeyEvent {
-        kind: elg_ui::KeyKind::Down,
-        key: elg_platform::Key::Down,
-        modifiers: elg_platform::Modifiers::default(),
-        repeat: false,
-    });
+    window.events.key(elg_ui::KeyEvent::new(
+        elg_ui::KeyKind::Down,
+        elg_platform::Key::Down,
+    ));
     refresh(&mut window);
     let highlighted_before = window.focus.focused();
     assert!(highlighted_before.is_some());

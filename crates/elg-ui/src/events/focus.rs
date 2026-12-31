@@ -853,10 +853,32 @@ impl FocusManager {
         let Some(next) = self.next(order, forward) else {
             return false;
         };
-        let moved = self.focus(Some(next), true, true);
-        let revealed = self.tree().is_some_and(|tree| tree.reveal(next));
 
-        moved | revealed
+        self.go_to(next, true)
+    }
+
+    /// Gives focus to `element` with the ring, and scrolls it into sight.
+    pub(crate) fn go_to(&self, element: ElementId, navigated: bool) -> bool {
+        let moved = self.focus(Some(element), true, navigated);
+
+        moved | self.reveal_focused()
+    }
+
+    /// Scrolls what has focus into sight: the caret of a text that keeps it, and else all of the view.
+    pub(crate) fn reveal_focused(&self) -> bool {
+        let (Some(tree), Some(focused)) = (self.tree(), self.focused()) else {
+            return false;
+        };
+        // Tab selected all of a text, and that is what is shown then.
+        let caret = tree
+            .event_target(focused)
+            .filter(|_| !self.navigated())
+            .and_then(|target| target.caret());
+
+        match caret {
+            Some(caret) => tree.reveal_rect(focused, caret),
+            None => tree.reveal(focused),
+        }
     }
 
     /// Moves focus forward to the next active stop (respecting focus traps and sheets), showing
@@ -888,10 +910,8 @@ impl FocusManager {
         let Some(first) = order.first().copied() else {
             return false;
         };
-        let moved = self.focus(Some(first), true, false);
-        let revealed = self.tree().is_some_and(|tree| tree.reveal(first));
 
-        moved | revealed
+        self.go_to(first, false)
     }
 
     /// Focuses the last focusable stop inside `scope`, showing the focus ring and scrolling it
@@ -901,10 +921,8 @@ impl FocusManager {
         let Some(last) = order.last().copied() else {
             return false;
         };
-        let moved = self.focus(Some(last), true, false);
-        let revealed = self.tree().is_some_and(|tree| tree.reveal(last));
 
-        moved | revealed
+        self.go_to(last, false)
     }
 
     fn focus_first_active(&self) -> bool {
@@ -912,10 +930,8 @@ impl FocusManager {
         let Some(first) = order.first().copied() else {
             return false;
         };
-        let moved = self.focus(Some(first), true, false);
-        let revealed = self.tree().is_some_and(|tree| tree.reveal(first));
 
-        moved | revealed
+        self.go_to(first, false)
     }
 
     fn focus_last_active(&self) -> bool {
@@ -923,10 +939,8 @@ impl FocusManager {
         let Some(last) = order.last().copied() else {
             return false;
         };
-        let moved = self.focus(Some(last), true, false);
-        let revealed = self.tree().is_some_and(|tree| tree.reveal(last));
 
-        moved | revealed
+        self.go_to(last, false)
     }
 
     /// Where focus is now, to [give it back](Self::give_back) after something else had it, as a sheet.

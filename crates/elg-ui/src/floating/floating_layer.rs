@@ -735,9 +735,7 @@ impl FloatingLayer {
     /// whether the key was one of those.
     fn navigate_menu(&self, key: Key) -> bool {
         let focus = self.0.focus.borrow().clone();
-        let (Some(focus), Some((_, menu, _)), Some(tree)) =
-            (focus, self.top_menu(), self.0.tree.upgrade())
-        else {
+        let (Some(focus), Some((_, menu, _))) = (focus, self.top_menu()) else {
             return false;
         };
 
@@ -759,8 +757,7 @@ impl FloatingLayer {
             _ => order[(current.unwrap_or(0) + order.len() - 1) % order.len()],
         };
 
-        focus.focus(Some(next), true, true);
-        tree.reveal(next);
+        focus.go_to(next, true);
 
         true
     }

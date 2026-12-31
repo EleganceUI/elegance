@@ -8,8 +8,8 @@ use elg_reactive::State;
 use elg_ui::{
     AccessNode, AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind,
     AccessibilityExt, Button, Checkbox, EventExt, If, IntoView, LayoutExt, LiveRegion, NumberInput,
-    OverlayExt, Progress, ScrollView, Separator, Slider, Text, TextField, Toggle, ToggleState,
-    VStack, build_accessibility_tree, perform_access_request,
+    OverlayExt, PressSource, Progress, ScrollView, Separator, Slider, Text, TextField, Toggle,
+    ToggleState, VStack, build_accessibility_tree, perform_access_request,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -69,7 +69,12 @@ fn the_window_is_the_root_and_text_is_a_label_with_what_it_says() {
 fn a_button_is_named_by_the_text_inside_and_a_click_does_what_it_does() {
     let clicks = Rc::new(Cell::new(0));
     let counted = clicks.clone();
-    let window = Window::fill(Button::new("Save", move || counted.set(counted.get() + 1)));
+    let heard = Rc::new(Cell::new(None));
+    let hears = heard.clone();
+    let window = Window::fill(
+        Button::new("Save", move || counted.set(counted.get() + 1))
+            .on_press(move |press| hears.set(Some(press.source))),
+    );
     let tree = tree_of(&window);
     let buttons = nodes_with(&tree, AccessRole::Button);
 
@@ -86,6 +91,7 @@ fn a_button_is_named_by_the_text_inside_and_a_click_does_what_it_does() {
         AccessibilityActionKind::Click
     ));
     assert_eq!(clicks.get(), 1);
+    assert_eq!(heard.get(), Some(PressSource::Accessibility));
 }
 
 #[test]
@@ -190,6 +196,48 @@ fn a_view_with_an_action_of_its_own_is_clicked_by_it_unless_it_is_disabled() {
         AccessibilityActionKind::Click
     ));
     assert_eq!(done.get(), 1);
+}
+
+#[test]
+fn a_view_with_on_press_is_a_button_with_the_controls_inside_it() {
+    let heard = Rc::new(Cell::new(None));
+    let hears = heard.clone();
+    let off = State::new(false);
+    let mut window = Window::fill(
+        VStack::new()
+            .child(Text::new("Trip"))
+            .child(Text::new("3 photos"))
+            .child(Button::new("Share", || {}))
+            .accessibility_hint("Opens it")
+            .on_press(move |press| hears.set(Some(press.source)))
+            .disabled(off),
+    );
+    let tree = tree_of(&window);
+    let buttons = nodes_with(&tree, AccessRole::Button);
+    let [share, card] = buttons[..] else {
+        panic!("{} buttons", buttons.len());
+    };
+
+    // The hint was given before `on_press`, and is one of the button still.
+    assert_eq!(card.info.label, "Trip 3 photos");
+    assert_eq!(card.info.hint, "Opens it");
+    assert_eq!(card.children, [share.id]);
+
+    assert!(ask(&window, &tree, card, AccessibilityActionKind::Click));
+    assert_eq!(heard.take(), Some(PressSource::Accessibility));
+
+    assert!(ask(&window, &tree, card, AccessibilityActionKind::Focus));
+    assert_eq!(tree_of(&window).focus, card.id);
+
+    off.set(true);
+    window.frame();
+
+    let tree = tree_of(&window);
+    let card = nodes_with(&tree, AccessRole::Button)[0];
+
+    assert!(card.info.disabled);
+    assert!(!ask(&window, &tree, card, AccessibilityActionKind::Click));
+    assert_eq!(heard.get(), None);
 }
 
 #[test]

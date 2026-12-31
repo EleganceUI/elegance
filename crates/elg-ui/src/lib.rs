@@ -140,7 +140,7 @@ pub use events::target::{EventBinding, EventTarget};
 pub use events::{
     ClickEvent, ClickOptions, EventHandler, EventPhase, EventResult, FocusRole, GestureOptions,
     GesturePriority, GestureRecognizer, HoverDelay, KeyEvent, KeyKind, MagnifyEvent, PointerEvent,
-    PointerKind, PointerStyle, RotateEvent, ScrollEvent, TextInputEvent,
+    PointerKind, PointerStyle, PressEvent, PressSource, RotateEvent, ScrollEvent, TextInputEvent,
 };
 pub use ext::{
     AccessibilityExt, AnimationExt, BasicView, EnvironmentExt, EventExt, LayoutExt, LifecycleExt,

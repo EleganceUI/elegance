@@ -9,7 +9,7 @@ use crate::events::focus_ring::Ring;
 use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
-    PointerStyle, contains,
+    PointerStyle, PressEvent, contains,
 };
 use crate::graphics::paint::{DisplayList, corners_of};
 use crate::layout::Layout;
@@ -18,14 +18,14 @@ use crate::styles::redacted::{
 };
 use crate::styles::theme::{ColorSchemeKey, ThemeColor};
 use crate::styles::tokens::TokensKey;
-use crate::tree::{Change, ElementId, ElementKind};
+use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};
 use crate::view::{LowerContext, View};
 use elg_animation::Animation;
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, Shadow, ShapeStyle};
 use elg_platform::{Key, PointerButton};
 use elg_reactive::{Binding, Computed, State, untrack};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// What a style of a control looks at: whether it is pressed, hovered, focused and enabled. The
@@ -57,6 +57,29 @@ struct ControlRuntime {
     action: Rc<dyn Fn()>,
     environment: EnvironmentValues,
     options: ControlOptions,
+    tree: WeakTreeRef,
+    /// The control, once it is made.
+    id: Option<ElementId>,
+}
+
+/// Runs the action of a control, and then what hears its presses around it.
+fn run_press(runtime: &RefCell<ControlRuntime>, press: &PressEvent) {
+    let (action, tree, id) = {
+        let runtime = runtime.borrow();
+
+        (runtime.action.clone(), runtime.tree.upgrade(), runtime.id)
+    };
+    // Looked up first, as the action can take the control away.
+    let heard = tree
+        .zip(id)
+        .map(|(tree, id)| tree.press_actions_on(id))
+        .unwrap_or_default();
+
+    action();
+
+    for heard in heard {
+        heard(press);
+    }
 }
 
 /// The behaviour of a control that runs an action when it is clicked or activated with the keyboard:
@@ -71,8 +94,6 @@ pub(crate) struct ControlHandler {
     down: bool,
     /// Space went down while it had focus: the action runs when it comes up.
     space_down: bool,
-    /// Where the control is, once it is made.
-    id: Rc<Cell<Option<ElementId>>>,
 }
 
 /// What a control does besides the usual.
@@ -104,12 +125,6 @@ impl ControlHandler {
         let env = self.runtime.borrow().environment.clone();
 
         untrack(|| !env.get::<DisabledKey>() && !env.get::<RedactedKey>())
-    }
-
-    fn run_action(&self) {
-        let action = self.runtime.borrow().action.clone();
-
-        action();
     }
 
     /// What a middle click does: it closes what can be closed, and else is a modified click.
@@ -211,7 +226,7 @@ impl EventHandler for ControlHandler {
                     if let Some(handler) = on_modified {
                         handler(event.modifiers);
                     } else {
-                        self.run_action();
+                        run_press(&self.runtime, &event.into());
                     }
                 }
 
@@ -232,9 +247,13 @@ impl EventHandler for ControlHandler {
     fn hover(&mut self, inside: bool) -> EventResult {
         self.hovered.set(inside);
 
-        let on_hover = self.runtime.borrow().options.on_hover.clone();
+        let (on_hover, id) = {
+            let runtime = self.runtime.borrow();
 
-        if let (Some(on_hover), Some(id)) = (on_hover, self.id.get()) {
+            (runtime.options.on_hover.clone(), runtime.id)
+        };
+
+        if let (Some(on_hover), Some(id)) = (on_hover, id) {
             on_hover(inside, id);
         }
 
@@ -257,7 +276,7 @@ impl EventHandler for ControlHandler {
 
         if extra_key == Some(event.key) {
             if event.kind == KeyKind::Down && !event.repeat && self.enabled() {
-                self.run_action();
+                run_press(&self.runtime, &event.into());
             }
 
             return EventResult::consumed();
@@ -285,7 +304,7 @@ impl EventHandler for ControlHandler {
 
         if event.key == Key::Enter {
             if down && !event.repeat {
-                self.run_action();
+                run_press(&self.runtime, &event.into());
             }
 
             return EventResult::consumed();
@@ -298,7 +317,7 @@ impl EventHandler for ControlHandler {
             }
         } else if std::mem::take(&mut self.space_down) {
             self.pressed.set(false);
-            self.run_action();
+            run_press(&self.runtime, &event.into());
         }
 
         EventResult::consumed()
@@ -365,6 +384,10 @@ impl ElementKind for ControlElement {
         Some(self.binding.clone())
     }
 
+    fn is_control(&self) -> bool {
+        true
+    }
+
     fn flows_in_text(&self) -> bool {
         self.runtime.borrow().options.flows_in_text
     }
@@ -394,9 +417,11 @@ impl ElementKind for ControlElement {
             return None;
         }
 
-        let action = self.runtime.borrow().action.clone();
+        let runtime = self.runtime.clone();
 
-        Some(Box::new(move || action()))
+        Some(Box::new(move || {
+            run_press(&runtime, &PressEvent::by_accessibility());
+        }))
     }
 
     fn wrapped_child(&self, layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
@@ -499,12 +524,13 @@ pub(crate) fn lower_control_with(
     let state = ControlState::new(&environment);
     let body = body(state.clone());
 
-    let slot = Rc::new(Cell::new(None));
     let no_ring = options.no_ring;
     let runtime = Rc::new(RefCell::new(ControlRuntime {
         action,
         environment: environment.clone(),
         options,
+        tree: context.tree().downgrade(),
+        id: None,
     }));
     let handler: HandlerRef = Rc::new(RefCell::new(ControlHandler {
         runtime: runtime.clone(),
@@ -513,12 +539,11 @@ pub(crate) fn lower_control_with(
         focused: state.focused,
         down: false,
         space_down: false,
-        id: slot.clone(),
     }));
     let focus = untrack(|| Ring::focus_of(&environment)).filter(|_| !no_ring);
     let id = context.tree().insert(ControlElement {
         name,
-        runtime,
+        runtime: runtime.clone(),
         binding: EventBinding {
             handler,
             enabled: true,
@@ -530,7 +555,7 @@ pub(crate) fn lower_control_with(
         places: RefCell::default(),
     });
 
-    slot.set(Some(id));
+    runtime.borrow_mut().id = Some(id);
 
     context.bind_as(
         id,

@@ -553,10 +553,10 @@ fn a_double_click_handler_leaves_the_first_click_to_others_and_takes_every_secon
 #[test]
 fn activating_takes_a_click_or_space_or_enter_but_not_repeats_or_modifiers() {
     let activated = Rc::new(Cell::new(0));
-    let window = Window::new(square().on_activate({
+    let window = Window::new(square().on_press({
         let activated = activated.clone();
 
-        move || activated.set(activated.get() + 1)
+        move |_| activated.set(activated.get() + 1)
     }));
     let target = only_target(&window, 50.0, 50.0);
 
@@ -595,10 +595,10 @@ fn a_disabled_view_does_not_activate_and_is_not_a_stop() {
     let activated = Rc::new(Cell::new(0));
     let window = Window::new(
         square()
-            .on_activate({
+            .on_press({
                 let activated = activated.clone();
 
-                move || activated.set(activated.get() + 1)
+                move |_| activated.set(activated.get() + 1)
             })
             .disabled(true),
     );

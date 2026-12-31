@@ -13,7 +13,7 @@ use elg_render::display::{Command, RectCommand, Scroll};
 use elg_ui::{
     AnimationExt, EnvironmentExt, EventExt, ForEach, If, IntoView, KeyKind, LayoutExt,
     ReducedMotionKey, ScrollAlignment, ScrollAxes, ScrollEvent, ScrollFit, ScrollIndicators,
-    ScrollPosition, ScrollView, Shape, Spacer, StyleExt, VStack, View,
+    ScrollPosition, ScrollToOptions, ScrollView, Shape, Spacer, StyleExt, VStack, View,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -424,6 +424,48 @@ fn tab_to_a_view_that_is_out_of_sight_scrolls_to_it() {
     window.press(Key::Tab);
     set_frame_time(20.0);
     assert!(offset(&window).y < 5.0, "back to the first");
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_view_brings_what_takes_the_focus_to_where_it_is_told() {
+    let shown = |options: fn(ScrollToOptions) -> ScrollToOptions| {
+        let stops = Stops::new();
+        let mut window = Window::sized(
+            ScrollView::new(
+                VStack::new()
+                    .spacing(0.0)
+                    .child(square().frame(20.0, 50.0))
+                    .child(stops.stop("a"))
+                    .child(square().frame(20.0, 80.0))
+                    .child(stops.stop("b"))
+                    .child(square().frame(20.0, 300.0)),
+            )
+            .reveal(options),
+            50.0,
+            100.0,
+        );
+
+        set_frame_time(0.0);
+
+        [10.0, 20.0].map(|time| {
+            window.press(Key::Tab);
+            set_frame_time(time);
+
+            offset(&window).y
+        })
+    };
+
+    // The first is at 50, and the second at 150. Both are 20 high.
+    assert_eq!(shown(|to| to), [0.0, 78.0]);
+    assert_eq!(shown(|to| to.margin(35)), [5.0, 105.0]);
+    assert_eq!(shown(|to| to.align(ScrollAlignment::Center)), [10.0, 110.0]);
+    assert_eq!(
+        shown(|to| to.align(ScrollAlignment::Center).if_hidden(true)),
+        [0.0, 110.0]
+    );
+    // A margin that the view has no room for does not push it out again.
+    assert_eq!(shown(|to| to.margin(500)), [0.0, 100.0]);
     set_frame_time(0.0);
 }
 
@@ -1191,6 +1233,27 @@ fn a_position_finds_the_item_of_a_list_that_makes_all_of_them() {
         asked(&|| position.scroll_to_with(49, |o| o.align(ScrollAlignment::Center))),
         960.0
     );
+    // To the middle, but only one that is not all in sight, or not with its margin.
+    position.scroll_to_offset(Point::new(0.0, 390.0));
+    window.relayout();
+    for (key, margin, at) in [
+        (17, 0, 390.0),
+        (17, 11, 360.0),
+        (16, 0, 360.0),
+        (13, 0, 280.0),
+    ] {
+        assert_eq!(
+            asked(&|| {
+                position.scroll_to_with(key, |o| {
+                    o.align(ScrollAlignment::Center)
+                        .margin(margin)
+                        .if_hidden(true)
+                })
+            }),
+            at,
+            "{key} {margin}"
+        );
+    }
     // One that is not in the list.
     position.scroll_to_offset(Point::new(0.0, 388.0));
     window.relayout();

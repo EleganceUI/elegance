@@ -191,11 +191,13 @@ pub enum ScrollAlignment {
     Nearest,
 }
 
-/// Where in the view an item goes that [`ScrollPosition::scroll_to_with`] scrolls to.
+/// Where in the view an item goes that [`ScrollPosition::scroll_to_with`] scrolls to, or what [`ScrollView::reveal`]
+/// brings into sight.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ScrollToOptions {
     align: ScrollAlignment,
     margin: Option<f32>,
+    if_hidden: bool,
 }
 
 #[crate::dot_helpers]
@@ -215,8 +217,20 @@ impl ScrollToOptions {
         self
     }
 
-    fn margin_or(self, usual: f32) -> f32 {
-        self.margin.unwrap_or(usual)
+    /// With true, the view stays where it is while all of the item is in sight with its margin, or while an item that is
+    /// longer than the view fills it. [`ScrollAlignment::Nearest`] does so anyway.
+    pub fn if_hidden(mut self, if_hidden: bool) -> Self {
+        self.if_hidden = if_hidden;
+
+        self
+    }
+
+    /// The margin, or the usual one of where the item goes.
+    fn room(self) -> f32 {
+        self.margin.unwrap_or(match self.align {
+            ScrollAlignment::Nearest => REVEAL_MARGIN,
+            ScrollAlignment::Start | ScrollAlignment::Center | ScrollAlignment::End => 0.0,
+        })
     }
 }
 
@@ -431,7 +445,7 @@ impl ScrollInfo for RefCell<ScrollState> {
 
             state.request = Some(Request::Item {
                 key: key.clone(),
-                to: ItemPlace::At(ScrollToOptions::default().align(ScrollAlignment::Nearest)),
+                to: ItemPlace::At(state.reveals),
                 aim: Aim::START,
             });
             state.glide = Some(Rc::new(reveal_glide()));
@@ -721,6 +735,7 @@ pub struct ScrollView {
     anchor: Prop<UnitPoint>,
     position: Option<ScrollPosition>,
     snap_behavior: ScrollSnapBehavior,
+    reveals: ScrollToOptions,
     on_phase_change: Option<PhaseCallback>,
     on_scroll_change: Option<MetricsCallback>,
     fit: ScrollFit,
@@ -761,6 +776,7 @@ impl ScrollView {
             anchor: Prop::Value(UnitPoint::TOP_LEADING),
             position: None,
             snap_behavior: ScrollSnapBehavior::None,
+            reveals: ScrollToOptions::default().align(ScrollAlignment::Nearest),
             on_phase_change: None,
             on_scroll_change: None,
             fit: ScrollFit::Ideal,
@@ -817,6 +833,19 @@ impl ScrollView {
     /// How the scroll view snaps its resting offset after wheel, trackpad, touch, or bar scrolling.
     pub fn snap_behavior(mut self, behavior: impl Into<ScrollSnapBehavior>) -> Self {
         self.snap_behavior = behavior.into();
+
+        self
+    }
+
+    /// Where it brings what it scrolls to by itself: the caret as one types, what takes the focus, and the row that is
+    /// selected with the keys. No further than it takes for that to be in sight by default.
+    ///
+    /// ```ignore
+    /// // The line that one writes in stays in the middle.
+    /// ScrollView::new(page).reveal(|to| to.align(ScrollAlignment::Center))
+    /// ```
+    pub fn reveal(mut self, options: impl FnOnce(ScrollToOptions) -> ScrollToOptions) -> Self {
+        self.reveals = options(self.reveals);
 
         self
     }
@@ -916,6 +945,7 @@ struct ScrollState {
     shows_bars: ScrollIndicators,
     anchor: UnitPoint,
     snap_behavior: ScrollSnapBehavior,
+    reveals: ScrollToOptions,
     /// Where it was laid out, and the size of the content then.
     viewport: Rect,
     /// Drawn viewport frame during paint and hit testing (differs from `viewport` while animating).
@@ -1452,6 +1482,8 @@ impl ScrollState {
     /// around it, or its start where it is longer than the view.
     fn offset_that_shows(&self, place: Rect, margin: f32) -> Point {
         let fit = |start: f32, length: f32, view: f32, current: f32| {
+            // One that is as long as the view would have what is brought into sight out of it again.
+            let margin = margin.min(view / 2.0);
             let start = start - margin;
             let length = length + 2.0 * margin;
 
@@ -1497,6 +1529,41 @@ impl ScrollState {
         )
     }
 
+    /// The offset that has `place`, which is in the content, where `options` say along `axis`.
+    fn offset_that_puts(&self, place: Rect, axis: Axis, options: ScrollToOptions) -> Point {
+        if options.if_hidden && self.is_in_sight(place, axis, options.room()) {
+            return self.target;
+        }
+
+        // Where the view starts `past` the start of the place, and `part` of what the place is longer than the view.
+        let view = self.viewport;
+        let from = |past: f32, part: f32| {
+            Point::new(
+                place.x + past + (place.width - view.width) * part,
+                place.y + past + (place.height - view.height) * part,
+            )
+        };
+
+        match options.align {
+            ScrollAlignment::Start => from(-options.room(), 0.0),
+            ScrollAlignment::Center => from(0.0, 0.5),
+            ScrollAlignment::End => from(options.room(), 1.0),
+            ScrollAlignment::Nearest => self.offset_that_shows(place, options.room()),
+        }
+    }
+
+    /// Whether all of `place` is in sight along `axis` where the view is heading, with `margin` around it, or the view is
+    /// full of it.
+    fn is_in_sight(&self, place: Rect, axis: Axis, margin: f32) -> bool {
+        let (start, length, view, current) = match axis {
+            Axis::Vertical => (place.y, place.height, self.viewport.height, self.target.y),
+            Axis::Horizontal => (place.x, place.width, self.viewport.width, self.target.x),
+        };
+        let (end, view_end) = (start + length, current + view);
+
+        start - margin >= current && end + margin <= view_end || start <= current && end >= view_end
+    }
+
     /// Scrolls to an item, which is at `place` in the content, as `to` says along `axis`. Across that the view goes to
     /// `across`. Returns whether that is somewhere else.
     fn scroll_to_item(
@@ -1508,24 +1575,9 @@ impl ScrollState {
         aim: Aim,
         glide: Option<&Animation>,
     ) -> bool {
-        // Where the view starts `past` the start of the item, and `part` of what the item is longer than the view.
-        let view = self.viewport;
-        let from = |past: f32, part: f32| {
-            Point::new(
-                place.x + past + (place.width - view.width) * part,
-                place.y + past + (place.height - view.height) * part,
-            )
-        };
         let wanted = match to {
-            ItemPlace::Past(past) => from(past, 0.0),
-            ItemPlace::At(options) => match options.align {
-                ScrollAlignment::Start => from(-options.margin_or(0.0), 0.0),
-                ScrollAlignment::Center => from(0.0, 0.5),
-                ScrollAlignment::End => from(options.margin_or(0.0), 1.0),
-                ScrollAlignment::Nearest => {
-                    self.offset_that_shows(place, options.margin_or(REVEAL_MARGIN))
-                }
-            },
+            ItemPlace::Past(past) => Point::new(place.x + past, place.y + past),
+            ItemPlace::At(options) => self.offset_that_puts(place, axis, options),
         };
         let target = match axis {
             Axis::Vertical => Point::new(across.x, wanted.y),
@@ -1537,8 +1589,10 @@ impl ScrollState {
             self.scroll_to(target, glide)
         };
 
-        let is_told =
-            matches!(to, ItemPlace::At(options) if options.align != ScrollAlignment::Nearest);
+        let is_told = matches!(
+            to,
+            ItemPlace::At(options) if options.align != ScrollAlignment::Nearest && !options.if_hidden
+        );
 
         if moved || is_told {
             self.show_indicators();
@@ -1548,12 +1602,18 @@ impl ScrollState {
         moved
     }
 
-    /// Scrolls the least that brings `rect`, which is in the scroll view's own space as drawn, into
-    /// sight with a margin, or to its start where it is longer than the view.
+    /// Brings `rect`, which is in the scroll view's own space as drawn, into sight where the view has what it scrolls to by
+    /// itself, and no further across than it takes.
     fn reveal(&mut self, rect: Rect) -> bool {
         let offset = self.offset();
         let place = rect.translated(offset.x - self.viewport.x, offset.y - self.viewport.y);
-        let target = self.offset_that_shows(place, REVEAL_MARGIN);
+        let (axis, options) = (self.main_axis(), self.reveals);
+        let shows = self.offset_that_shows(place, options.margin.unwrap_or(REVEAL_MARGIN));
+        let puts = self.offset_that_puts(place, axis, options);
+        let target = match axis {
+            Axis::Vertical => Point::new(shows.x, puts.y),
+            Axis::Horizontal => Point::new(puts.x, shows.y),
+        };
         let moved = self.scroll_to(target, Some(&reveal_glide()));
 
         if moved {
@@ -1961,6 +2021,7 @@ impl ViewNode for ScrollView {
             shows_bars: ScrollIndicators::Automatic,
             anchor: UnitPoint::TOP_LEADING,
             snap_behavior: self.snap_behavior.clone(),
+            reveals: self.reveals,
             viewport: Rect::default(),
             drawn_viewport: Rect::default(),
             bar_ends: BarEnds::default(),
@@ -2150,6 +2211,7 @@ impl ViewNode for ScrollView {
             s.environment = context.environment().clone();
             s.parent_scroll = parent_scroll;
             s.snap_behavior = self.snap_behavior.clone();
+            s.reveals = self.reveals;
             s.on_phase_change = self.on_phase_change.clone();
             s.on_scroll_change = self.on_scroll_change.clone();
 
@@ -2747,6 +2809,12 @@ impl ScrollElement {
         let moved = state.scroll_to_item(place, range.axis, across, now, aim, glide);
 
         state.aimed_at = Some(key.clone());
+
+        // Once it was scrolled to, it is followed to where it goes as the sizes above it become known.
+        let to = match to {
+            ItemPlace::At(options) if moved => ItemPlace::At(options.if_hidden(false)),
+            _ => to,
+        };
 
         state.request = aim
             .after(!moved && range.is_measured)

@@ -112,6 +112,31 @@ impl EventDispatcher {
         redraw
     }
 
+    /// How many presses of its key one right after the other `event` belongs to.
+    pub(super) fn count_press(&mut self, event: &KeyEvent) -> u32 {
+        let last = self
+            .last_press
+            .as_ref()
+            .filter(|last| last.key == event.key);
+
+        if event.kind == KeyKind::Up || event.repeat {
+            return last.map_or(1, |last| last.count);
+        }
+
+        let time = frame_time();
+        let count = last
+            .filter(|last| (0.0..=CLICK_TIME).contains(&(time - last.time)))
+            .map_or(1, |last| last.count + 1);
+
+        self.last_press = Some(KeyPress {
+            key: event.key,
+            time,
+            count,
+        });
+
+        count
+    }
+
     pub(super) fn key_now(&mut self, event: &KeyEvent) -> bool {
         if event.kind == KeyKind::Down && event.key == Key::Escape && self.in_app_drag.is_some() {
             self.end_press();
@@ -261,10 +286,7 @@ impl EventDispatcher {
         // The dispatcher moved focus on its own.
         self.consumed = true;
 
-        let moved = self.focus.focus(Some(next), true, true);
-
-        // A view that takes focus is brought into sight by what scrolls it.
-        self.tree.reveal(next) | moved
+        self.focus.go_to(next, true)
     }
 
     pub(super) fn focus_edge(&mut self, first: bool) -> bool {
@@ -277,9 +299,7 @@ impl EventDispatcher {
 
         self.consumed = true;
 
-        let moved = self.focus.focus(Some(edge), true, true);
-
-        self.tree.reveal(edge) | moved
+        self.focus.go_to(edge, true)
     }
 
     pub(super) fn text_now(&mut self, event: &TextInputEvent) -> bool {

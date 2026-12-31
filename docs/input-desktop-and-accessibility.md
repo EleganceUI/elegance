@@ -2,7 +2,7 @@
 
 ## Pointer, Keyboard, Gestures & Keymaps
 
-- **Pointer & clicks:** `.on_click`, `.on_double_click`, `.on_activate`, `.on_hover_change`, `.hovered(binding)`, `.on_hover_position`, `.on_pointer_enter`, `.on_pointer_leave`, `.on_pointer` / `.on_pointer_capture`, `.on_scroll` / `.on_scroll_capture`, and `.pointer_style(...)`.
+- **Pointer & clicks:** `.on_click`, `.on_double_click`, `.on_press`, `.on_hover_change`, `.hovered(binding)`, `.on_hover_position`, `.on_pointer_enter`, `.on_pointer_leave`, `.on_pointer` / `.on_pointer_capture`, `.on_scroll` / `.on_scroll_capture`, and `.pointer_style(...)`.
 - **Keyboard & text:** `.on_key` / `.on_key_capture`, `.on_key_press`, `.on_text_input`, and declarative `Keymap` command routing (`.key_context(...)`, `.on_command(id, action)`, `.on_commands(...)`, supporting chorded `KeySequence` bindings).
 - **Gestures:** `.on_drag`, `.on_long_press`, `.on_magnify`, `.on_rotate`, `.on_two_finger_double_tap`, or custom `.recognize(...)` recognizers with priority control (`GesturePriority`).
 

@@ -2,6 +2,7 @@
 
 use crate::environment::EnvironmentValues;
 use crate::events::event_element::HoverDelayKey;
+use crate::events::handlers::{PressAction, PressHandler};
 use crate::events::{
     EventHandler, EventPhase, EventResult, FocusRole, GestureRecognizer, HoverDelay, KeyEvent,
     MagnifyEvent, PointerEvent, PointerKind, PointerStyle, RotateEvent, ScrollEvent,
@@ -28,6 +29,16 @@ pub struct EventBinding {
     pub(crate) filtered: bool,
     /// Where the element is: its hover delay is read there unless its handler has its own.
     pub(crate) environment: EnvironmentValues,
+}
+
+impl EventBinding {
+    /// What the handler runs when the view is pressed, where it is that of `on_press`.
+    pub(crate) fn press_action(&self) -> Option<PressAction> {
+        let handler = self.handler.try_borrow().ok()?;
+        let handler: &PressHandler = handler.as_any_handler()?.downcast_ref()?;
+
+        Some(handler.action.clone())
+    }
 }
 
 /// One element's handler, as it is now. While the view is disabled it hears hover, the end of a
@@ -115,6 +126,10 @@ impl EventTarget {
         }
     }
 
+    pub(crate) fn press_action(&self) -> Option<PressAction> {
+        self.binding.press_action()
+    }
+
     pub(crate) fn hover_ends_on_press(&self) -> bool {
         self.with(|handler| handler.hover_ends_on_press())
     }
@@ -190,6 +205,10 @@ impl EventTarget {
 
     pub fn text_input_area(&self) -> Option<(Rect, f32)> {
         self.with(|handler| handler.text_input_area())
+    }
+
+    pub(crate) fn caret(&self) -> Option<Rect> {
+        self.with(|handler| handler.caret())
     }
 
     pub fn accepts_text_input(&self) -> bool {
