@@ -6,7 +6,7 @@ use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::focus::FocusManager;
 use crate::events::focus_ring::Ring;
 use crate::events::target::{EventBinding, HandlerRef};
-use crate::events::{EventHandler, HoverDelay, contains};
+use crate::events::{EventHandler, HoverDelay, PressEvent, contains};
 use crate::ext::ModifierFn;
 use crate::graphics::paint::{DisplayList, corners_of};
 use crate::layout::Layout;
@@ -107,6 +107,21 @@ impl ElementKind for EventElement {
 
     fn event_binding(&self) -> Option<EventBinding> {
         Some(self.binding.clone())
+    }
+
+    fn accessibility_action(
+        &mut self,
+        action: &crate::accessibility::AccessibilityAction,
+    ) -> Option<Box<dyn FnOnce()>> {
+        if action.kind != crate::accessibility::AccessibilityActionKind::Click
+            || !self.binding.enabled
+        {
+            return None;
+        }
+
+        let press = self.binding.press_action()?;
+
+        Some(Box::new(move || press(&PressEvent::by_accessibility())))
     }
 
     fn drag_region_role(&self) -> crate::tree::DragRegionRole {

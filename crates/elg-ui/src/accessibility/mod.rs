@@ -191,6 +191,8 @@ pub(crate) struct RawAccess {
 /// What the tree knows of one element.
 pub(crate) struct Access {
     pub info: AccessibilityInfo,
+    /// It is what `on_press` made of the view inside it.
+    pub has_on_press: bool,
     pub spec: Option<ResolvedSpec>,
     pub children: Vec<ElementId>,
     pub frame: Rect,
@@ -333,7 +335,7 @@ impl Builder<'_> {
         mut pending: Pending,
         shift: elg_geometry::Point,
     ) {
-        let Some(access) = self.tree.access_of(element) else {
+        let Some(mut access) = self.tree.access_of(element) else {
             return;
         };
 
@@ -351,6 +353,26 @@ impl Builder<'_> {
 
         if access.info.hidden {
             return;
+        }
+
+        // What was said of the view before it was given `on_press` is said of it still.
+        while access.has_on_press
+            && let [only] = access.children[..]
+            && let Some(inside) = self.tree.access_of(only)
+            && inside.info.role == AccessRole::None
+            && !inside.info.hidden
+        {
+            if let Some(spec) = &inside.spec {
+                if spec.hidden {
+                    return;
+                }
+
+                pending.absorb(spec, false);
+            }
+
+            access.content_offset.x += inside.content_offset.x;
+            access.content_offset.y += inside.content_offset.y;
+            access.children = inside.children;
         }
 
         let child_shift = elg_geometry::Point::new(
@@ -420,11 +442,11 @@ impl Builder<'_> {
         if info.combine {
             // What is inside gives the name, and is not exposed itself.
             if info.label.is_empty() {
-                info.label = self.text_of(element, false);
+                info.label = self.text_of(&access.children, false);
             }
         } else {
             if info.covers && info.label.is_empty() {
-                info.label = self.text_of(element, true);
+                info.label = self.text_of(&access.children, true);
             }
 
             let from = self.out.nodes.len();
@@ -485,9 +507,9 @@ impl Builder<'_> {
         }
     }
 
-    /// The names of what is inside, in order, joined by spaces; `but_what_acts` without the controls among them,
+    /// The names of what is in `children`, in order, joined by spaces; `but_what_acts` without the controls among them,
     /// which are there themselves.
-    fn text_of(&self, element: ElementId, but_what_acts: bool) -> String {
+    fn text_of(&self, children: &[ElementId], but_what_acts: bool) -> String {
         let mut text = String::new();
 
         fn gather(tree: &TreeRef, element: ElementId, but_what_acts: bool, text: &mut String) {
@@ -533,10 +555,8 @@ impl Builder<'_> {
             }
         }
 
-        if let Some(access) = self.tree.access_of(element) {
-            for child in access.children {
-                gather(self.tree, child, but_what_acts, &mut text);
-            }
+        for child in children {
+            gather(self.tree, *child, but_what_acts, &mut text);
         }
 
         text

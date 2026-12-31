@@ -31,6 +31,16 @@ pub struct EventBinding {
     pub(crate) environment: EnvironmentValues,
 }
 
+impl EventBinding {
+    /// What the handler runs when the view is pressed, where it is that of `on_press`.
+    pub(crate) fn press_action(&self) -> Option<PressAction> {
+        let handler = self.handler.try_borrow().ok()?;
+        let handler: &PressHandler = handler.as_any_handler()?.downcast_ref()?;
+
+        Some(handler.action.clone())
+    }
+}
+
 /// One element's handler, as it is now. While the view is disabled it hears hover, the end of a
 /// press, scrolling and the loss of focus, and nothing else: its presses go on to the handlers
 /// outside it.
@@ -116,13 +126,8 @@ impl EventTarget {
         }
     }
 
-    /// What it runs when the view is pressed, where it is the handler of `on_press`.
     pub(crate) fn press_action(&self) -> Option<PressAction> {
-        self.with(|handler| {
-            let handler: &PressHandler = handler.as_any_handler()?.downcast_ref()?;
-
-            Some(handler.action.clone())
-        })
+        self.binding.press_action()
     }
 
     pub(crate) fn hover_ends_on_press(&self) -> bool {

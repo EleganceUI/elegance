@@ -940,9 +940,23 @@ impl TreeRef {
     /// Clones `AccessibilitySpec` out of the tree borrow before resolving app `Prop` closures.
     pub(crate) fn access_of(&self, id: ElementId) -> Option<crate::accessibility::Access> {
         let raw = self.borrow().raw_access_of(id)?;
+        let mut info = raw.info;
+        let pressed = self
+            .event_target(id)
+            .filter(|target| target.press_action().is_some());
+
+        // A view with `on_press` is a button of its own making, which can hold others.
+        if let Some(target) = &pressed {
+            info.role = crate::accessibility::AccessRole::Button;
+            info.covers = true;
+            info.disabled = !target.enabled();
+            info.can_click = target.enabled();
+            info.can_focus = target.enabled();
+        }
 
         Some(crate::accessibility::Access {
-            info: raw.info,
+            info,
+            has_on_press: pressed.is_some(),
             spec: raw.spec.map(|spec| spec.resolve()),
             children: raw.children,
             frame: raw.frame,

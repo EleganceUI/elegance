@@ -199,6 +199,48 @@ fn a_view_with_an_action_of_its_own_is_clicked_by_it_unless_it_is_disabled() {
 }
 
 #[test]
+fn a_view_with_on_press_is_a_button_with_the_controls_inside_it() {
+    let heard = Rc::new(Cell::new(None));
+    let hears = heard.clone();
+    let off = State::new(false);
+    let mut window = Window::fill(
+        VStack::new()
+            .child(Text::new("Trip"))
+            .child(Text::new("3 photos"))
+            .child(Button::new("Share", || {}))
+            .accessibility_hint("Opens it")
+            .on_press(move |press| hears.set(Some(press.source)))
+            .disabled(off),
+    );
+    let tree = tree_of(&window);
+    let buttons = nodes_with(&tree, AccessRole::Button);
+    let [share, card] = buttons[..] else {
+        panic!("{} buttons", buttons.len());
+    };
+
+    // The hint was given before `on_press`, and is one of the button still.
+    assert_eq!(card.info.label, "Trip 3 photos");
+    assert_eq!(card.info.hint, "Opens it");
+    assert_eq!(card.children, [share.id]);
+
+    assert!(ask(&window, &tree, card, AccessibilityActionKind::Click));
+    assert_eq!(heard.take(), Some(PressSource::Accessibility));
+
+    assert!(ask(&window, &tree, card, AccessibilityActionKind::Focus));
+    assert_eq!(tree_of(&window).focus, card.id);
+
+    off.set(true);
+    window.frame();
+
+    let tree = tree_of(&window);
+    let card = nodes_with(&tree, AccessRole::Button)[0];
+
+    assert!(card.info.disabled);
+    assert!(!ask(&window, &tree, card, AccessibilityActionKind::Click));
+    assert_eq!(heard.get(), None);
+}
+
+#[test]
 fn sliders_steppers_and_progress_have_numbers_and_take_adjustments() {
     let level = State::new(5.0_f32);
     let count = State::new(2);

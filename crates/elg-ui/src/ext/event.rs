@@ -173,10 +173,11 @@ pub trait EventExt<Out = Self>: Sized {
         self.on_click_with(action, |options| options.count(2))
     }
 
-    /// Runs `action` when the view is pressed: with a click, or with Space or Enter while it has focus. It is told which it
-    /// was, with which modifiers, and how many presses came one right after the other.
+    /// Runs `action` when the view is pressed: with a click, with Space or Enter while it has focus, or by a screen reader,
+    /// for which the view is a button named by the text inside. It is told which it was, with which modifiers, and how many
+    /// presses came one right after the other.
     ///
-    /// On a control, such as a button, it runs after what the control does itself, also when a screen reader pressed it.
+    /// On a control, such as a button, it runs after what the control does itself.
     ///
     /// ```ignore
     /// // Two quick presses do not also answer what the first one asked.
