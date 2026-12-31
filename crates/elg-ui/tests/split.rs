@@ -9,8 +9,8 @@ use elg_platform::PointerButton;
 use elg_reactive::{Binding, State};
 use elg_render::display::{Clip, Command};
 use elg_ui::{
-    EventExt, HSplitView, If, IntoView, LayoutExt, Length, Placement, PointerKind,
-    SplitViewOptions, StyleExt, Text, VSplitView, View,
+    EventExt, HSplitView, If, IntoView, LayoutExt, Length, LifecycleExt, Placement, PointerKind,
+    SplitViewOptions, StyleExt, Text, TextField, VSplitView, View,
 };
 
 fn near(a: f32, b: f32) -> bool {
@@ -1205,4 +1205,53 @@ fn a_closed_pane_is_excluded_from_hit_testing_and_accessibility() {
     assert!(!names(&window).iter().any(|l| l == "HiddenPane"));
     assert!(names(&window).iter().any(|l| l == "VisiblePane"));
     assert_eq!(widths(&window), [401.0]);
+}
+
+#[test]
+fn what_is_in_a_pane_that_opens_can_have_focus_at_once() {
+    // The field is there all the time and is asked for as the pane opens, or is made then and asks for itself.
+    for is_made_anew in [false, true] {
+        let shown = State::new(false);
+        let writes = State::new(false);
+        let name = State::new(String::new());
+        let field = TextField::new("Name", name)
+            .into_view()
+            .focused(writes.binding());
+        let content = if is_made_anew {
+            If::new(shown, field.on_appear(move || writes.set(true))).into_view()
+        } else {
+            field
+        };
+        let mut window = Window::sized(
+            HSplitView::new()
+                .pane(side("Work"))
+                .pane(
+                    content
+                        .frame_with(|o| o.width(Length::Fill).height(Length::Fill))
+                        .pane_visible(shown),
+                )
+                .into_view()
+                .frame(401.0, 100.0),
+            401.0,
+            100.0,
+        );
+
+        window.settle(4);
+        shown.set(true);
+
+        if !is_made_anew {
+            writes.set(true);
+        }
+
+        window.settle(4);
+        window.type_text("Ada");
+        assert_eq!(name.get(), "Ada", "made anew: {is_made_anew}");
+
+        // It leaves with the pane, as before.
+        shown.set(false);
+        window.settle(4);
+        assert_eq!(window.focus.focused(), None);
+        window.type_text("!");
+        assert_eq!(name.get(), "Ada", "made anew: {is_made_anew}");
+    }
 }

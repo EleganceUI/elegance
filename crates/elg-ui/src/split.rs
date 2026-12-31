@@ -1225,17 +1225,20 @@ impl ElementKind for SplitElement {
     }
 
     fn active_children(&self, children: &[ElementId]) -> Vec<ElementId> {
+        // What the bindings say now, and not what the last layout read: a view in a pane that opens can
+        // ask for focus before the pane has its place.
         let state = self.shared.borrow();
 
-        if state.hidden.is_empty() {
-            children.to_vec()
-        } else {
-            children
-                .iter()
-                .copied()
-                .filter(|child| !state.hidden.contains(child))
-                .collect()
-        }
+        children
+            .iter()
+            .copied()
+            .filter(|child| {
+                state
+                    .closable
+                    .get(child)
+                    .is_none_or(|visible| untrack(|| read_visible(*visible)))
+            })
+            .collect()
     }
 
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, offered: ProposedSize) -> Size {
