@@ -843,6 +843,38 @@ fn a_row_that_is_not_made_yet_goes_to_the_middle_and_the_end_of_the_view() {
 }
 
 #[test]
+fn a_row_that_is_gone_to_only_where_it_is_hidden_is_followed_as_the_rows_above_it_are_measured() {
+    let height = |item: i32| 12.0 + ((item * 37) % 11) as f32 * 31.0;
+    let place = |key: i32, if_hidden: bool| {
+        let position = ScrollPosition::new();
+        let mut window = Window::sized(
+            ScrollView::new(
+                LazyVStack::new(ForEach::new(
+                    (0..500).collect::<Vec<i32>>(),
+                    |item| *item,
+                    move |item| square().frame(20.0, height(*item)),
+                ))
+                .spacing(0.0),
+            )
+            .position(position.clone()),
+            20.0,
+            400.0,
+        );
+
+        settle(&mut window);
+        position.scroll_to_with(key, |o| {
+            o.align(ScrollAlignment::Center).if_hidden(if_hidden)
+        });
+        settle(&mut window);
+
+        scrolled(&window).y
+    };
+
+    assert!(near(place(15, true), place(15, false)));
+    assert_eq!(place(0, true), 0.0);
+}
+
+#[test]
 fn a_row_that_is_longer_than_was_estimated_is_brought_into_sight_before_the_list_is_built() {
     // The estimate is 44: by that the row would be in sight.
     let position = ScrollPosition::new();
