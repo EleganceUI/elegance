@@ -600,7 +600,7 @@ fn stacked_layouts_preserve_parent_state_and_scroll_while_swapping_slot_and_afte
         .borrow()
         .as_ref()
         .unwrap()
-        .scroll_to_offset(Point::new(0.0, 120.0), false);
+        .scroll_to_offset(Point::new(0.0, 120.0));
     host.frame();
 
     let nav = captured_nav.borrow().clone().unwrap();

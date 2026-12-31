@@ -571,7 +571,7 @@ impl Model {
     pub fn select(&self, id: Option<ElementId>) {
         self.selected.set(id);
         self.breadcrumb_scroll
-            .scroll_to_offset(Point::new(f32::INFINITY, 0.0), false);
+            .scroll_to_offset(Point::new(f32::INFINITY, 0.0));
         self.redraw_target();
     }
 

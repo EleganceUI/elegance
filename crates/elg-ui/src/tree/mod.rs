@@ -1211,32 +1211,6 @@ impl TreeRef {
         self.borrow_mut().pending_syncs.push(id);
     }
 
-    /// The first list inside `root`, `root` included, that has the item `key`: it, which way it
-    /// goes, and how far along that is the item, as far as it is known.
-    pub(crate) fn item_offset(
-        &self,
-        root: ElementId,
-        key: &crate::view::foreach::ItemKey,
-    ) -> Option<(ElementId, elg_geometry::Axis, f32)> {
-        let mut pending = vec![root];
-
-        while let Some(id) = pending.pop() {
-            let found = self
-                .borrow()
-                .get(id)
-                .and_then(|content| content.kind.as_ref())
-                .and_then(|kind| kind.item_range(key));
-
-            if let Some(range) = found {
-                return Some((id, range.axis, range.start));
-            }
-
-            pending.extend(self.children(id));
-        }
-
-        None
-    }
-
     /// What is done for `id` when it asks to be synced: it makes and ends its children, which a layout
     /// that has the tree cannot do.
     pub(crate) fn register_sync(&self, id: ElementId, sync: Rc<dyn Fn()>) {

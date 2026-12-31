@@ -1,7 +1,7 @@
 //! Values that move toward a target over time, and the trigger for implicit animations.
 
 use crate::{Animation, frame_time};
-use elg_geometry::{Point, Rect, Size, Transform2D};
+use elg_geometry::{CornerRadii, Point, Rect, Size, Transform2D};
 use elg_reactive::current_update;
 use std::cell::Cell;
 use std::ops::AddAssign;
@@ -47,6 +47,17 @@ impl Interpolate for Rect {
             self.width.interpolate(&to.width, t),
             self.height.interpolate(&to.height, t),
         )
+    }
+}
+
+impl Interpolate for CornerRadii {
+    fn interpolate(&self, to: &Self, t: f64) -> Self {
+        CornerRadii {
+            top_left: self.top_left.interpolate(&to.top_left, t),
+            top_right: self.top_right.interpolate(&to.top_right, t),
+            bottom_right: self.bottom_right.interpolate(&to.bottom_right, t),
+            bottom_left: self.bottom_left.interpolate(&to.bottom_left, t),
+        }
     }
 }
 
@@ -101,6 +112,32 @@ impl<T: Interpolate> Animated<T> {
         }
     }
 
+    /// Moves on to `value` instead, for a target that is known better on the way: a value that is moving
+    /// goes on from where it is and arrives when it would have, and one at rest is there at once. A spring that
+    /// is about to pass its target starts again from where it is, and passes `value` by no more than it would have.
+    pub fn retarget(&mut self, value: T) {
+        let elapsed = frame_time() - self.start;
+        let (left, farthest) = match &self.animation {
+            Some(animation) if !animation.finished(elapsed) => (
+                1.0 - animation.progress(elapsed),
+                animation.farthest_after(elapsed),
+            ),
+            _ => return self.set(value, None),
+        };
+        let current = self.current();
+
+        // What is left of the way is stretched to the one to `value`, and how far it goes past the target with it.
+        if left.abs() < 0.01 || farthest > left.abs() + 1e-6 {
+            self.from = current;
+            self.start = frame_time();
+        } else {
+            // The start from which it would be here now on its way to `value`.
+            self.from = current.interpolate(&value, 1.0 - 1.0 / left);
+        }
+
+        self.to = value;
+    }
+
     /// The value at the current frame time.
     pub fn current(&self) -> T {
         match &self.animation {
@@ -121,6 +158,14 @@ impl<T: Interpolate> Animated<T> {
         self.animation
             .as_ref()
             .is_some_and(|animation| !animation.finished(frame_time() - self.start))
+    }
+}
+
+impl Animated<Rect> {
+    /// Moves the start and the target by `x` and `y`, for what is laid out elsewhere and is to be seen where it was.
+    pub fn translate(&mut self, x: f32, y: f32) {
+        self.from = self.from.translated(x, y);
+        self.to = self.to.translated(x, y);
     }
 }
 

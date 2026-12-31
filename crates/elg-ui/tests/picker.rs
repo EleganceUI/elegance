@@ -4,6 +4,7 @@
 mod common;
 
 use common::Window;
+use elg_animation::{Animation, with_animation};
 use elg_geometry::{Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::Key;
@@ -75,7 +76,7 @@ fn the_segments_share_the_width_in_a_rounded_track_as_in_the_golden_dump() {
     let window = window(&selection);
     let shown = rects(&window);
 
-    assert_eq!(shown.len(), 4);
+    assert_eq!(shown.len(), 5);
 
     // The track: the width offered, padding 2 and a segment high, the outline colour.
     assert_eq!(shown[0].rect, Rect::new(0.0, 0.0, 200.0, 31.706));
@@ -83,21 +84,39 @@ fn the_segments_share_the_width_in_a_rounded_track_as_in_the_golden_dump() {
     assert!(close(fill(&shown[0]), role(ThemeColor::Outline)));
 
     // Three of 64, with 2 between: (200 - 2 * 2 - 2 * 2) / 3.
-    for (rect, x) in shown[1..].iter().zip([2.0, 68.0, 134.0]) {
+    for (rect, x) in shown[2..].iter().zip([2.0, 68.0, 134.0]) {
         assert_eq!(rect.rect, Rect::new(x, 2.0, 64.0, 27.706));
         assert!(near(rect.radii.top_left, 6.0));
     }
+
+    // The plate of the chosen one is behind them.
+    assert_eq!(shown[1].rect, shown[3].rect);
+    assert!(near(shown[1].radii.top_left, 6.0));
+}
+
+/// Which segment the raised plate is behind, if there is one.
+fn raised(window: &Window) -> Option<usize> {
+    let shown = rects(window);
+    let plate = shown
+        .iter()
+        .position(|rect| close(fill(rect), role(ThemeColor::SurfaceRaised)))?;
+
+    shown[plate + 1..]
+        .iter()
+        .position(|segment| segment.rect == shown[plate].rect)
 }
 
 #[test]
 fn the_chosen_segment_is_raised_and_its_label_primary_the_others_clear_and_secondary() {
     let selection = State::new(1);
     let window = window(&selection);
-    let shown = rects(&window);
 
-    assert_eq!(fill(&shown[1]), Color::CLEAR);
-    assert!(close(fill(&shown[2]), role(ThemeColor::SurfaceRaised)));
-    assert_eq!(fill(&shown[3]), Color::CLEAR);
+    assert_eq!(raised(&window), Some(1));
+    assert!(
+        rects(&window)[2..]
+            .iter()
+            .all(|rect| fill(rect) == Color::CLEAR)
+    );
 
     let labels = glyphs(&window);
 
@@ -121,11 +140,10 @@ fn the_chosen_segment_is_raised_and_its_label_primary_the_others_clear_and_secon
 fn a_value_that_matches_no_option_raises_none_and_the_first_of_equal_options_wins() {
     let none = State::new(7);
 
-    assert!(
-        rects(&window(&none))[1..]
-            .iter()
-            .all(|rect| fill(rect) == Color::CLEAR)
-    );
+    let no_plate = rects(&window(&none));
+
+    assert_eq!(no_plate.len(), 4);
+    assert!(no_plate[1..].iter().all(|rect| fill(rect) == Color::CLEAR));
 
     let twice = State::new(1);
     let window = Window::sized(
@@ -133,10 +151,8 @@ fn a_value_that_matches_no_option_raises_none_and_the_first_of_equal_options_win
         200.0,
         60.0,
     );
-    let shown = rects(&window);
 
-    assert!(close(fill(&shown[1]), role(ThemeColor::SurfaceRaised)));
-    assert_eq!(fill(&shown[2]), Color::CLEAR);
+    assert_eq!(raised(&window), Some(0));
 }
 
 #[test]
@@ -147,12 +163,9 @@ fn a_click_chooses_the_option_and_what_follows_the_value_shows_it() {
     window.click(20.0, 14.0);
     assert_eq!(selection.get(), 0);
 
-    window.frame();
+    window.step();
 
-    let shown = rects(&window);
-
-    assert!(close(fill(&shown[1]), role(ThemeColor::SurfaceRaised)));
-    assert_eq!(fill(&shown[2]), Color::CLEAR);
+    assert_eq!(raised(&window), Some(0));
 
     // The segment that is chosen can be chosen again.
     window.click(20.0, 14.0);
@@ -197,12 +210,12 @@ fn a_pressed_segment_is_the_outline_at_half_and_a_hovered_label_is_primary() {
         glyphs(&window)[0].solid_color().unwrap(),
         role(ThemeColor::Primary)
     ));
-    assert_eq!(fill(&rects(&window)[1]), Color::CLEAR);
+    assert_eq!(fill(&rects(&window)[2]), Color::CLEAR);
 
     window.down(20.0, 14.0);
     window.frame();
 
-    let pressed = fill(&rects(&window)[1]);
+    let pressed = fill(&rects(&window)[2]);
     let outline = role(ThemeColor::Outline);
 
     assert!(
@@ -230,10 +243,29 @@ fn a_disabled_picker_chooses_nothing_and_shows_every_label_tertiary_with_the_cho
             .iter()
             .all(|label| close(label.solid_color().unwrap(), role(ThemeColor::Tertiary)))
     );
-    assert!(close(
-        fill(&rects(&window)[2]),
-        role(ThemeColor::SurfaceRaised)
-    ));
+    assert_eq!(raised(&window), Some(1));
+}
+
+#[test]
+fn the_plate_glides_to_the_option_that_is_chosen_in_an_animation() {
+    let selection = State::new(0);
+    let mut window = window(&selection);
+    let plate = |window: &Window| rects(window)[1].rect.x;
+
+    window.set_time(0.0);
+    assert_eq!(plate(&window), 2.0);
+
+    with_animation(Animation::linear(1.0), || selection.set(2));
+
+    for (time, x) in [(0.0, 2.0), (0.5, 68.0), (1.0, 134.0)] {
+        window.set_time(time);
+        assert!(near(plate(&window), x), "{} at {time}", plate(&window));
+    }
+
+    // With no animation it is there.
+    selection.set(1);
+    window.step();
+    assert_eq!(plate(&window), 68.0);
 }
 
 #[test]
@@ -337,7 +369,7 @@ fn the_segmented_style_can_be_set_by_name() {
         60.0,
     );
 
-    assert_eq!(rects(&window).len(), 4);
+    assert_eq!(rects(&window).len(), 5);
 }
 
 #[test]
@@ -348,11 +380,8 @@ fn of_options_with_equal_values_only_the_first_segment_is_raised() {
         200.0,
         60.0,
     );
-    let shown = rects(&window);
 
-    assert!(close(fill(&shown[1]), role(ThemeColor::SurfaceRaised)));
-    assert_eq!(fill(&shown[2]), Color::CLEAR);
-    assert_eq!(fill(&shown[3]), Color::CLEAR);
+    assert_eq!(raised(&window), Some(0));
 }
 
 #[test]

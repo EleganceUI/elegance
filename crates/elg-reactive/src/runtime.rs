@@ -565,6 +565,10 @@ impl Runtime {
         self.transaction.replace(transaction)
     }
 
+    pub(crate) fn open_transaction(&self) -> Option<Transaction> {
+        self.transaction.borrow().clone()
+    }
+
     pub(crate) fn end_transaction(&self, previous: Option<Transaction>) {
         let _old = self.transaction.replace(previous);
     }

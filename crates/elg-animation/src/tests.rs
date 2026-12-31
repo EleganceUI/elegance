@@ -140,3 +140,93 @@ fn the_layout_animation_is_scoped() {
     }
     assert!(layout_animation().is_none());
 }
+
+#[test]
+fn a_value_goes_on_to_another_target_without_a_jump_and_arrives_when_it_would_have() {
+    set_frame_time(0.0);
+
+    let mut value = Animated::new(0.0_f32);
+
+    value.set(100.0, Some(&Animation::linear(1.0)));
+    set_frame_time(0.5);
+    value.retarget(200.0);
+    assert!(near(value.current(), 50.0));
+    set_frame_time(0.75);
+    assert!(near(value.current(), 125.0));
+    set_frame_time(1.0);
+    assert!(near(value.current(), 200.0));
+    assert!(!value.animating());
+
+    // At rest it is there at once.
+    value.retarget(10.0);
+    assert!(near(value.current(), 10.0));
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_spring_that_is_as_good_as_there_goes_on_to_another_target_without_a_jump() {
+    set_frame_time(0.0);
+
+    let animation = Animation::spring(0.5, 0.5);
+    let mut time = 0.0;
+
+    // Where it passes the target for the first time.
+    while animation.progress(time) < 1.0 {
+        time += 0.001;
+    }
+
+    for at in [time - 0.002, time, time + 0.002, time + 0.05] {
+        let mut value = Animated::new(0.0_f32);
+
+        set_frame_time(0.0);
+        value.set(100.0, Some(&animation));
+        set_frame_time(at);
+
+        let before = value.current();
+
+        value.retarget(120.0);
+        assert!((value.current() - before).abs() < 0.01, "at {at}");
+        set_frame_time(at + 100.0);
+        assert!(near(value.current(), 120.0));
+    }
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_spring_that_goes_on_to_another_target_gets_no_farther_from_it_than_it_was() {
+    for animation in [
+        Animation::spring(0.5, 0.5),
+        Animation::spring(0.5, 0.2),
+        Animation::smooth(0.5),
+        Animation::linear(0.5),
+    ] {
+        for (step, to) in (0..60).flat_map(|step| [(step, 120.0), (step, 90.0)]) {
+            let at = f64::from(step) / 50.0;
+            let mut value = Animated::new(0.0_f32);
+
+            set_frame_time(0.0);
+            value.set(100.0, Some(&animation));
+            set_frame_time(at);
+
+            let away = (value.current() - to).abs();
+            let was_moving = value.animating();
+
+            value.retarget(to);
+
+            for frame in 1..240 {
+                set_frame_time(at + f64::from(frame) / 120.0);
+
+                let now = (value.current() - to).abs();
+
+                // The peak of a spring can be between two of the places that are looked at.
+                assert!(
+                    !was_moving || now <= away * 1.1 + 0.05,
+                    "{animation:?} to {to} at {at}: {now} away {frame} frames after it was {away}"
+                );
+            }
+        }
+    }
+
+    set_frame_time(0.0);
+}

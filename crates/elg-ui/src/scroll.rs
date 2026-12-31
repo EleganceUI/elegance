@@ -18,7 +18,8 @@ use crate::tree::{Change, ElementId, ElementKind, ItemRange, TreeRef, WeakTreeRe
 use crate::view::foreach::{IntoItemKey, ItemKey};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{
-    Animated, Animation, ScrollMotion, VelocityTracker, frame_time, rubber_band, unrubber_band,
+    Animated, Animation, ScrollMotion, VelocityTracker, enclosing_animation, frame_time,
+    layout_animation, rubber_band, unrubber_band,
 };
 use elg_geometry::{Axis, CornerRadii, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
@@ -154,31 +155,55 @@ impl std::fmt::Debug for ScrollSnapBehavior {
 /// What a scroll position was asked to do.
 #[derive(Debug, Clone, PartialEq)]
 enum Request {
-    Top {
-        animated: bool,
-    },
-    End {
-        animated: bool,
-    },
-    Offset {
-        offset: Point,
-        animated: bool,
-    },
-    /// The item of a list with this key to the top, or only into sight. That of a lazy list is aimed at again for a few
-    /// layouts, as the sizes of the items above it become known.
+    Top,
+    End,
+    Offset(Point),
+    /// The item of a list with this key to the top, or only into sight.
     Item {
         key: ItemKey,
         to: ItemPlace,
-        settle: u32,
+        aim: Aim,
     },
 }
 
 /// Where in the view an item is scrolled to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum ItemPlace {
     Top,
+    /// Where the view starts this far past the start of the item.
+    Past(f32),
     /// Where it is in sight with the least scrolling.
     InSight,
+}
+
+/// How far the scroll view is with aiming at an item of a lazy list, which moves as the sizes of the items above it
+/// become known: it is aimed at in each layout until two in a row have left it where it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Aim {
+    /// It was aimed at before: a glide goes on to where the item is now.
+    is_under_way: bool,
+    is_still: bool,
+    /// For how many more layouts an item that keeps moving is followed.
+    layouts_left: u32,
+}
+
+impl Aim {
+    const START: Self = Self {
+        is_under_way: false,
+        is_still: false,
+        layouts_left: 16,
+    };
+
+    /// The aim after a layout which left the item where it was, or did not; none once the view is there.
+    fn after(self, is_still: bool) -> Option<Self> {
+        let layouts_left = self.layouts_left.saturating_sub(1);
+
+        (layouts_left > 0 && !(is_still && self.is_still)).then_some(Self {
+            is_under_way: true,
+            is_still,
+            layouts_left,
+        })
+    }
 }
 
 /// What a lazy list or pinned section header asks of the scroll view around it.
@@ -190,6 +215,9 @@ pub(crate) trait ScrollInfo {
     /// animated or overscrolled offset), in the space that the content is laid out in.
     fn drawn_visible_rect(&self) -> Rect;
 
+    /// The same while the view glides to elsewhere.
+    fn passes(&self) -> Option<Rect>;
+
     /// Has the list `id` laid out again whenever what shows changes.
     fn watch(&self, id: ElementId);
 
@@ -198,8 +226,19 @@ pub(crate) trait ScrollInfo {
 
     /// Moves what shows by `delta` along `axis`, so that a view whose items above it changed size
     /// stays where it is. Returns by how much it did, which is 0 where it does not, and less where the offset was cut in
-    /// this arrangement: the content got shorter, for the same reason that the items moved up.
-    fn anchor_shift(&self, axis: Axis, delta: f32) -> f32;
+    /// this arrangement: the content got shorter, for the same reason that the items moved up. What shows of a view that is
+    /// gliding from further off moves by `passed`, where other items are than where the view is heading.
+    fn anchor_shift(&self, axis: Axis, delta: f32, passed: Option<f32>) -> f32;
+
+    /// Glides no further than it takes for the item `key` of a lazy list inside to be in sight, whether it is made or not.
+    fn reveal_item(&self, key: &ItemKey);
+
+    /// The item that the view was moved to in this arrangement, by the sizes that are known.
+    fn aimed_at(&self) -> Option<ItemKey>;
+
+    /// Says that `list` has `row` where the view starts, along `axis`, and how far the start of the view is past that
+    /// of the row; none where no row of the list is there.
+    fn starts_in(&self, list: ElementId, axis: Axis, row: Option<(ItemKey, f32)>);
 
     /// Whether this scroll view (or an ancestor) can scroll along `axis`.
     fn can_scroll_axis(&self, axis: Axis) -> bool;
@@ -244,6 +283,16 @@ impl ScrollInfo for RefCell<ScrollState> {
         )
     }
 
+    fn passes(&self) -> Option<Rect> {
+        let glides = {
+            let state = self.borrow();
+
+            state.overscroll.is_none() && (state.offset_x.animating() || state.offset_y.animating())
+        };
+
+        glides.then(|| self.drawn_visible_rect())
+    }
+
     fn watch(&self, id: ElementId) {
         let mut state = self.borrow_mut();
 
@@ -256,60 +305,118 @@ impl ScrollInfo for RefCell<ScrollState> {
         self.borrow_mut().lists.retain(|list| *list != id);
     }
 
-    fn anchor_shift(&self, axis: Axis, delta: f32) -> f32 {
+    fn anchor_shift(&self, axis: Axis, delta: f32, passed: Option<f32>) -> f32 {
         let mut state = self.borrow_mut();
-        let current = if axis == Axis::Vertical {
+        let is_vertical = axis == Axis::Vertical;
+        let current = if is_vertical {
             state.target.y
         } else {
             state.target.x
         };
-
         // At the start, items put before the first one come into view and do not push it down.
-        if !state.scrolls(axis) || current <= 0.5 {
-            return 0.0;
-        }
-
-        if axis == Axis::Vertical {
+        let stays = !state.scrolls(axis)
+            || current <= 0.5
             // Following the end instead.
-            if state.sticks_to_end && state.pinned {
-                return 0.0;
-            }
-
-            // It was cut by some of that already. What a finger or a motion holds was not.
-            let cut = state.cut.y.min(-delta).max(0.0);
-            let moved = delta + cut;
-
-            state.cut.y -= cut;
-            state.target.y += moved;
-            state.offset_y.shift(moved);
-            state.raw_touch_offset.y += delta;
-            state.motion_y.shift(delta);
-
-            if let Some(overscroll) = &mut state.overscroll {
-                overscroll.y += delta;
-            }
-
-            state.tell_offset();
-
-            moved
+            || is_vertical && state.sticks_to_end && state.pinned;
+        let state = &mut *state;
+        let (cut, target, offset, raw_touch_offset, motion, overscroll) = if is_vertical {
+            (
+                &mut state.cut.y,
+                &mut state.target.y,
+                &mut state.offset_y,
+                &mut state.raw_touch_offset.y,
+                &mut state.motion_y,
+                state
+                    .overscroll
+                    .as_mut()
+                    .map(|overscroll| &mut overscroll.y),
+            )
+        } else {
+            (
+                &mut state.cut.x,
+                &mut state.target.x,
+                &mut state.offset_x,
+                &mut state.raw_touch_offset.x,
+                &mut state.motion_x,
+                state
+                    .overscroll
+                    .as_mut()
+                    .map(|overscroll| &mut overscroll.x),
+            )
+        };
+        let moved = if stays {
+            0.0
         } else {
             // It was cut by some of that already. What a finger or a motion holds was not.
-            let cut = state.cut.x.min(-delta).max(0.0);
-            let moved = delta + cut;
+            let was_cut = cut.min(-delta).max(0.0);
 
-            state.cut.x -= cut;
-            state.target.x += moved;
-            state.offset_x.shift(moved);
-            state.raw_touch_offset.x += delta;
-            state.motion_x.shift(delta);
+            *cut -= was_cut;
+            *raw_touch_offset += delta;
+            motion.shift(delta);
 
-            if let Some(overscroll) = &mut state.overscroll {
-                overscroll.x += delta;
+            if let Some(overscroll) = overscroll {
+                *overscroll += delta;
             }
 
-            state.tell_offset();
+            delta + was_cut
+        };
 
-            moved
+        *target += moved;
+
+        match passed {
+            Some(passed) => {
+                offset.shift(passed);
+                offset.retarget(*target);
+            }
+            None => offset.shift(moved),
+        }
+
+        state.tell_offset();
+
+        moved
+    }
+
+    fn reveal_item(&self, key: &ItemKey) {
+        let (tree, id) = {
+            let mut state = self.borrow_mut();
+
+            state.request = Some(Request::Item {
+                key: key.clone(),
+                to: ItemPlace::InSight,
+                aim: Aim::START,
+            });
+            state.glide = Some(Rc::new(reveal_glide()));
+
+            (state.tree.as_ref().and_then(WeakTreeRef::upgrade), state.id)
+        };
+
+        if let (Some(tree), Some(id)) = (tree, id) {
+            tree.invalidate_layout(id);
+        }
+    }
+
+    fn aimed_at(&self) -> Option<ItemKey> {
+        self.borrow().aimed_at.clone()
+    }
+
+    fn starts_in(&self, list: ElementId, axis: Axis, row: Option<(ItemKey, f32)>) {
+        let state = self.borrow();
+
+        // The rows along the axis that it scrolls first are those to come back to.
+        if axis != state.main_axis() {
+            return;
+        }
+
+        let Some(position) = &state.position else {
+            return;
+        };
+        let place = &mut position.target.borrow_mut().place;
+
+        match row {
+            Some((key, past)) => place.row = Some(RowAtStart { list, key, past }),
+            None => {
+                place.row.take_if(|row| row.list == list);
+            }
         }
     }
 
@@ -331,6 +438,17 @@ impl ScrollInfo for RefCell<ScrollState> {
 
 /// Scrolls a scroll view from code, and says where it is: make one, give it to the scroll view, and call
 /// it from event handlers. Copies are of the same scroll view.
+///
+/// The view jumps to where it is asked to go, and glides there where it is asked within
+/// [`with_animation`](elg_animation::with_animation), or where an [`animation`](crate::AnimationExt::animation) around
+/// it runs:
+///
+/// ```ignore
+/// with_animation(Animation::smooth(0.45), || scroll.scroll_to_end());
+/// ```
+///
+/// A position that a scroll view had before gives its place to the next view that has it: of a lazy list, that is the row
+/// that was at the start of the view. So a view that is made again, as when a tab is shown again, goes on where it was.
 #[derive(Clone, Default)]
 pub struct ScrollPosition {
     target: Rc<RefCell<Target>>,
@@ -339,6 +457,10 @@ pub struct ScrollPosition {
 struct Target {
     state: Option<Weak<RefCell<ScrollState>>>,
     request: Option<Request>,
+    /// The animation that the request was made in.
+    glide: Option<Rc<Animation>>,
+    /// Where the view was, for the next one that has the position to go on there.
+    place: Place,
     /// Where the scroll view is heading, for what reads it.
     offset: State<Point>,
     /// Current drawn offset, including mid-glide position and rubber-band overscroll.
@@ -349,11 +471,32 @@ struct Target {
     velocity: State<Point>,
 }
 
+/// Where a scroll view is, beside its offset.
+#[derive(Default)]
+struct Place {
+    /// A view had the position, and was laid out.
+    is_known: bool,
+    /// It was scrolled to the end.
+    is_at_end: bool,
+    row: Option<RowAtStart>,
+}
+
+/// The row of a lazy list that a scroll view starts in. The offset alone does not find it again: a list that is made
+/// anew estimates how long the rows above it are.
+struct RowAtStart {
+    list: ElementId,
+    key: ItemKey,
+    /// How far the start of the view is past that of the row.
+    past: f32,
+}
+
 impl Default for Target {
     fn default() -> Self {
         Self {
             state: None,
             request: None,
+            glide: None,
+            place: Place::default(),
             // These last as long as the position, which a scope need not own.
             offset: without_scope(|| State::new(Point::default())),
             visual_offset: without_scope(|| State::new(Point::default())),
@@ -379,11 +522,11 @@ impl ScrollPosition {
 
     /// Scrolls to the top, keeping the horizontal offset. It is done in the next layout of the scroll
     /// view; before it is built, in its first.
-    pub fn scroll_to_top(&self, animated: bool) {
-        self.ask(Request::Top { animated });
+    pub fn scroll_to_top(&self) {
+        self.ask(Request::Top);
     }
 
-    /// Scrolls the item of a list inside it, which has this key, to the top, without gliding: of a lazy list, or of a
+    /// Scrolls the item of a list inside it, which has this key, to the top: of a lazy list, or of a
     /// [`ForEach`](crate::ForEach) in any other view. Nothing happens if no list inside has the key. A view that scrolls
     /// both ways goes across no further than it takes for an item of a [`ForEach`](crate::ForEach) to be in sight, and
     /// stays where it is for one of a lazy list.
@@ -391,9 +534,8 @@ impl ScrollPosition {
         self.ask_for_item(key, ItemPlace::Top);
     }
 
-    /// Scrolls no further than it takes for the item with this key to be in sight, without gliding, and not at all where
-    /// it is: for the row that was chosen from elsewhere, or with the keys. The items are those of
-    /// [`scroll_to`](Self::scroll_to).
+    /// Scrolls no further than it takes for the item with this key to be in sight, and not at all where it is: for the
+    /// row that was chosen from elsewhere, or with the keys. The items are those of [`scroll_to`](Self::scroll_to).
     pub fn reveal(&self, key: impl IntoItemKey) {
         self.ask_for_item(key, ItemPlace::InSight);
     }
@@ -402,20 +544,20 @@ impl ScrollPosition {
         self.ask(Request::Item {
             key: key.into_item_key(),
             to,
-            settle: 4,
+            aim: Aim::START,
         });
     }
 
     /// Scrolls to the end, keeping the horizontal offset.
-    pub fn scroll_to_end(&self, animated: bool) {
-        self.ask(Request::End { animated });
+    pub fn scroll_to_end(&self) {
+        self.ask(Request::End);
     }
 
     /// Scrolls so that `offset` of the content, in points from its top left corner, is at the top left of
     /// the view, or as near to that as it scrolls. What a lazy list above it has not made yet is as long as
     /// the list estimates: to come back to a row of one, use [`scroll_to`](Self::scroll_to).
-    pub fn scroll_to_offset(&self, offset: Point, animated: bool) {
-        self.ask(Request::Offset { offset, animated });
+    pub fn scroll_to_offset(&self, offset: Point) {
+        self.ask(Request::Offset(offset));
     }
 
     /// How far the scroll view is scrolled, in points; while it glides, where it will come to rest. Reading
@@ -454,6 +596,7 @@ impl ScrollPosition {
             let mut target = self.target.borrow_mut();
 
             target.request = Some(request);
+            target.glide = enclosing_animation();
             target.state.as_ref().and_then(Weak::upgrade)
         };
 
@@ -469,6 +612,38 @@ impl ScrollPosition {
                 tree.invalidate_layout(id);
             }
         }
+    }
+
+    /// Has the view of `state` go on where the last one was that had the position, unless it is asked to go elsewhere.
+    fn resume(&self, state: &mut ScrollState) {
+        let mut target = self.target.borrow_mut();
+
+        // What was asked of it before it was there is where it starts.
+        target.glide = None;
+
+        if !target.place.is_known {
+            return;
+        }
+
+        let offset = target.offset.peek();
+
+        state.target = offset;
+        state.motion_x.stop();
+        state.motion_y.stop();
+        state.offset_x.set(offset.x, None);
+        state.offset_y.set(offset.y, None);
+        state.pinned = target.place.is_at_end;
+
+        // One that follows the end goes on with that.
+        if target.request.is_some() || state.sticks_to_end && state.pinned {
+            return;
+        }
+
+        target.request = target.place.row.take().map(|row| Request::Item {
+            key: row.key,
+            to: ItemPlace::Past(row.past),
+            aim: Aim::START,
+        });
     }
 }
 
@@ -617,6 +792,11 @@ struct ScrollState {
     target: Point,
     /// By how much the target was cut in this arrangement to stay in range, until a list inside moves it with its rows.
     cut: Point,
+    /// What it is asked to do, and the animation that this is done with.
+    request: Option<Request>,
+    glide: Option<Rc<Animation>>,
+    /// The item of a lazy list that the target was set to be at in this arrangement.
+    aimed_at: Option<ItemKey>,
     offset_x: Animated<f32>,
     offset_y: Animated<f32>,
     /// How opaque the scroll bars are.
@@ -670,6 +850,15 @@ impl ScrollState {
         self.axes.scrolls(axis)
     }
 
+    /// The axis that it scrolls, up and down where it scrolls both ways.
+    fn main_axis(&self) -> Axis {
+        if self.scrolls(Axis::Vertical) {
+            Axis::Vertical
+        } else {
+            Axis::Horizontal
+        }
+    }
+
     /// How far the content can be scrolled along each axis.
     fn max_offset(&self) -> Point {
         Point::new(
@@ -698,6 +887,15 @@ impl ScrollState {
             self.offset_x.current().clamp(0.0, max.x),
             self.offset_y.current().clamp(0.0, max.y),
         )
+    }
+
+    /// Whether it glides over what the lists inside do not have for where it is heading: they make half a view more.
+    fn is_far_from_target(&self) -> bool {
+        let offset = self.offset();
+
+        (self.offset_x.animating() || self.offset_y.animating())
+            && ((offset.x - self.target.x).abs() > self.viewport.width / 2.0
+                || (offset.y - self.target.y).abs() > self.viewport.height / 2.0)
     }
 
     fn asks_for_frames(&self) -> bool {
@@ -759,6 +957,15 @@ impl ScrollState {
     /// Scrolls to `target`, within the range, gliding there if there is an animation. Returns whether
     /// it moved.
     fn scroll_to(&mut self, target: Point, animation: Option<&Animation>) -> bool {
+        self.move_to(target, |offset, to| offset.set(to, animation))
+    }
+
+    /// Scrolls to `target`, within the range: a glide that is under way goes on to there. Returns whether it moved.
+    fn go_on_to(&mut self, target: Point) -> bool {
+        self.move_to(target, Animated::retarget)
+    }
+
+    fn move_to(&mut self, target: Point, move_one: impl Fn(&mut Animated<f32>, f32)) -> bool {
         self.stop_motion();
         self.cut = Point::default();
 
@@ -777,8 +984,8 @@ impl ScrollState {
         }
 
         self.target = target;
-        self.offset_x.set(target.x, animation);
-        self.offset_y.set(target.y, animation);
+        move_one(&mut self.offset_x, target.x);
+        move_one(&mut self.offset_y, target.y);
 
         if self.touch_scrolling {
             self.raw_touch_offset = target;
@@ -877,7 +1084,10 @@ impl ScrollState {
 
         if let Some(position) = &self.position {
             let (offset_state, visual_state, phase_state, velocity_state) = {
-                let target = position.target.borrow();
+                let mut target = position.target.borrow_mut();
+
+                target.place.is_known = true;
+                target.place.is_at_end = self.pinned;
 
                 (
                     target.offset,
@@ -1029,41 +1239,23 @@ impl ScrollState {
         })
     }
 
-    /// Does what a scroll position was asked, now that sizes are known.
-    fn apply_request(&mut self) {
-        let Some(position) = self.position.clone() else {
-            return;
-        };
-        let mut target = position.target.borrow_mut();
-
+    /// Does what it was asked, now that sizes are known.
+    fn apply_request(&mut self, glide: Option<&Animation>) {
         // An item is asked of the lists in the arrangement, which has the layout.
-        if matches!(target.request, Some(Request::Item { .. })) {
-            return;
-        }
-
-        let Some(request) = target.request.take() else {
+        let Some(request) = self
+            .request
+            .take_if(|request| !matches!(request, Request::Item { .. }))
+        else {
             return;
         };
+        let offset = match request {
+            Request::Top => Point::new(self.target.x, 0.0),
+            Request::End => Point::new(self.target.x, self.max_offset().y),
+            Request::Offset(offset) => offset,
+            Request::Item { .. } => return,
+        };
 
-        drop(target);
-
-        let animation = Animation::smooth(0.45);
-        let how = |animated: bool| animated.then_some(&animation);
-        let max = self.max_offset();
-
-        match request {
-            Request::Top { animated } => {
-                self.scroll_to(Point::new(self.target.x, 0.0), how(animated));
-            }
-            Request::End { animated } => {
-                self.scroll_to(Point::new(self.target.x, max.y), how(animated));
-            }
-            Request::Offset { offset, animated } => {
-                self.scroll_to(offset, how(animated));
-            }
-            // Done where the lists inside can be asked.
-            Request::Item { .. } => {}
-        }
+        self.scroll_to(offset, glide);
 
         self.show_indicators();
         self.fade_indicators();
@@ -1120,16 +1312,29 @@ impl ScrollState {
 
     /// Scrolls to an item, which is at `place` in the content, as `to` says along `axis`. Across that the view goes to
     /// `across`. Returns whether that is somewhere else.
-    fn scroll_to_item(&mut self, place: Rect, axis: Axis, across: Point, to: ItemPlace) -> bool {
+    fn scroll_to_item(
+        &mut self,
+        place: Rect,
+        axis: Axis,
+        across: Point,
+        to: ItemPlace,
+        aim: Aim,
+        glide: Option<&Animation>,
+    ) -> bool {
         let wanted = match to {
             ItemPlace::Top => Point::new(place.x, place.y),
+            ItemPlace::Past(past) => Point::new(place.x + past, place.y + past),
             ItemPlace::InSight => self.offset_that_shows(place),
         };
         let target = match axis {
             Axis::Vertical => Point::new(across.x, wanted.y),
             Axis::Horizontal => Point::new(wanted.x, across.y),
         };
-        let moved = self.scroll_to(target, None);
+        let moved = if aim.is_under_way {
+            self.go_on_to(target)
+        } else {
+            self.scroll_to(target, glide)
+        };
 
         if moved || to == ItemPlace::Top {
             self.show_indicators();
@@ -1145,8 +1350,7 @@ impl ScrollState {
         let offset = self.offset();
         let place = rect.translated(offset.x - self.viewport.x, offset.y - self.viewport.y);
         let target = self.offset_that_shows(place);
-        let animation = Animation::ease_out(0.25);
-        let moved = self.scroll_to(target, Some(&animation));
+        let moved = self.scroll_to(target, Some(&reveal_glide()));
 
         if moved {
             self.show_indicators();
@@ -1158,6 +1362,11 @@ impl ScrollState {
 }
 
 type Shared = Rc<RefCell<ScrollState>>;
+
+/// How the view glides to what is brought into sight as it is chosen or takes the focus.
+fn reveal_glide() -> Animation {
+    Animation::ease_out(0.25)
+}
 
 /// How fast a view of `length` from `start` on scrolls for what is dragged at `at`: faster the nearer that is to an edge,
 /// and as fast as it can past it.
@@ -1564,6 +1773,9 @@ impl ViewNode for ScrollView {
             touch_last: Point::default(),
             raw_touch_offset: Point::default(),
             cut: Point::default(),
+            request: None,
+            glide: None,
+            aimed_at: None,
             overscroll: None,
             velocity: VelocityTracker::new(),
             trackpad_scrolling: false,
@@ -1595,6 +1807,12 @@ impl ViewNode for ScrollView {
 
         if let Some(position) = &self.position {
             position.target.borrow_mut().state = Some(Rc::downgrade(&state));
+
+            let mut state = state.borrow_mut();
+
+            // Known before the position gives it its place, which is not that of the end for one that is not to be there.
+            state.sticks_to_end = untrack(|| self.sticks_to_end.get(context.environment()));
+            position.resume(&mut state);
         }
 
         let handler: HandlerRef = Rc::new(RefCell::new(ScrollHandler {
@@ -1770,9 +1988,16 @@ impl ViewNode for ScrollView {
                     let mut target = new_pos.target.borrow_mut();
                     target.state = Some(Rc::downgrade(&state));
 
-                    if target.request.is_some() {
-                        invalidate_layout = true;
-                    }
+                    drop(target);
+
+                    // What the last position asked for is not for this one, and it is known before that is resumed
+                    // whether the view follows the end.
+                    s.request = None;
+                    s.glide = None;
+                    s.sticks_to_end = untrack(|| self.sticks_to_end.get(context.environment()));
+                    new_pos.resume(&mut s);
+                    invalidate_layout = true;
+                    notify_lists = s.lists.clone();
                 }
 
                 s.sync_observation(frame_time());
@@ -2013,6 +2238,9 @@ impl ElementKind for ScrollElement {
             }
         }
 
+        let glide = self.glide(layout, id);
+        let end_glide = layout.animation_for(id, layout_animation());
+
         {
             let mut state = self.state.borrow_mut();
 
@@ -2034,8 +2262,13 @@ impl ElementKind for ScrollElement {
 
                 state.cut = Point::new(state.target.x - target.x, state.target.y - target.y);
                 state.target = target;
-                state.offset_x.set(target.x, None);
-                state.offset_y.set(target.y, None);
+
+                if state.cut.x > 0.0 {
+                    state.offset_x.retarget(target.x);
+                }
+                if state.cut.y > 0.0 {
+                    state.offset_y.retarget(target.y);
+                }
             }
 
             if let Some(mut overscroll) = state.overscroll {
@@ -2060,13 +2293,17 @@ impl ElementKind for ScrollElement {
                 && state.target.y != max.y
             {
                 state.target.y = max.y;
-                state.offset_y.set(max.y, None);
+
+                match end_glide {
+                    Some(animation) => state.offset_y.set(max.y, Some(&animation)),
+                    None => state.offset_y.retarget(max.y),
+                }
             }
 
-            state.apply_request();
+            state.apply_request(glide.as_deref());
         }
 
-        self.aim_at_item(layout, content, bounds);
+        self.aim_at_item(layout, content, bounds, glide.as_deref());
         self.state.borrow_mut().sync_observation(frame_time());
 
         // The lists inside decide which rows to make by what shows: invalidate them before placing
@@ -2103,9 +2340,15 @@ impl ElementKind for ScrollElement {
 
         layout.set_taken_offset(id, self.content_offset());
         layout.place(content, Point::new(x, y), inner);
-        self.state.borrow_mut().cut = Point::default();
 
-        if self.aim_at_placed_item(layout, content, bounds) {
+        {
+            let mut state = self.state.borrow_mut();
+
+            state.cut = Point::default();
+            state.aimed_at = None;
+        }
+
+        if self.aim_at_placed_item(layout, content, bounds, glide.as_deref()) {
             self.state.borrow_mut().sync_observation(frame_time());
             layout.set_taken_offset(id, self.content_offset());
 
@@ -2115,6 +2358,11 @@ impl ElementKind for ScrollElement {
             for list in lists {
                 layout.invalidate_layout(list);
             }
+        }
+
+        // It is not known yet that the item stays there.
+        if self.state.borrow().request.is_some() {
+            layout.request_sync(id);
         }
     }
 
@@ -2135,7 +2383,8 @@ impl ElementKind for ScrollElement {
 
             state.sync_observation(now);
             let active = state.motion_x.is_active() || state.motion_y.is_active();
-            let lists = if moved || active {
+            // The rows that a glide passes are made as it comes to them.
+            let lists = if moved || active || state.is_far_from_target() {
                 state.lists.clone()
             } else {
                 Vec::new()
@@ -2245,8 +2494,14 @@ impl ElementKind for ScrollElement {
 impl ScrollElement {
     /// Scrolls to the item of a lazy list inside that a scroll position was asked for, and asks again
     /// for a few layouts, as the sizes of the items above it become real and it moves.
-    fn aim_at_item(&self, layout: &mut Layout<'_>, content: ElementId, bounds: Rect) {
-        let Some((key, to, settle)) = self.item_asked_for() else {
+    fn aim_at_item(
+        &self,
+        layout: &mut Layout<'_>,
+        content: ElementId,
+        bounds: Rect,
+        glide: Option<&Animation>,
+    ) {
+        let Some((key, to, aim)) = self.item_asked_for() else {
             return;
         };
         let Some((place, range)) = place_in_lazy_list(layout, content, &key) else {
@@ -2256,16 +2511,13 @@ impl ScrollElement {
         // The place across the list is that of all of it.
         let across = state.target;
         let place = place.translated(-bounds.x, -bounds.y);
-        let moved = state.scroll_to_item(place, range.axis, across, to);
-        let is_done = settle <= 1 || to == ItemPlace::InSight && !moved && range.is_measured;
+        let moved = state.scroll_to_item(place, range.axis, across, to, aim, glide);
 
-        if let Some(position) = &state.position {
-            position.target.borrow_mut().request = (!is_done).then(|| Request::Item {
-                key,
-                to,
-                settle: settle - 1,
-            });
-        }
+        state.aimed_at = Some(key.clone());
+
+        state.request = aim
+            .after(!moved && range.is_measured)
+            .map(|aim| Request::Item { key, to, aim });
     }
 
     /// The same for an item of a list that makes all of them, once those are placed.
@@ -2275,8 +2527,9 @@ impl ScrollElement {
         layout: &mut Layout<'_>,
         content: ElementId,
         bounds: Rect,
+        glide: Option<&Animation>,
     ) -> bool {
-        let Some((key, to, _)) = self.item_asked_for() else {
+        let Some((key, to, aim)) = self.item_asked_for() else {
             return false;
         };
 
@@ -2288,32 +2541,43 @@ impl ScrollElement {
         let place = place_in_list(layout, content, &key);
         let mut state = self.state.borrow_mut();
 
-        if let Some(position) = &state.position {
-            position.target.borrow_mut().request = None;
-        }
+        state.request = None;
 
         let Some(place) = place else {
             return false;
         };
-        let axis = if state.scrolls(Axis::Vertical) {
-            Axis::Vertical
-        } else {
-            Axis::Horizontal
-        };
-
+        let axis = state.main_axis();
         let place = place.translated(-bounds.x, -bounds.y);
         let across = state.offset_that_finds(place);
 
-        state.scroll_to_item(place, axis, across, to)
+        state.scroll_to_item(place, axis, across, to, aim, glide)
     }
 
-    /// The item that a scroll position was asked for, where it is to be, and for how many more layouts it is aimed at.
-    fn item_asked_for(&self) -> Option<(ItemKey, ItemPlace, u32)> {
-        let state = self.state.borrow();
-        let target = state.position.as_ref()?.target.borrow();
+    /// The animation of what the view was asked for since the last layout, by its scroll position or from inside.
+    fn glide(&self, layout: &Layout<'_>, id: ElementId) -> Option<Rc<Animation>> {
+        let own = {
+            let state = &mut *self.state.borrow_mut();
 
-        match &target.request {
-            Some(Request::Item { key, to, settle }) => Some((key.clone(), *to, *settle)),
+            if let Some(position) = &state.position {
+                let mut target = position.target.borrow_mut();
+
+                if let Some(request) = target.request.take() {
+                    state.request = Some(request);
+                    state.glide = target.glide.take();
+                }
+            }
+
+            state.request.as_ref()?;
+            state.glide.take()
+        };
+
+        layout.animation_for(id, own)
+    }
+
+    /// The item that the view was asked for, where it is to be, and how far the view is with it.
+    fn item_asked_for(&self) -> Option<(ItemKey, ItemPlace, Aim)> {
+        match &self.state.borrow().request {
+            Some(Request::Item { key, to, aim }) => Some((key.clone(), *to, *aim)),
             _ => None,
         }
     }
@@ -2594,10 +2858,15 @@ impl ScrollHandler {
     /// Another frame is wanted, as what is shown moved. It was a person who moved it, so an item that it was scrolled to
     /// is not aimed at any more.
     fn moved(&self) {
-        if let Some(position) = &self.state.borrow().position {
-            let request = &mut position.target.borrow_mut().request;
+        {
+            let is_item = |request: &mut Request| matches!(request, Request::Item { .. });
+            let mut state = self.state.borrow_mut();
 
-            request.take_if(|request| matches!(request, Request::Item { .. }));
+            state.request.take_if(is_item);
+
+            if let Some(position) = &state.position {
+                position.target.borrow_mut().request.take_if(is_item);
+            }
         }
 
         let (tree, id) = {

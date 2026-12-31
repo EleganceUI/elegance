@@ -171,6 +171,8 @@ impl AnchorOptions {
 }
 
 struct EffectElement {
+    /// The corners that it is clipped to, which `clip_shape` follows as they glide.
+    corner_radii: Option<Animated<CornerRadii>>,
     clip_shape: Option<ShapeKind>,
     content_shape: Option<ShapeKind>,
     allows_hit_testing: bool,
@@ -255,6 +257,27 @@ impl EffectElement {
             || self.skew_x.animating()
             || self.skew_y.animating()
             || self.transform.animating()
+            || self.corner_radii.as_ref().is_some_and(Animated::animating)
+    }
+
+    /// Has it clipped to the corners as they are now, if it is to corners. Returns whether they were others.
+    fn clip_to_corners(&mut self) -> bool {
+        let Some(radii) = &self.corner_radii else {
+            return false;
+        };
+        // A spring goes past where it is going to.
+        let radii = sanitize_radii(radii.current());
+        let shape = ShapeKind::RoundedRectangle(radii, elg_geometry::CornerStyle::Circular);
+
+        if self.clip_shape.as_ref() == Some(&shape) {
+            return false;
+        }
+
+        self.clip_shape = Some(shape);
+        self.clip_area = AreaCache::default();
+        self.clip_mask = MaskCache::default();
+
+        true
     }
 
     fn content(layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
@@ -440,6 +463,8 @@ impl ElementKind for EffectElement {
         let frame = layout.frame_of(id);
         let mut inner = list.scratch();
 
+        self.clip_to_corners();
+
         // Clipped to a shape: analytically to a rounded rectangle, and through a mask for a path.
         match &self.clip_shape {
             None => layout.paint(content, &mut inner),
@@ -553,6 +578,9 @@ impl ElementKind for EffectElement {
         };
         let content = Self::content(layout, id);
 
+        // The corners may have glided on since it was drawn.
+        self.clip_to_corners();
+
         if let Some(shape) = &self.content_shape {
             if !shape.contains(point, frame, &mut self.content_area) {
                 return false;
@@ -626,6 +654,10 @@ impl ViewNode for Effected {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let effects = &self.effects;
         let id = context.tree().insert(EffectElement {
+            corner_radii: effects
+                .corner_radii
+                .as_ref()
+                .map(|_| Animated::new(CornerRadii::default())),
             clip_shape: effects.clip_shape.as_ref().map(|s| s.kind().clone()),
             content_shape: effects.content_shape.as_ref().map(|s| s.kind().clone()),
             allows_hit_testing: !effects.ignores_hits,
@@ -709,25 +741,21 @@ impl ViewNode for Effected {
         }
 
         if let Some(radii) = &effects.corner_radii {
-            context.bind_as(
+            context.bind_animated_as(
                 id,
                 "corner_radii",
                 radii.clone(),
-                |effect: &mut EffectElement, radii| {
-                    let shape = ShapeKind::RoundedRectangle(
-                        sanitize_radii(radii),
-                        elg_geometry::CornerStyle::Circular,
-                    );
-
-                    if effect.clip_shape.as_ref() == Some(&shape) {
+                |effect: &mut EffectElement, radii, animation| {
+                    let Some(corners) = &mut effect.corner_radii else {
                         return Change::None;
+                    };
+                    let change = glide(corners, sanitize_radii(radii), animation);
+
+                    if effect.clip_to_corners() {
+                        Change::Paint
+                    } else {
+                        change
                     }
-
-                    effect.clip_shape = Some(shape);
-                    effect.clip_area = AreaCache::default();
-                    effect.clip_mask = MaskCache::default();
-
-                    Change::Paint
                 },
             );
         }

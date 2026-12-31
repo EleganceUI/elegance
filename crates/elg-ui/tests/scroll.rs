@@ -4,15 +4,16 @@
 mod common;
 
 use common::{Stops, Window, square};
-use elg_animation::set_frame_time;
+use elg_animation::{Animation, set_frame_time, with_animation};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::ShapeStyle;
 use elg_platform::Key;
-use elg_reactive::{Scope, State, effect};
+use elg_reactive::{Scope, State, batch, effect};
 use elg_render::display::{Command, RectCommand, Scroll};
 use elg_ui::{
-    EventExt, ForEach, If, KeyKind, LayoutExt, ScrollAxes, ScrollEvent, ScrollFit, ScrollPosition,
-    ScrollView, Spacer, VStack,
+    AnimationExt, EnvironmentExt, EventExt, ForEach, If, IntoView, KeyKind, LayoutExt,
+    ReducedMotionKey, ScrollAxes, ScrollEvent, ScrollFit, ScrollPosition, ScrollView, Spacer,
+    VStack,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -552,7 +553,7 @@ fn dragging_a_thumb_scrolls_by_its_travel_and_the_press_is_the_bars_and_not_the_
 fn a_scroll_position_scrolls_it_from_code_also_before_it_is_built() {
     let position = ScrollPosition::new();
 
-    position.scroll_to_end(false);
+    position.scroll_to_end();
 
     let window = Window::sized(
         ScrollView::new(square().frame(20.0, 400.0)).position(position.clone()),
@@ -562,11 +563,11 @@ fn a_scroll_position_scrolls_it_from_code_also_before_it_is_built() {
 
     assert_eq!(offset(&window).y, 300.0);
 
-    position.scroll_to_top(false);
+    position.scroll_to_top();
     window.relayout();
     assert_eq!(offset(&window).y, 0.0);
 
-    position.scroll_to_end(true);
+    with_animation(Animation::smooth(0.45), || position.scroll_to_end());
     window.relayout();
     assert_eq!(offset(&window).y, 0.0, "it glides");
     set_frame_time(100.0);
@@ -585,12 +586,12 @@ fn a_position_that_outlives_its_scroll_view_does_nothing() {
             100.0,
         );
 
-        position.scroll_to_end(false);
+        position.scroll_to_end();
         window.relayout();
     }
 
-    position.scroll_to_end(false);
-    position.scroll_to_top(true);
+    position.scroll_to_end();
+    with_animation(Animation::smooth(0.45), || position.scroll_to_top());
 }
 
 #[test]
@@ -630,6 +631,147 @@ fn a_view_that_sticks_to_the_end_stays_there_as_the_content_grows_and_stays_put_
 }
 
 #[test]
+fn a_view_that_sticks_to_the_end_glides_there_as_the_content_grows_in_an_animation() {
+    let more = State::new(false);
+    let mut window = Window::sized(
+        ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .child(square().frame(20.0, 200.0))
+                .child(If::new(more, square().frame(20.0, 100.0))),
+        )
+        .sticks_to_end(true),
+        20.0,
+        100.0,
+    );
+
+    window.set_time(0.0);
+    assert_eq!(offset(&window).y, 100.0);
+
+    with_animation(Animation::linear(1.0), || more.set(true));
+
+    for (time, reached) in [(0.0, 100.0), (0.5, 150.0), (1.0, 200.0)] {
+        window.set_time(time);
+        assert_eq!(offset(&window).y, reached, "at {time}");
+    }
+}
+
+#[test]
+fn a_view_that_sticks_to_the_end_goes_there_as_reduced_motion_and_the_animation_around_it_say() {
+    let half_way = |reduced: bool, implicit: bool| {
+        let more = State::new(false);
+        let view = ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .child(square().frame(20.0, 200.0))
+                .child(If::new(more, square().frame(20.0, 100.0))),
+        )
+        .sticks_to_end(true);
+        let view = if implicit {
+            view.animation(Animation::linear(1.0), more)
+        } else {
+            view.into_view()
+        };
+        let mut window = Window::sized(view.environment::<ReducedMotionKey>(reduced), 20.0, 100.0);
+
+        window.set_time(0.0);
+
+        if implicit {
+            more.set(true);
+        } else {
+            with_animation(Animation::linear(1.0), || more.set(true));
+        }
+
+        window.set_time(0.0);
+        window.set_time(0.5);
+
+        offset(&window).y
+    };
+
+    assert_eq!(half_way(false, false), 150.0);
+    assert_eq!(half_way(false, true), 150.0);
+    assert_eq!(half_way(true, false), 200.0, "it is there sooner");
+    assert_eq!(half_way(true, true), 200.0);
+}
+
+#[test]
+fn a_view_glides_to_where_an_effect_asks_and_with_the_animation_around_it() {
+    let position = ScrollPosition::new();
+    let (page, watched) = (State::new(0), State::new(0));
+    let mut window = Window::sized(
+        ScrollView::new(square().frame(20.0, 400.0))
+            .position(position.clone())
+            .animation(Animation::linear(1.0), watched),
+        20.0,
+        100.0,
+    );
+    let scope = Scope::new();
+
+    window.set_time(0.0);
+    scope.run(|| {
+        let position = position.clone();
+
+        effect(move || position.scroll_to_offset(Point::new(0.0, page.get() as f32 * 100.0)));
+    });
+    window.step();
+
+    // The effect runs in the animation of the change that it runs for.
+    with_animation(Animation::linear(1.0), || page.set(1));
+    window.step();
+    window.advance(0.5);
+    assert_eq!(offset(&window).y, 50.0);
+    window.advance(0.5);
+    assert_eq!(offset(&window).y, 100.0);
+
+    page.set(2);
+    window.step();
+    assert_eq!(offset(&window).y, 200.0, "with no animation it is there");
+
+    // What an implicit animation watches changes with it.
+    batch(|| {
+        watched.set(1);
+        page.set(3);
+    });
+    window.step();
+    window.advance(0.5);
+    assert_eq!(offset(&window).y, 250.0);
+}
+
+#[test]
+fn a_view_with_the_position_of_another_goes_on_where_that_was() {
+    let position = ScrollPosition::new();
+    let view = |length: f32, sticks: bool| {
+        let mut window = Window::sized(
+            ScrollView::new(square().frame(20.0, length))
+                .position(position.clone())
+                .sticks_to_end(sticks),
+            20.0,
+            100.0,
+        );
+
+        window.step();
+
+        window
+    };
+
+    // One that follows the end goes on with the end, which is elsewhere by now.
+    assert_eq!(offset(&view(400.0, true)).y, 300.0);
+
+    let mut window = view(500.0, true);
+
+    assert_eq!(offset(&window).y, 400.0);
+
+    // Scrolled back, it is not taken there.
+    wheel(&mut window, 0.0, -150.0, true);
+    drop(window);
+    assert_eq!(offset(&view(600.0, true)).y, 250.0);
+    assert_eq!(offset(&view(600.0, false)).y, 250.0);
+
+    // A shorter one is as far as it goes.
+    assert_eq!(offset(&view(200.0, false)).y, 100.0);
+}
+
+#[test]
 fn a_view_that_shrinks_its_content_is_held_in_range() {
     let more = State::new(true);
     let mut window = Window::sized(
@@ -657,7 +799,7 @@ fn a_view_that_shrinks_its_content_is_held_in_range() {
 fn a_scroll_position_scrolls_to_an_offset_as_far_as_the_view_scrolls() {
     let position = ScrollPosition::new();
 
-    position.scroll_to_offset(Point::new(0.0, 120.0), false);
+    position.scroll_to_offset(Point::new(0.0, 120.0));
 
     let window = Window::sized(
         ScrollView::new(square().frame(20.0, 400.0)).position(position.clone()),
@@ -675,7 +817,7 @@ fn a_scroll_position_scrolls_to_an_offset_as_far_as_the_view_scrolls() {
         (Point::new(0.0, f32::INFINITY), 300.0),
         (Point::new(f32::NAN, f32::NAN), 0.0),
     ] {
-        position.scroll_to_offset(asked, false);
+        position.scroll_to_offset(asked);
         window.relayout();
 
         assert_eq!(position.offset(), Point::new(0.0, reached), "{asked:?}");
@@ -685,7 +827,9 @@ fn a_scroll_position_scrolls_to_an_offset_as_far_as_the_view_scrolls() {
         );
     }
 
-    position.scroll_to_offset(Point::new(0.0, 200.0), true);
+    with_animation(Animation::smooth(0.45), || {
+        position.scroll_to_offset(Point::new(0.0, 200.0));
+    });
     window.relayout();
 
     assert_eq!(offset(&window).y, 0.0, "it glides");
@@ -759,7 +903,7 @@ fn an_offset_that_is_read_can_scroll_another_view_along() {
     scope.run(|| {
         let (left, right) = (left.clone(), right.clone());
 
-        effect(move || right.scroll_to_offset(left.offset(), false));
+        effect(move || right.scroll_to_offset(left.offset()));
     });
 
     wheel(&mut window, 0.0, 70.0, true);
@@ -793,7 +937,7 @@ fn a_position_keeps_the_offset_of_a_view_that_is_gone_to_give_it_to_the_next() {
 
     assert_eq!(position.offset().y, 90.0);
 
-    position.scroll_to_offset(position.offset(), false);
+    position.scroll_to_offset(position.offset());
 
     assert_eq!(offset(&view()).y, 90.0);
 }

@@ -92,7 +92,7 @@ fn dragged(to: (f32, f32)) -> (Window, State<Vec<i32>>, ScrollPosition, Drops, O
         (ScrollPosition::new(), Drops::default(), Outcomes::default());
     let mut window = layered(list(items, &position, &drops, &outcomes), 200.0, 300.0);
 
-    position.scroll_to_offset(Point::new(0.0, 1000.0), false);
+    position.scroll_to_offset(Point::new(0.0, 1000.0));
     frames(&mut window, 3);
     press(&mut window, (50.0, 50.0), to);
 

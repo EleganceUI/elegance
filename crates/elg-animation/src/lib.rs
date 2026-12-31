@@ -10,7 +10,8 @@ mod timeline;
 mod transition;
 
 use elg_reactive::{
-    Transaction, begin_transaction, current_transaction, end_transaction, take_flush_transaction,
+    Transaction, begin_transaction, current_transaction, end_transaction, open_transaction,
+    take_flush_transaction,
 };
 use std::rc::Rc;
 
@@ -36,6 +37,18 @@ pub use transition::{Pose, Transition};
 
 /// Runs `changes`, so that the effects its writes schedule run with `animation`. Calls nest: the
 /// inner animation applies inside, and the outer one again after it returns.
+///
+/// What glides with it:
+///
+/// - where a view is and how large, whatever changed it: its frame, padding, the spacing of the stack around it, a row
+///   that came before it. `.animates_layout(false)` turns that off for a view and what is inside it;
+/// - what a view is drawn with: colors and gradients, opacity, offset, scale, rotation, blur, shadows, corners, the
+///   width of a border, the value of a slider or a progress;
+/// - views that come and go, as their `.transition` says, also the rows of a lazy stack;
+/// - scrolling from code, with a `ScrollPosition`.
+///
+/// What changes at once: the content and the font of a text, what a `Canvas` draws, and the page of a tab view. Popovers,
+/// menus, tooltips and sheets come and go with a motion of their own.
 pub fn with_animation<R>(animation: impl Into<Animation>, changes: impl FnOnce() -> R) -> R {
     let animation = animation.into();
     struct Restore(Option<Transaction>);
@@ -55,6 +68,12 @@ fn as_animation(transaction: Option<Transaction>) -> Option<Rc<Animation>> {
 /// The animation the running effect was scheduled with, if any.
 pub fn current_animation() -> Option<Rc<Animation>> {
     as_animation(current_transaction())
+}
+
+/// The animation around what is asked for now, for what is done later and not by an effect: that of the
+/// [`with_animation`] it is asked in, or of the effect that asks for it.
+pub fn enclosing_animation() -> Option<Rc<Animation>> {
+    as_animation(open_transaction()).or_else(current_animation)
 }
 
 /// The latest animation an effect ran with since the last call, and forgets it. The app hands it

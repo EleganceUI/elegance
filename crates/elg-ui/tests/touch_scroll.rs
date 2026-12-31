@@ -404,7 +404,7 @@ fn nested_scroll_views_disambiguate_orthogonal_axes_and_hand_off_at_edge() {
         200.0,
         200.0,
     );
-    outer_v.scroll_to_offset(Point::new(0.0, 100.0), false);
+    outer_v.scroll_to_offset(Point::new(0.0, 100.0));
     window2.relayout();
     flush_effects();
 
@@ -473,7 +473,7 @@ fn vertical_touch_scroll_over_slider_and_range_slider_does_not_mutate_values() {
     assert!(pos.offset().y > 20.0);
 
     // Scroll back to top and drag horizontally on the Slider -> slider adjusts without scrolling.
-    pos.scroll_to_top(false);
+    pos.scroll_to_top();
     window.relayout();
     flush_effects();
 
@@ -579,7 +579,7 @@ fn touch_scroll_over_text_field_selectable_text_disabled_button_and_list_row() {
     );
 
     // Touch tap on TextField focuses it.
-    pos.scroll_to_top(false);
+    pos.scroll_to_top();
     window.relayout();
     flush_effects();
     set_frame_time(2.0);
@@ -605,7 +605,7 @@ fn touch_scroll_over_text_field_selectable_text_disabled_button_and_list_row() {
     assert!(pos.offset().y > 20.0);
 
     // 3. Touch scroll starting on disabled Button still scrolls.
-    pos.scroll_to_top(false);
+    pos.scroll_to_top();
     window.relayout();
     flush_effects();
     set_frame_time(4.0);
@@ -620,7 +620,7 @@ fn touch_scroll_over_text_field_selectable_text_disabled_button_and_list_row() {
     assert!(pos.offset().y > 20.0);
 
     // 4. Touch scroll starting on a List row does not select it, and triggers no hover.
-    pos.scroll_to_top(false);
+    pos.scroll_to_top();
     window.relayout();
     flush_effects();
     set_frame_time(5.0);
@@ -637,7 +637,7 @@ fn touch_scroll_over_text_field_selectable_text_disabled_button_and_list_row() {
     assert_eq!(hovered_count.get(), 0, "touch must not trigger hover");
 
     // Touch tap selects the row.
-    pos.scroll_to_top(false);
+    pos.scroll_to_top();
     window.relayout();
     flush_effects();
     set_frame_time(6.0);
@@ -913,7 +913,7 @@ fn vertical_touch_scroll_over_hsplit_divider_and_number_input_disambiguates_axes
     assert!(pos.offset().y > 20.0);
 
     // Scroll back to top and drag horizontally on the divider -> divider moves, scroll stays 0.
-    pos.scroll_to_top(false);
+    pos.scroll_to_top();
     window.relayout();
     flush_effects();
 
@@ -948,7 +948,7 @@ fn vertical_touch_scroll_over_hsplit_divider_and_number_input_disambiguates_axes
     assert!(pos.offset().y > 30.0);
 
     // Scroll back to top and drag horizontally on NumberInput -> scrubs value without scrolling.
-    pos.scroll_to_top(false);
+    pos.scroll_to_top();
     window.relayout();
     flush_effects();
 

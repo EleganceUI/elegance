@@ -11,6 +11,7 @@ use crate::environment::EnvironmentValues;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::ext::BasicView;
+use crate::graphics::effects::glide;
 use crate::graphics::paint::DisplayList;
 use crate::graphics::shapes::stroke_command;
 use crate::layout::Layout;
@@ -283,8 +284,8 @@ impl ViewNode for Indicator {
             ring_period: self.ring_period,
             fraction: None,
             shown: Animated::new(0.0),
-            track: Color::CLEAR,
-            fill: Color::CLEAR,
+            track: Animated::new(Color::CLEAR),
+            fill: Animated::new(Color::CLEAR),
             redacted: None,
         });
 
@@ -342,18 +343,12 @@ impl ViewNode for Indicator {
             },
         );
 
-        context.bind_as(
+        context.bind_animated_as(
             id,
             "track",
             self.track.clone(),
-            |element: &mut IndicatorElement, color| {
-                if element.track == color {
-                    return Change::None;
-                }
-
-                element.track = color;
-
-                Change::Paint
+            |element: &mut IndicatorElement, color, animation| {
+                glide(&mut element.track, color, animation)
             },
         );
 
@@ -362,15 +357,14 @@ impl ViewNode for Indicator {
             .clone()
             .unwrap_or_else(|| Prop::from_environment(|environment| environment.get::<TintKey>()));
 
-        context.bind_as(id, "fill", fill, |element: &mut IndicatorElement, color| {
-            if element.fill == color {
-                return Change::None;
-            }
-
-            element.fill = color;
-
-            Change::Paint
-        });
+        context.bind_animated_as(
+            id,
+            "fill",
+            fill,
+            |element: &mut IndicatorElement, color, animation| {
+                glide(&mut element.fill, color, animation)
+            },
+        );
 
         context.bind_as(
             id,
@@ -466,8 +460,8 @@ struct IndicatorElement {
     /// What the bar or the ring shows while there is a fraction: it glides to it when it changes
     /// in an animation.
     shown: Animated<f32>,
-    track: Color,
-    fill: Color,
+    track: Animated<Color>,
+    fill: Animated<Color>,
     redacted: Option<ShapeStyle>,
 }
 
@@ -530,7 +524,10 @@ impl ElementKind for IndicatorElement {
         }
 
         // Busy: another frame is needed after each one.
-        list.animating |= self.fraction.is_none() || self.shown.animating();
+        list.animating |= self.fraction.is_none()
+            || self.shown.animating()
+            || self.track.animating()
+            || self.fill.animating();
 
         if self.is_ring() {
             self.paint_ring(frame, list);
@@ -542,7 +539,7 @@ impl ElementKind for IndicatorElement {
 
 impl IndicatorElement {
     fn paint_bar(&self, frame: Rect, list: &mut DisplayList) {
-        list.commands.push(capsule(frame, self.track));
+        list.commands.push(capsule(frame, self.track.current()));
 
         match self.fraction.map(|_| self.shown.current().clamp(0.0, 1.0)) {
             Some(fraction) => {
@@ -555,7 +552,7 @@ impl IndicatorElement {
 
                     list.commands.push(capsule(
                         Rect::new(frame.x, frame.y, width, frame.height),
-                        self.fill,
+                        self.fill.current(),
                     ));
                 }
             }
@@ -575,7 +572,7 @@ impl IndicatorElement {
             radii: CornerRadii::all(frame.height / 2.0),
             children: vec![capsule(
                 Rect::new(x, frame.y, segment, frame.height),
-                self.fill,
+                self.fill.current(),
             )],
         }));
     }
@@ -607,7 +604,7 @@ impl IndicatorElement {
         list.commands.extend(stroke_command(
             &circle,
             &track,
-            ShapeStyle::Color(self.track),
+            ShapeStyle::Color(self.track.current()),
             origin,
             list.scale,
         ));
@@ -635,7 +632,7 @@ impl IndicatorElement {
         list.commands.extend(stroke_command(
             &arc,
             &stroke,
-            ShapeStyle::Color(self.fill),
+            ShapeStyle::Color(self.fill.current()),
             origin,
             list.scale,
         ));

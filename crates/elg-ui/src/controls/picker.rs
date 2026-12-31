@@ -7,14 +7,16 @@ use crate::environment::EnvironmentValues;
 use crate::environment::prop::Prop;
 use crate::events::event_element::DisabledKey;
 use crate::ext::BasicView;
-use crate::ext::{LayoutExt, StyleExt, TextExt};
+use crate::ext::{AnimationExt, LayoutExt, StyleExt, TextExt};
 use crate::graphics::shapes::Shape;
 use crate::layout::frame::Length;
+use crate::layout::matched_geometry::Namespace;
 use crate::stacks::HStack;
 use crate::styles::theme::ThemeColor;
 use crate::text::Text;
 use crate::text::font::Font;
 use crate::tree::ElementId;
+use crate::view::branch::If;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{EdgeInsets, VerticalAlignment};
 use elg_paint::{Color, ShapeStyle};
@@ -239,9 +241,7 @@ impl ButtonStyle for SegmentStyle {
 
         let (state, selected) = (button.clone(), self.selected.clone());
         let fill = Prop::from_environment(move |environment: &EnvironmentValues| {
-            ShapeStyle::Color(if selected() {
-                environment.color(ThemeColor::SurfaceRaised)
-            } else if state.is_pressed() {
+            ShapeStyle::Color(if !selected() && state.is_pressed() {
                 environment.color(ThemeColor::Outline).with_opacity(
                     environment.token_opacity("classic.opacity.pressed.picker.segment"),
                 )
@@ -276,6 +276,7 @@ pub struct SegmentedPickerStyle;
 
 impl PickerStyle for SegmentedPickerStyle {
     fn make_body(&self, picker: PickerConfiguration) -> View {
+        let places = Namespace::new();
         let segments: Vec<View> = picker
             .labels()
             .iter()
@@ -306,14 +307,29 @@ impl PickerStyle for SegmentedPickerStyle {
                         ..crate::accessibility::AccessibilitySpec::default()
                     },
                 )
+                .matched_geometry(index, &places)
             })
             .collect();
+
+        // One plate behind the segments, which goes from the one that was chosen to the one that is.
+        let (chosen, is_chosen) = (picker.clone(), picker.clone());
+        let plate = If::new(
+            move || is_chosen.selected().is_some(),
+            Shape::rounded_rectangle(length_here("classic.radius.picker.segment"))
+                .fill(ThemeColor::SurfaceRaised)
+                .matched_geometry_with(
+                    move || chosen.selected().unwrap_or_default(),
+                    &places,
+                    |o| o.is_source(false),
+                ),
+        );
 
         let track = HStack::new()
             .alignment(VerticalAlignment::Center)
             .spacing(length_here("classic.spacing.picker.segments"))
             .children(segments)
             .into_view()
+            .background_view(plate)
             .padding(length_here("classic.padding.picker.track"))
             .background_in(
                 ThemeColor::Outline,
