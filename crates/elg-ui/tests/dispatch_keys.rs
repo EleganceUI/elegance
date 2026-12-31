@@ -627,7 +627,7 @@ fn a_disabled_view_takes_no_keys_or_focus_and_focus_leaves_it() {
 #[test]
 fn a_view_that_activates_is_focused_by_a_click_and_activated_by_space_and_enter() {
     let activated = Rc::new(Cell::new(0));
-    let mut window = Window::new(square().on_activate({
+    let mut window = Window::new(square().on_press({
         let activated = activated.clone();
 
         move |_| activated.set(activated.get() + 1)
@@ -663,9 +663,8 @@ fn a_press_says_what_it_was_made_with_and_how_many_came_right_after_each_other()
             Button::default()
                 .label(square())
                 .on_press(move |press| heard.borrow_mut().push(*press))
-                .into_view()
         },
-        |heard| square().on_activate(move |press| heard.borrow_mut().push(*press)),
+        |heard| square().on_press(move |press| heard.borrow_mut().push(*press)),
     ];
 
     for view in views {
@@ -723,12 +722,45 @@ fn a_press_says_what_it_was_made_with_and_how_many_came_right_after_each_other()
     set_frame_time(0.0);
 }
 
+/// How often a button was pressed and `on_press` on what `around` makes of it was called, for a click and an Enter, and
+/// how many stops Tab has.
+fn pressed_with(around: impl Fn(View) -> View) -> (i32, i32, usize) {
+    let (own, heard) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let (owns, hears) = (own.clone(), heard.clone());
+    let button = Button::new(square(), move || owns.set(owns.get() + 1)).into_view();
+    let mut window = Window::fill(around(button).on_press(move |_| hears.set(hears.get() + 1)));
+
+    window.click(50.0, 50.0);
+    window.press(Key::Enter);
+
+    let stops = window.focus.order(window.root).len();
+
+    (own.get(), heard.get(), stops)
+}
+
+#[test]
+fn a_press_of_a_control_is_heard_by_what_is_on_it_and_not_by_what_it_is_in() {
+    assert_eq!(pressed_with(|button| button), (2, 2, 1));
+    assert_eq!(
+        pressed_with(|button| button
+            .padding(4.0)
+            .overlay(square().allows_hit_testing(false))),
+        (2, 2, 1)
+    );
+
+    // A stack is not the button, also when that is all there is in it.
+    assert_eq!(
+        pressed_with(|button| VStack::new().child(button).into_view()),
+        (2, 0, 2)
+    );
+}
+
 #[test]
 fn a_view_that_is_not_enabled_is_not_activated_by_a_click_or_a_key() {
     let activated = Rc::new(Cell::new(0));
     let mut window = Window::new(
         square()
-            .on_activate({
+            .on_press({
                 let activated = activated.clone();
 
                 move |_| activated.set(activated.get() + 1)

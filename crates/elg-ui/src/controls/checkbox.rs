@@ -2,8 +2,8 @@
 
 use crate::controls::button::{IntoLabel, over};
 use crate::controls::control::{
-    ControlMotion, ControlOptions, ControlState, IntoBinding, PressAction, label_color,
-    length_here, lower_control, update_control,
+    ControlMotion, ControlOptions, ControlState, IntoBinding, label_color, length_here,
+    lower_control, update_control,
 };
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::Number;
@@ -242,10 +242,10 @@ impl ViewNode for CheckboxNode {
             button_id: Cell::new(None),
         });
 
-        let action: PressAction = {
+        let action: Rc<dyn Fn()> = {
             let shared = shared.clone();
 
-            Rc::new(move |_| shared.flip())
+            Rc::new(move || shared.flip())
         };
         let body_shared = shared.clone();
         let button = lower_control(context, "Checkbox", action, move |state| {
@@ -317,10 +317,10 @@ impl ViewNode for CheckboxNode {
         *shared.is_mixed.borrow_mut() = self.mixed.clone();
         *shared.environment.borrow_mut() = context.environment().clone();
 
-        let action: PressAction = {
+        let action: Rc<dyn Fn()> = {
             let shared = shared.clone();
 
-            Rc::new(move |_| shared.flip())
+            Rc::new(move || shared.flip())
         };
 
         if !update_control(

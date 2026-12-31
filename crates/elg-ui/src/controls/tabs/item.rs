@@ -5,7 +5,7 @@ use super::style::{AnyTabStyle, TabConfiguration, TabStyle};
 use super::{TabTarget, TabValue};
 use crate::accessibility::{AccessRole, AccessibilitySpec, wrap_element};
 use crate::controls::button::IntoLabel;
-use crate::controls::control::{ControlOptions, PressAction, lower_control_with, update_control};
+use crate::controls::control::{ControlOptions, lower_control_with, update_control};
 use crate::environment::EnvironmentValues;
 use crate::events::callback;
 use crate::ext::BasicView;
@@ -237,10 +237,10 @@ impl TabItemNode {
         }
     }
 
-    fn select(bar: &Rc<Bar>, tab: &Rc<BarTab>) -> PressAction {
+    fn select(bar: &Rc<Bar>, tab: &Rc<BarTab>) -> Rc<dyn Fn()> {
         let (bar, tab) = (bar.clone(), tab.clone());
 
-        Rc::new(move |_| bar.select(&tab))
+        Rc::new(move || bar.select(&tab))
     }
 }
 

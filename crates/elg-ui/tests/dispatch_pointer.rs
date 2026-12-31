@@ -666,7 +666,7 @@ fn a_pressed_view_that_becomes_disabled_lets_go_of_the_pointer() {
             .spacing(0.0)
             .child(
                 square()
-                    .on_activate(|_| {})
+                    .on_press(|_| {})
                     .disabled(move || off.get())
                     .frame(25.0, 50.0),
             )

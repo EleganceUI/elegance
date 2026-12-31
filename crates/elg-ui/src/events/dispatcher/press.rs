@@ -373,31 +373,13 @@ impl EventDispatcher {
         path: &[EventTarget],
         event: &PointerEvent,
     ) -> bool {
-        if event.kind != PointerKind::Down
-            || event.click_count < 2
-            || !control.yields_double_click()
-        {
-            return false;
-        }
-
-        let mut inside = control.id();
-
-        while let Some(around) = self.tree.parent(inside) {
-            if self.tree.content_of(around) != Some(inside) {
-                return false;
-            }
-
-            if path
-                .iter()
-                .any(|target| target.id() == around && target.takes_double_click(event))
-            {
-                return true;
-            }
-
-            inside = around;
-        }
-
-        false
+        event.kind == PointerKind::Down
+            && event.click_count >= 2
+            && control.yields_double_click()
+            && self.tree.on_just(control.id()).any(|around| {
+                path.iter()
+                    .any(|target| target.id() == around && target.takes_double_click(event))
+            })
     }
 
     /// A press anywhere but in the window's selected text, with any button, ends its selection

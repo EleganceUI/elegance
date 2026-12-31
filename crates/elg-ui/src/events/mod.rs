@@ -238,7 +238,7 @@ pub enum PressSource {
     Accessibility,
 }
 
-/// A press of a control, or of a view with [`on_activate`](crate::EventExt::on_activate), whatever it was made with.
+/// A press of a view with [`on_press`](crate::EventExt::on_press), whatever it was made with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PressEvent {
     pub source: PressSource,

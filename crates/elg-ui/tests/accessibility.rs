@@ -8,8 +8,8 @@ use elg_reactive::State;
 use elg_ui::{
     AccessNode, AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind,
     AccessibilityExt, Button, Checkbox, EventExt, If, IntoView, LayoutExt, LiveRegion, NumberInput,
-    OverlayExt, Progress, ScrollView, Separator, Slider, Text, TextField, Toggle, ToggleState,
-    VStack, build_accessibility_tree, perform_access_request,
+    OverlayExt, PressSource, Progress, ScrollView, Separator, Slider, Text, TextField, Toggle,
+    ToggleState, VStack, build_accessibility_tree, perform_access_request,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -69,7 +69,12 @@ fn the_window_is_the_root_and_text_is_a_label_with_what_it_says() {
 fn a_button_is_named_by_the_text_inside_and_a_click_does_what_it_does() {
     let clicks = Rc::new(Cell::new(0));
     let counted = clicks.clone();
-    let window = Window::fill(Button::new("Save", move || counted.set(counted.get() + 1)));
+    let heard = Rc::new(Cell::new(None));
+    let hears = heard.clone();
+    let window = Window::fill(
+        Button::new("Save", move || counted.set(counted.get() + 1))
+            .on_press(move |press| hears.set(Some(press.source))),
+    );
     let tree = tree_of(&window);
     let buttons = nodes_with(&tree, AccessRole::Button);
 
@@ -86,6 +91,7 @@ fn a_button_is_named_by_the_text_inside_and_a_click_does_what_it_does() {
         AccessibilityActionKind::Click
     ));
     assert_eq!(clicks.get(), 1);
+    assert_eq!(heard.get(), Some(PressSource::Accessibility));
 }
 
 #[test]

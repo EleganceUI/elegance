@@ -2,6 +2,7 @@
 
 use crate::environment::EnvironmentValues;
 use crate::events::event_element::HoverDelayKey;
+use crate::events::handlers::{PressAction, PressHandler};
 use crate::events::{
     EventHandler, EventPhase, EventResult, FocusRole, GestureRecognizer, HoverDelay, KeyEvent,
     MagnifyEvent, PointerEvent, PointerKind, PointerStyle, RotateEvent, ScrollEvent,
@@ -113,6 +114,15 @@ impl EventTarget {
         } else {
             EventResult::NONE
         }
+    }
+
+    /// What it runs when the view is pressed, where it is the handler of `on_press`.
+    pub(crate) fn press_action(&self) -> Option<PressAction> {
+        self.with(|handler| {
+            let handler: &PressHandler = handler.as_any_handler()?.downcast_ref()?;
+
+            Some(handler.action.clone())
+        })
     }
 
     pub(crate) fn hover_ends_on_press(&self) -> bool {

@@ -137,7 +137,7 @@ fn a_drag_that_starts_on_a_click_handler_cancels_the_click() {
     );
     let mut window = Window::new(
         elg_ui::VStack::new()
-            .child(square().frame(50.0, 25.0).on_activate({
+            .child(square().frame(50.0, 25.0).on_press({
                 let pressed = pressed.clone();
 
                 move |_| pressed.set(pressed.get() + 1)

@@ -609,20 +609,23 @@ impl EventHandler for WindowDragHandler {
     }
 }
 
+/// What `on_press` runs.
+pub(crate) type PressAction = Rc<dyn Fn(&PressEvent)>;
+
 /// A left click inside, or Space or Enter while it has focus, while enabled.
-pub(crate) struct ActivateHandler {
-    pub(crate) action: Rc<dyn Fn(&PressEvent)>,
+pub(crate) struct PressHandler {
+    pub(crate) action: PressAction,
     pub(crate) environment: crate::environment::EnvironmentValues,
     pub(crate) pressed: bool,
 }
 
-impl ActivateHandler {
+impl PressHandler {
     fn enabled(&self) -> bool {
         untrack(|| !self.environment.get::<DisabledKey>())
     }
 }
 
-impl EventHandler for ActivateHandler {
+impl EventHandler for PressHandler {
     fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
         if event.kind == PointerKind::Cancel {
             self.pressed = false;

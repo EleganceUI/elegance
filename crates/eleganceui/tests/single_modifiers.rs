@@ -104,7 +104,7 @@ use eleganceui::prelude::*;
     on_text_input_capture,
     on_click,
     on_double_click,
-    on_activate,
+    on_press,
     on_hover_change,
     hovered,
     on_hover_position,

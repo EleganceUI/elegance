@@ -159,7 +159,7 @@ fn members() -> View {
 
 ## Events, Gestures & Input (`EventExt`)
 
-- **Pointer & clicks:** `.on_click(action)`, `.on_click_with(...)`, `.on_double_click(action)`, `.on_activate(action)`, `.on_pointer(handler)`, `.on_pointer_capture(handler)`, `.on_scroll(handler)`, `.on_scroll_capture(handler)`.
+- **Pointer & clicks:** `.on_click(action)`, `.on_click_with(...)`, `.on_double_click(action)`, `.on_press(action)`, `.on_pointer(handler)`, `.on_pointer_capture(handler)`, `.on_scroll(handler)`, `.on_scroll_capture(handler)`.
 - **Hover:** `.on_hover_change(action)`, `.hovered(binding)`, `.on_hover_position(action)`, `.on_pointer_enter(action)`, `.on_pointer_leave(action)`, `.hover_delay(delay)`, `.hover_delay_with(...)`.
 - **Keyboard & commands:** `.on_key(handler)`, `.on_key_capture(handler)`, `.on_key_press(key, action)`, `.on_key_press_capture(...)`, `.on_text_input(handler)`, `.on_text_input_capture(...)`, `.on_command(id, action)`, `.on_commands(handlers)`, `.key_context(ctx)`, `.plain_shortcuts(bool)`.
 - **Gestures:** `.on_drag(...)`, `.on_long_press(...)`, `.on_magnify(...)`, `.on_rotate(...)`, `.on_two_finger_double_tap(...)`, `.recognize(gesture)`, `.recognize_with(...)`.

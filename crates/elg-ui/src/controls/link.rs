@@ -3,9 +3,7 @@
 
 use crate::accessibility::{AccessRole, AccessibilitySpec, wrap_element};
 use crate::controls::button::IntoLabel;
-use crate::controls::control::{
-    ControlOptions, ControlState, PressAction, lower_control_with, update_control,
-};
+use crate::controls::control::{ControlOptions, ControlState, lower_control_with, update_control};
 use crate::environment::prop::Prop;
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::PointerStyle;
@@ -307,18 +305,14 @@ impl LiveLinkState {
 }
 
 impl LinkNode {
-    fn resolved_action(&self, environment: &EnvironmentValues) -> PressAction {
+    fn resolved_action(&self, environment: &EnvironmentValues) -> Rc<dyn Fn()> {
         match &self.action {
-            LinkAction::Callback(action) => {
-                let action = action.clone();
-
-                Rc::new(move |_| action())
-            }
+            LinkAction::Callback(action) => action.clone(),
             LinkAction::Url(url) => {
                 let url = url.clone();
                 let opener = untrack(|| environment.get::<OpenUrlKey>());
 
-                Rc::new(move |_| {
+                Rc::new(move || {
                     if let Some(open) = opener.as_ref() {
                         open(&url);
                     } else if let Err(error) = elg_platform::desktop::open_url(&url) {
@@ -330,7 +324,7 @@ impl LinkNode {
                 let nav = untrack(|| environment.get::<RouterKey>());
                 let target = target.clone();
 
-                Rc::new(move |_| target.go(&nav))
+                Rc::new(move || target.go(&nav))
             }
         }
     }

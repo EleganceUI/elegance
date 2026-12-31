@@ -11,8 +11,8 @@ use crate::events::event_element::{
 };
 use crate::events::focus_scope::{FocusScopeNode, FocusScopeOptions, FocusVisibleNode};
 use crate::events::handlers::{
-    ActivateHandler, ClickHandler, CommandHandler, FocusableHandler, FocusedNode,
-    HoverBindingHandler, HoverPositionHandler, KeyContextHandler, PlainShortcutsHandler,
+    ClickHandler, CommandHandler, FocusableHandler, FocusedNode, HoverBindingHandler,
+    HoverPositionHandler, KeyContextHandler, PlainShortcutsHandler, PressHandler,
     WindowDragHandler, hovering, key_in, key_press, mark_in_control, pointer_in, pointer_styled,
     scroll_in, text_input_in,
 };
@@ -173,14 +173,25 @@ pub trait EventExt<Out = Self>: Sized {
         self.on_click_with(action, |options| options.count(2))
     }
 
-    /// Runs `action` on a click, or on Space or Enter with focus, while the view is enabled. It is told which it was, and
-    /// how many presses came one right after the other.
-    fn on_activate(self, action: impl FnMut(&PressEvent) + 'static) -> Out {
+    /// Runs `action` when the view is pressed: with a click, or with Space or Enter while it has focus. It is told which it
+    /// was, with which modifiers, and how many presses came one right after the other.
+    ///
+    /// On a control, such as a button, it runs after what the control does itself, also when a screen reader pressed it.
+    ///
+    /// ```ignore
+    /// // Two quick presses do not also answer what the first one asked.
+    /// Button::default().title("Delete").on_press(|press| {
+    ///     if press.count == 1 {
+    ///         delete();
+    ///     }
+    /// })
+    /// ```
+    fn on_press(self, action: impl FnMut(&PressEvent) + 'static) -> Out {
         let action = callback::action_with(action);
 
         self.add_event(handling_marking(
             move |context: &LowerContext| {
-                handler_ref(ActivateHandler {
+                handler_ref(PressHandler {
                     action: action.clone(),
                     environment: context.environment().clone(),
                     pressed: false,

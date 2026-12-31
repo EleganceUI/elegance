@@ -307,8 +307,8 @@ fn a_text_inside_a_view_with_a_click_does_not_select() {
 }
 
 #[test]
-fn a_text_inside_a_view_with_an_activation_or_a_double_click_does_not_select() {
-    let mut window = Window::fill(selectable(SAMPLE).on_activate(|_| {}));
+fn a_text_inside_a_view_with_a_press_or_a_double_click_does_not_select() {
+    let mut window = Window::fill(selectable(SAMPLE).on_press(|_| {}));
 
     drag(&mut window, (1.0, 5.0), (30.0, 5.0));
     assert_eq!(copied(&window), None);

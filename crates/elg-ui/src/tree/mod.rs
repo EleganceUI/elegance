@@ -9,6 +9,7 @@
 
 pub(crate) mod frame;
 
+use crate::events::handlers::PressAction;
 use crate::events::target::{EventBinding, EventTarget};
 use crate::graphics::paint::DisplayList;
 use crate::layout::layout_value::LayoutKey;
@@ -175,6 +176,11 @@ pub trait ElementKind: Any {
     /// Whether the element places any number of views by each other, as a stack does, however many it has now: what is
     /// pinned in it stays in it.
     fn is_container(&self) -> bool {
+        false
+    }
+
+    /// Whether the element is a control, such as a button, which has the presses on it to itself.
+    fn is_control(&self) -> bool {
         false
     }
 
@@ -1462,11 +1468,60 @@ impl TreeRef {
     }
 
     /// The handler of events of the element, as it is now; `None` for an element that has none, or
-    /// that is gone.
+    /// that is gone. Also for one with `on_press` on a control: it is told of the presses by the control, which has focus,
+    /// and hears nothing itself.
     pub fn event_target(&self, id: ElementId) -> Option<EventTarget> {
+        self.any_event_target(id)
+            .filter(|target| target.press_action().is_none() || !self.is_on_control(id))
+    }
+
+    fn any_event_target(&self, id: ElementId) -> Option<EventTarget> {
         let binding = self.borrow().get(id)?.kind.as_ref()?.event_binding()?;
 
         Some(EventTarget::new(id, binding))
+    }
+
+    /// What `on_press` on `control` runs, from the inside out.
+    pub(crate) fn press_actions_on(&self, control: ElementId) -> Vec<PressAction> {
+        self.on_just(control)
+            .filter_map(|id| self.any_event_target(id)?.press_action())
+            .collect()
+    }
+
+    /// The elements around `id` that are on nothing but it, from the inside out: those of its modifiers. A stack is around
+    /// it, however many views it has now, and so is a control.
+    pub(crate) fn on_just(&self, id: ElementId) -> impl Iterator<Item = ElementId> {
+        std::iter::successors(Some(id), |inside| {
+            self.parent(*inside).filter(|around| {
+                !self.has_own_content(*around) && self.content_of(*around) == Some(*inside)
+            })
+        })
+        .skip(1)
+    }
+
+    /// Whether the element is on nothing but a control, as [`on_just`](Self::on_just) says it.
+    fn is_on_control(&self, id: ElementId) -> bool {
+        std::iter::successors(self.content_of(id), |around| {
+            (!self.has_own_content(*around))
+                .then(|| self.content_of(*around))
+                .flatten()
+        })
+        .any(|id| self.is_control(id))
+    }
+
+    /// Whether what is in the element is not what its modifiers are on: it is a container or a control.
+    fn has_own_content(&self, id: ElementId) -> bool {
+        self.borrow()
+            .get(id)
+            .is_some_and(|content| content.is_container)
+            || self.is_control(id)
+    }
+
+    fn is_control(&self, id: ElementId) -> bool {
+        self.borrow()
+            .get(id)
+            .and_then(|content| content.kind.as_ref())
+            .is_some_and(|kind| kind.is_control())
     }
 
     /// Says something to the layout the element is a child of: a value for the key `name`. A value
