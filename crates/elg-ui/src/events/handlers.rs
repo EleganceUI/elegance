@@ -13,8 +13,8 @@ use crate::events::focus_ring::Ring;
 use crate::events::target::EventBinding;
 use crate::events::{
     ClickEvent, ClickOptions, EventHandler, EventPhase, EventResult, FocusRole, HoverDelay,
-    KeyEvent, KeyKind, PointerEvent, PointerKind, PointerStyle, ScrollEvent, TextInputEvent,
-    contains,
+    KeyEvent, KeyKind, PointerEvent, PointerKind, PointerStyle, PressEvent, ScrollEvent,
+    TextInputEvent, contains,
 };
 use crate::ext::ModifierFn;
 use crate::tree::{Change, ElementId};
@@ -611,7 +611,7 @@ impl EventHandler for WindowDragHandler {
 
 /// A left click inside, or Space or Enter while it has focus, while enabled.
 pub(crate) struct ActivateHandler {
-    pub(crate) action: Rc<dyn Fn()>,
+    pub(crate) action: Rc<dyn Fn(&PressEvent)>,
     pub(crate) environment: crate::environment::EnvironmentValues,
     pub(crate) pressed: bool,
 }
@@ -648,7 +648,7 @@ impl EventHandler for ActivateHandler {
                 let pressed = std::mem::take(&mut self.pressed);
 
                 if pressed && contains(frame, event.location) && self.enabled() {
-                    (self.action)();
+                    (self.action)(&event.into());
                 }
 
                 EventResult::consumed()
@@ -669,7 +669,7 @@ impl EventHandler for ActivateHandler {
         }
 
         if !event.repeat {
-            (self.action)();
+            (self.action)(&event.into());
         }
 
         EventResult::consumed()

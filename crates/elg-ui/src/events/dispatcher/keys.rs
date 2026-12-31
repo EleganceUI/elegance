@@ -112,6 +112,31 @@ impl EventDispatcher {
         redraw
     }
 
+    /// How many presses of its key one right after the other `event` belongs to.
+    pub(super) fn count_press(&mut self, event: &KeyEvent) -> u32 {
+        let last = self
+            .last_press
+            .as_ref()
+            .filter(|last| last.key == event.key);
+
+        if event.kind == KeyKind::Up || event.repeat {
+            return last.map_or(1, |last| last.count);
+        }
+
+        let time = frame_time();
+        let count = last
+            .filter(|last| (0.0..=CLICK_TIME).contains(&(time - last.time)))
+            .map_or(1, |last| last.count + 1);
+
+        self.last_press = Some(KeyPress {
+            key: event.key,
+            time,
+            count,
+        });
+
+        count
+    }
+
     pub(super) fn key_now(&mut self, event: &KeyEvent) -> bool {
         if event.kind == KeyKind::Down && event.key == Key::Escape && self.in_app_drag.is_some() {
             self.end_press();

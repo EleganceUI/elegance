@@ -5,13 +5,15 @@
 mod common;
 
 use common::{Clock, Stops, Window, small_square, square};
+use elg_animation::set_frame_time;
 use elg_core::{begin_app_errors, end_app_errors};
 use elg_geometry::Point;
-use elg_platform::{GesturePhase, Key, Modifiers};
+use elg_platform::{GesturePhase, Key, Modifiers, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
-    EventExt, EventHandler, EventResult, HStack, KeyEvent, KeyKind, LayoutExt, MagnifyEvent,
-    RotateEvent, ScrollEvent, StyleExt, TextInputEvent, VStack,
+    Button, EventExt, EventHandler, EventResult, HStack, IntoView, KeyEvent, KeyKind, LayoutExt,
+    MagnifyEvent, PointerKind, PressEvent, PressSource, RotateEvent, ScrollEvent, StyleExt,
+    TextInputEvent, VStack, View,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -628,7 +630,7 @@ fn a_view_that_activates_is_focused_by_a_click_and_activated_by_space_and_enter(
     let mut window = Window::new(square().on_activate({
         let activated = activated.clone();
 
-        move || activated.set(activated.get() + 1)
+        move |_| activated.set(activated.get() + 1)
     }));
 
     window.click(50.0, 50.0);
@@ -653,6 +655,75 @@ fn a_view_that_activates_is_focused_by_a_click_and_activated_by_space_and_enter(
 }
 
 #[test]
+fn a_press_says_what_it_was_made_with_and_how_many_came_right_after_each_other() {
+    type Heard = Rc<RefCell<Vec<PressEvent>>>;
+
+    let views: [fn(Heard) -> View; 2] = [
+        |heard| {
+            Button::default()
+                .label(square())
+                .on_press(move |press| heard.borrow_mut().push(*press))
+                .into_view()
+        },
+        |heard| square().on_activate(move |press| heard.borrow_mut().push(*press)),
+    ];
+
+    for view in views {
+        let heard = Heard::default();
+        let mut window = Window::new(view(heard.clone()));
+        let mut said = |act: &dyn Fn(&mut Window)| {
+            act(&mut window);
+
+            let press = heard.borrow_mut().pop().expect("it was pressed");
+
+            assert!(heard.borrow().is_empty());
+
+            (press.source, press.count, press.modifiers.shift)
+        };
+
+        set_frame_time(10.0);
+        assert_eq!(
+            said(&|window| window.click(50.0, 50.0)),
+            (PressSource::Pointer, 1, false)
+        );
+        assert_eq!(
+            said(&|window| {
+                let shift = Modifiers {
+                    shift: true,
+                    ..Modifiers::default()
+                };
+
+                for kind in [PointerKind::Down, PointerKind::Up] {
+                    window
+                        .0
+                        .pointer_button(kind, 50.0, 50.0, PointerButton::Left, 2, shift);
+                }
+            }),
+            (PressSource::Pointer, 2, true)
+        );
+
+        // The keys are not counted with the clicks, nor one key with another.
+        for (key, time, count) in [
+            (Key::Enter, 10.0, 1),
+            (Key::Enter, 10.3, 2),
+            (Key::Enter, 10.6, 3),
+            (Key::Space, 10.7, 1),
+            (Key::Space, 10.9, 2),
+            (Key::Space, 12.0, 1),
+        ] {
+            set_frame_time(time);
+            assert_eq!(
+                said(&|window| window.press(key)),
+                (PressSource::Key, count, false),
+                "{key:?} at {time}"
+            );
+        }
+    }
+
+    set_frame_time(0.0);
+}
+
+#[test]
 fn a_view_that_is_not_enabled_is_not_activated_by_a_click_or_a_key() {
     let activated = Rc::new(Cell::new(0));
     let mut window = Window::new(
@@ -660,7 +731,7 @@ fn a_view_that_is_not_enabled_is_not_activated_by_a_click_or_a_key() {
             .on_activate({
                 let activated = activated.clone();
 
-                move || activated.set(activated.get() + 1)
+                move |_| activated.set(activated.get() + 1)
             })
             .disabled(true),
     );

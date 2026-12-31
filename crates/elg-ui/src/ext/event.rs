@@ -4,7 +4,6 @@ use crate::controls::row_selection::{
     Behavior, Selection, SelectionOptions, make_selection, selected_with,
 };
 use crate::environment::environment_ext::environment_value;
-use crate::events::callback;
 use crate::events::drag_drop::{DraggableOptions, DropDestinationOptions, dragging, dropping};
 use crate::events::drop::{DropOptions, taking_drops};
 use crate::events::event_element::{
@@ -17,6 +16,7 @@ use crate::events::handlers::{
     WindowDragHandler, hovering, key_in, key_press, mark_in_control, pointer_in, pointer_styled,
     scroll_in, text_input_in,
 };
+use crate::events::{PressEvent, callback};
 use crate::ext::ModifierFn;
 use crate::{
     ClickEvent, ClickOptions, DragEvent, DragGesture, EventHandler, EventPhase, FocusRingKey,
@@ -173,9 +173,10 @@ pub trait EventExt<Out = Self>: Sized {
         self.on_click_with(action, |options| options.count(2))
     }
 
-    /// Runs `action` on a click, or on Space or Enter with focus, while the view is enabled.
-    fn on_activate(self, action: impl FnMut() + 'static) -> Out {
-        let action = callback::action(action);
+    /// Runs `action` on a click, or on Space or Enter with focus, while the view is enabled. It is told which it was, and
+    /// how many presses came one right after the other.
+    fn on_activate(self, action: impl FnMut(&PressEvent) + 'static) -> Out {
+        let action = callback::action_with(action);
 
         self.add_event(handling_marking(
             move |context: &LowerContext| {

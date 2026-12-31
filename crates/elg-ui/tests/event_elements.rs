@@ -556,7 +556,7 @@ fn activating_takes_a_click_or_space_or_enter_but_not_repeats_or_modifiers() {
     let window = Window::new(square().on_activate({
         let activated = activated.clone();
 
-        move || activated.set(activated.get() + 1)
+        move |_| activated.set(activated.get() + 1)
     }));
     let target = only_target(&window, 50.0, 50.0);
 
@@ -598,7 +598,7 @@ fn a_disabled_view_does_not_activate_and_is_not_a_stop() {
             .on_activate({
                 let activated = activated.clone();
 
-                move || activated.set(activated.get() + 1)
+                move |_| activated.set(activated.get() + 1)
             })
             .disabled(true),
     );

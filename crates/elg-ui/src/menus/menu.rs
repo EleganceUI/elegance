@@ -4,7 +4,7 @@
 
 use crate::accessibility::{AccessibilitySpec, with_accessibility};
 use crate::controls::button::IntoLabel;
-use crate::controls::control::{ControlOptions, lower_control_with};
+use crate::controls::control::{ControlOptions, PressAction, lower_control_with};
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentScope, EnvironmentValues};
 use crate::events::callback;
@@ -393,7 +393,7 @@ struct MenuRowNode {
 }
 
 impl MenuRowNode {
-    fn control_parts(&self, environment: EnvironmentValues) -> (Rc<dyn Fn()>, ControlOptions) {
+    fn control_parts(&self, environment: EnvironmentValues) -> (PressAction, ControlOptions) {
         let level = untrack(|| environment.get::<MenuLevelKey>());
         let focus = untrack(|| environment.get::<FocusKey>());
         let closes_deeper = self.closes_deeper;
@@ -413,17 +413,15 @@ impl MenuRowNode {
             }
         });
 
-        let action = if self.close_menus_first {
-            let inner = self.action.clone();
-            let close_env = environment;
+        let action = self.action.clone();
+        let closes_menus = self.close_menus_first.then_some(environment);
+        let action: PressAction = Rc::new(move |_| {
+            if let Some(environment) = &closes_menus {
+                crate::floating::popup_host::close_menus_from(environment, 0);
+            }
 
-            Rc::new(move || {
-                crate::floating::popup_host::close_menus_from(&close_env, 0);
-                inner();
-            }) as Rc<dyn Fn()>
-        } else {
-            self.action.clone()
-        };
+            action();
+        });
 
         (
             action,

@@ -1,10 +1,12 @@
 //! The push button: a control that owns the press, hover and focus, and a style that draws it.
 
-use crate::controls::control::{ControlOptions, ControlState, lower_control, update_control};
+use crate::controls::control::{
+    ControlOptions, ControlState, PressAction, lower_control, update_control,
+};
 use crate::environment::prop::IntoProp;
 use crate::environment::prop::Prop;
 use crate::environment::{Environment, EnvironmentValues};
-use crate::events::callback;
+use crate::events::{PressEvent, callback};
 use crate::ext::BasicView;
 use crate::ext::{LayoutExt, StyleExt, TextExt};
 use crate::graphics::shapes::Shape;
@@ -117,7 +119,7 @@ impl<V: IntoView> IntoLabel for V {
 /// unless set.
 pub struct Button {
     label: View,
-    action: Rc<dyn Fn()>,
+    action: PressAction,
     style: Option<AnyButtonStyle>,
 }
 
@@ -133,14 +135,31 @@ impl Button {
     pub fn new(label: impl IntoLabel, action: impl FnMut() + 'static) -> Self {
         Self {
             label: label.into_label(),
-            action: callback::action(action),
+            action: pressed(action),
             style: None,
         }
     }
 
     /// What it does when it is clicked.
     pub fn action(mut self, action: impl FnMut() + 'static) -> Self {
-        self.action = callback::action(action);
+        self.action = pressed(action);
+
+        self
+    }
+
+    /// What it does when it is clicked, told how it was: with the pointer or a key, with which modifiers, and how many
+    /// presses came one right after the other. In place of [`action`](Self::action).
+    ///
+    /// ```ignore
+    /// // Two quick presses do not also answer what the first one asked.
+    /// Button::default().label("Delete").on_press(|press| {
+    ///     if press.count == 1 {
+    ///         delete();
+    ///     }
+    /// })
+    /// ```
+    pub fn on_press(mut self, action: impl FnMut(&PressEvent) + 'static) -> Self {
+        self.action = callback::action_with(action);
 
         self
     }
@@ -167,6 +186,11 @@ impl Button {
     }
 }
 
+/// The action of a button that need not know how it was pressed.
+fn pressed(mut action: impl FnMut() + 'static) -> PressAction {
+    callback::action_with(move |_: &PressEvent| action())
+}
+
 impl IntoView for Button {
     fn into_view(self) -> View {
         View::new(ButtonNode {
@@ -181,7 +205,7 @@ impl BasicView for Button {}
 
 struct ButtonNode {
     label: View,
-    action: Rc<dyn Fn()>,
+    action: PressAction,
     style: Option<AnyButtonStyle>,
 }
 

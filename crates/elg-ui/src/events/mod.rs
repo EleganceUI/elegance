@@ -199,6 +199,9 @@ pub struct KeyEvent {
     pub modifiers: Modifiers,
     /// The system repeats the key that is held.
     pub repeat: bool,
+    /// How many presses of the key came one right after the other, up to this one: 2 for the second of two. What repeats
+    /// a press, and its release, say the same. The window counts them as it gives the event to its views.
+    pub press_count: u32,
 }
 
 impl KeyEvent {
@@ -208,6 +211,7 @@ impl KeyEvent {
             key,
             modifiers: Modifiers::default(),
             repeat: false,
+            press_count: 1,
         }
     }
 }
@@ -221,6 +225,58 @@ pub struct ClickEvent {
     pub button: PointerButton,
     pub modifiers: Modifiers,
     pub click_count: u32,
+}
+
+/// What a view was pressed with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PressSource {
+    /// The mouse, a finger or a pen.
+    Pointer,
+    /// A key, such as Space or Enter while the view had focus.
+    Key,
+    /// A screen reader, or another tool that uses the app for someone.
+    Accessibility,
+}
+
+/// A press of a control, or of a view with [`on_activate`](crate::EventExt::on_activate), whatever it was made with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PressEvent {
+    pub source: PressSource,
+    pub modifiers: Modifiers,
+    /// How many presses came one right after the other from the same source, up to this one: 2 for the second click of a
+    /// double click, and for an Enter that quickly follows another.
+    pub count: u32,
+}
+
+impl PressEvent {
+    /// The one of a screen reader.
+    pub(crate) fn by_accessibility() -> Self {
+        Self {
+            source: PressSource::Accessibility,
+            modifiers: Modifiers::default(),
+            count: 1,
+        }
+    }
+}
+
+impl From<&PointerEvent> for PressEvent {
+    fn from(event: &PointerEvent) -> Self {
+        Self {
+            source: PressSource::Pointer,
+            modifiers: event.modifiers,
+            count: event.click_count.max(1),
+        }
+    }
+}
+
+impl From<&KeyEvent> for PressEvent {
+    fn from(event: &KeyEvent) -> Self {
+        Self {
+            source: PressSource::Key,
+            modifiers: event.modifiers,
+            count: event.press_count.max(1),
+        }
+    }
 }
 
 impl Default for ClickEvent {

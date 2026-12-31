@@ -2,8 +2,8 @@
 
 use crate::controls::button::{IntoLabel, over};
 use crate::controls::control::{
-    ControlMotion, ControlOptions, ControlState, IntoBinding, label_color, length_here,
-    lower_control, shadow_here, update_control,
+    ControlMotion, ControlOptions, ControlState, IntoBinding, PressAction, label_color,
+    length_here, lower_control, shadow_here, update_control,
 };
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::Number;
@@ -196,10 +196,10 @@ impl ViewNode for ToggleNode {
             button_id: Cell::new(None),
         });
 
-        let action: Rc<dyn Fn()> = {
+        let action: PressAction = {
             let shared = shared.clone();
 
-            Rc::new(move || shared.flip())
+            Rc::new(move |_| shared.flip())
         };
         let body_shared = shared.clone();
         let button = lower_control(context, "Toggle", action, move |state| {
@@ -265,10 +265,10 @@ impl ViewNode for ToggleNode {
 
         shared.is_on.set(self.is_on);
 
-        let action: Rc<dyn Fn()> = {
+        let action: PressAction = {
             let shared = shared.clone();
 
-            Rc::new(move || shared.flip())
+            Rc::new(move |_| shared.flip())
         };
 
         if !update_control(

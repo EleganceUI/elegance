@@ -9,7 +9,7 @@ use crate::events::focus_ring::Ring;
 use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
-    PointerStyle, contains,
+    PointerStyle, PressEvent, contains,
 };
 use crate::graphics::paint::{DisplayList, corners_of};
 use crate::layout::Layout;
@@ -53,8 +53,11 @@ impl ControlState {
     }
 }
 
+/// What a control does when it is pressed.
+pub(crate) type PressAction = Rc<dyn Fn(&PressEvent)>;
+
 struct ControlRuntime {
-    action: Rc<dyn Fn()>,
+    action: PressAction,
     environment: EnvironmentValues,
     options: ControlOptions,
 }
@@ -106,10 +109,10 @@ impl ControlHandler {
         untrack(|| !env.get::<DisabledKey>() && !env.get::<RedactedKey>())
     }
 
-    fn run_action(&self) {
+    fn run_action(&self, press: &PressEvent) {
         let action = self.runtime.borrow().action.clone();
 
-        action();
+        action(press);
     }
 
     /// What a middle click does: it closes what can be closed, and else is a modified click.
@@ -211,7 +214,7 @@ impl EventHandler for ControlHandler {
                     if let Some(handler) = on_modified {
                         handler(event.modifiers);
                     } else {
-                        self.run_action();
+                        self.run_action(&event.into());
                     }
                 }
 
@@ -257,7 +260,7 @@ impl EventHandler for ControlHandler {
 
         if extra_key == Some(event.key) {
             if event.kind == KeyKind::Down && !event.repeat && self.enabled() {
-                self.run_action();
+                self.run_action(&event.into());
             }
 
             return EventResult::consumed();
@@ -285,7 +288,7 @@ impl EventHandler for ControlHandler {
 
         if event.key == Key::Enter {
             if down && !event.repeat {
-                self.run_action();
+                self.run_action(&event.into());
             }
 
             return EventResult::consumed();
@@ -298,7 +301,7 @@ impl EventHandler for ControlHandler {
             }
         } else if std::mem::take(&mut self.space_down) {
             self.pressed.set(false);
-            self.run_action();
+            self.run_action(&event.into());
         }
 
         EventResult::consumed()
@@ -396,7 +399,7 @@ impl ElementKind for ControlElement {
 
         let action = self.runtime.borrow().action.clone();
 
-        Some(Box::new(move || action()))
+        Some(Box::new(move || action(&PressEvent::by_accessibility())))
     }
 
     fn wrapped_child(&self, layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
@@ -481,7 +484,7 @@ impl ElementKind for ControlElement {
 pub(crate) fn lower_control(
     context: &LowerContext,
     name: &'static str,
-    action: Rc<dyn Fn()>,
+    action: PressAction,
     body: impl FnOnce(ControlState) -> View,
 ) -> ElementId {
     lower_control_with(context, name, action, ControlOptions::default(), body)
@@ -491,7 +494,7 @@ pub(crate) fn lower_control(
 pub(crate) fn lower_control_with(
     context: &LowerContext,
     name: &'static str,
-    action: Rc<dyn Fn()>,
+    action: PressAction,
     options: ControlOptions,
     body: impl FnOnce(ControlState) -> View,
 ) -> ElementId {
@@ -593,7 +596,7 @@ pub(crate) fn update_control(
     context: &LowerContext,
     id: ElementId,
     name: &'static str,
-    action: Rc<dyn Fn()>,
+    action: PressAction,
     options: ControlOptions,
 ) -> bool {
     let environment = context.environment().clone();

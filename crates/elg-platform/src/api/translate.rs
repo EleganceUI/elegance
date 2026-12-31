@@ -21,8 +21,9 @@ const ROTATE_SLOP_DEGREES: f32 = 3.0;
 /// Minimum non-zero gesture delta emitted in a `Changed` step.
 const GESTURE_DELTA_EPSILON: f32 = 1e-6;
 
-/// How long after a press another press of the same button still counts toward the same click.
-const CLICK_TIME: f64 = 0.5;
+/// How long after a press, in seconds, another press of the same button or key still counts as the next one of the same
+/// click.
+pub const CLICK_TIME: f64 = 0.5;
 
 /// How far, in points, the pointer may be from the first press for that.
 const CLICK_DISTANCE: f32 = 4.0;

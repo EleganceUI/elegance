@@ -140,7 +140,7 @@ fn a_drag_that_starts_on_a_click_handler_cancels_the_click() {
             .child(square().frame(50.0, 25.0).on_activate({
                 let pressed = pressed.clone();
 
-                move || pressed.set(pressed.get() + 1)
+                move |_| pressed.set(pressed.get() + 1)
             }))
             .child(square().frame(50.0, 25.0))
             .spacing(0.0)
