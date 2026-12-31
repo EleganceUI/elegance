@@ -918,6 +918,18 @@ fn follow_focus(context: &LowerContext, id: ElementId, shared: Rc<FocusedShared>
 
     focus.watch(id, move |within| watch_shared.binding.get().set(within));
 
+    // What the app gives focus to is scrolled to once it is laid out, as it can have been made just now.
+    let reached = focus.clone();
+
+    context.tree().register_sync(
+        id,
+        Rc::new(move || {
+            if reached.contains_focus(id) {
+                reached.reveal_focused();
+            }
+        }),
+    );
+
     // The focus manager has the new focus before it says so, so the write that a change of focus
     // makes finds nothing to do here.
     let is_made = Cell::new(false);
@@ -953,6 +965,11 @@ fn follow_focus(context: &LowerContext, id: ElementId, shared: Rc<FocusedShared>
 
         if let Some(tree) = tree.upgrade() {
             tree.invalidate_paint(id);
+
+            if wanted {
+                tree.request_sync(id);
+                tree.invalidate_layout(id);
+            }
         }
     });
 }

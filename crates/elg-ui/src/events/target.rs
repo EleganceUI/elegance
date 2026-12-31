@@ -192,6 +192,10 @@ impl EventTarget {
         self.with(|handler| handler.text_input_area())
     }
 
+    pub(crate) fn caret(&self) -> Option<Rect> {
+        self.with(|handler| handler.caret())
+    }
+
     pub fn accepts_text_input(&self) -> bool {
         self.binding.enabled && self.with(|handler| handler.accepts_text_input())
     }

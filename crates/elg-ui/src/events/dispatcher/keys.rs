@@ -261,10 +261,7 @@ impl EventDispatcher {
         // The dispatcher moved focus on its own.
         self.consumed = true;
 
-        let moved = self.focus.focus(Some(next), true, true);
-
-        // A view that takes focus is brought into sight by what scrolls it.
-        self.tree.reveal(next) | moved
+        self.focus.go_to(next, true)
     }
 
     pub(super) fn focus_edge(&mut self, first: bool) -> bool {
@@ -277,9 +274,7 @@ impl EventDispatcher {
 
         self.consumed = true;
 
-        let moved = self.focus.focus(Some(edge), true, true);
-
-        self.tree.reveal(edge) | moved
+        self.focus.go_to(edge, true)
     }
 
     pub(super) fn text_now(&mut self, event: &TextInputEvent) -> bool {

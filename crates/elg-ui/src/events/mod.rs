@@ -482,6 +482,11 @@ pub trait EventHandler {
         None
     }
 
+    /// Where the caret of a view for text is, in the space that the view is laid out in, once it is.
+    fn caret(&self) -> Option<Rect> {
+        None
+    }
+
     /// The delay of this handler alone; `None` uses the environment's.
     fn hover_delay(&self) -> Option<HoverDelay> {
         None

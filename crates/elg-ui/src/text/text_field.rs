@@ -2149,6 +2149,10 @@ impl EventHandler for FieldHandler {
         self.state.borrow().input_area
     }
 
+    fn caret(&self) -> Option<Rect> {
+        self.state.borrow().caret_rect()
+    }
+
     fn text_input(&mut self, event: &TextInputEvent) -> EventResult {
         if !self.enabled() || self.state.borrow().editor.is_read_only() {
             return EventResult::NONE;

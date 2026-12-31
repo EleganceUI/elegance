@@ -13,7 +13,7 @@ use elg_reactive::State;
 use elg_render::display::{Clip, Command, GlyphRun, RectCommand, Scroll};
 use elg_ui::{
     AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind, ElementId,
-    EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind, LayoutExt, Menu, MenuItem,
+    EnvironmentValues, EventExt, If, IntoView, KeyEvent, KeyKind, LayoutExt, Menu, MenuItem,
     OverlayExt, PointerKind, PointerStyle, ScrollAxes, ScrollEvent, ScrollView, StyleExt, TextArea,
     TextField, TextFieldConfiguration, TextFieldStyle, TextInputEvent, TextSelection, ThemeColor,
     TintKey, VStack, View, ZStack, build_accessibility_tree, perform_access_request, window_layer,
@@ -1385,6 +1385,55 @@ fn builtin_context_menu_supports_standard_edit_actions_and_respects_modes_and_cu
         menu_item_labels(&custom_window),
         vec![("Custom Action".to_owned(), false)]
     );
+}
+
+#[test]
+fn a_field_that_the_app_gives_focus_to_as_it_is_made_scrolls_to_its_caret() {
+    set_frame_time(0.0);
+
+    let lines = vec!["line"; 40].join("\n");
+    let (shown, focused) = (State::new(false), State::new(false));
+    let caret = State::new(TextSelection::caret("line\n".len() * 20));
+    let area = TextArea::new("Notes", text(&lines))
+        .selection(caret)
+        .into_view()
+        .frame(200.0, 900.0)
+        .focused(focused.binding());
+    let mut window = Window::sized(
+        ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .child(common::square().frame(180.0, 300.0))
+                .child(If::new(shown, area)),
+        ),
+        220.0,
+        100.0,
+    );
+    let mut settled = |time: f64| {
+        for _ in 0..3 {
+            window.frame();
+            window.relayout();
+        }
+
+        set_frame_time(time);
+
+        scroll_offsets(&window)[0].y
+    };
+
+    shown.set(true);
+    focused.set(true);
+
+    let there = settled(1.0);
+
+    // Its line is about half way down the text, which starts at 300 and is 900 long.
+    assert!((500.0..900.0).contains(&there), "{there}");
+
+    // It stays there as the focus goes, and where the caret is in sight as the focus comes back.
+    focused.set(false);
+    assert_eq!(settled(2.0), there);
+    focused.set(true);
+    assert_eq!(settled(3.0), there);
+    set_frame_time(0.0);
 }
 
 #[test]
