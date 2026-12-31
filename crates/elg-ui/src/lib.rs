@@ -289,7 +289,6 @@ pub use tree::{
 pub use view::branch::If;
 pub use view::children::Children;
 pub use view::foreach::{ForEach, IntoItemKey, ItemKey};
-pub use view::foreach_items::{ForEachItems, ForEachKeyed, IntoItems};
 pub use view::lifecycle::{ObservedValue, OnChangeOptions};
 pub use view::matched::Match;
 pub use view::task::{BackgroundFuture, TaskContext, TaskHandle, TaskToken};
