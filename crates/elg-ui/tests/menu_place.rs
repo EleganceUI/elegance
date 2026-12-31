@@ -2,14 +2,14 @@
 
 mod common;
 
-use common::{Window, square};
+use common::{Window, small_square, square};
 use elg_geometry::{Point, Rect};
 use elg_platform::{Key, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
     ElementId, EventExt, FloatingBoundary, FloatingDismiss, If, IntoView, KeyEvent, KeyKind,
     LayoutExt, MenuItem, OverlayExt, PointerKind, Rectangle, ScrollEvent, ScrollView, StyleExt,
-    VStack, View, ZStack, when, window_layer,
+    Submenu, VStack, View, ZStack, when, window_layer,
 };
 
 /// Lays the window out and paints it, which is when a menu hears that what it is for moved, and does what came of it.
@@ -23,21 +23,28 @@ fn frame(window: &mut Window) {
     window.changed();
 }
 
-/// Where the item of the menu that is open is.
-fn item(window: &Window) -> Option<Rect> {
-    fn within(window: &Window, id: ElementId) -> Option<Rect> {
+/// Where the items of the menus that are open are.
+fn items(window: &Window) -> Vec<Rect> {
+    fn within(window: &Window, id: ElementId, found: &mut Vec<Rect>) {
         if window.tree.name(id) == Some("MenuItem") {
-            return window.tree.frame(id);
+            found.extend(window.tree.frame(id));
+        } else {
+            for child in window.tree.children(id) {
+                within(window, child, found);
+            }
         }
-
-        window
-            .tree
-            .children(id)
-            .into_iter()
-            .find_map(|child| within(window, child))
     }
 
-    within(window, window.root)
+    let mut found = Vec::new();
+
+    within(window, window.root, &mut found);
+
+    found
+}
+
+/// Where the item of the menu that is open is.
+fn item(window: &Window) -> Option<Rect> {
+    items(window).first().copied()
 }
 
 fn copy() -> View {
@@ -193,6 +200,81 @@ fn what_floats_can_stay_when_its_view_goes_out_of_sight() {
         assert!(item(&window).is_some());
         scroll(&mut window, 200.0);
         assert_eq!((item(&window).is_some(), shown.get()), (stays, stays));
+    }
+}
+
+#[test]
+fn a_popover_and_a_menu_close_by_what_they_say_and_leave_the_window_usable_when_a_press_does_not() {
+    let nothing = FloatingDismiss::NEVER;
+
+    for (dismiss, press_closes, escape_closes) in [
+        (FloatingDismiss::default(), true, true),
+        (nothing, false, false),
+        (nothing.outside_click(true), true, false),
+        (nothing.escape(true), false, true),
+    ] {
+        for is_menu in [false, true] {
+            let shown = State::new(true);
+            let presses = State::new(0);
+            let view = small_square();
+            let view = if is_menu {
+                view.menu_with(shown, copy, move |options| options.dismiss(dismiss))
+            } else {
+                view.popover_with(shown, copy, move |options| options.dismiss(dismiss))
+            };
+            let mut window = window(
+                VStack::new()
+                    .spacing(0.0)
+                    .child(small_square().on_click(move |_| presses.set(presses.peek() + 1)))
+                    .child(view)
+                    .frame(400.0, 300.0),
+            );
+            let says = format!("{dismiss:?}, menu: {is_menu}");
+
+            assert!(item(&window).is_some(), "{says}");
+            window.press(Key::Escape);
+            frame(&mut window);
+            assert_eq!(shown.get(), !escape_closes, "{says}");
+
+            shown.set(true);
+            frame(&mut window);
+            window.click(200.0, 140.0);
+            frame(&mut window);
+            assert_eq!(shown.get(), !press_closes, "{says}");
+            assert_eq!(presses.get(), i32::from(!press_closes), "{says}");
+        }
+    }
+}
+
+#[test]
+fn a_press_outside_closes_a_submenu_and_not_the_menu_that_stays_open_on_it() {
+    for (dismiss, stays) in [
+        (FloatingDismiss::NEVER, true),
+        (FloatingDismiss::default(), false),
+    ] {
+        let shown = State::new(true);
+        let mut window = window(
+            small_square()
+                .menu_with(
+                    shown,
+                    || Submenu::new("More", copy).into_view(),
+                    move |options| options.dismiss(dismiss),
+                )
+                .frame(400.0, 300.0),
+        );
+
+        // Onto the row, and into its menu.
+        for key in [Key::Down, Key::Right] {
+            window.press(key);
+            frame(&mut window);
+        }
+
+        assert_eq!(items(&window).len(), 2);
+
+        window.click(10.0, 10.0);
+        frame(&mut window);
+        assert_eq!(items(&window).len(), usize::from(stays));
+        assert_eq!(shown.get(), stays);
     }
 }
 

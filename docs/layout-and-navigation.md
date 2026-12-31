@@ -2,12 +2,12 @@
 
 ## Stacks, Flow, and Grids
 
-- **Linear & layered stacks:** `VStack`, `HStack`, `ZStack`, and `Spacer` (which expands along its enclosing stack's axis).
+- **Linear & layered stacks:** `VStack`, `HStack`, `ZStack`, and `Spacer` (which expands along its enclosing stack's axis). `separators` puts a view, such as a `Separator`, in each space between the children.
 - **Wrapping flow layouts:** `HFlow(spacing, line_spacing, alignment, line_alignment)` and `VFlow` wrap children onto new lines or columns when they exceed the offered extent.
 - **2D grids:**
   - `Grid` + `GridRow` aligns cells across columns; use `.grid_cell_columns(n)` and `.grid_cell_alignment(...)` (`Placement`) on any child cell.
   - `VGrid` and `HGrid` lay out dynamic `ForEach` items along `GridItem` tracks (`Fixed`, `Flexible`, `Adaptive`).
-- **Virtualized lazy stacks:** `LazyVStack` and `LazyHStack` mount only visible `ForEach` items (plus overscan) inside a `ScrollView`, with optional `StackSeparators`.
+- **Virtualized lazy stacks:** `LazyVStack` and `LazyHStack` mount only visible `ForEach` items (plus overscan) inside a `ScrollView`, with any view between them as `separators`.
 - **Custom layouts:** Implement `ContainerLayout` (or `CachedLayout`) and wrap children with `container(...)` / `cached_container(...)`, reading per-child metadata passed via `.layout_value::<K>(...)`. A layout can read state: when any that it read changes, the view is laid out again.
 
 ## How Large a View Is (`.frame`)
@@ -223,7 +223,7 @@ fn SettingsPage() -> impl IntoView {
 
 - **Kept pages:** each `Slot` keeps the pages that Back returns to, with their state, and the scroll position of the scroll views in them. `Router::keep_pages(n)` says how many (default 10; 0 makes every page again). A page that is covered is not drawn, takes no input and is not in the accessibility tree. `nav.is_page_shown()` lets a page rest what it runs meanwhile, such as a video.
 - **Swipe back:** two fingers to the right on a touch pad drag the page away and show the one below. The page goes on as fast as the fingers were when they are lifted. `Router::swipe_back(false)` turns it off.
-- **Page slide:** `Router::page_slide()` or `Slot().page_slide()` slides a page in over the one before, and out on Back.
+- **Page slide:** `.transition(.page_slide)` on the `Router` or a `Slot` slides a page in over the one before, and out on Back. Outside of a router it is a transition like the others: `Transition::page_slide()` on the way there, and `.reversed()` of it back.
 - **Where pages slide:** across all that is free around the `Slot`: over the padding around it, as far as the views beside it, such as a bar above it, and to the edge of the scroll view that it is in. A swipe back can begin anywhere there, also where the page has nothing. The `Slot` goes from the size of one page to that of the other on the way.
 - **`Router::local("/")`:** a router for the steps inside a sheet, a popover or an inspector. Its history is its own: it is not in the address bar, sets no window title and takes no deep links.
 - **`nav.title()`:** the title of the current route, for a title bar of your own.

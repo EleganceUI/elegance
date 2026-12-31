@@ -119,6 +119,7 @@ fn members() -> View {
   In `elg!`: `.padding(16)`, `.padding(horizontal: 12, vertical: 8)`, `.padding(top: 4, leading: 8)`.
 - `.frame(width, height)` / `.frame_with(|f| ...)`: how large a view is, as [How Large a View Is](layout-and-navigation.md#how-large-a-view-is-frame) says.
   In `elg!`: `.frame(width: 240)`, `.frame(width: .fill, alignment: .leading)`, `.frame(height: .hug, max_height: 280)`.
+- `.pinned(.top)` / `.pinned(.bottom, inset: 8)`: stays in sight at an edge of the scroll view while the stack or `Section` that it is in is in sight. For a header, a sum below a list, or the first cell of a wide row. The rows of a lazy stack that do so are its `pinned_headers(|key| ...)`.
 - `.container_relative_frame(...)`: a share of the columns or rows of a scroll view or container.
 - `.aspect_ratio(ratio, mode)` / `.aspect_ratio_with(...)`: constrains width/height ratio (`ContentMode::Fit` or `Fill`).
 - `.safe_area_padding(...)` / `.ignores_safe_area(...)`: respects or extends past display safe area insets.
@@ -180,7 +181,7 @@ fn members() -> View {
 ## Typography & Fonts (`TextExt`)
 
 - **Font and color:** `.font(font)`, `.font_weight(weight)`, `.foreground_style(style)`, `.italic(bool)`, `.monospaced_digits(bool)`, `.font_feature(feature)`, `.font_features(features)`.
-- **Lines and decoration:** `.line_spacing(pts)`, `.line_height(pts)`, `.line_height_multiple(mult)`, `.tracking(pts)`, `.truncation_mode(mode)`, `.line_limit(n)`, `.multiline_text_alignment(align)`, `.underline(...)`, `.strikethrough(...)`, `.dynamic_type_scale(scale)`, `.text_scale(scale)`, `.text_shadow(...)`, `.text_stroke(...)`, `.text_outline(...)`.
+- **Lines and decoration:** `.line_spacing(pts)`, `.line_height(pts)`, `.line_height_multiple(mult)`, `.tracking(pts)`, `.truncation_mode(mode)`, `.line_limit(n)`, `.multiline_text_alignment(align)`, `.underline(true, color: .danger, style: StrokeStyle::dashed(1.0, 3.0, 2.0))`, `.strikethrough(...)` with the same options, `.dynamic_type_scale(scale)`, `.text_scale(scale)`, `.text_shadow(...)`, `.text_stroke(...)`, `.text_outline(...)`.
 
 ## Styling, Theming & Environment (`EnvironmentExt`)
 
@@ -220,7 +221,7 @@ Every component has these, one that derives nothing included. On a component the
 - `.layout_value::<K>(value)`: passes custom data to a `ContainerLayout`.
 - `.z_index(z)`: sibling draw order.
 - `.id(key)`: resets mounted identity and local state whenever `key` changes.
-- `.transition(transition)`: enter/exit transition inside `with_animation`, `If`, `ForEach`, or `Slot`.
+- `.transition(transition)`: enter/exit transition inside `with_animation`, `If`, `ForEach`, or `Slot`; `.transition(opacity: 0, rotation: -8, blur: 6)` is one of your own.
 
 ## Accessibility (`AccessibilityExt`)
 

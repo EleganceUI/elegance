@@ -11,8 +11,8 @@ use elg_platform::Key;
 use elg_reactive::State;
 use elg_render::display::{Command, GlyphRun, RectCommand};
 use elg_ui::{
-    Button, EnvironmentValues, EventExt, IntoView, KeyKind, Picker, PickerConfiguration,
-    PickerStyle, SegmentedPickerStyle, Text, ThemeColor, View,
+    Button, EnvironmentValues, EventExt, IntoView, KeyKind, LayoutExt, Picker, PickerConfiguration,
+    PickerStyle, Rectangle, SegmentedPickerStyle, ShapeExt, Text, ThemeColor, View,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -293,6 +293,62 @@ fn labels_that_differ_in_length_get_equal_segments_and_none_wraps() {
     assert_eq!(glyphs(&window).len(), 3);
 }
 
+/// The sizes of the squares of `side` points that are shown.
+fn squares(window: &Window, side: f32) -> usize {
+    rects(window)
+        .iter()
+        .filter(|rect| near(rect.rect.width, side) && near(rect.rect.height, side))
+        .count()
+}
+
+#[test]
+fn an_option_can_be_any_view() {
+    let selection = State::new(0);
+    let swatches = || {
+        [
+            (0, Rectangle.fill(Color::WHITE).frame(11.0, 11.0)),
+            (1, Rectangle.fill(Color::BLACK).frame(11.0, 11.0)),
+        ]
+    };
+    let mut window = Window::sized(Picker::new(selection, swatches()), 200.0, 60.0);
+
+    assert_eq!(squares(&window, 11.0), 2);
+
+    window.click(150.0, 12.0);
+    window.frame();
+
+    assert_eq!(selection.get(), 1);
+
+    // On the button of a menu there is only the chosen one, and it follows the value.
+    let shown = |window: &Window| {
+        rects(window)
+            .iter()
+            .filter(|rect| near(rect.rect.width, 11.0))
+            .map(fill)
+            .collect::<Vec<_>>()
+    };
+    let mut window = Window::sized(
+        Picker::new(selection, swatches()).style(elg_ui::MenuPickerStyle),
+        200.0,
+        60.0,
+    );
+
+    assert_eq!(shown(&window), [Color::BLACK]);
+
+    selection.set(0);
+    window.frame();
+    window.relayout();
+
+    assert_eq!(shown(&window), [Color::WHITE]);
+
+    // A value that is no option shows nothing.
+    selection.set(5);
+    window.frame();
+    window.relayout();
+
+    assert!(shown(&window).is_empty());
+}
+
 #[test]
 fn a_picker_takes_the_width_it_is_offered_and_its_own_height() {
     let selection = State::new(0);
@@ -304,11 +360,11 @@ fn a_picker_takes_the_width_it_is_offered_and_its_own_height() {
     );
 }
 
-struct Last(Rc<RefCell<Vec<String>>>);
+struct Last(Rc<RefCell<usize>>);
 
 impl PickerStyle for Last {
     fn make_body(&self, picker: PickerConfiguration) -> View {
-        *self.0.borrow_mut() = picker.labels().to_vec();
+        *self.0.borrow_mut() = picker.labels().len();
 
         let count = picker.labels().len();
         let shown = picker.clone();
@@ -325,7 +381,7 @@ impl PickerStyle for Last {
 
 #[test]
 fn a_picker_is_the_body_of_its_style_which_is_given_the_labels_and_can_choose() {
-    let seen = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::new(RefCell::new(0));
     let selection = State::new(1);
     let mut window = Window::sized(
         day_week_month(&selection).style(Last(seen.clone())),
@@ -333,7 +389,7 @@ fn a_picker_is_the_body_of_its_style_which_is_given_the_labels_and_can_choose() 
         60.0,
     );
 
-    assert_eq!(*seen.borrow(), ["Day", "Week", "Month"]);
+    assert_eq!(*seen.borrow(), 3);
 
     window.click(5.0, 5.0);
 

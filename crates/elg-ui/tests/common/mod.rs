@@ -95,6 +95,25 @@ impl Window {
         self.0.floats_at().expect("a floating panel is open")
     }
 
+    /// Where the first shape of this size is.
+    pub fn shape_of(&self, width: f32, height: f32) -> Option<Rect> {
+        let mut left = vec![self.root];
+
+        while let Some(id) = left.pop() {
+            if self.tree.name(id) == Some("Shape")
+                && let Some(frame) = self.tree.frame(id)
+                && frame.width == width
+                && frame.height == height
+            {
+                return Some(frame);
+            }
+
+            left.extend(self.tree.children(id).into_iter().rev());
+        }
+
+        None
+    }
+
     pub fn button(&mut self, kind: PointerKind, x: f32, y: f32, button: PointerButton, count: u32) {
         self.0
             .pointer_button(kind, x, y, button, count, Modifiers::default());

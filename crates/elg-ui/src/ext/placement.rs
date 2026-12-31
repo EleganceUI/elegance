@@ -11,7 +11,7 @@ use crate::view::identity::IdNode;
 use crate::view::lifecycle::ObservedValue;
 use crate::view::transition::TransitionNode;
 use crate::{IntoBinding, IntoProp, Number, View};
-use elg_animation::Transition;
+use elg_animation::{Pose, Transition};
 use elg_geometry::{Alignment, HorizontalAlignment};
 use std::any::TypeId;
 use std::rc::Rc;
@@ -156,5 +156,11 @@ pub trait Placement<Out = Self>: Sized {
                 transition,
             })
         })
+    }
+
+    /// The same with a look of your own that the view comes from and goes back to:
+    /// `.transition(opacity: 0, rotation: -8, blur: 6)`. See [`Transition::new`].
+    fn transition_with(self, away: impl FnOnce(Pose) -> Pose) -> Out {
+        self.transition(Transition::new(away))
     }
 }

@@ -239,14 +239,8 @@ impl<R: Routable> Router<R> {
         self
     }
 
-    /// Slides pages in and out on the router's root [`Slot`] (depth 0): see [`Slot::page_slide`].
-    pub fn page_slide(mut self) -> Self {
-        self.slot_transition = SlotTransition::PageSlide;
-
-        self
-    }
-
-    /// Sets the default [`Transition`] on the router's root [`Slot`] (depth 0).
+    /// Sets the default [`Transition`] on the router's root [`Slot`] (depth 0), such as `.page_slide`: see
+    /// [`Slot::transition`].
     pub fn transition(mut self, transition: impl Into<Transition>) -> Self {
         self.slot_transition = SlotTransition::Directional(transition.into());
 

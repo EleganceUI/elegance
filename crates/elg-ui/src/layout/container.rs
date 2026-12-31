@@ -230,6 +230,10 @@ impl ElementKind for ContainerElement {
         "Container"
     }
 
+    fn is_container(&self) -> bool {
+        true
+    }
+
     fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         out.name = self.host.inspect_name();
         self.host.inspect(out);
@@ -309,13 +313,29 @@ impl ElementKind for ContainerElement {
         }
 
         let begin = list.mark();
+        let order = layout.paint_order(id);
+        let is_raised = |layout: &mut Layout<'_>, child: ElementId| layout.z_index(child) > 0.0;
+        // What is in front is at the end.
+        let first_raised = match order.last() {
+            Some(&last) if is_raised(layout, last) => {
+                order.partition_point(|child| !is_raised(layout, *child))
+            }
+            _ => order.len(),
+        };
+        let mut raised = None;
 
-        for child in layout.paint_order(id) {
+        for (index, child) in order.into_iter().enumerate() {
             let before = list.mark();
+
+            if index == first_raised {
+                raised = Some(list.commands.len());
+            }
 
             layout.paint(child, list);
             list.draw_rings_behind(begin, before);
         }
+
+        list.raised = raised;
     }
 
     /// Front to back, which is the reverse of drawing.
@@ -499,6 +519,8 @@ pub(crate) struct Spaced<L> {
     pub(crate) layout: L,
     /// Unset, the spacing is what the layout says.
     spacing: Option<Prop<f32>>,
+    /// The view between the children, if there is one.
+    pub(crate) separators: Option<View>,
 }
 
 impl<L: SpacedLayout> Spaced<L> {

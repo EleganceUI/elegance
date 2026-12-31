@@ -17,8 +17,9 @@ fn scroll_snap_section_and_drag_axis_work_with_elg_dsl_and_dot_shorthands() {
     let _aligned = elg! {
         ScrollView(snap_behavior: .view_aligned) {
             VStack(spacing: 8) {
-                Section(header: Text("Group A"), pinned_header: true) {
+                Section(header: Text("Group A").pinned(.top)) {
                     Text("Row 1").scroll_target()
+                    Text("Sum").pinned(.bottom, inset: 4)
                     Text("Row 2").scroll_target()
                 }
             }

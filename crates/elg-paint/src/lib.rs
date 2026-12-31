@@ -6,7 +6,7 @@ mod gradient;
 mod matrix;
 
 pub use color::{Color, ColorSpace, linear_to_srgb, srgb_to_linear};
-pub use effects::{BlendMode, LayerTransform, Shadow, TextShadow, TextStroke};
+pub use effects::{BlendMode, LayerTransform, Shadow, TextDecoration, TextShadow, TextStroke};
 pub use gradient::{
     AngularGradient, BackdropFill, EllipticalGradient, GradientStop, LinearGradient,
     RadialGradient, ShapeStyle, SpreadMode, Stops, UnitPoint, linear_premultiplied_to_srgb,

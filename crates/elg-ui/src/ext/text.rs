@@ -5,8 +5,8 @@ use crate::ext::{EnvironmentExt, ModifierFn};
 use crate::text::font::{Font, FontKey, Weight};
 use crate::text::typography::{
     FontFeaturesKey, ItalicKey, LineHeight, LineHeightKey, LineLimitKey, LineSpacingKey,
-    StrikethroughKey, TextAlignmentKey, TextShadowKey, TextShadowOptions, TextStrokeKey,
-    TrackingKey, TruncationModeKey, UnderlineKey, text_stroke_prop,
+    StrikethroughKey, TextAlignmentKey, TextDecorationOptions, TextShadowKey, TextShadowOptions,
+    TextStrokeKey, TrackingKey, TruncationModeKey, UnderlineKey, text_stroke_prop,
 };
 use crate::{
     DynamicTypeScaleKey, FontFeature, ForegroundKey, ForegroundStyleKey, IntoProp, Prop,
@@ -167,12 +167,38 @@ pub trait TextExt<Out = Self>: Sized {
 
     /// Draws an underline beneath text while `underline` is true.
     fn underline(self, underline: impl IntoProp<bool>) -> Out {
-        self.add_text(environment_value::<UnderlineKey>(underline))
+        self.underline_with(underline, |options| options)
+    }
+
+    /// The same, in a color and a style of its own.
+    ///
+    /// ```ignore
+    /// Text("teh").underline(true, color: .danger, style: StrokeStyle::dotted(1.5, 1.5))
+    /// ```
+    fn underline_with(
+        self,
+        underline: impl IntoProp<bool>,
+        options: impl FnOnce(TextDecorationOptions) -> TextDecorationOptions,
+    ) -> Out {
+        let line = options(TextDecorationOptions::default()).line(underline);
+
+        self.add_text(environment_value::<UnderlineKey>(line))
     }
 
     /// Draws a strikethrough line across text while `strikethrough` is true.
     fn strikethrough(self, strikethrough: impl IntoProp<bool>) -> Out {
-        self.add_text(environment_value::<StrikethroughKey>(strikethrough))
+        self.strikethrough_with(strikethrough, |options| options)
+    }
+
+    /// The same, in a color and a style of its own.
+    fn strikethrough_with(
+        self,
+        strikethrough: impl IntoProp<bool>,
+        options: impl FnOnce(TextDecorationOptions) -> TextDecorationOptions,
+    ) -> Out {
+        let line = options(TextDecorationOptions::default()).line(strikethrough);
+
+        self.add_text(environment_value::<StrikethroughKey>(line))
     }
 
     /// Scales font sizes of `Text` and `TextField` views in this subtree by `scale` (defaults to `1.0`).

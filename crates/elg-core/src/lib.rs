@@ -38,7 +38,7 @@ pub use log::{
     LogLevel, internal_error, log_error, log_internal_error, log_message, log_warning,
     recent_log_lines, set_internal_error_observer, set_log_sink,
 };
-pub use numeric::{ClampedInt, clamped_cast, clamped_cast_full};
+pub use numeric::{ClampedInt, Number, clamped_cast, clamped_cast_full};
 pub use os::Os;
 pub use process::process_token;
 pub use threads::{StackThread, ThreadSetup, set_thread_setup_hooks};

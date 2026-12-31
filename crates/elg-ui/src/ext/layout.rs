@@ -13,6 +13,7 @@ use crate::layout::modifiers::{
     AspectRatioOptions, ContainerRelativeFrameOptions, ContainerRelativeFramed, LayoutAxes, Padded,
     PaddingOptions, sized_by_ratio,
 };
+use crate::layout::pinned::{Pinned, PinnedOptions};
 use crate::layout::size_observer::Observed;
 use crate::{ContentMode, IntoProp, Prop, View};
 use elg_geometry::{EdgeInsets, Edges, PixelSize, Rect};
@@ -109,6 +110,34 @@ pub trait LayoutExt<Out = Self>: Sized {
         let options = options(FrameOptions::default());
 
         self.add_layout(move |content| View::new(Framed { content, options }))
+    }
+
+    /// Keeps the view in sight at `edges` of the scroll view that it is in, for as long as the stack, section or other
+    /// container that it is in is in sight: `.pinned(.top)` for the header of a section, `.pinned(.bottom)` for a sum below
+    /// a list, `.pinned(.leading)` for the first cell of a wide row. The end of the container takes it along. It is laid
+    /// out where it would be without this, and is drawn in front of the views beside it.
+    ///
+    /// A lazy stack makes only the rows near what shows: say which of them are headers with its `pinned_headers`.
+    fn pinned(self, edges: impl IntoProp<Edges>) -> Out {
+        self.pinned_with(edges, |options| options)
+    }
+
+    /// The same with `options`: `.pinned(.top, inset: 40)` below another one of 40 points.
+    fn pinned_with(
+        self,
+        edges: impl IntoProp<Edges>,
+        options: impl FnOnce(PinnedOptions) -> PinnedOptions,
+    ) -> Out {
+        let edges = edges.into_prop();
+        let options = options(PinnedOptions::default());
+
+        self.add_layout(move |content| {
+            View::new(Pinned {
+                content,
+                edges,
+                options,
+            })
+        })
     }
 
     /// Sizes the view along `axes` to match its enclosing container (or scroll viewport).

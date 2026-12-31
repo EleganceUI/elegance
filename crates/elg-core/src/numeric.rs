@@ -1,4 +1,4 @@
-//! Saturating float to integer conversion.
+//! Numbers of any type, and saturating float to integer conversion.
 
 /// Integer types that [`clamped_cast`] can produce.
 pub trait ClampedInt: Copy + PartialOrd {
@@ -42,6 +42,58 @@ pub fn clamped_cast<I: ClampedInt>(value: f64, lo: I, hi: I) -> I {
 pub fn clamped_cast_full<I: ClampedInt>(value: f64) -> I {
     clamped_cast(value, I::MIN_VALUE, I::MAX_VALUE)
 }
+
+/// A number of any type: a length in points, where a plain `12` or `12.0` reads naturally, as in
+/// `VStack(spacing: 12)`, or what a control such as a `Slider` edits.
+pub trait Number: Copy {
+    /// Whether it only holds whole numbers.
+    const IS_WHOLE: bool;
+
+    fn to_f32(self) -> f32;
+    fn to_f64(self) -> f64;
+
+    /// The number of this type that is the nearest to `number`.
+    fn from_f64(number: f64) -> Self;
+}
+
+macro_rules! numbers {
+    ($is_whole:literal, $nearest:expr, $($t:ty),*) => {$(
+        impl Number for $t {
+            const IS_WHOLE: bool = $is_whole;
+
+            fn to_f32(self) -> f32 {
+                self as f32
+            }
+
+            fn to_f64(self) -> f64 {
+                self as f64
+            }
+
+            // Of what is beyond the ends of the type, `as` makes the ends of whole numbers, and infinity of the others.
+            fn from_f64(number: f64) -> Self {
+                let nearest: fn(f64) -> f64 = $nearest;
+
+                (nearest(number) as $t).clamp(<$t>::MIN, <$t>::MAX)
+            }
+        }
+    )*};
+}
+
+numbers!(
+    true,
+    f64::round,
+    i8,
+    i16,
+    i32,
+    i64,
+    isize,
+    u8,
+    u16,
+    u32,
+    u64,
+    usize
+);
+numbers!(false, |number| number, f32, f64);
 
 #[cfg(test)]
 mod tests {

@@ -6,14 +6,14 @@ mod common;
 use common::{Stops, Window, square};
 use elg_animation::{Animation, set_frame_time, with_animation};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
-use elg_paint::ShapeStyle;
+use elg_paint::{ShapeStyle, UnitPoint};
 use elg_platform::Key;
 use elg_reactive::{Scope, State, batch, effect};
 use elg_render::display::{Command, RectCommand, Scroll};
 use elg_ui::{
     AnimationExt, EnvironmentExt, EventExt, ForEach, If, IntoView, KeyKind, LayoutExt,
-    ReducedMotionKey, ScrollAxes, ScrollEvent, ScrollFit, ScrollPosition, ScrollView, Spacer,
-    VStack,
+    ReducedMotionKey, ScrollAlignment, ScrollAxes, ScrollEvent, ScrollFit, ScrollIndicators,
+    ScrollPosition, ScrollView, Spacer, VStack,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -500,7 +500,7 @@ fn a_view_that_fits_has_no_bar_and_bars_can_be_left_out() {
 
     let mut none = Window::sized(
         ScrollView::new(square().frame(160.0, 288.0))
-            .shows_indicators(false)
+            .indicators(ScrollIndicators::Never)
             .frame(180.0, 100.0),
         200.0,
         60.0,
@@ -509,6 +509,30 @@ fn a_view_that_fits_has_no_bar_and_bars_can_be_left_out() {
     none.move_to(90.0, 50.0);
     none.frame();
     assert!(bars(&none).is_empty());
+
+    // They can show without the pointer, and take a press then.
+    let mut always = Window::sized(
+        ScrollView::new(square().frame(160.0, 200.0)).indicators(ScrollIndicators::Always),
+        180.0,
+        100.0,
+    );
+    let bar = bars(&always)[0];
+
+    set_frame_time(5.0);
+    assert_eq!(bars(&always).len(), 1);
+
+    // They do not fade either, for which there would be frames to draw.
+    always.move_to(90.0, 50.0);
+    always.move_to(400.0, 50.0);
+    assert!(!always.tree.paint(always.root, 1.0).animating);
+
+    let (x, y) = (bar.x + 3.0, bar.y + 10.0);
+
+    always.down(x, y);
+    always.move_to(x, y + 10.0);
+    always.up(x, y + 10.0);
+    always.relayout();
+    assert!(offset(&always).y > 15.0, "{:?}", offset(&always));
     set_frame_time(0.0);
 }
 
@@ -606,7 +630,7 @@ fn a_view_that_sticks_to_the_end_stays_there_as_the_content_grows_and_stays_put_
                 .child(square().frame(20.0, 100.0))
                 .child(If::new(more, square().frame(20.0, 100.0))),
         )
-        .sticks_to_end(true),
+        .anchor(UnitPoint::BOTTOM),
         20.0,
         100.0,
     );
@@ -640,7 +664,7 @@ fn a_view_that_sticks_to_the_end_glides_there_as_the_content_grows_in_an_animati
                 .child(square().frame(20.0, 200.0))
                 .child(If::new(more, square().frame(20.0, 100.0))),
         )
-        .sticks_to_end(true),
+        .anchor(UnitPoint::BOTTOM),
         20.0,
         100.0,
     );
@@ -657,7 +681,95 @@ fn a_view_that_sticks_to_the_end_glides_there_as_the_content_grows_in_an_animati
 }
 
 #[test]
-fn a_view_that_sticks_to_the_end_goes_there_as_reduced_motion_and_the_animation_around_it_say() {
+fn a_view_starts_at_its_anchor_and_goes_with_it_along_both_axes() {
+    let more = State::new(false);
+    let mut window = Window::sized(
+        ScrollView::new(
+            elg_ui::HStack::new()
+                .spacing(0.0)
+                .child(square().frame(400.0, 300.0))
+                .child(If::new(more, square().frame(200.0, 500.0))),
+        )
+        .axes(ScrollAxes::Both)
+        .anchor(UnitPoint::CENTER),
+        100.0,
+        100.0,
+    );
+
+    assert_eq!(offset(&window), Point::new(150.0, 100.0));
+
+    more.set(true);
+    window.frame();
+    window.relayout();
+    assert_eq!(offset(&window), Point::new(250.0, 200.0));
+
+    // Scrolled off it along one axis, it goes with it along the other.
+    assert!(wheel(&mut window, 40.0, 0.0, true));
+    more.set(false);
+    window.frame();
+    window.relayout();
+    assert_eq!(offset(&window), Point::new(290.0, 100.0));
+
+    // A view that is larger than its content is at the start of it.
+    let small = Window::sized(
+        ScrollView::new(square().frame(40.0, 40.0)).anchor(UnitPoint::BOTTOM),
+        100.0,
+        100.0,
+    );
+
+    assert_eq!(offset(&small), Point::default());
+}
+
+#[test]
+fn a_view_whose_anchor_changes_goes_with_the_new_one_from_where_that_is() {
+    let (more, anchor) = (State::new(false), State::new(UnitPoint::TOP));
+    let mut window = Window::sized(
+        ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .child(square().frame(20.0, 300.0))
+                .child(If::new(more, square().frame(20.0, 100.0))),
+        )
+        .anchor(anchor),
+        20.0,
+        100.0,
+    );
+    let mut change = |change: &dyn Fn()| {
+        change();
+        window.frame();
+        window.relayout();
+
+        offset(&window).y
+    };
+
+    // It is not at the end, so it does not go there.
+    assert_eq!(change(&|| anchor.set(UnitPoint::BOTTOM)), 0.0);
+    assert_eq!(change(&|| more.set(true)), 0.0);
+}
+
+#[test]
+fn a_view_that_scrolls_sideways_is_scrolled_to_both_ends() {
+    let position = ScrollPosition::new();
+    let window = Window::sized(
+        ScrollView::new(square().frame(400.0, 20.0))
+            .axes(ScrollAxes::Horizontal)
+            .anchor(UnitPoint::TRAILING)
+            .position(position.clone()),
+        100.0,
+        20.0,
+    );
+
+    assert_eq!(offset(&window).x, 300.0);
+    position.scroll_to_top();
+    window.relayout();
+    assert_eq!(offset(&window).x, 0.0);
+    position.scroll_to_end();
+    window.relayout();
+    assert_eq!(offset(&window).x, 300.0);
+}
+
+#[test]
+fn a_view_at_its_anchor_goes_with_it_as_reduced_motion_and_the_animation_around_it_say() {
     let half_way = |reduced: bool, implicit: bool| {
         let more = State::new(false);
         let view = ScrollView::new(
@@ -666,7 +778,7 @@ fn a_view_that_sticks_to_the_end_goes_there_as_reduced_motion_and_the_animation_
                 .child(square().frame(20.0, 200.0))
                 .child(If::new(more, square().frame(20.0, 100.0))),
         )
-        .sticks_to_end(true);
+        .anchor(UnitPoint::BOTTOM);
         let view = if implicit {
             view.animation(Animation::linear(1.0), more)
         } else {
@@ -744,7 +856,11 @@ fn a_view_with_the_position_of_another_goes_on_where_that_was() {
         let mut window = Window::sized(
             ScrollView::new(square().frame(20.0, length))
                 .position(position.clone())
-                .sticks_to_end(sticks),
+                .anchor(if sticks {
+                    UnitPoint::BOTTOM
+                } else {
+                    UnitPoint::TOP
+                }),
             20.0,
             100.0,
         );
@@ -974,11 +1090,55 @@ fn a_position_finds_the_item_of_a_list_that_makes_all_of_them() {
 
     assert_eq!(asked(&|| position.scroll_to(10)), 260.0);
     // In sight, above, and below it.
-    assert_eq!(asked(&|| position.reveal(12)), 260.0);
-    assert_eq!(asked(&|| position.reveal(5)), 152.0);
-    assert_eq!(asked(&|| position.reveal(20)), 388.0);
+    assert_eq!(
+        asked(&|| position.scroll_to_with(12, |o| o.align(ScrollAlignment::Nearest))),
+        260.0
+    );
+    assert_eq!(
+        asked(&|| position.scroll_to_with(5, |o| o.align(ScrollAlignment::Nearest))),
+        152.0
+    );
+    assert_eq!(
+        asked(&|| position.scroll_to_with(20, |o| o.align(ScrollAlignment::Nearest))),
+        388.0
+    );
+    // Anywhere else in the view, and with room for what covers its edge.
+    assert_eq!(
+        asked(&|| position.scroll_to_with(30, |o| o.align(ScrollAlignment::Center))),
+        620.0
+    );
+    assert_eq!(
+        asked(&|| position.scroll_to_with(30, |o| o.align(ScrollAlignment::End))),
+        580.0
+    );
+    assert_eq!(
+        asked(&|| position.scroll_to_with(30, |o| o.margin(24))),
+        636.0
+    );
+    assert_eq!(
+        asked(&|| position.scroll_to_with(30, |o| o.align(ScrollAlignment::End).margin(24))),
+        604.0
+    );
+    assert_eq!(
+        asked(&|| position.scroll_to_with(20, |o| o.align(ScrollAlignment::Nearest).margin(0))),
+        460.0
+    );
+    // No further than the view scrolls.
+    assert_eq!(
+        asked(&|| position.scroll_to_with(0, |o| o.align(ScrollAlignment::Center))),
+        20.0
+    );
+    assert_eq!(
+        asked(&|| position.scroll_to_with(49, |o| o.align(ScrollAlignment::Center))),
+        960.0
+    );
     // One that is not in the list.
-    assert_eq!(asked(&|| position.reveal(80)), 388.0);
+    position.scroll_to_offset(Point::new(0.0, 388.0));
+    window.relayout();
+    assert_eq!(
+        asked(&|| position.scroll_to_with(80, |o| o.align(ScrollAlignment::Nearest))),
+        388.0
+    );
     assert_eq!(asked(&|| position.scroll_to(80)), 388.0);
     set_frame_time(0.0);
 }
@@ -1018,11 +1178,20 @@ fn an_item_is_found_across_a_view_that_scrolls_both_ways() {
     };
 
     // Up to the edges that are nearer, with a margin.
-    assert_eq!(asked(&|| position.reveal(25)), (168.0, 148.0));
-    assert_eq!(asked(&|| position.reveal(13)), (112.0, 112.0));
+    assert_eq!(
+        asked(&|| position.scroll_to_with(25, |o| o.align(ScrollAlignment::Nearest))),
+        (168.0, 148.0)
+    );
+    assert_eq!(
+        asked(&|| position.scroll_to_with(13, |o| o.align(ScrollAlignment::Nearest))),
+        (112.0, 112.0)
+    );
     // At the top, and across no further than it takes.
     assert_eq!(asked(&|| position.scroll_to(14)), (112.0, 160.0));
     assert_eq!(asked(&|| position.scroll_to(30)), (280.0, 0.0));
     // Going across shows no more of one that is wider than the view.
-    assert_eq!(asked(&|| position.reveal(40)), (280.0, 340.0));
+    assert_eq!(
+        asked(&|| position.scroll_to_with(40, |o| o.align(ScrollAlignment::Nearest))),
+        (280.0, 340.0)
+    );
 }

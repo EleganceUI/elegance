@@ -4,8 +4,8 @@ use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::environment::system::{DynamicTypeScaleKey, LayoutDirectionKey, sanitize_text_scale};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::text::font::{Font, Weight};
-use elg_geometry::LayoutDirection;
-use elg_paint::{Color, TextShadow, TextStroke};
+use elg_geometry::{LayoutDirection, StrokeStyle};
+use elg_paint::{Color, TextDecoration, TextShadow, TextStroke};
 use elg_text::{
     FontFeature, FontId, LayoutOptions, StyledRun, TextAlignment, TextDirection, TextLayout,
     TruncationMode,
@@ -126,29 +126,29 @@ impl EnvironmentKey for FontFeaturesKey {
     }
 }
 
-/// Whether text views below draw an underline.
+/// The line that text views below draw under their text, if they do.
 pub struct UnderlineKey;
 
 impl EnvironmentKey for UnderlineKey {
-    type Value = bool;
+    type Value = Option<TextDecoration>;
 
     const NAME: &'static str = "elg.underline";
 
-    fn default_value(_: &EnvironmentValues) -> bool {
-        false
+    fn default_value(_: &EnvironmentValues) -> Self::Value {
+        None
     }
 }
 
-/// Whether text views below draw a strikethrough line.
+/// The line that text views below draw through their text, if they do.
 pub struct StrikethroughKey;
 
 impl EnvironmentKey for StrikethroughKey {
-    type Value = bool;
+    type Value = Option<TextDecoration>;
 
     const NAME: &'static str = "elg.strikethrough";
 
-    fn default_value(_: &EnvironmentValues) -> bool {
-        false
+    fn default_value(_: &EnvironmentValues) -> Self::Value {
+        None
     }
 }
 
@@ -212,6 +212,51 @@ impl TextShadowOptions {
     }
 }
 
+/// How a line under text or through it looks, as [`TextExt::underline_with`](crate::TextExt::underline_with) and
+/// [`TextExt::strikethrough_with`](crate::TextExt::strikethrough_with) take it.
+#[derive(Clone, Default)]
+pub struct TextDecorationOptions {
+    color: Option<Prop<Color>>,
+    style: StrokeStyle,
+}
+
+#[crate::dot_helpers]
+impl TextDecorationOptions {
+    /// The color of the line; by default that of the text.
+    pub fn color(mut self, color: impl IntoProp<Color>) -> Self {
+        self.color = Some(color.into_prop());
+
+        self
+    }
+
+    /// How thick the line is, and its dashes, dots or two lines: one solid line of a point by default.
+    pub fn style(mut self, style: impl Into<StrokeStyle>) -> Self {
+        self.style = style.into();
+
+        self
+    }
+
+    /// The line, while `shows` is true.
+    pub(crate) fn line(self, shows: impl IntoProp<bool>) -> Prop<Option<TextDecoration>> {
+        let shows = shows.into_prop();
+        let line = |color| TextDecoration {
+            color,
+            style: self.style.clone(),
+        };
+
+        if let (Some(&shows), None) = (shows.static_value(), &self.color) {
+            return Prop::Value(shows.then(|| line(None)));
+        }
+
+        Prop::from_environment(move |environment| {
+            shows.get(environment).then(|| TextDecoration {
+                color: self.color.as_ref().map(|color| color.get(environment)),
+                style: self.style.clone(),
+            })
+        })
+    }
+}
+
 pub(crate) fn text_stroke_prop(
     color: impl IntoProp<Color>,
     width: impl IntoProp<f32>,
@@ -228,7 +273,7 @@ pub(crate) fn text_stroke_prop(
 }
 
 /// Resolved typography settings of a `Text`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextStyle {
     pub line_limit: usize,
     pub alignment: TextAlignment,
@@ -236,8 +281,8 @@ pub(crate) struct TextStyle {
     pub line_height: Option<LineHeight>,
     pub tracking: f32,
     pub truncation_mode: TruncationMode,
-    pub underline: bool,
-    pub strikethrough: bool,
+    pub underline: Option<TextDecoration>,
+    pub strikethrough: Option<TextDecoration>,
     pub layout_direction: LayoutDirection,
     pub shadow: Option<TextShadow>,
     pub stroke: Option<TextStroke>,
@@ -252,8 +297,8 @@ impl Default for TextStyle {
             line_height: None,
             tracking: 0.0,
             truncation_mode: TruncationMode::Tail,
-            underline: false,
-            strikethrough: false,
+            underline: None,
+            strikethrough: None,
             layout_direction: LayoutDirection::LeftToRight,
             shadow: None,
             stroke: None,
@@ -350,8 +395,8 @@ pub(crate) struct TextStyleOverrides {
     pub line_height: Option<Prop<LineHeight>>,
     pub tracking: Option<Prop<f32>>,
     pub truncation_mode: Option<Prop<TruncationMode>>,
-    pub underline: Option<Prop<bool>>,
-    pub strikethrough: Option<Prop<bool>>,
+    pub underline: Option<Prop<Option<TextDecoration>>>,
+    pub strikethrough: Option<Prop<Option<TextDecoration>>>,
     pub shadow: Option<Prop<TextShadow>>,
     pub stroke: Option<Prop<TextStroke>>,
 }

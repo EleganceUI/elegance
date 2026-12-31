@@ -1,7 +1,7 @@
 //! Modal alerts: window-modal confirmation and notice dialogs with a title, optional message,
 //! and semantic actions (default, cancel, destructive).
 
-use crate::controls::button::{BorderedButtonStyle, Button, ProminentButtonStyle};
+use crate::controls::button::{BorderedButtonStyle, Button, IntoLabel, ProminentButtonStyle};
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{Environment, EnvironmentValues};
 use crate::events::callback;
@@ -38,51 +38,51 @@ pub enum AlertRole {
 /// One action button shown at the bottom of an alert dialog.
 #[derive(Clone)]
 pub struct AlertAction {
-    label: String,
+    label: View,
     role: AlertRole,
     action: Rc<dyn Fn()>,
 }
 
 impl AlertAction {
     /// A standard primary action button.
-    pub fn new(label: impl Into<String>, action: impl FnMut() + 'static) -> Self {
+    pub fn new(label: impl IntoLabel, action: impl FnMut() + 'static) -> Self {
         Self {
-            label: label.into(),
+            label: label.into_label(),
             role: AlertRole::Default,
             action: callback::action(action),
         }
     }
 
     /// A cancel button that simply dismisses the alert.
-    pub fn cancel(label: impl Into<String>) -> Self {
+    pub fn cancel(label: impl IntoLabel) -> Self {
         Self {
-            label: label.into(),
+            label: label.into_label(),
             role: AlertRole::Cancel,
             action: Rc::new(|| {}),
         }
     }
 
     /// A cancel button that runs `action` when chosen.
-    pub fn cancel_with(label: impl Into<String>, action: impl FnMut() + 'static) -> Self {
+    pub fn cancel_with(label: impl IntoLabel, action: impl FnMut() + 'static) -> Self {
         Self {
-            label: label.into(),
+            label: label.into_label(),
             role: AlertRole::Cancel,
             action: callback::action(action),
         }
     }
 
     /// A destructive action button (styled with a danger/red accent by default).
-    pub fn destructive(label: impl Into<String>, action: impl FnMut() + 'static) -> Self {
+    pub fn destructive(label: impl IntoLabel, action: impl FnMut() + 'static) -> Self {
         Self {
-            label: label.into(),
+            label: label.into_label(),
             role: AlertRole::Destructive,
             action: callback::action(action),
         }
     }
 
-    /// The button's label text.
-    pub fn label(&self) -> &str {
-        &self.label
+    /// What the button shows: a text or any view.
+    pub fn label(&self) -> View {
+        self.label.clone()
     }
 
     /// The button's semantic role.
@@ -269,9 +269,8 @@ impl AlertStyle for DefaultAlertStyle {
             .cloned()
             .map(|action| {
                 let dismiss = alert.clone();
-                let label = action.label().to_string();
                 let role = action.role();
-                let button = Button::new(label, move || {
+                let button = Button::new(action.label(), move || {
                     dismiss.dismiss();
                     action.run();
                 });

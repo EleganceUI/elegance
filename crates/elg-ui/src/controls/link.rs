@@ -20,7 +20,7 @@ use crate::tree::ElementId;
 use crate::view::update::ViewSlot;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::Alignment;
-use elg_paint::{Color, ShapeStyle};
+use elg_paint::{Color, ShapeStyle, TextDecoration};
 use elg_reactive::{State, untrack};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -519,7 +519,9 @@ impl LinkStyle for DefaultLinkStyle {
                 .label()
                 .foreground_style(foreground)
                 .environment::<UnderlineKey>(Prop::from_environment(move |environment| {
-                    underlined() || environment.get::<UnderlineKey>()
+                    environment
+                        .get::<UnderlineKey>()
+                        .or_else(|| underlined().then(TextDecoration::default))
                 }));
         }
 

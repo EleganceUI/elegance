@@ -40,7 +40,7 @@ See [Styling & Theming Contract](styling-and-theming.md) for the complete matrix
 - **`Button`:** Takes any `IntoLabel` (string, reactive string, or arbitrary view) and an action. Built-in styles: `ProminentButtonStyle` (default), `BorderedButtonStyle`, `PlainButtonStyle`.
 - **`Link`:** Clickable link with `AccessRole::Link`. Supports `Link::new(label, action)`, `Link::url(label, "https://...")` (interceptable via `.open_url_handler(...)`), and `Link::to(label, route)` for URL `Router` navigation (exposing `LinkConfiguration::is_active()` for active link styling; `.section(true)` counts the pages below as well). Built-in styles: `DefaultLinkStyle`, `PlainLinkStyle`.
 - **`Toggle` & `Checkbox`:** Bound to `Binding<bool>`. `Checkbox` also supports `.mixed(bool)` for indeterminate state.
-- **`Slider` & `RangeSlider`:** Continuous or stepped sliders of a number of any type, or a `RangeInclusive` or pair of them, with keyboard navigation and `.on_editing_changed`.
+- **`Slider` & `RangeSlider`:** Continuous or stepped sliders of a number of any type, or a `RangeInclusive` or pair of them, with keyboard navigation and `.on_editing_changed`. `axis: .vertical` turns them, with the smallest value at the bottom.
 - **`Stepper` & `NumberInput`:** Discrete stepping and typed/scrubbed numeric fields of a number of any type with min/max/step/wrap and custom formatter/parser support.
 - **`Picker`:** Selection among typed options (`SegmentedPickerStyle`, `RadioPickerStyle`, `MenuPickerStyle`).
 - **`ComboBox`:** Editable text field paired with a filterable popup option list, which scrolls over its `max_height` (`240` unless set).
@@ -150,7 +150,7 @@ TextArea("Message", draft)
 
 ## Menus & Custom Menu Items
 
-- **`.menu(open, menu)` / `.menu_with(..., |o| ...)`:** Shows a menu near any view while `open` is true, so a button, a shortcut or other code can open it. A press outside, Escape or choosing an item closes it. Takes `edge`, `alignment`, `overflow`, `spacing`, `offset`, `motion` and `style`, as in `.menu(open, menu, alignment: .end)`. To screen readers a `Button` with a menu is a popup button.
+- **`.menu(open, menu)` / `.menu_with(..., |o| ...)`:** Shows a menu near any view while `open` is true, so a button, a shortcut or other code can open it. A press outside, Escape or choosing an item closes it. Takes `edge`, `alignment`, `overflow`, `spacing`, `offset`, `dismiss`, `motion` and `style`, as in `.menu(open, menu, alignment: .end)`. To screen readers a `Button` with a menu is a popup button.
 
 ```rust
 use eleganceui::prelude::*;
@@ -186,7 +186,7 @@ Attach `.selection(binding)` (or `.selection_with(binding, |o| ...)`) to a `VSta
 
 ## Floating Overlays (`Popover`, `Sheet`, `Alert`, `Tooltip`)
 
-- **`.popover(shown, content)` / `.popover_with(..., |o| ...)`:** Anchored panel with placement edge, alignment, overflow behavior, motion, and per-instance `o.style(...)`.
+- **`.popover(shown, content)` / `.popover_with(..., |o| ...)`:** Anchored panel with placement edge, alignment, overflow behavior, motion, and per-instance `o.style(...)`. A press outside and Escape close it, and so does its view going out of sight; `dismiss` says otherwise, for a menu too: `dismiss: FloatingDismiss::default().outside_click(false)` keeps the rest of the window usable while it is open, and with `.never` only the app closes it.
 - **`.sheet(shown, content)` / `.sheet_with(..., |o| ...)`:** Window-modal dialog over a dimmed scrim with Escape/scrim dismissal and `o.style(...)`.
 - **How large they are:** a popover and a sheet take `width`, `min_width`, `max_width`, `height`, `min_height` and `max_height` for what they show, as `.frame` does: `.sheet(shown, content, width: 420, max_height: 500)`. The space that the style puts around it comes on top.
 - **`.alert(shown, title, message, actions)` / `.alert_with(..., |o| ...)`:** Confirmation/notice dialog with `AlertAction::new`, `cancel`, and `destructive` roles and `o.style(...)`.

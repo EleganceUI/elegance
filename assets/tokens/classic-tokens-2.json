@@ -288,8 +288,6 @@
   {"name": "classic.scroll.min_thumb", "kind": "length", "value": 24},
   {"name": "classic.scroll.thumb_grab_slop", "kind": "length", "value": 4, "environment": false},
   {"name": "classic.size.lazy_stack.default_estimate", "kind": "length", "value": 44},
-  {"name": "classic.size.stack_separator.thickness", "kind": "length", "value": 1},
-  {"name": "classic.inset.stack_separator", "kind": "length", "value": 0},
   {"name": "classic.spacing.stack_default", "kind": "length", "value": 8},
   {"name": "classic.size.grid.track_minimum", "kind": "length", "value": 10, "environment": false},
   {"name": "classic.size.default_ideal", "kind": "length", "value": 10, "environment": false},

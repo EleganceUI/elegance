@@ -356,8 +356,6 @@ pub(super) static CLASSIC: &[(&str, Def)] = &[
     ("classic.scroll.min_thumb", Def::Both(Value::Length(24.0))),
     ("classic.scroll.thumb_grab_slop", Def::Both(Value::Length(4.0))),
     ("classic.size.lazy_stack.default_estimate", Def::Both(Value::Length(44.0))),
-    ("classic.size.stack_separator.thickness", Def::Both(Value::Length(1.0))),
-    ("classic.inset.stack_separator", Def::Both(Value::Length(0.0))),
     ("classic.spacing.stack_default", Def::Both(Value::Length(8.0))),
     ("classic.size.grid.track_minimum", Def::Both(Value::Length(10.0))),
     ("classic.size.default_ideal", Def::Both(Value::Length(10.0))),

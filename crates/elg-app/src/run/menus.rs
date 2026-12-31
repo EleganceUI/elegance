@@ -10,7 +10,7 @@ impl Run<'_> {
     }
 
     /// The same for the menus that `closes` says.
-    fn close_menus_that(&mut self, closes: impl Fn(&Live) -> bool) {
+    pub(super) fn close_menus_that(&mut self, closes: impl Fn(&Live) -> bool) {
         let mut menus: Vec<(i32, WindowId, OnClose)> = self
             .live
             .iter()
@@ -47,11 +47,23 @@ impl Run<'_> {
             .map(|(index, _)| index)
     }
 
+    /// Whether something is open that takes the pointer from the windows: a menu or a popover that closes on a press
+    /// outside, unless it leaves the keys to the window near it.
+    pub(super) fn popups_take_pointer(&self) -> bool {
+        self.live
+            .iter()
+            .filter(|w| !w.closed)
+            .filter_map(|w| w.popup.as_ref())
+            .any(|p| !p.covered && p.dismiss.outside_click && !p.leaves_keys)
+    }
+
     /// What the user types and does while a menu is open belongs to the menus: keys and text go
     /// to the deepest one, Escape closes it, and Left closes a submenu, and what the pointer does
     /// in a window that is not a popup is not for what is under it, but that it left the window is.
-    /// A popover that closes on a press outside takes the same. What scrolls, pinches and turns
-    /// closes nothing, and is for what is under the pointer. Returns whether it was taken.
+    /// A popover that closes on a press outside takes the same. A menu that stays open on one has the
+    /// keys and leaves the pointer to the window, and Escape closes what says so. What scrolls,
+    /// pinches and turns closes nothing, and is for what is under the pointer. Returns whether it was
+    /// taken.
     pub(super) fn menus_take(&mut self, window: WindowId, event: &InputEvent) -> bool {
         let Some(top) = self.top_menu() else {
             return false;
@@ -68,7 +80,7 @@ impl Run<'_> {
                     return false;
                 };
 
-                if popup.menu {
+                if popup.menu && popup.dismiss.escape {
                     let level = popup.level;
 
                     self.close_menus_from(level);
@@ -117,7 +129,7 @@ impl Run<'_> {
 
                 true
             }
-            InputEvent::PointerMoved { .. } => !in_popup,
+            InputEvent::PointerMoved { .. } => !in_popup && self.popups_take_pointer(),
             // That the pointer left the window is told to the window under a popup as well: it is not the pointer's
             // doing there, and a view that is still hovered, or hovered again where the pointer was as the window
             // is laid out anew, is not what the user sees (the C++ original keeps the last place of the pointer and

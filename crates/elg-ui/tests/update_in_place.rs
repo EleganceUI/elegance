@@ -5,7 +5,7 @@ mod common;
 use common::{Window, square};
 use elg_animation::Animation;
 use elg_geometry::{Point, ProposedSize, Rect, Size};
-use elg_paint::{Color, ShapeStyle};
+use elg_paint::{Color, ShapeStyle, UnitPoint};
 use elg_reactive::State;
 use elg_render::display::Command;
 use elg_ui::{
@@ -1158,6 +1158,58 @@ fn a_match_does_not_go_on_in_what_a_view_around_it_made() {
 }
 
 #[test]
+fn a_stack_takes_other_separators_or_none_in_place() {
+    for lazy in [false, true] {
+        let version = State::new(0);
+        let mut window = updatable(version, move |version| {
+            let squares = ForEach::new(vec![1, 2, 3], |item| *item, |_| square().frame(20.0, 20.0));
+            let dot = |width: f32| square().frame(width, 4.0);
+
+            match (lazy, version) {
+                (true, 2) => LazyVStack::new(squares).into_view(),
+                (true, version) => LazyVStack::new(squares)
+                    .separators(dot(version as f32 + 6.0))
+                    .into_view(),
+                (false, 2) => VStack::new().child(squares).into_view(),
+                (false, version) => VStack::new()
+                    .child(squares)
+                    .separators(dot(version as f32 + 6.0))
+                    .into_view(),
+            }
+        });
+        let dots = |window: &Window| {
+            window
+                .tree
+                .paint(window.root, 1.0)
+                .commands
+                .iter()
+                .filter_map(|command| match command {
+                    Command::Rect(rect) if rect.rect.height == 4.0 => Some(rect.rect.width),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let row = first_row(&window);
+
+        assert_eq!(dots(&window), [6.0, 6.0]);
+
+        version.set(1);
+        refresh(&mut window);
+        assert_eq!(dots(&window), [7.0, 7.0]);
+        assert_eq!(first_row(&window), row, "it is the same stack");
+
+        version.set(2);
+        refresh(&mut window);
+        assert!(dots(&window).is_empty());
+
+        version.set(3);
+        refresh(&mut window);
+        assert_eq!(dots(&window), [9.0, 9.0]);
+        assert!(!lazy || first_row(&window) == row);
+    }
+}
+
+#[test]
 fn a_scroll_view_that_is_given_another_position_goes_on_where_that_was() {
     let view = |count: i32, position: &ScrollPosition, sticks: bool| {
         let rows = ForEach::new(
@@ -1168,7 +1220,11 @@ fn a_scroll_view_that_is_given_another_position_goes_on_where_that_was() {
 
         ScrollView::new(LazyVStack::new(rows).spacing(0.0))
             .position(position.clone())
-            .sticks_to_end(sticks)
+            .anchor(if sticks {
+                UnitPoint::BOTTOM
+            } else {
+                UnitPoint::TOP
+            })
             .frame(100.0, 100.0)
     };
     let (at_end, in_middle) = (ScrollPosition::new(), ScrollPosition::new());

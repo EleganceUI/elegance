@@ -1,7 +1,7 @@
 //! The picker: one of several options. A style draws it and chooses with it; the default shows every
 //! option as a segment in a rounded track, the chosen one raised.
 
-use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle};
+use crate::controls::button::{Button, ButtonConfiguration, ButtonStyle, IntoLabel};
 use crate::controls::control::{IndexedSelection, IntoBinding, LiveIndexedSelection, length_here};
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::Prop;
@@ -13,10 +13,10 @@ use crate::layout::frame::Length;
 use crate::layout::matched_geometry::Namespace;
 use crate::stacks::HStack;
 use crate::styles::theme::ThemeColor;
-use crate::text::Text;
 use crate::text::font::Font;
 use crate::tree::ElementId;
 use crate::view::branch::If;
+use crate::view::update::ViewSlot;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{EdgeInsets, VerticalAlignment};
 use elg_paint::{Color, ShapeStyle};
@@ -28,14 +28,14 @@ use std::rc::Rc;
 /// one, and whether the picker is enabled.
 #[derive(Clone)]
 pub struct PickerConfiguration {
-    labels: Vec<String>,
+    labels: Rc<[View]>,
     selection: IndexedSelection,
     enabled: Rc<dyn Fn() -> bool>,
 }
 
 impl PickerConfiguration {
-    /// The labels of the options, in order.
-    pub fn labels(&self) -> &[String] {
+    /// The labels of the options, in order: texts or any views.
+    pub fn labels(&self) -> &[View] {
         &self.labels
     }
 
@@ -76,21 +76,22 @@ crate::environment::define_style_key! {
 /// the value matches no option none is chosen, and when it matches several the first is.
 pub struct Picker<T: 'static> {
     selection: Binding<T>,
-    options: Vec<(T, String)>,
+    options: Vec<(T, View)>,
     style: Option<AnyPickerStyle>,
 }
 
 #[crate::dot_helpers]
 impl<T: PartialEq + Clone + 'static> Picker<T> {
-    pub fn new<S: Into<String>>(
+    /// A picker of `options`, each a value and its label: a title, or any view.
+    pub fn new<L: IntoLabel>(
         selection: impl IntoBinding<T>,
-        options: impl IntoIterator<Item = (T, S)>,
+        options: impl IntoIterator<Item = (T, L)>,
     ) -> Self {
         Self {
             selection: selection.into_binding(),
             options: options
                 .into_iter()
-                .map(|(value, label)| (value, label.into()))
+                .map(|(value, label)| (value, label.into_label()))
                 .collect(),
             style: None,
         }
@@ -127,13 +128,14 @@ impl<T: PartialEq + Clone + 'static> IntoView for Picker<T> {
 impl<T: PartialEq + Clone + 'static> BasicView for Picker<T> {}
 
 struct PickerShared {
+    labels: Vec<ViewSlot>,
     selection: LiveIndexedSelection,
     environment: RefCell<EnvironmentValues>,
     version: State<u64>,
 }
 
 struct PickerNode {
-    labels: Vec<String>,
+    labels: Vec<View>,
     selection: IndexedSelection,
     style: Option<AnyPickerStyle>,
 }
@@ -149,6 +151,7 @@ impl ViewNode for PickerNode {
             .clone()
             .unwrap_or_else(|| untrack(|| context.environment().get::<PickerStyleKey>()));
         let shared = Rc::new(PickerShared {
+            labels: self.labels.iter().cloned().map(ViewSlot::new).collect(),
             selection: LiveIndexedSelection::new(self.selection.clone()),
             environment: RefCell::new(context.environment().clone()),
             version: State::new(0_u64),
@@ -165,7 +168,7 @@ impl ViewNode for PickerNode {
             })
         };
         let config = PickerConfiguration {
-            labels: self.labels.clone(),
+            labels: shared.labels.iter().map(ViewSlot::view).collect(),
             selection: shared.selection.as_selection(),
             enabled,
         };
@@ -192,7 +195,7 @@ impl ViewNode for PickerNode {
             return false;
         };
 
-        if self.labels != old.labels {
+        if self.labels.len() != old.labels.len() {
             return false;
         }
 
@@ -207,6 +210,10 @@ impl ViewNode for PickerNode {
         *shared.environment.borrow_mut() = context.environment().clone();
         shared.version.set(shared.version.peek() + 1);
         shared.selection.update(self.selection.clone());
+
+        for (slot, label) in shared.labels.iter().zip(&self.labels) {
+            slot.update(label);
+        }
 
         true
     }
@@ -292,9 +299,7 @@ impl PickerStyle for SegmentedPickerStyle {
                 // The label keeps its width: the stack offers equal shares, and a longer label
                 // would wrap though all of them fit.
                 let button = Button::new(
-                    Text::new(label.clone())
-                        .into_view()
-                        .frame_with(|o| o.width(Length::Ideal)),
+                    label.clone().frame_with(|o| o.width(Length::Ideal)),
                     move || choose.select(index),
                 )
                 .style(segment)
@@ -480,7 +485,7 @@ impl PickerStyle for RadioPickerStyle {
                 let (chosen, choose) = (picker.clone(), picker.clone());
                 let is_selected: Rc<dyn Fn() -> bool> =
                     Rc::new(move || chosen.selected() == Some(index));
-                let button = Button::new(Text::new(label.clone()), move || choose.select(index))
+                let button = Button::new(label.clone(), move || choose.select(index))
                     .style(RadioOptionStyle {
                         selected: is_selected.clone(),
                     })

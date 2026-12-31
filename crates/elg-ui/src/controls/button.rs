@@ -82,6 +82,12 @@ impl IntoLabel for &str {
     }
 }
 
+impl IntoLabel for &String {
+    fn into_label(self) -> View {
+        Text::new(self).into_view()
+    }
+}
+
 impl IntoLabel for String {
     fn into_label(self) -> View {
         Text::new(self).into_view()

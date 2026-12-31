@@ -61,6 +61,20 @@ fn transitions_and_animations_are_dot_values() {
     };
 
     assert_eq!(size_of(view.into_view()), (10.0, 10.0));
+
+    // One of your own is said in place.
+    let own = elg! {
+        VStack {
+            Rectangle()
+                .frame(10, 10)
+                .transition(opacity: 0, scale: 0.8, rotation: -8, anchor: .top_leading)
+            Rectangle().frame(10, 10).transition(slide_to: .bottom, z_index: 1)
+            Rectangle().frame(10, 10).transition(.page_slide)
+        }
+        .spacing(0)
+    };
+
+    assert_eq!(size_of(own.into_view()), (10.0, 30.0));
 }
 
 #[test]
@@ -86,6 +100,48 @@ fn the_axes_of_a_scroll_view_are_a_dot_value() {
 
 #[test]
 fn the_fit_of_a_scroll_view_is_a_dot_value() {
+    let open = State::new(false);
+    let floats = elg! {
+        Text("teh")
+            .popover(open, || Text("the").into_view(), dismiss: .never)
+            .menu(open, || Text("the").into_view(), dismiss: .never)
+    };
+    let level = State::new(0.5);
+    let levels = elg! { Slider(level, axis: .vertical) };
+    let lines = elg! {
+        VStack(spacing: 20, separators: Separator().inset(8)) {
+            HStack(separators: Separator()) { Text("a") Text("b") }
+            LazyVStack(separators: Text("·")) {
+                ForEach(vec![1, 2], id: |item| *item) { item in
+                    Text(item.to_string())
+                }
+            }
+        }
+    };
+
+    assert!(
+        !levels.into_view().is_empty()
+            && !floats.into_view().is_empty()
+            && !lines.into_view().is_empty()
+    );
+
+    let struck = elg! {
+        Text("teh")
+            .underline(true, color: .danger, style: StrokeStyle::dotted(1.0, 2.0))
+            .strikethrough(true, color: .accent)
+    };
+    let views = elg! {
+        VStack { Text("teh") }.underline(true, color: .danger, style: StrokeStyle::solid(2.0))
+    };
+
+    assert!(!struck.into_view().is_empty() && !views.is_empty());
+
+    let log = elg! {
+        ScrollView(anchor: .bottom, indicators: .always) { Rectangle().frame(10, 400) }
+    };
+
+    assert_eq!(size_of(log.into_view()), (200.0, 300.0));
+
     let ideal = elg! { ScrollView(fit: .ideal) { Rectangle().frame(10, 40) } };
     let fill = elg! { ScrollView(fit: .fill) { Rectangle().frame(10, 40) } };
     let hug = elg! { ScrollView(fit: .hug) { Rectangle().frame(10, 40) } };

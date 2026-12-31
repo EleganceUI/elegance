@@ -23,7 +23,7 @@ fn a_default_pose_is_the_view_in_place() {
     let pose = Pose::default();
 
     assert_eq!(
-        (pose.opacity, pose.scale, pose.x, pose.y),
+        (pose.opacity, pose.scale_x, pose.x, pose.y),
         (1.0, 1.0, 0.0, 0.0)
     );
 }

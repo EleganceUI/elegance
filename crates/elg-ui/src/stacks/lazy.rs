@@ -2,26 +2,24 @@
 //! visible part of the scroll view around are made. The sizes of the others are estimated from the
 //! sizes seen so far.
 
-use crate::controls::control::length_here;
 use crate::environment::prop::Number;
-use crate::environment::prop::{IntoProp, Prop};
 use crate::ext::BasicView;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
+use crate::layout::pinned::{Pin, PinnedElement};
 use crate::scroll::{ScrollInfo, ScrollInfoKey};
-use crate::stacks::section::{PinState, PinnedHeaderElement};
-use crate::styles::theme::ThemeColor;
-use crate::tree::{Change, ElementId, ElementKind, ItemRange, TreeRef, WeakTreeRef};
+use crate::stacks::separators::{
+    lower_separator, paint_separators, place_separator, update_separator,
+};
+use crate::tree::{ElementId, ElementKind, ItemRange, TreeRef, WeakTreeRef};
 use crate::view::foreach::{ForEach, ForEachItem, ItemKey, RowBody};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Animation, Transition, current_animation};
 use elg_core::log_warning;
 use elg_geometry::{
-    Axis, CornerRadii, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment,
+    Axis, Edges, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment,
 };
-use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{current_update, effect, on_scope_end, untrack};
-use elg_render::display::{Command, RectCommand};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,43 +27,6 @@ use std::rc::Rc;
 
 /// What a row is assumed to be along the stack until one is seen.
 const DEFAULT_ESTIMATE: f32 = 44.0;
-
-/// The lines between the items of a lazy stack.
-#[derive(Clone, Default)]
-pub struct StackSeparators {
-    color: Option<Prop<Color>>,
-    inset: Option<f32>,
-    thickness: Option<f32>,
-}
-
-#[crate::dot_helpers]
-impl StackSeparators {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// The colour of the lines, instead of the outline of the theme.
-    pub fn color(mut self, color: impl IntoProp<Color>) -> Self {
-        self.color = Some(color.into_prop());
-
-        self
-    }
-
-    /// Left clear at the leading end of each line.
-    pub fn inset(mut self, inset: impl Number) -> Self {
-        let inset = inset.to_f32();
-        self.inset = Some(inset);
-
-        self
-    }
-
-    pub fn thickness(mut self, thickness: impl Number) -> Self {
-        let thickness = thickness.to_f32();
-        self.thickness = Some(thickness);
-
-        self
-    }
-}
 
 /// The fraction of the room across a stack that is before an item, for each alignment.
 fn fraction_of(alignment: Alignment1) -> f32 {
@@ -92,7 +53,7 @@ struct LazyStack {
     axis: Axis,
     alignment: Alignment1,
     spacing: Option<f32>,
-    separators: Option<StackSeparators>,
+    separators: Option<View>,
     pinned_headers: Option<PinnedHeaderPredicate>,
     list: ForEach,
 }
@@ -124,9 +85,11 @@ macro_rules! lazy_stack {
                 self
             }
 
-            /// Lines between the items.
-            pub fn separators(mut self, separators: StackSeparators) -> Self {
-                self.0.separators = Some(separators);
+            /// A view in each space between two items, such as a [`Separator`](crate::Separator), in the middle of the
+            /// space and aligned as the items are. It is only drawn and takes no room of its own: what is larger than a
+            /// line needs a `spacing` that it fits in.
+            pub fn separators(mut self, separator: impl IntoView) -> Self {
+                self.0.separators = Some(separator.into_view());
 
                 self
             }
@@ -207,11 +170,11 @@ struct Row {
     body: RowBody,
     /// The element that comes and goes, around the one of the body.
     element: ElementId,
-    pin: Option<(ElementId, Rc<RefCell<PinState>>)>,
+    pin: Option<(ElementId, Rc<RefCell<Pin>>)>,
 }
 
 impl Row {
-    /// The element directly attached to the lazy stack holder (`PinnedHeaderElement` when pinned,
+    /// The element directly attached to the lazy stack holder (`PinnedElement` when pinned,
     /// or `element` otherwise).
     fn slot(&self) -> ElementId {
         self.pin.as_ref().map_or(self.element, |(id, _)| *id)
@@ -253,9 +216,18 @@ impl Mounting {
         let tree = &self.tree;
         let element = tree.with_transition(body.element, Transition::opacity());
         let pin = self.is_pinned(&item.key).then(|| {
-            let state = PinState::new(self.info.clone(), self.axis, true);
-            let state = Rc::new(RefCell::new(state));
-            let wrapper = tree.insert(PinnedHeaderElement { pin: state.clone() });
+            let state = Rc::new(RefCell::new(Pin {
+                info: self.info.clone(),
+                edges: match self.axis {
+                    Axis::Vertical => Edges::TOP,
+                    Axis::Horizontal => Edges::LEADING,
+                },
+                ..Pin::default()
+            }));
+            let wrapper = tree.insert(PinnedElement {
+                pin: state.clone(),
+                finds_room: false,
+            });
 
             tree.attach(wrapper, element);
 
@@ -297,9 +269,8 @@ struct Lazy {
     axis: Axis,
     alignment: f32,
     spacing: f32,
-    /// The thickness and the inset of the lines between rows, if there are any.
-    separators: Option<(f32, f32)>,
-    separator_color: Color,
+    /// The element of the view between the rows, if there is one.
+    separator: Option<ElementId>,
     pinned_headers: Option<PinnedHeaderPredicate>,
     items: Vec<ForEachItem>,
     /// For each item, how many before it have the same key.
@@ -785,31 +756,6 @@ struct LazyItemsShared {
     swapped: elg_reactive::State<u64>,
 }
 
-impl LazyStack {
-    fn separator_metrics(&self) -> Option<(f32, f32)> {
-        self.separators.as_ref().map(|separators| {
-            (
-                separators
-                    .thickness
-                    .unwrap_or_else(|| length_here("classic.size.stack_separator.thickness")),
-                separators
-                    .inset
-                    .unwrap_or_else(|| length_here("classic.inset.stack_separator")),
-            )
-        })
-    }
-
-    fn separator_color_prop(&self) -> Prop<Color> {
-        match &self.separators {
-            Some(separators) => separators
-                .color
-                .clone()
-                .unwrap_or_else(|| ThemeColor::Outline.into_prop()),
-            None => Prop::Value(Color::CLEAR),
-        }
-    }
-}
-
 impl ViewNode for LazyStack {
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
@@ -820,14 +766,11 @@ impl ViewNode for LazyStack {
         let claimed_rows = context.rows().cloned();
         let row_context = context.with_rows(None);
         let spacing = self.spacing.unwrap_or(crate::layout::DEFAULT_STACK_SPACING);
-        // Read where the stack is made, where the tokens are.
-        let separators = self.separator_metrics();
         let lazy: Shared = Rc::new(RefCell::new(Lazy {
             axis: self.axis,
             alignment: fraction_of(self.alignment),
             spacing,
-            separators,
-            separator_color: Color::CLEAR,
+            separator: None,
             pinned_headers: self.pinned_headers.clone(),
             items: Vec::new(),
             occurrences: Vec::new(),
@@ -874,16 +817,12 @@ impl ViewNode for LazyStack {
             }),
         );
 
-        row_context.bind_as(
-            id,
-            "separator_color",
-            self.separator_color_prop(),
-            |element: &mut LazyElement, color| {
-                element.lazy.borrow_mut().separator_color = color;
+        let separator = self
+            .separators
+            .as_ref()
+            .map(|separator| lower_separator(separator, self.axis, id, &row_context));
 
-                Change::Paint
-            },
-        );
+        lazy.borrow_mut().separator = separator;
 
         let shared = Rc::new(LazyItemsShared {
             raw_items: RefCell::new(mounted),
@@ -998,20 +937,16 @@ impl ViewNode for LazyStack {
         let row_context = context.with_rows(None);
         let spacing = self.spacing.unwrap_or(crate::layout::DEFAULT_STACK_SPACING);
         let alignment = fraction_of(self.alignment);
-        let separators = self.separator_metrics();
         let new_info = untrack(|| row_context.environment().get::<ScrollInfoKey>());
 
-        let (layout_changed, paint_changed, old_info, switch_info) = {
+        let (layout_changed, old_info, switch_info) = {
             let mut l = lazy.borrow_mut();
             let layout_changed = l.spacing.to_bits() != spacing.to_bits()
                 || l.alignment.to_bits() != alignment.to_bits()
-                || l.separators.map(|(t, _)| t.to_bits()) != separators.map(|(t, _)| t.to_bits())
                 || l.pinned_headers.is_some() != self.pinned_headers.is_some();
-            let paint_changed = l.separators != separators;
 
             l.spacing = spacing;
             l.alignment = alignment;
-            l.separators = separators;
             l.pinned_headers = self.pinned_headers.clone();
             l.context = Some(row_context.with_spacer_axis(None));
 
@@ -1032,7 +967,7 @@ impl ViewNode for LazyStack {
                 None
             };
 
-            (layout_changed, paint_changed, old_info, !same_info)
+            (layout_changed, old_info, !same_info)
         };
 
         if switch_info {
@@ -1046,17 +981,26 @@ impl ViewNode for LazyStack {
 
         if layout_changed {
             row_context.tree().invalidate_layout(id);
-        } else if paint_changed {
-            row_context.tree().invalidate_paint(id);
         }
 
-        if !row_context.rebind::<LazyElement, Color>(
-            id,
-            "separator_color",
-            self.separator_color_prop(),
-        ) {
-            return false;
-        }
+        let separator = lazy.borrow().separator;
+        let separator = match (&self.separators, &old.separators, separator) {
+            (Some(new), Some(old), Some(element)) => {
+                update_separator((new, old), self.axis, element, &row_context);
+
+                Some(element)
+            }
+            (Some(new), ..) => Some(lower_separator(new, self.axis, id, &row_context)),
+            (None, _, element) => {
+                if let Some(element) = element {
+                    row_context.tree().remove(element);
+                }
+
+                None
+            }
+        };
+
+        lazy.borrow_mut().separator = separator;
 
         let reused = shared.states.borrow().clone();
         let (next_items, next_states) = self.list.mount_items_with(reused.as_ref());
@@ -1078,6 +1022,10 @@ struct LazyElement {
 impl ElementKind for LazyElement {
     fn name(&self) -> &'static str {
         "LazyStack"
+    }
+
+    fn is_container(&self) -> bool {
+        true
     }
 
     fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
@@ -1464,7 +1412,9 @@ impl ElementKind for LazyElement {
             }
         }
 
-        let bounds_origin = if vertical { bounds.y } else { bounds.x };
+        if let Some(separator) = lazy.separator {
+            place_separator(layout, separator, lazy.axis, bounds, lazy.alignment);
+        }
 
         for placed in &placements {
             let at = placed.position;
@@ -1492,11 +1442,22 @@ impl ElementKind for LazyElement {
                     let mut state = pin.borrow_mut();
 
                     state.info = lazy.info.clone();
-                    state.axis = lazy.axis;
-                    state.pinned = true;
-                    state.header_origin = bounds_origin + placed.position;
-                    state.header_size = placed.size;
-                    state.section_end = bounds_origin + next_end;
+                    // Up to the next header.
+                    (state.frame, state.room) = if vertical {
+                        let y = bounds.y + placed.position;
+
+                        (
+                            Rect::new(bounds.x, y, cross, placed.size),
+                            Rect::new(bounds.x, y, cross, next_end - placed.position),
+                        )
+                    } else {
+                        let x = bounds.x + placed.position;
+
+                        (
+                            Rect::new(x, bounds.y, placed.size, cross),
+                            Rect::new(x, bounds.y, next_end - placed.position, cross),
+                        )
+                    };
                 }
             }
 
@@ -1576,40 +1537,24 @@ impl ElementKind for LazyElement {
             }
         }
 
-        if let Some((thickness, inset)) = lazy.separators {
-            let bounds = layout.frame_of(id);
+        if let Some(separator) = lazy.separator {
+            // In the middle of the space after each item but the last.
+            let middles: Vec<f32> = lazy
+                .shown
+                .iter()
+                .filter(|(index, ..)| index + 1 < lazy.items.len())
+                .map(|(_, element, _)| {
+                    let item = layout.frame_of(*element);
+                    let end = match lazy.axis {
+                        Axis::Vertical => item.max_y(),
+                        Axis::Horizontal => item.max_x(),
+                    };
 
-            // In the middle of the space after each item but the last, across the stack.
-            for (index, element, _) in &lazy.shown {
-                if index + 1 >= lazy.items.len() {
-                    continue;
-                }
+                    end + lazy.spacing / 2.0
+                })
+                .collect();
 
-                let item = layout.frame_of(*element);
-                let line = if lazy.axis == Axis::Vertical {
-                    Rect::new(
-                        bounds.x + inset,
-                        item.max_y() + lazy.spacing / 2.0 - thickness / 2.0,
-                        bounds.width - inset,
-                        thickness,
-                    )
-                } else {
-                    Rect::new(
-                        item.max_x() + lazy.spacing / 2.0 - thickness / 2.0,
-                        bounds.y + inset,
-                        thickness,
-                        bounds.height - inset,
-                    )
-                };
-
-                list.commands.push(Command::Rect(RectCommand {
-                    rect: line,
-                    radii: CornerRadii::all(0.0),
-                    fill: ShapeStyle::Color(lazy.separator_color),
-                    border: Color::CLEAR,
-                    border_width: 0.0,
-                }));
-            }
+            paint_separators(layout, separator, lazy.axis, &middles, list);
         }
 
         // Pinned headers draw last so they stay in front of scrolling rows and separators.

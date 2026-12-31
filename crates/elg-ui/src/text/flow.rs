@@ -7,6 +7,7 @@ use crate::text::format::{PartStyle, Piece, corner_of, room_of};
 use crate::text::{TextData, TextElement};
 use crate::tree::{ElementId, ElementKind};
 use elg_geometry::{Point, ProposedSize, Rect};
+use elg_paint::TextDecoration;
 use elg_render::display::RunLook;
 use elg_text::{FontId, Placeholder, StyledRun, TextAlignment, TextLayout};
 use std::any::Any;
@@ -107,6 +108,9 @@ impl Flow {
 
     /// The looks of the runs, in the text `outer`, and whether one of them is on its way to another.
     pub fn looks(&self, outer: &TextData) -> (Vec<RunLook>, bool) {
+        let own_or = |own: &Option<Option<TextDecoration>>, outer: &Option<TextDecoration>| {
+            own.clone().unwrap_or_else(|| outer.clone())
+        };
         let mut animating = false;
         let looks = self
             .spans
@@ -121,8 +125,8 @@ impl Flow {
                 RunLook {
                     fill: Some(style.fill.clone().unwrap_or_else(|| data.fill.current())),
                     background: style.highlight.or(data.highlight),
-                    underline: style.underline.unwrap_or(data.style.underline),
-                    strikethrough: style.strikethrough.unwrap_or(data.style.strikethrough),
+                    underline: own_or(&style.underline, &data.style.underline),
+                    strikethrough: own_or(&style.strikethrough, &data.style.strikethrough),
                 }
             })
             .collect();

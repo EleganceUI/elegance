@@ -913,6 +913,8 @@ pub struct MenuOptions {
     pub placement: FloatingPlacement,
     /// The place in the view that it is near instead of all of it.
     pub at: Option<Prop<Rect>>,
+    /// What closes the menu, besides choosing an item.
+    pub dismiss: FloatingDismiss,
     /// How the menu comes and goes; with none, what the menu style says.
     pub motion: Option<PopupMotion>,
     /// Optional style override for this menu; unset inherits [`MenuStyleKey`].
@@ -927,6 +929,7 @@ impl Default for MenuOptions {
                 ..FloatingPlacement::default()
             },
             at: None,
+            dismiss: FloatingDismiss::default(),
             motion: None,
             style: None,
         }
@@ -988,6 +991,14 @@ impl MenuOptions {
         self
     }
 
+    /// What closes it, besides choosing an item. Where a press outside does not, the rest of the window stays usable
+    /// while it is open.
+    pub fn dismiss(mut self, dismiss: impl Into<FloatingDismiss>) -> Self {
+        self.dismiss = dismiss.into();
+
+        self
+    }
+
     /// What it does as it comes and goes.
     pub fn motion(mut self, motion: PopupMotion) -> Self {
         self.motion = Some(motion);
@@ -1043,7 +1054,7 @@ pub(crate) fn menu_near(
             placement: options.placement,
             at: options.at,
             boundary: FloatingBoundary::Screen,
-            dismiss: FloatingDismiss::default(),
+            dismiss: options.dismiss,
             motion: options.motion,
         },
         FloatingKind {

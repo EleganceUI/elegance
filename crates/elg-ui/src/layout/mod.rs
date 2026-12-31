@@ -7,6 +7,7 @@ pub(crate) mod geometry;
 pub(crate) mod layout_value;
 pub(crate) mod matched_geometry;
 pub(crate) mod modifiers;
+pub(crate) mod pinned;
 pub(crate) mod reads;
 pub(crate) mod size_observer;
 
@@ -366,6 +367,30 @@ impl<'a> Layout<'a> {
     /// What the element is inside.
     pub fn parent_of(&self, id: ElementId) -> Option<ElementId> {
         self.tree.get(id).and_then(|content| content.parent)
+    }
+
+    /// The frame of what the element stands among others in: the nearest stack, section or other container around it, or
+    /// else the outermost element inside `until`.
+    pub(crate) fn frame_around(&self, id: ElementId, until: Option<ElementId>) -> Rect {
+        let mut around = id;
+
+        while let Some(parent) = self
+            .parent_of(around)
+            .filter(|parent| Some(*parent) != until)
+        {
+            around = parent;
+
+            let is_container = self
+                .tree
+                .get(parent)
+                .is_some_and(|content| content.is_container);
+
+            if is_container {
+                break;
+            }
+        }
+
+        self.frame_of(around)
     }
 
     /// Whether the element is a transition that was removed and has finished leaving.

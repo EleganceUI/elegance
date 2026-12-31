@@ -457,8 +457,8 @@ impl FieldState {
             .map(|piece| RunLook {
                 fill: piece.style.fill.clone(),
                 background: piece.style.highlight,
-                underline: piece.style.underline.unwrap_or_default(),
-                strikethrough: piece.style.strikethrough.unwrap_or_default(),
+                underline: piece.style.underline.clone().unwrap_or_default(),
+                strikethrough: piece.style.strikethrough.clone().unwrap_or_default(),
             })
             .collect()
     }

@@ -13,6 +13,7 @@ use eleganceui::prelude::*;
     frame,
     container_relative_frame,
     aspect_ratio,
+    pinned,
     on_size_change,
     coordinate_space,
     on_geometry_change,

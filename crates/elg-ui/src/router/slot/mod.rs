@@ -120,26 +120,46 @@ pub(crate) enum SlotTransition {
     Directional(Transition),
     /// Custom direction-aware transition builder `|dir: NavigationDirection| -> Transition`.
     Custom(Rc<dyn Fn(NavigationDirection) -> Transition>),
-    /// The page on top slides over the one below, which moves a little.
-    PageSlide,
+}
+
+/// How the pages of a [`Slot`] change once.
+pub(super) struct PageChange {
+    /// What the pages do that have no transition of their own.
+    pub transition: Transition,
+    /// The page on top slides over the one below, across all that is free around the slot, and not only as
+    /// [`Transition::page_slide`] has it: the pages stay in place for their transition.
+    pub slides: bool,
+    /// The animation where neither the slot nor `with_animation` says one.
+    pub animation: Option<Animation>,
 }
 
 impl SlotTransition {
-    pub(crate) fn resolve(&self, direction: NavigationDirection) -> Transition {
-        match self {
-            Self::None | Self::PageSlide => Transition::identity(),
+    pub(super) fn resolve(&self, direction: NavigationDirection) -> PageChange {
+        let slide = Transition::page_slide();
+        let transition = match self {
+            Self::None => Transition::identity(),
             Self::Directional(transition) => match direction {
                 NavigationDirection::Forward => *transition,
                 NavigationDirection::Back => transition.reversed(),
                 NavigationDirection::Replace => Transition::identity(),
             },
             Self::Custom(builder) => builder(direction),
-        }
-    }
+        };
+        let slides = match direction {
+            NavigationDirection::Back => transition == slide.reversed(),
+            NavigationDirection::Forward | NavigationDirection::Replace => transition == slide,
+        };
+        let is_for_pages = slides || matches!(self, Self::Directional(own) if *own == slide);
 
-    /// The animation of the change where neither the slot nor `with_animation` says one.
-    fn default_animation(&self) -> Option<Animation> {
-        matches!(self, Self::PageSlide).then(|| Animation::smooth(0.35))
+        PageChange {
+            transition: if slides {
+                Transition::identity()
+            } else {
+                transition
+            },
+            slides,
+            animation: is_for_pages.then(|| Animation::smooth(0.35)),
+        }
     }
 }
 
@@ -169,6 +189,10 @@ impl Slot {
 
     /// Sets the default [`Transition`] for routes swapping inside this slot.
     ///
+    /// With `.page_slide` a page slides in from the trailing edge over the one before, which moves a little and dims, and
+    /// back out on [`NavigationDirection::Back`]. A page with a `.transition(...)` of its own comes in over the one
+    /// before and goes out as that says. Under reduced motion such pages change at once.
+    ///
     /// Directional transitions automatically reverse on [`NavigationDirection::Back`] and stay in
     /// place on [`NavigationDirection::Replace`]. Per-view `.transition(...)` overrides always
     /// take precedence.
@@ -184,15 +208,6 @@ impl Slot {
         builder: impl Fn(NavigationDirection) -> Transition + 'static,
     ) -> Self {
         self.transition = SlotTransition::Custom(Rc::new(builder));
-
-        self
-    }
-
-    /// Slides a page in from the trailing edge over the one before, which moves a little and dims, and back out on
-    /// [`NavigationDirection::Back`]. A page with a `.transition(...)` of its own comes in over the one before and goes
-    /// out as that says. Under reduced motion pages change at once.
-    pub fn page_slide(mut self) -> Self {
-        self.transition = SlotTransition::PageSlide;
 
         self
     }

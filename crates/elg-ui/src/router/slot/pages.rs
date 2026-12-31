@@ -581,13 +581,13 @@ fn move_pages(
     page: &Page,
     how: Move,
 ) {
-    let transition = shared.transition.borrow().clone();
+    let change = shared.transition.borrow().resolve(how.direction);
     let animation = (!how.is_still)
         .then(|| {
             current_animation()
                 .map(|animation| (*animation).clone())
                 .or_else(|| shared.animation.borrow().clone())
-                .or_else(|| transition.default_animation())
+                .or(change.animation)
         })
         .flatten();
     let goes_back = how.direction == NavigationDirection::Back;
@@ -597,9 +597,7 @@ fn move_pages(
     } else {
         page.own_transition
     };
-    let slides = matches!(transition, SlotTransition::PageSlide)
-        && how.direction != NavigationDirection::Replace
-        && !tree.is_reduced_motion(slot);
+    let slides = change.slides && !tree.is_reduced_motion(slot);
 
     // A page that a swipe moved goes on from there, however pages move here otherwise.
     let slide = match (how.swiped, &animation) {
@@ -630,15 +628,13 @@ fn move_pages(
             return;
         }
 
-        let resolved = transition.resolve(how.direction);
-
         if !old.own_transition {
-            tree.set_transition(old.element, resolved);
+            tree.set_transition(old.element, change.transition);
         }
 
         // A page that has no motion is there until one with its own is over it, or gone from over it.
         let holds = slides && own_transition;
-        let moves = old.own_transition || holds || resolved != Transition::identity();
+        let moves = old.own_transition || holds || change.transition != Transition::identity();
         let exit = animation.as_ref().filter(|_| moves);
 
         if tree.start_leaving(old.element, exit) {
@@ -654,13 +650,12 @@ fn move_pages(
         }
     }
 
-    let resolved = transition.resolve(how.direction);
-
     if !page.own_transition {
-        tree.set_transition(page.element, resolved);
+        tree.set_transition(page.element, change.transition);
     }
 
-    let moves = page.own_transition && !(slides && goes_back) || resolved != Transition::identity();
+    let moves = page.own_transition && !(slides && goes_back)
+        || change.transition != Transition::identity();
 
     tree.transition_to_rest(page.element);
     tree.transition_in(page.element, animation.as_ref().filter(|_| moves));

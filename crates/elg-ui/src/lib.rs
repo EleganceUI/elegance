@@ -213,6 +213,7 @@ pub use layout::modifiers::{
     AspectRatioOptions, ContainerRelativeFrameOptions, ContentMode, LayoutAxes, LayoutChild,
     LayoutModifier, PaddingOptions,
 };
+pub use layout::pinned::PinnedOptions;
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position, aligned_position_in};
 pub use menus::menu::{
     AnyMenuStyle, ContextMenuOptions, DefaultMenuStyle, Menu, MenuConfiguration, MenuItem,
@@ -236,14 +237,14 @@ pub use router::{
     route_helpers,
 };
 pub use scroll::{
-    ScrollAxes, ScrollFit, ScrollMetrics, ScrollPhase, ScrollPosition, ScrollSnapBehavior,
-    ScrollSnapRequest, ScrollView,
+    ScrollAlignment, ScrollAxes, ScrollFit, ScrollIndicators, ScrollMetrics, ScrollPhase,
+    ScrollPosition, ScrollSnapBehavior, ScrollSnapRequest, ScrollToOptions, ScrollView,
 };
 pub use split::{HSplitView, PaneSize, PaneSizeOptions, SplitViewOptions, VSplitView};
 pub use stacks::flow::{HFlow, HFlowLayout, VFlow, VFlowLayout};
 pub use stacks::grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolve_grid_tracks};
 pub use stacks::grid_view::{Grid, GridCell, GridRow, HGrid, VGrid};
-pub use stacks::lazy::{LazyHStack, LazyVStack, StackSeparators};
+pub use stacks::lazy::{LazyHStack, LazyVStack};
 pub use stacks::section::Section;
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
 pub use styles::control_style::ControlStyle;
@@ -269,8 +270,8 @@ pub use text::text_field::{
 };
 pub use text::typography::{
     FontFeaturesKey, ItalicKey, LineHeight, LineHeightKey, LineLimitKey, LineSpacingKey,
-    StrikethroughKey, TextAlignmentKey, TextShadowKey, TextShadowOptions, TextStrokeKey,
-    TrackingKey, TruncationModeKey, UnderlineKey,
+    StrikethroughKey, TextAlignmentKey, TextDecorationOptions, TextShadowKey, TextShadowOptions,
+    TextStrokeKey, TrackingKey, TruncationModeKey, UnderlineKey,
 };
 pub use text::{
     Text, TextAlignment, TextFontFeature as FontFeature, TextTruncationMode as TruncationMode,

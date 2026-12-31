@@ -2,6 +2,7 @@
 
 use crate::Color;
 use elg_animation::Interpolate;
+use elg_geometry::StrokeStyle;
 
 /// How a layer combines with what is behind it. The order is the W3C compositing list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -170,6 +171,15 @@ impl Interpolate for TextShadow {
             y: self.y.interpolate(&to.y, t),
         }
     }
+}
+
+/// A line under text or through it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TextDecoration {
+    /// The color of the line; none is that of the text.
+    pub color: Option<Color>,
+    /// How thick it is, and its dashes: a solid line of one point by default.
+    pub style: StrokeStyle,
 }
 
 /// An outline drawn around the glyphs of text.
