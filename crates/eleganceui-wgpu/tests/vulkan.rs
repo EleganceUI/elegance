@@ -260,6 +260,50 @@ fn a_new_size_makes_the_next_frames_that_size_and_a_wrong_one_changes_nothing() 
 }
 
 #[test]
+fn a_frame_that_is_freed_before_the_renderer_submits_does_not_stop_the_next_ones() {
+    let Some((context, _reset)) = start(NORMAL) else {
+        return;
+    };
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let (mut bridge, image) = bridge(&context, config(WIDTH, HEIGHT, format, 3));
+
+    for round in 0..3 {
+        let (width, height) = (WIDTH + round, HEIGHT + round);
+
+        // The first frame is replaced before anything of the renderer is submitted, so its queue
+        // has yet to wait for the producer of it...
+        bridge.clear_color(wgpu::Color::RED).expect("a red frame");
+        bridge.clear_color(wgpu::Color::GREEN).expect("a frame");
+        wait_for("the red frame to be given back", || bridge.in_flight() == 1);
+
+        // ...and a new size frees it, with what its producer signals.
+        bridge
+            .resize(width + 1, height + 1)
+            .expect("a size of its own");
+
+        assert_pixels(
+            &drawn(&context, &image, width, height),
+            width,
+            height,
+            |_, _| [0, 255, 0, 255],
+        );
+
+        bridge.clear();
+        wait_for("the green frame to be given back", || {
+            bridge.in_flight() == 0
+        });
+    }
+
+    assert_eq!(bridge.quarantined(), 0);
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}
+
+#[test]
 fn a_frame_the_renderer_does_not_accept_is_freed_and_its_place_is_free_again() {
     let how = Setup {
         announce: false,
