@@ -47,6 +47,7 @@ mod frames;
 mod gate;
 mod input;
 mod joined;
+mod keyboard;
 mod margin;
 mod menus;
 mod popups;
@@ -202,6 +203,10 @@ struct Live {
     swallowing_press: Option<PointerSource>,
     /// The system gave the window the keyboard focus, and has not taken it.
     focused: bool,
+    /// Whether a view in it had focus when that was last looked at, and whether focus went from it to another window that
+    /// has it near it (`keyboard.rs`).
+    had_focus: bool,
+    focus_is_elsewhere: bool,
     /// What is behind the window shows through where nothing is drawn: the surface is made to blend
     /// with it, for a window that was asked to, or is faded, or is a popup.
     see_through: bool,
@@ -567,6 +572,8 @@ impl Run<'_> {
 
         self.close_what_was_asked();
 
+        self.follow_focus();
+
         // After everything that can change state in the turn, so that what that disabled lets
         // go, and what follows focus reaches the platform, in this turn.
         self.update_contents();
@@ -580,6 +587,12 @@ impl Run<'_> {
 
         // What views asked of the host of popups, once effects have run and before the frames.
         self.process_popups();
+
+        // What went had focus, and text is taken where it is now.
+        if self.follow_focus() {
+            self.update_contents();
+            self.give_text_input_requests();
+        }
 
         // Which of them are behind a sheet, now that those are open or closed.
         self.join_popups();

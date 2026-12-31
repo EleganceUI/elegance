@@ -47,6 +47,14 @@ impl WindowContent for Scripted {
     fn changed(&mut self) -> bool {
         self.inner.changed()
     }
+
+    fn has_focus(&self) -> bool {
+        self.inner.has_focus()
+    }
+
+    fn set_focus_elsewhere(&mut self, elsewhere: bool) {
+        self.inner.set_focus_elsewhere(elsewhere);
+    }
 }
 
 fn view(shown: &State<bool>) -> elg_ui::View {
@@ -1947,6 +1955,111 @@ fn typing_in_a_popover_goes_to_its_field_though_the_window_near_it_has_the_keybo
 
     assert!(started(window));
     assert!(!started(popup));
+}
+
+#[test]
+fn typing_goes_where_one_pressed_last_in_a_window_and_what_stays_open_near_it() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let (behind, inside) = (State::new(String::new()), State::new(String::new()));
+    let (shown, focused) = (State::new(false), State::new(false));
+    let open = State::new(Vec::new());
+    let view = elg_ui::TextField::new("Behind", behind)
+        .focused(focused.binding())
+        .frame(200.0, 24.0)
+        .floating(
+            shown.binding(),
+            move || elg_ui::TextField::new("Inside", inside).frame(100.0, 24.0),
+            FloatingOptions {
+                dismiss: FloatingDismiss::NEVER,
+                ..FloatingOptions::default()
+            },
+        )
+        .into_view();
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let send = h.control.sender();
+    let window = elg_platform::WindowId(1);
+    let popup = elg_platform::WindowId(2);
+    let press = {
+        let log = log.clone();
+
+        move |window, at| {
+            log.send(pointer(window, true, at));
+            log.send(pointer(window, false, at));
+        }
+    };
+    // What the system gives to the window that has the keyboard, which a popup never is.
+    let typed = {
+        let log = log.clone();
+
+        move |text: &str| {
+            log.send(Event::Input {
+                window,
+                event: InputEvent::TextCommit(text.into()),
+            });
+        }
+    };
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(8));
+        send(Event::Quit);
+    });
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Typing").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(view),
+            turns: 0,
+            act: Box::new(move |turn| {
+                match turn {
+                    2 => press(window, (200.0, 150.0)),
+                    4 => shown.set(true),
+                    // It opened, and took nothing.
+                    12 => typed("a"),
+                    16 => press(popup, (64.0, 26.0)),
+                    20 => typed("1"),
+                    22 => open.update(|seen| seen.push((shown.peek(), focused.peek()))),
+                    // Back in the window, and it is still open.
+                    24 => press(window, (200.0, 150.0)),
+                    28 => typed("b"),
+                    30 => open.update(|seen| seen.push((shown.peek(), focused.peek()))),
+                    32 => press(popup, (64.0, 26.0)),
+                    36 => typed("2"),
+                    // On nothing that takes focus: nothing has it.
+                    38 => press(window, (10.0, 10.0)),
+                    42 => typed("x"),
+                    // The app can say so too.
+                    44 => press(popup, (64.0, 26.0)),
+                    48 => focused.set(true),
+                    52 => typed("c"),
+                    // What has focus as it closes gives it back.
+                    54 => press(popup, (64.0, 26.0)),
+                    58 => shown.set(false),
+                    66 => typed("d"),
+                    72 => handle.quit(),
+                    _ => {}
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+    h.run().expect("the run ends well");
+
+    assert_eq!(behind.get(), "abcd");
+    assert_eq!(inside.get(), "12");
+    assert_eq!(open.get(), [(true, false), (true, true)]);
+    assert!(focused.get());
 }
 
 /// What the hover of a view that has a popover open came to, at the three stretches of a run: the pointer was put at

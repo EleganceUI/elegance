@@ -40,7 +40,7 @@ impl Run<'_> {
             .filter_map(|(index, w)| {
                 w.popup
                     .as_ref()
-                    .filter(|p| !p.covered && (p.menu || p.dismiss.outside_click && !p.leaves_keys))
+                    .filter(|p| !p.covered && (p.has_all_keys()))
                     .map(|p| (index, p.level))
             })
             .max_by_key(|(_, level)| *level)

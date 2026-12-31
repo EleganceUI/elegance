@@ -191,6 +191,16 @@ pub(crate) enum ShownIn {
 }
 
 impl PopupLive {
+    /// It is given what is typed for as long as it is open, whatever has focus.
+    pub fn has_all_keys(&self) -> bool {
+        self.menu || self.dismiss.outside_click && !self.leaves_keys
+    }
+
+    /// It is given what is typed while a view in it has focus.
+    pub fn shares_focus(&self) -> bool {
+        !self.has_all_keys() && !self.tooltip && !self.covered && !self.leaving
+    }
+
     /// Whether what it draws goes to its parent, and not to its own window.
     pub fn draws_in_parent(&self) -> bool {
         matches!(self.shown_in, ShownIn::Joining(_) | ShownIn::Parent)

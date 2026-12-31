@@ -96,6 +96,12 @@ impl Run<'_> {
             return;
         }
 
+        self.focus_for_press(window, &event);
+
+        if self.key_for_popup(window, &event) {
+            return;
+        }
+
         // While an element is being picked, a press is the pick's, and not the window's.
         if let Some(press) = self.inspector.pointer(window, &event) {
             if press {
