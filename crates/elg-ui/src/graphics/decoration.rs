@@ -4,7 +4,7 @@
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::ext::BasicView;
 use crate::ext::ModifierFn;
-use crate::graphics::paint::{DisplayList, draw_bounds, is_clear};
+use crate::graphics::paint::{DisplayList, corners_of, draw_bounds, is_clear};
 use crate::graphics::shapes::{IntoShape, Shape, ShapeKind};
 use crate::layout::{Layout, aligned_position_in};
 use crate::tree::{Change, ElementId, ElementKind};
@@ -116,8 +116,10 @@ impl ElementKind for DecorationElement {
                 layout.paint(decoration, list);
 
                 let before = list.mark();
+                let frame = layout.frame_of(id);
+                let corners = corners_of(list.since(begin), frame).unwrap_or_default();
 
-                layout.paint(content, list);
+                list.within(frame, corners, |list| layout.paint(content, list));
                 list.draw_rings_behind(begin, before);
             }
             DecorationLayer::InFront | DecorationLayer::Outline => {

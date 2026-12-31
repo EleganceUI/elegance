@@ -21,6 +21,8 @@ pub struct DisplayList {
     rings: Vec<HeldRing>,
     /// How many rings were held in this list so far.
     held: u64,
+    /// The shapes with round corners that what is drawn now stands in, outermost first.
+    round: Vec<(Rect, CornerRadii)>,
     /// Where what is drawn of the children of a layout begins that are in front of the others, for what is around the layout
     /// that was painted last and draws something between them.
     pub(crate) raised: Option<usize>,
@@ -80,6 +82,7 @@ impl DisplayList {
             wake_at: None,
             rings: Vec::new(),
             held: 0,
+            round: Vec::new(),
             raised: None,
         }
     }
@@ -146,6 +149,11 @@ impl DisplayList {
         }
     }
 
+    /// What is drawn since `mark`.
+    pub(crate) fn since(&self, mark: Mark) -> &[Command] {
+        &self.commands[mark.commands..]
+    }
+
     /// Draws the rings of views that what is drawn since `mark` covers: behind that. An element says this about its own
     /// children, of which the first began at `begin`. The rings held before are of views that are somewhere before the
     /// element, and it covers those as a whole, with what it drew first as well.
@@ -209,9 +217,37 @@ impl DisplayList {
         }
     }
 
-    /// An empty list for something that is drawn on its own first: it draws at the same scale.
+    /// An empty list for something that is drawn on its own first: it draws at the same scale, and in the same shapes.
     pub(crate) fn scratch(&self) -> Self {
-        Self::new(self.scale)
+        Self {
+            round: self.round.clone(),
+            ..Self::new(self.scale)
+        }
+    }
+
+    /// Draws what stands in a shape with these corners, for it to know of them.
+    pub(crate) fn within(
+        &mut self,
+        shape: Rect,
+        corners: CornerRadii,
+        draw: impl FnOnce(&mut Self),
+    ) {
+        let is_round = corners != CornerRadii::default();
+
+        if is_round {
+            self.round.push((shape, corners));
+        }
+
+        draw(self);
+
+        if is_round {
+            self.round.pop();
+        }
+    }
+
+    /// The shapes with round corners that what is drawn now stands in, outermost first.
+    pub(crate) fn round_shapes(&self) -> &[(Rect, CornerRadii)] {
+        &self.round
     }
 }
 

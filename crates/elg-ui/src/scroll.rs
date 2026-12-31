@@ -41,6 +41,8 @@ const REVEAL_MARGIN: f32 = 8.0;
 const BAR_INSET: f32 = 2.0;
 const BAR_THICKNESS: f32 = 6.0;
 const MIN_THUMB: f32 = 24.0;
+/// From the edge to the middle of a scroll bar.
+const BAR_MIDDLE: f32 = BAR_INSET + BAR_THICKNESS / 2.0;
 /// Extra room to grab a thumb in.
 const THUMB_GRAB_SLOP: f32 = 4.0;
 /// How opaque a scroll bar is when it shows fully.
@@ -845,6 +847,68 @@ impl IntoView for ScrollView {
 
 impl BasicView for ScrollView {}
 
+/// How far from the start and the end of their edges the scroll bars stay.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct BarEnds {
+    vertical: (f32, f32),
+    horizontal: (f32, f32),
+}
+
+impl Default for BarEnds {
+    fn default() -> Self {
+        Self {
+            vertical: (BAR_INSET, BAR_INSET),
+            horizontal: (BAR_INSET, BAR_INSET),
+        }
+    }
+}
+
+impl BarEnds {
+    /// The ends in a viewport that stands in these shapes: as far from their round corners as from the edges.
+    fn among(shapes: &[(Rect, CornerRadii)], viewport: Rect) -> Self {
+        let mut ends = Self::default();
+
+        for (shape, corners) in shapes {
+            let largest = shape.width.min(shape.height) / 2.0;
+            let (right, bottom) = (
+                shape.max_x() - viewport.max_x(),
+                shape.max_y() - viewport.max_y(),
+            );
+            let clear = |end: &mut f32, radius: f32, across: f32, along: f32| {
+                *end = end.max(clear_of_corner(radius.min(largest), across, along));
+            };
+
+            let (top, below) = (&mut ends.vertical.0, viewport.y - shape.y);
+
+            clear(top, corners.top_right, right, below);
+            clear(&mut ends.vertical.1, corners.bottom_right, right, bottom);
+
+            let (left, beside) = (&mut ends.horizontal.0, viewport.x - shape.x);
+
+            clear(left, corners.bottom_left, bottom, beside);
+            clear(&mut ends.horizontal.1, corners.bottom_right, bottom, right);
+        }
+
+        ends
+    }
+}
+
+/// How far from the end of its edge a scroll bar stays for a corner with this radius. The corner is `across` beyond the
+/// edge that the bar is at, and `along` beyond the end of that.
+fn clear_of_corner(radius: f32, across: f32, along: f32) -> f32 {
+    // Between the middle of the corner and that of the round end of the bar, which can be so far apart.
+    let far = radius - BAR_MIDDLE;
+    let beside = radius - across - BAR_MIDDLE;
+
+    if far <= 0.0 || beside <= 0.0 {
+        return BAR_INSET;
+    }
+
+    let above = (far * far - beside * beside).max(0.0).sqrt();
+
+    radius - above - BAR_THICKNESS / 2.0 - along
+}
+
 /// What is known of a scroll view where its handler and its element both need it.
 struct ScrollState {
     axes: ScrollAxes,
@@ -856,6 +920,8 @@ struct ScrollState {
     viewport: Rect,
     /// Drawn viewport frame during paint and hit testing (differs from `viewport` while animating).
     drawn_viewport: Rect,
+    /// The room between the ends of the edges and the scroll bars.
+    bar_ends: BarEnds,
     content_size: Size,
     /// Where the offset is heading.
     target: Point,
@@ -1278,13 +1344,17 @@ impl ScrollState {
 
         // The corner is left free when both bars show.
         let other = axis == Axis::Horizontal && self.thumb(Axis::Vertical, viewport).is_some();
-        let track = view
-            - 2.0 * BAR_INSET
-            - if other {
-                BAR_THICKNESS + BAR_INSET
-            } else {
-                0.0
-            };
+        let (before, after) = if vertical {
+            self.bar_ends.vertical
+        } else {
+            self.bar_ends.horizontal
+        };
+        let after = if other {
+            after.max(2.0 * BAR_INSET + BAR_THICKNESS)
+        } else {
+            after
+        };
+        let track = view - before - after;
 
         if !track.is_finite() || track <= 0.0 {
             return None;
@@ -1323,13 +1393,13 @@ impl ScrollState {
         let rect = if vertical {
             Rect::new(
                 viewport.max_x() - BAR_INSET - BAR_THICKNESS,
-                viewport.y + BAR_INSET + position,
+                viewport.y + before + position,
                 BAR_THICKNESS,
                 shown_len,
             )
         } else {
             Rect::new(
-                viewport.x + BAR_INSET + position,
+                viewport.x + before + position,
                 viewport.max_y() - BAR_INSET - BAR_THICKNESS,
                 shown_len,
                 BAR_THICKNESS,
@@ -1893,6 +1963,7 @@ impl ViewNode for ScrollView {
             snap_behavior: self.snap_behavior.clone(),
             viewport: Rect::default(),
             drawn_viewport: Rect::default(),
+            bar_ends: BarEnds::default(),
             content_size: Size::default(),
             target: Point::default(),
             offset_x: Animated::new(0.0),
@@ -2532,6 +2603,7 @@ impl ElementKind for ScrollElement {
         let (moved, lists) = {
             let mut state = self.state.borrow_mut();
             state.drawn_viewport = viewport;
+            state.bar_ends = BarEnds::among(list.round_shapes(), viewport);
 
             let max = state.max_offset();
             let moved = state.step_motion(now, max);
@@ -2553,7 +2625,8 @@ impl ElementKind for ScrollElement {
             layout.invalidate_layout(list_id);
         }
 
-        let mut inner = list.scratch();
+        // What scrolls is somewhere else than the shapes around this.
+        let mut inner = DisplayList::new(list.scale);
 
         layout.paint(content, &mut inner);
         list.absorb(&inner);
@@ -2666,7 +2739,12 @@ impl ScrollElement {
         // The place across the list is that of all of it.
         let across = state.target;
         let place = place.translated(-bounds.x, -bounds.y);
-        let moved = state.scroll_to_item(place, range.axis, across, to, aim, glide);
+        // Far into an item that is estimated to be shorter than that, the item would not show, and so never be measured.
+        let now = match to {
+            ItemPlace::Past(_) if !range.is_measured => ItemPlace::Past(0.0),
+            _ => to,
+        };
+        let moved = state.scroll_to_item(place, range.axis, across, now, aim, glide);
 
         state.aimed_at = Some(key.clone());
 

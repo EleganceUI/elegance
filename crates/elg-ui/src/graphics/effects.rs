@@ -473,8 +473,9 @@ impl ElementKind for EffectElement {
             None => layout.paint(content, &mut inner),
             Some(shape) => {
                 let mut clipped = list.scratch();
+                let (rect, radii) = shape_outline(shape, frame);
 
-                layout.paint(content, &mut clipped);
+                clipped.within(rect, radii, |list| layout.paint(content, list));
 
                 inner.absorb(&clipped);
 
@@ -509,8 +510,6 @@ impl ElementKind for EffectElement {
                     // A path with nothing in it clips everything away, as hit testing says, and the rings with it.
                     None if matches!(shape, ShapeKind::Path(_)) => {}
                     None => {
-                        let (rect, radii) = shape_outline(shape, frame);
-
                         inner.hold_rings_of(&mut clipped, rect, Point::default());
                         inner.commands.push(Command::Clip(Clip {
                             rect,

@@ -6,7 +6,7 @@ mod common;
 use common::{Window, square};
 use elg_animation::{Animation, Transition, set_frame_time, with_animation};
 use elg_geometry::{Edges, Point, ProposedSize, Rect};
-use elg_paint::ShapeStyle;
+use elg_paint::{ShapeStyle, UnitPoint};
 use elg_platform::Key;
 use elg_reactive::{Scope, State, batch, computed, effect};
 use elg_render::display::{Command, RectCommand};
@@ -1248,4 +1248,63 @@ fn a_row_that_is_scrolled_to_does_not_come_in_whenever_its_item_did() {
     assert_eq!(offset, 600.0);
     assert!(shown.len() >= 5);
     assert!(shown.iter().all(|opacity| *opacity == 1.0), "{shown:?}");
+}
+
+#[test]
+fn a_view_that_is_made_again_goes_on_deep_inside_a_row_that_is_longer_than_estimated() {
+    // The long row is far down in a list of short ones, or is all but the start of a list that is held at its end.
+    for (count, long, anchor, by) in [
+        (60, 30, UnitPoint::TOP, 1200.0),
+        (2, 1, UnitPoint::BOTTOM, -430.0),
+    ] {
+        let position = ScrollPosition::new();
+        let make = || {
+            let rows = ForEach::new(
+                (0..count).collect::<Vec<i32>>(),
+                |row| *row,
+                move |row| {
+                    let height = if *row == long { 3000.0 } else { 40.0 };
+
+                    square().frame(*row as f32 + 20.0, height)
+                },
+            );
+            let mut window = Window::sized(
+                ScrollView::new(LazyVStack::new(rows).spacing(0.0))
+                    .anchor(anchor)
+                    .position(position.clone()),
+                420.0,
+                600.0,
+            );
+
+            for _ in 0..24 {
+                window.step();
+            }
+
+            window
+        };
+        let mut window = make();
+
+        position.scroll_to(long);
+
+        for _ in 0..24 {
+            window.step();
+        }
+
+        if anchor == UnitPoint::BOTTOM {
+            position.scroll_to_end();
+            window.step();
+        }
+
+        let mut scroll = elg_ui::ScrollEvent::new(Point::new(5.0, 5.0), 0.0, by);
+
+        scroll.precise = true;
+        window.events.scroll(scroll);
+        window.step();
+
+        let there = uneven_on_screen(&window);
+
+        assert_eq!(there.0, [long]);
+        drop(window);
+        assert_eq!(uneven_on_screen(&make()), there);
+    }
 }

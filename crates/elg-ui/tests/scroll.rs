@@ -6,14 +6,14 @@ mod common;
 use common::{Stops, Window, square};
 use elg_animation::{Animation, set_frame_time, with_animation};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
-use elg_paint::{ShapeStyle, UnitPoint};
+use elg_paint::{Color, ShapeStyle, UnitPoint};
 use elg_platform::Key;
 use elg_reactive::{Scope, State, batch, effect};
 use elg_render::display::{Command, RectCommand, Scroll};
 use elg_ui::{
     AnimationExt, EnvironmentExt, EventExt, ForEach, If, IntoView, KeyKind, LayoutExt,
     ReducedMotionKey, ScrollAlignment, ScrollAxes, ScrollEvent, ScrollFit, ScrollIndicators,
-    ScrollPosition, ScrollView, Spacer, VStack,
+    ScrollPosition, ScrollView, Shape, Spacer, StyleExt, VStack, View,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -55,16 +55,18 @@ fn offset(window: &Window) -> Point {
 }
 
 fn rects(window: &Window) -> Vec<RectCommand> {
-    window
-        .tree
-        .paint(window.root, 1.0)
-        .commands
-        .into_iter()
-        .filter_map(|command| match command {
-            Command::Rect(rect) => Some(rect),
-            _ => None,
-        })
-        .collect()
+    fn among(commands: Vec<Command>) -> Vec<RectCommand> {
+        commands
+            .into_iter()
+            .flat_map(|command| match command {
+                Command::Rect(rect) => vec![rect],
+                Command::Clip(clip) => among(clip.children),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    among(window.tree.paint(window.root, 1.0).commands)
 }
 
 /// The thumbs of the scroll bars, which are drawn after the scroll command.
@@ -460,6 +462,63 @@ fn the_bars_are_hidden_until_the_pointer_is_over_and_then_the_thumb_is_the_one_o
     set_frame_time(5.0);
     assert!(bars(&window).is_empty());
     set_frame_time(0.0);
+}
+
+/// The bars of a view that scrolls both ways, as `make` puts it into something of 180 by 100.
+fn bars_in(make: impl Fn(View) -> View) -> Vec<Rect> {
+    let view = ScrollView::new(square().frame(400.0, 288.0)).axes(ScrollAxes::Both);
+    let mut window = Window::sized(make(view.into_view()).frame(180.0, 100.0), 200.0, 60.0);
+
+    window.move_to(90.0, 50.0);
+    window.frame();
+    set_frame_time(1.0);
+
+    let shown = bars(&window);
+
+    set_frame_time(0.0);
+
+    shown
+}
+
+#[test]
+fn a_bar_stays_out_of_the_round_corners_of_what_it_is_in() {
+    let plain = bars_in(|view| view);
+    let in_card = |corner: f32| {
+        move |view: View| view.background_in(Color::BLACK, Shape::rounded_rectangle(corner))
+    };
+    let of = |shown: &[Rect]| (shown[0].y, shown[1].x);
+
+    assert_eq!(of(&plain), (2.0, 2.0));
+    // It begins where the edge is straight, as its own end is round as well.
+    assert_eq!(of(&bars_in(in_card(20.0))), (17.0, 17.0));
+    assert_eq!(of(&bars_in(|view| view.corner_radius(20.0))), (17.0, 17.0));
+    assert_eq!(
+        of(&bars_in(
+            |view| view.clip_shape(Shape::rounded_rectangle(20.0))
+        )),
+        (17.0, 17.0)
+    );
+    // Small corners leave it where it is, and square ones.
+    assert_eq!(bars_in(in_card(4.0)), plain);
+    assert_eq!(bars_in(in_card(0.0)), plain);
+
+    // As far from the curve as from the edge, wherever that is.
+    let inset = 2.0;
+    let shown = bars_in(|view| {
+        view.padding(inset)
+            .background_in(Color::BLACK, Shape::rounded_rectangle(20.0))
+    });
+    let (middle, own) = (shown[0].max_x() - 3.0, shown[0].y + 3.0);
+    let apart = (middle - 160.0).hypot(own - 20.0);
+
+    assert!(near(apart, 20.0 - 5.0), "{shown:?}");
+    // Far from the corners there is nothing to stay out of.
+    let shown = bars_in(|view| {
+        view.padding(20.0)
+            .background_in(Color::BLACK, Shape::rounded_rectangle(20.0))
+    });
+
+    assert_eq!(of(&shown), (22.0, 22.0));
 }
 
 #[test]
