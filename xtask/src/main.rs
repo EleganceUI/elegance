@@ -427,6 +427,45 @@ fn ci() -> bool {
                 &["test", "-p", "elg-core", "--features", "puffin", "--lib"],
             ),
         ),
+        (
+            // Embedded webviews, an opt-in feature: the platform backends, view layer, and tests.
+            "clippy with webview",
+            run(
+                "cargo",
+                &[
+                    "clippy",
+                    "-p",
+                    "elg-platform",
+                    "-p",
+                    "elg-ui",
+                    "-p",
+                    "elg-app",
+                    "-p",
+                    "eleganceui",
+                    "--features",
+                    "elg-platform/system,eleganceui/webview,eleganceui/test-utils",
+                    "--all-targets",
+                    "--",
+                    "-D",
+                    "warnings",
+                ],
+            ),
+        ),
+        (
+            "the headless webview tests",
+            run(
+                "cargo",
+                &[
+                    "test",
+                    "-p",
+                    "eleganceui",
+                    "--features",
+                    "webview,test-utils",
+                    "--test",
+                    "webview",
+                ],
+            ),
+        ),
         ("the window tests", window_smoke(false)),
     ];
     let failed: Vec<&str> = steps

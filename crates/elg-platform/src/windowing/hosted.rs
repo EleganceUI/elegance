@@ -212,13 +212,23 @@ impl HostedHandler<'_> {
             return;
         }
 
+        #[cfg(all(target_os = "linux", feature = "webview"))]
+        let glib_busy = crate::webview::linux::pump_events();
+
         let step = self.call(event_loop, |host| host.turn());
 
         self.inner.0.answer_sync_requests();
 
         match step {
             Some(HostStep::Next(next)) => {
-                event_loop.set_control_flow(control_flow_for(next, seconds_now(), Instant::now()));
+                #[allow(unused_mut)]
+                let mut flow = control_flow_for(next, seconds_now(), Instant::now());
+                #[cfg(all(target_os = "linux", feature = "webview"))]
+                if crate::webview::linux::has_live_webviews() {
+                    let more = glib_busy || crate::webview::linux::pump_events();
+                    flow = cap_control_flow_for_glib(flow, more, Instant::now());
+                }
+                event_loop.set_control_flow(flow);
             }
             Some(HostStep::Finished) => {
                 if let Some(outcome) = self.call(event_loop, |host| host.finish()) {
@@ -251,6 +261,23 @@ fn control_flow_for(next: NextTurn, now: f64, at: Instant) -> ControlFlow {
                 ControlFlow::WaitUntil(at + Duration::from_secs_f64(wait))
             }
         }
+    }
+}
+
+/// Caps winit's idle sleep while Linux WebKitGTK views are mounted so GLib/GTK main-context
+/// events continue to be pumped promptly without spinning the CPU.
+#[cfg(all(target_os = "linux", feature = "webview"))]
+fn cap_control_flow_for_glib(flow: ControlFlow, more_pending: bool, now: Instant) -> ControlFlow {
+    const MAX_GLIB_WAIT: Duration = Duration::from_millis(8);
+
+    if more_pending {
+        return ControlFlow::Poll;
+    }
+
+    match flow {
+        ControlFlow::Poll => ControlFlow::Poll,
+        ControlFlow::Wait => ControlFlow::WaitUntil(now + MAX_GLIB_WAIT),
+        ControlFlow::WaitUntil(until) => ControlFlow::WaitUntil(until.min(now + MAX_GLIB_WAIT)),
     }
 }
 

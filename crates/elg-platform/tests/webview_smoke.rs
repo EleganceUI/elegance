@@ -1,17 +1,18 @@
-//! Real macOS `WKWebView` end-to-end smoke test: custom protocol, init scripts, bidirectional
-//! `window.elegance` IPC, `eval_js_result`, `WKHTTPCookieStore` (`HttpOnly` cookies),
-//! `localStorage`/`sessionStorage`, clipping bounds, and deterministic teardown.
+//! Real desktop WebView end-to-end smoke test (macOS `WKWebView` and Linux `WebKit2GTK 4.1`):
+//! custom protocol, init scripts, bidirectional `window.elegance` IPC, `eval_js_result`,
+//! native `HttpOnly` cookies, `localStorage`/`sessionStorage`, clipping bounds, and deterministic
+//! teardown.
 
 fn main() {
-    #[cfg(target_os = "macos")]
-    macos::main();
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    smoke::main();
 
-    #[cfg(not(target_os = "macos"))]
-    println!("webview_smoke: macOS WKWebView smoke test skipped on this OS");
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    println!("webview_smoke: desktop WebKit smoke test skipped on this OS");
 }
 
-#[cfg(target_os = "macos")]
-mod macos {
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod smoke {
     use elg_geometry::Rect;
     use elg_platform::webview::{
         DownloadDecision, NavigationDecision, NewWindowDecision, WebStorageKind, WebViewBounds,
@@ -30,10 +31,10 @@ mod macos {
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Elegance macOS Test</title>
+  <title>Elegance WebView Test</title>
 </head>
 <body>
-  <h1 id="heading">Hello WKWebView</h1>
+  <h1 id="heading">Hello WebView</h1>
   <script>
     window.elegance.onMessage(function(payload) {
       window.elegance.postMessage('echo:' + payload);
@@ -85,7 +86,7 @@ mod macos {
 
         let backend = platform
             .webview_backend(window)
-            .ok_or("expected macOS WebViewBackend")?;
+            .ok_or("expected desktop WebViewBackend")?;
 
         let protocol_hits = Rc::new(Cell::new(0_usize));
         let titles = Rc::new(RefCell::new(Vec::<String>::new()));
@@ -139,9 +140,15 @@ mod macos {
             on_escape_key: Rc::new(|| {}),
         };
 
-        let webview = backend
-            .create(config, callbacks)
-            .map_err(|e| format!("create failed: {e}"))?;
+        let webview = match backend.create(config, callbacks) {
+            Ok(wv) => wv,
+            #[cfg(target_os = "linux")]
+            Err(WebViewError::Unavailable(msg)) => {
+                println!("webview_smoke: skipped on Linux ({msg})");
+                return Ok(());
+            }
+            Err(e) => return Err(format!("create failed: {e}")),
+        };
 
         // Exercise bounds, clipping, transparency, and zoom.
         webview.set_bounds(WebViewBounds {
@@ -183,7 +190,7 @@ mod macos {
         if protocol_hits.get() == 0 {
             return Err("custom protocol handler was never invoked".to_owned());
         }
-        if !titles.borrow().iter().any(|t| t == "Elegance macOS Test") {
+        if !titles.borrow().iter().any(|t| t == "Elegance WebView Test") {
             return Err(format!(
                 "expected title not observed: {:?}",
                 *titles.borrow()
@@ -330,7 +337,7 @@ mod macos {
             return Err(format!("expected sessionStorage theme=dark, got {val:?}"));
         }
 
-        // Verify hiding bounds and deterministic teardown do not panic or throw ObjC exceptions.
+        // Verify hiding bounds and deterministic teardown do not panic.
         webview.set_bounds(WebViewBounds {
             drawn_frame: Rect::new(0.0, 0.0, 640.0, 480.0),
             visible_rect: Rect::default(),
