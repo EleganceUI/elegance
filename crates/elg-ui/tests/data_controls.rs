@@ -10,7 +10,8 @@ use elg_reactive::State;
 use elg_ui::{
     AccessRole, AccessTree, ColorPicker, ComboBox, ElementId, IntoView, KeyEvent, KeyKind,
     LayoutExt, Length, PointerKind, RangeSlider, Rectangle, ShapeExt, SortOrder, Table,
-    TableColumn, TableSort, Text, View, ZStack, build_accessibility_tree, window_layer,
+    TableColumn, TableSort, Text, TextInputEvent, View, ZStack, build_accessibility_tree,
+    window_layer,
 };
 
 fn layered(view: View) -> Window {
@@ -205,6 +206,40 @@ fn combo_box_filters_and_selects_with_keyboard_navigation() {
     step(&mut window);
 
     assert_eq!(value.get(), "JetBrains Mono");
+}
+
+fn type_(window: &mut Window, text: &str) {
+    window
+        .events
+        .text_input(&TextInputEvent::Commit(text.to_owned()));
+    step(window);
+}
+
+fn press(window: &mut Window, key: Key) {
+    window.events.key(KeyEvent::new(KeyKind::Down, key));
+    step(window);
+}
+
+/// The app, or somebody else who works on the same, can choose while the field has focus.
+#[test]
+fn what_is_chosen_elsewhere_is_what_a_combo_box_goes_back_to() {
+    let value = State::new("Inter".to_owned());
+    let combo = ComboBox::new("Font", value, ["Inter", "Menlo", "Monaco"]).allow_custom(false);
+    let mut window = layered(combo.frame(240.0, 30.0));
+
+    step(&mut window);
+    press(&mut window, Key::Tab);
+
+    // Nobody typed, so there is nothing to offer options for.
+    let closed = window.floats_at();
+
+    value.set("Menlo".to_owned());
+    step(&mut window);
+    assert_eq!(window.floats_at(), closed);
+
+    type_(&mut window, "nothing like it");
+    press(&mut window, Key::Enter);
+    assert_eq!(value.get(), "Menlo");
 }
 
 #[test]
