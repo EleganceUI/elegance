@@ -313,6 +313,30 @@ fn a_number_input_follows_its_value_while_it_is_not_edited() {
 }
 
 #[test]
+fn a_number_input_with_focus_follows_its_value_until_something_is_typed() {
+    let value = State::new(1.0_f64);
+    let mut window = window(NumberInput::new(value).live(true));
+
+    focus_field(&mut window);
+    value.set(2.5);
+    window.frame();
+    assert_eq!(shown(&mut window), glyphs_of("2.5"));
+
+    // Typing holds the text, and a commit lets go of it.
+    type_(&mut window, "7.0");
+    assert_eq!(value.get(), 7.0);
+    assert_eq!(shown(&mut window), glyphs_of("7.0"));
+
+    key(&mut window, Key::Enter, Modifiers::default());
+    value.set(3.0);
+    window.frame();
+    assert_eq!(shown(&mut window), glyphs_of("3"));
+
+    blur(&mut window);
+    assert_eq!(value.get(), 3.0);
+}
+
+#[test]
 fn typing_applies_on_enter_and_on_blur_and_text_that_is_not_a_number_goes_back() {
     let amount = State::new(1.5_f64);
     let mut window = window(NumberInput::new(amount).max(100.0));

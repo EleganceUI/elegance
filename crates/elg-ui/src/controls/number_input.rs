@@ -507,7 +507,7 @@ struct Logic {
     integer: bool,
     config: RefCell<LogicConfig>,
     version: State<u64>,
-    /// The text being edited; while the field is not, it follows the number.
+    /// The text being edited; while nothing is typed, it follows the number.
     text: State<String>,
     /// Typed since the number was last shown.
     dirty: Cell<bool>,
@@ -723,16 +723,15 @@ impl Logic {
         parsed.filter(|value| value.is_finite())
     }
 
-    /// The text follows the number while the field is not focused, and the typing is applied when it
-    /// is left.
+    /// The text follows the number until something is typed, and the typing is applied when the field
+    /// is left. Focus alone holds nothing: an app can change the number of the field that has it.
     fn follow_value(self: &Rc<Self>, focused: State<bool>) {
         let logic = self.clone();
-        let focus = focused;
 
         effect(move || {
             let shown = logic.shown();
 
-            if !untrack(|| focus.get()) {
+            if !logic.dirty.get() {
                 logic.text.set(shown);
             }
         });
