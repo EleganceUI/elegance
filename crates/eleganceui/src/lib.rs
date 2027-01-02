@@ -202,11 +202,35 @@ pub mod files {
 /// What the system does for an app beside its windows: notifications, the badge and progress on the icon, the tray icon,
 /// and opening URLs and files in other apps, as `eleganceui::platform::notify`. What a platform implements
 /// (`DesktopBackend` and its parts) is not for apps, and is not here.
+///
+/// For what Elegance has no call for, an app can ask the system itself: `WindowHandle::native_handles`, and
+/// `WindowRef::native_handles` in a view, say what the window system calls a window. Each system has its own kind:
+///
+/// ```no_run
+/// use eleganceui::platform::raw_window_handle::RawWindowHandle;
+/// use eleganceui::prelude::*;
+///
+/// fn use_system_window(window: &WindowHandle) {
+///     let Some(native) = window.native_handles() else {
+///         return;
+///     };
+///
+///     match native.window {
+///         RawWindowHandle::Win32(own) => println!("an HWND: {}", own.hwnd),
+///         RawWindowHandle::AppKit(own) => println!("an NSView: {:?}", own.ns_view),
+///         RawWindowHandle::Xlib(own) => println!("a window of X11: {}", own.window),
+///         // `native.display` has the `wl_display` that this belongs to.
+///         RawWindowHandle::Wayland(own) => println!("a wl_surface: {:?}", own.surface),
+///         _ => {}
+///     }
+/// }
+/// ```
 pub mod platform {
     pub use elg_platform::desktop::{
         Notification, ProgressState, TrayIcon, TrayIconOptions, TrayMenuItem, notify, open_path,
         open_url, reveal_in_file_manager, set_badge, set_progress,
     };
+    pub use elg_platform::{NativeHandles, raw_window_handle};
 }
 
 // What the prelude has is also at the root, as `eleganceui::Size`.

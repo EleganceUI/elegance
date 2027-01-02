@@ -9,12 +9,15 @@ use elg_app::{
     PointerSource, Step, ViewContent, WindowDesc, WindowHandle,
 };
 use elg_core::ErrorKind;
-use elg_platform::{Event, WindowId};
+use elg_platform::raw_window_handle::{
+    RawDisplayHandle, RawWindowHandle, WebDisplayHandle, WebWindowHandle,
+};
+use elg_platform::{Event, NativeHandles, WindowId};
 use elg_reactive::{Scope, State, effect, untrack};
 use elg_render::gpu::GpuOptions;
 use elg_ui::{
     Button, ColorScheme, ColorSchemeKey, Component, Environment, IntoView, LayoutExt, LifecycleExt,
-    MenuBarItem, Text, VStack, WindowKey,
+    MenuBarItem, Text, VStack, WindowKey, WindowRef,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -686,6 +689,82 @@ fn failed_platform_window_creation_marks_handle_closed_and_fires_on_close() {
         "failed window handle transitions to closed"
     );
     assert_eq!(h.control.created.borrow().len(), 1);
+}
+
+#[test]
+fn an_app_has_the_systems_own_handles_of_a_window_from_when_it_is_made_until_it_closes() {
+    if !have_gpu() {
+        return;
+    }
+    let _one = one_at_a_time();
+
+    let mut h = Harness::new();
+    let app_handle = h.app.handle();
+    let native = NativeHandles {
+        window: RawWindowHandle::Web(WebWindowHandle::new(7)),
+        display: RawDisplayHandle::Web(WebDisplayHandle::new()),
+    };
+    let scope = Scope::new();
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let record = heard.clone();
+    let destroyed_before_on_close = Rc::new(Cell::new(None));
+    let destroyed = destroyed_before_on_close.clone();
+    let kept: Rc<RefCell<Option<WindowHandle>>> = Rc::default();
+    let keep = kept.clone();
+    let control = h.control.clone();
+
+    h.control.initial_native_handles.set(Some(native));
+    h.app.window(
+        WindowDesc::new("Primary").size(200, 150),
+        Counting::new(Rc::default(), move |number, _| {
+            if number > 1 {
+                return false;
+            }
+
+            let secondary = app_handle
+                .open_window(
+                    WindowDesc::new("Secondary").size(120, 80),
+                    Counting::new(Rc::default(), |number, request| {
+                        // Effects hear of a window at the end of a turn.
+                        match number {
+                            1 => request.window.request_frame(),
+                            _ => request.window.close(),
+                        }
+                        false
+                    }),
+                )
+                .expect("the window is queued");
+
+            // As the views of the window have it.
+            let window = WindowRef::new(Rc::new(secondary.clone()));
+            let record = record.clone();
+
+            scope.run(|| effect(move || record.borrow_mut().push(window.native_handles())));
+
+            let (app_handle, control, destroyed) =
+                (app_handle.clone(), control.clone(), destroyed.clone());
+
+            secondary.on_close(move || {
+                destroyed.set(Some(control.destroyed.borrow().len()));
+                app_handle.quit();
+            });
+            *keep.borrow_mut() = Some(secondary);
+
+            false
+        }),
+    );
+
+    h.run().expect("run succeeds");
+
+    assert_eq!(*heard.borrow(), [None, Some(native), None]);
+    assert_eq!(
+        destroyed_before_on_close.get(),
+        Some(0),
+        "the window is still there for whoever ends something with its handles"
+    );
+    assert!(h.control.destroyed.borrow().len() > 1);
+    assert_eq!(kept.borrow().as_ref().unwrap().native_handles(), None);
+    assert_eq!(WindowHandle::none().native_handles(), None);
 }
 
 #[test]

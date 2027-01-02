@@ -1,8 +1,8 @@
 //! What views can read of the state of a window: whether it is maximized, whether it has the
-//! focus, whether external files are being dragged over it, and where it is.
+//! focus, whether external files are being dragged over it, where it is, and what the system calls it.
 
 use elg_geometry::Rect;
-use elg_platform::{DropEvent, MonitorInfo, TitleBar};
+use elg_platform::{DropEvent, MonitorInfo, NativeHandles, TitleBar};
 use elg_reactive::{State, without_scope};
 
 /// The facts of one window, which the platform reports. They belong to the UI thread, and are states
@@ -18,6 +18,8 @@ pub(crate) struct WindowFacts {
     /// Display monitor the window is currently on, if known.
     current_monitor: State<Option<MonitorInfo>>,
     position: State<Option<(i32, i32)>>,
+    /// What the window system calls the window, from when it is made until just before it is destroyed.
+    native: State<Option<NativeHandles>>,
     title_bar: TitleBar,
 }
 
@@ -29,6 +31,7 @@ impl Drop for WindowFacts {
         self.controls.dispose();
         self.current_monitor.dispose();
         self.position.dispose();
+        self.native.dispose();
     }
 }
 
@@ -41,6 +44,7 @@ impl WindowFacts {
             controls: without_scope(|| State::new(Rect::default())),
             current_monitor: without_scope(|| State::new(None)),
             position: without_scope(|| State::new(None)),
+            native: without_scope(|| State::new(None)),
             title_bar,
         }
     }
@@ -97,8 +101,17 @@ impl WindowFacts {
         }
     }
 
-    /// The window is gone: it is not maximized, has no focus, has no active drag and is nowhere. Handles
-    /// that outlive it read that.
+    /// What the window system calls the window. A tracked read.
+    pub fn native(&self) -> Option<NativeHandles> {
+        self.native.get()
+    }
+
+    pub fn set_native(&self, native: Option<NativeHandles>) {
+        self.native.set(native);
+    }
+
+    /// The window is gone: it is not maximized, has no focus, has no active drag, is nowhere and has no name in the
+    /// window system. Handles that outlive it read that.
     pub fn gone(&self) {
         self.maximized.set(false);
         self.active.set(false);
@@ -106,6 +119,7 @@ impl WindowFacts {
         self.controls.set(Rect::default());
         self.current_monitor.set(None);
         self.position.set(None);
+        self.native.set(None);
     }
 
     pub fn set_maximized(&self, maximized: bool) {

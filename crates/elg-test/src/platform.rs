@@ -6,7 +6,8 @@ use crate::clipboard::FakeClipboard;
 use elg_core::Error;
 use elg_paint::Color;
 use elg_platform::{
-    Clipboard, Event, Handles, MonitorInfo, Platform, Waker, Window, WindowDesc, WindowId,
+    Clipboard, Event, Handles, MonitorInfo, NativeHandles, Platform, Waker, Window, WindowDesc,
+    WindowId,
 };
 use elg_render::Record;
 use std::cell::{Cell, RefCell};
@@ -86,6 +87,8 @@ pub struct WindowLog {
     pub hands_all_over: Cell<bool>,
     /// The monitor this fake window currently reports being on.
     pub current_monitor: RefCell<Option<MonitorInfo>>,
+    /// What the window system calls the window, where a test says.
+    pub native_handles: Cell<Option<NativeHandles>>,
 }
 
 /// A displayless window backed by in-memory state and a [`WindowLog`].
@@ -167,6 +170,10 @@ impl Window for FakeWindow {
 
     fn current_monitor(&self) -> Option<MonitorInfo> {
         self.log.current_monitor.borrow().clone()
+    }
+
+    fn native_handles(&self) -> Option<NativeHandles> {
+        self.log.native_handles.get()
     }
 
     fn set_title(&self, title: &str) {
@@ -337,6 +344,8 @@ pub struct Control {
     pub monitors: RefCell<Vec<MonitorInfo>>,
     /// Initial monitor assigned to newly created fake windows.
     pub initial_monitor: RefCell<Option<MonitorInfo>>,
+    /// What the window system calls a window made from now on. None, as by default, is a window that only the test has.
+    pub initial_native_handles: Cell<Option<NativeHandles>>,
     /// Whether the platform can make popups of windows.
     pub popups_supported: Cell<bool>,
     /// Whether the fake platform behaves as a single-window backend (like Web).
@@ -595,6 +604,8 @@ impl Platform for FakePlatform {
             .set(self.control.initial_hands_all_over.get());
         log.cannot_hide.set(self.control.initial_cannot_hide.get());
         *log.current_monitor.borrow_mut() = self.control.initial_monitor.borrow().clone();
+        log.native_handles
+            .set(self.control.initial_native_handles.get());
 
         let pixel_size = (desc.size.0 as u32, desc.size.1 as u32);
         let position = Rc::new(Cell::new(desc.position));
