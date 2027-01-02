@@ -53,8 +53,10 @@ impl Draft {
         self.typed.set((text != shown).then_some(text));
     }
 
+    /// What is typed and not applied. An input whose scope has ended has nothing, though it can be drawn and lose focus
+    /// after that, as in a popover that goes out with a motion.
     pub fn typed(&self) -> Option<String> {
-        self.typed.peek()
+        self.typed.is_alive().then(|| self.typed.peek()).flatten()
     }
 
     pub fn write(&self, text: String) {
@@ -63,7 +65,7 @@ impl Draft {
 
     /// Sets the value from what is typed, if something is.
     pub fn apply(&self) {
-        if let Some(text) = self.typed.peek() {
+        if let Some(text) = self.typed() {
             self.typed.set(None);
             self.write(text);
         }
@@ -71,7 +73,7 @@ impl Draft {
 
     /// Goes back to the value. Returns whether anything was typed.
     pub fn give_up(&self) -> bool {
-        let was_typed = self.typed.peek().is_some();
+        let was_typed = self.typed().is_some();
 
         if was_typed {
             self.typed.set(None);

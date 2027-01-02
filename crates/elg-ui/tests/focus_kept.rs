@@ -7,12 +7,12 @@ use common::Window;
 use elg_animation::{Animation, Transition};
 use elg_geometry::Alignment;
 use elg_paint::Color;
-use elg_platform::{Key, Modifiers};
+use elg_platform::{Key, Modifiers, primary_modifier};
 use elg_reactive::State;
 use elg_ui::{
     AccessibilityAction, AccessibilityActionKind, Button, ElementId, EventExt, ForEach, If,
-    IntoView, LayoutExt, Menu, MenuItem, OverlayExt, PopupMotion, Rectangle, ShapeExt, TextField,
-    TextInputEvent, VStack, View, ZStack, when, window_layer,
+    IntoView, LayoutExt, Menu, MenuItem, NumberInput, OverlayExt, PopupMotion, Rectangle, ShapeExt,
+    TextField, TextInputEvent, VStack, View, ZStack, when, window_layer,
 };
 
 /// `view` at the corner of a window that shows sheets and menus.
@@ -647,6 +647,56 @@ fn a_press_outside_a_popover_that_has_focus_gives_it_back() {
 
     assert!(!open.peek());
     assert_eq!(window.focus.focused(), None);
+}
+
+/// A press outside leaves the field. What the app closes goes as it is, and is there a little longer with a motion.
+#[test]
+fn what_is_typed_in_a_popover_is_set_as_a_press_outside_closes_it_and_not_as_the_app_does() {
+    for motion in [
+        PopupMotion::none(),
+        PopupMotion::new(Transition::opacity(), Animation::smooth(0.2)),
+    ] {
+        let (name, number) = (text("one"), State::new(1.0_f64));
+        let (open, has_number) = (State::new(false), State::new(false));
+        let view = TextField::new("Outside", text(""))
+            .into_view()
+            .popover_with(
+                open,
+                move || {
+                    let field = match has_number.peek() {
+                        true => NumberInput::new(number).into_view(),
+                        false => TextField::new("Name", name).live(false).into_view(),
+                    };
+
+                    field.frame(100.0, 30.0).focused(State::new(true).binding())
+                },
+                move |options| options.motion(motion.clone()),
+            );
+        let mut window = layered(view);
+
+        for (is_number, letters, by_the_app) in [
+            (false, "two", false),
+            (true, "2", false),
+            (false, "three", true),
+            (true, "3", true),
+        ] {
+            has_number.set(is_number);
+            open.set(true);
+            step(&mut window);
+            window.press_with(Key::Letter('A'), primary_modifier());
+            typed(&mut window, letters);
+
+            match by_the_app {
+                true => open.set(false),
+                false => window.click(390.0, 290.0),
+            }
+
+            step(&mut window);
+            assert!(!open.peek());
+        }
+
+        assert_eq!((name.peek().as_str(), number.peek()), ("two", 2.0));
+    }
 }
 
 #[test]
