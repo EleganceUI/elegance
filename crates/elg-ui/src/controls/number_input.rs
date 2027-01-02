@@ -21,6 +21,7 @@ use crate::graphics::shapes::Shape;
 use crate::layout::Layout;
 use crate::stacks::{HStack, VStack};
 use crate::styles::theme::{ThemeColor, TintKey};
+use crate::text::draft::Draft;
 use crate::text::text_field::{PlainTextFieldStyle, TextField};
 use crate::tree::{ElementId, ElementKind};
 use crate::view::when::when;
@@ -30,9 +31,9 @@ use elg_geometry::{
 };
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Key, PointerButton, PointerSource};
-use elg_reactive::{Binding, State, effect, untrack};
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use elg_reactive::{Binding, State, untrack};
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
 
 /// What a [`NumberInputStyle`] draws a number input from: the field with the number, the two steps,
 /// and the state.
@@ -314,10 +315,8 @@ impl ViewNode for NumberInput {
 
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
-        let logic = Rc::new(Logic::new(self, environment.clone()));
+        let logic = Logic::new(self, environment.clone());
         let (focused, hovered) = (State::new(false), State::new(false));
-
-        logic.follow_value(focused);
 
         let placeholder = {
             let logic = logic.clone();
@@ -325,11 +324,7 @@ impl ViewNode for NumberInput {
             Prop::from_fn(move || if logic.mixed() { MIXED } else { "" }.to_owned())
         };
         let field = TextField::new(placeholder, logic.text_binding())
-            .on_submit({
-                let logic = logic.clone();
-
-                move || logic.commit()
-            })
+            .draft(logic.draft.clone())
             .on_key({
                 let logic = logic.clone();
 
@@ -507,21 +502,33 @@ struct Logic {
     integer: bool,
     config: RefCell<LogicConfig>,
     version: State<u64>,
-    /// The text being edited; while the field is not, it follows the number.
-    text: State<String>,
-    /// Typed since the number was last shown.
-    dirty: Cell<bool>,
+    /// The text of the number, and what is typed over it.
+    draft: Rc<Draft>,
 }
 
 impl Logic {
-    fn new(input: &NumberInput, environment: EnvironmentValues) -> Self {
-        Self {
-            integer: input.value.is_whole(),
-            config: RefCell::new(LogicConfig::new(input, environment)),
-            version: State::new(0),
-            text: State::new(String::new()),
-            dirty: Cell::new(false),
-        }
+    fn new(input: &NumberInput, environment: EnvironmentValues) -> Rc<Self> {
+        Rc::new_cyclic(|logic: &Weak<Self>| {
+            let (read, write) = (logic.clone(), logic.clone());
+
+            Self {
+                integer: input.value.is_whole(),
+                config: RefCell::new(LogicConfig::new(input, environment)),
+                version: State::new(0),
+                draft: Draft::new(Binding::new(
+                    move || {
+                        read.upgrade()
+                            .map(|logic| logic.shown())
+                            .unwrap_or_default()
+                    },
+                    move |text: String| {
+                        if let Some(logic) = write.upgrade() {
+                            logic.apply(&text);
+                        }
+                    },
+                )),
+            }
+        })
     }
 
     fn value_get(&self) -> f64 {
@@ -723,40 +730,12 @@ impl Logic {
         parsed.filter(|value| value.is_finite())
     }
 
-    /// The text follows the number while the field is not focused, and the typing is applied when it
-    /// is left.
-    fn follow_value(self: &Rc<Self>, focused: State<bool>) {
-        let logic = self.clone();
-        let focus = focused;
-
-        effect(move || {
-            let shown = logic.shown();
-
-            if !untrack(|| focus.get()) {
-                logic.text.set(shown);
-            }
-        });
-
-        let logic = self.clone();
-
-        effect(move || {
-            if !focused.get() {
-                logic.commit();
-            }
-        });
-    }
-
-    /// Typing applies: a number is written, in range; text that is not a number is dropped. The text
-    /// shows the number either way.
-    fn commit(&self) {
+    /// A number that was typed is set, in range. A text that is not one is dropped.
+    fn apply(&self, text: &str) {
         untrack(|| {
-            if self.dirty.replace(false)
-                && let Some(typed) = self.parse(&self.text.get())
-            {
-                self.value_set(self.clamped(typed));
+            if let Some(number) = self.parse(text) {
+                self.value_set(self.clamped(number));
             }
-
-            self.text.set(self.shown());
         });
     }
 
@@ -772,19 +751,14 @@ impl Logic {
                 self.value_set(clamped);
             }
 
-            self.dirty.set(false);
-            self.text.set(self.shown());
+            self.draft.give_up();
         });
     }
 
     /// Steps from what is typed, if it is a number, and else from the number, if there is one.
     fn step_by(&self, steps: f64) {
         untrack(|| {
-            let typed = self
-                .dirty
-                .get()
-                .then(|| self.parse(&self.text.get()))
-                .flatten();
+            let typed = self.draft.typed().and_then(|text| self.parse(&text));
             let Some(base) = typed.or_else(|| (!self.mixed()).then(|| self.value_get())) else {
                 return;
             };
@@ -809,32 +783,30 @@ impl Logic {
         true
     }
 
-    /// The text as a binding: typing holds it and, if live, applies a valid number in range at once.
+    /// The text as a binding: typing is held and, if live, a valid number in range is applied at once.
     fn text_binding(self: &Rc<Self>) -> Binding<String> {
-        let (read, write) = (self.clone(), self.clone());
+        let logic = self.clone();
 
-        Binding::new(
-            move || read.text.get(),
-            move |typed| {
-                write.dirty.set(true);
-
-                let live = untrack(|| write.live());
-
-                if live && let Some(number) = write.parse(&typed) {
-                    let number = if write.integer {
-                        number.round()
-                    } else {
-                        number
-                    };
-
-                    if number >= untrack(|| write.min()) && number <= untrack(|| write.max()) {
-                        write.value_set(number);
-                    }
+        self.draft.text(move |typed| {
+            untrack(|| {
+                if !logic.live() {
+                    return;
                 }
 
-                write.text.set(typed);
-            },
-        )
+                let Some(number) = logic.parse(typed) else {
+                    return;
+                };
+                let number = if logic.integer {
+                    number.round()
+                } else {
+                    number
+                };
+
+                if number >= logic.min() && number <= logic.max() {
+                    logic.value_set(number);
+                }
+            });
+        })
     }
 }
 

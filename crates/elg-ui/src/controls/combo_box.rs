@@ -213,8 +213,10 @@ struct ComboBoxShared {
     open: State<bool>,
     highlighted: State<Option<usize>>,
     controller: SelectionController,
-    last_valid: State<String>,
-    suppress_open: State<bool>,
+    /// What was there before somebody typed, which a text that is none of the options goes back to.
+    last_valid: RefCell<String>,
+    /// The value that came of typing, while it is that.
+    typed: RefCell<Option<String>>,
     field_slot: RefCell<Option<ViewSlot>>,
 }
 
@@ -222,8 +224,7 @@ impl ComboBoxShared {
     fn choose(&self, picked: String) {
         let value = self.config.borrow().value;
 
-        self.suppress_open.set(true);
-        self.last_valid.set(picked.clone());
+        self.last_valid.replace(picked.clone());
         value.set(picked);
         self.open.set(false);
     }
@@ -239,16 +240,57 @@ impl ComboBoxShared {
         filter_options(&opts, &query, case_sensitive)
     }
 
-    fn build_field(self: &Rc<Self>) -> View {
-        let (placeholder, value) = {
-            let cfg = self.config.borrow();
+    /// Shows the options that there are for the text, if there are any.
+    fn offer(&self) {
+        let has_any = !self.current_matches().is_empty();
 
-            (cfg.placeholder.clone(), cfg.value)
-        };
+        self.highlighted.set(has_any.then_some(0));
+        self.open.set(has_any);
+    }
+
+    /// What is typed is the value as it is typed, and has the options offered. What the app sets has not.
+    fn text_binding(self: &Rc<Self>) -> Binding<String> {
+        let shared = self.clone();
+        let value = self.config.borrow().value;
+
+        Binding::new(
+            move || value.get(),
+            move |text: String| {
+                value.set(text);
+                shared.typed.replace(Some(untrack(|| value.get())));
+                shared.offer();
+            },
+        )
+    }
+
+    /// The value is another one than was typed: the app, or a choice, has set it.
+    fn follow_value(self: &Rc<Self>) {
+        let shared = self.clone();
+
+        effect(move || {
+            shared.version.get();
+
+            let value = shared.config.borrow().value;
+            let current = value.get();
+
+            if shared.typed.borrow().as_ref() == Some(&current) {
+                return;
+            }
+
+            shared.typed.replace(None);
+
+            if shared.last_valid.replace(current.clone()) != current && shared.open.peek() {
+                untrack(|| shared.offer());
+            }
+        });
+    }
+
+    fn build_field(self: &Rc<Self>) -> View {
+        let placeholder = self.config.borrow().placeholder.clone();
         let key_shared = self.clone();
         let submit_shared = self.clone();
 
-        TextField::new(placeholder, value)
+        TextField::new(placeholder, self.text_binding())
             .selection_controller(self.controller.clone())
             .on_key(move |event| {
                 if event.kind != KeyKind::Down {
@@ -257,12 +299,7 @@ impl ComboBoxShared {
 
                 match event.key {
                     Key::Down if !untrack(|| key_shared.open.get()) => {
-                        let matches = key_shared.current_matches();
-
-                        key_shared
-                            .highlighted
-                            .set((!matches.is_empty()).then_some(0));
-                        key_shared.open.set(!matches.is_empty());
+                        key_shared.offer();
                         true
                     }
                     Key::Escape if untrack(|| key_shared.open.get()) => {
@@ -300,12 +337,13 @@ impl ComboBoxShared {
                         }
                     });
                     if let Some(found) = exact {
-                        submit_shared.last_valid.set(found.clone());
+                        submit_shared.last_valid.replace(found.clone());
                     } else if let Some(first) = matches.first() {
                         submit_shared.choose(first.clone());
                     } else {
-                        submit_shared.suppress_open.set(true);
-                        binding.set(untrack(|| submit_shared.last_valid.get()));
+                        let before = submit_shared.last_valid.borrow().clone();
+
+                        binding.set(before);
                     }
                 }
             })
@@ -341,9 +379,6 @@ impl ViewNode for ComboBoxNode {
         let highlighted = State::new(None::<usize>);
         let controller = SelectionController::new();
         let field_width = State::new(200.0f32);
-        let last_valid = State::new(initial_value.clone());
-        let suppress_open = State::new(false);
-        let initialized = State::new(false);
 
         let shared = Rc::new(ComboBoxShared {
             config: RefCell::new(ComboBoxConfig {
@@ -359,58 +394,12 @@ impl ViewNode for ComboBoxNode {
             open,
             highlighted,
             controller,
-            last_valid,
-            suppress_open,
+            last_valid: RefCell::new(initial_value),
+            typed: RefCell::default(),
             field_slot: RefCell::new(None),
         });
 
-        // Open the popup automatically when the user edits the text (unless just chosen from list).
-        {
-            let shared = shared.clone();
-            let last_text = RefCell::new(initial_value);
-            effect(move || {
-                shared.version.get();
-
-                let binding = shared.config.borrow().value;
-                let current = binding.get();
-
-                if !untrack(|| initialized.get()) {
-                    initialized.set(true);
-                    *last_text.borrow_mut() = current;
-                    return;
-                }
-
-                let text_changed = {
-                    let mut prev = last_text.borrow_mut();
-
-                    if *prev == current {
-                        false
-                    } else {
-                        *prev = current.clone();
-                        true
-                    }
-                };
-
-                if !text_changed {
-                    return;
-                }
-
-                if untrack(|| shared.suppress_open.get()) {
-                    shared.suppress_open.set(false);
-                    return;
-                }
-
-                let (opts, case_sensitive) = {
-                    let cfg = shared.config.borrow();
-
-                    (cfg.options.clone(), cfg.case_sensitive)
-                };
-                let matches = filter_options(&opts, &current, case_sensitive);
-
-                shared.highlighted.set((!matches.is_empty()).then_some(0));
-                shared.open.set(!matches.is_empty());
-            });
-        }
+        shared.follow_value();
 
         let field_slot = ViewSlot::new(shared.build_field());
         let field = field_slot.view();

@@ -34,6 +34,7 @@ use crate::styles::redacted::{
 };
 use crate::styles::theme::{ForegroundKey, ThemeColor, TintKey};
 use crate::text::InTextKey;
+use crate::text::draft::Draft;
 use crate::text::editor::{InputFilter, wrap_input_filter};
 use crate::text::field_state::{FieldColors, FieldMetrics, FieldState, Room, Shared};
 use crate::text::font::{FontKey, FontsKey};
@@ -131,6 +132,9 @@ pub struct TextField {
     line_limit: Prop<usize>,
     min_lines: Prop<usize>,
     max_length: Option<Prop<usize>>,
+    live: Prop<bool>,
+    /// Holds what is typed, where the input that the field is part of has to know of it.
+    draft: Option<Rc<Draft>>,
     on_submit: Option<Rc<dyn Fn()>>,
     on_key: Option<KeyFilter>,
     selection_controller: Option<SelectionController>,
@@ -165,6 +169,8 @@ impl TextField {
             line_limit: Prop::Value(1),
             min_lines: Prop::Value(1),
             max_length: None,
+            live: Prop::Value(true),
+            draft: None,
             on_submit: None,
             on_key: None,
             selection_controller: None,
@@ -182,6 +188,27 @@ impl TextField {
         self.on_submit = Some(callback::action(action));
 
         self
+    }
+
+    /// Whether the binding is set with each letter; it is by default. With `false` it is set on Enter, before
+    /// `on_submit`, and when the field is left, before a press elsewhere is heard, and only if something was typed.
+    /// Escape gives up what was typed. The field shows what the binding makes of it, so a text that is refused does not
+    /// stay.
+    pub fn live(mut self, live: impl IntoProp<bool>) -> Self {
+        self.live = live.into_prop();
+
+        self
+    }
+
+    /// The input that this field is part of holds what is typed in `draft`, and the text is a binding of it.
+    pub(crate) fn draft(mut self, draft: Rc<Draft>) -> Self {
+        self.draft = Some(draft);
+
+        self
+    }
+
+    fn is_held(&self) -> bool {
+        self.draft.is_some() || self.live.static_value() != Some(&true)
     }
 
     /// A secret, as a password is. The field is one line, and throws a usage error if it is given a
@@ -349,6 +376,13 @@ impl TextArea {
         self
     }
 
+    /// As [`TextField::live`].
+    pub fn live(mut self, live: impl IntoProp<bool>) -> Self {
+        self.field = self.field.live(live);
+
+        self
+    }
+
     /// Prevents editing while keeping the area focusable, selectable, and copyable.
     pub fn read_only(mut self, read_only: impl IntoProp<bool>) -> Self {
         self.field = self.field.read_only(read_only);
@@ -491,6 +525,9 @@ struct FieldRuntime {
     environment: RefCell<EnvironmentValues>,
     env_version: State<u64>,
     read_only: State<bool>,
+    live: RefCell<Prop<bool>>,
+    /// What is typed and not applied yet, in a field that holds it.
+    draft: Option<Rc<Draft>>,
     on_submit: RefCell<Option<Rc<dyn Fn()>>>,
     on_key: RefCell<Option<KeyFilter>>,
     selection_controller: RefCell<Option<SelectionController>>,
@@ -527,7 +564,23 @@ impl ViewNode for TextField {
         let environment = context.environment().clone();
         let clipboard = untrack(|| environment.get::<ClipboardKey>());
         let focus = untrack(|| environment.get::<FocusKey>());
-        let mut state = FieldState::new(self.area, self.text, clipboard);
+        let (focused, hovered, read_only) =
+            (State::new(false), State::new(false), State::new(false));
+        let runtime = Rc::new(FieldRuntime {
+            environment: RefCell::new(environment.clone()),
+            env_version: State::new(0),
+            read_only,
+            live: RefCell::new(self.live.clone()),
+            draft: self
+                .is_held()
+                .then(|| self.draft.clone().unwrap_or_else(|| Draft::new(self.text))),
+            on_submit: RefCell::new(self.on_submit.clone()),
+            on_key: RefCell::new(self.on_key.clone()),
+            selection_controller: RefCell::new(self.selection_controller.clone()),
+            popover_at: Cell::new(self.popover.as_ref().map(|popover| popover.at)),
+        });
+        let text = self.held_text(&runtime);
+        let mut state = FieldState::new(self.area, text, clipboard);
 
         state.selection_binding = self.selection;
         state.focus = focus;
@@ -536,17 +589,6 @@ impl ViewNode for TextField {
         state.editor.set_input_filter(self.on_input_filter.clone());
 
         let state: Shared = Rc::new(RefCell::new(state));
-        let (focused, hovered, read_only) =
-            (State::new(false), State::new(false), State::new(false));
-        let runtime = Rc::new(FieldRuntime {
-            environment: RefCell::new(environment.clone()),
-            env_version: State::new(0),
-            read_only,
-            on_submit: RefCell::new(self.on_submit.clone()),
-            on_key: RefCell::new(self.on_key.clone()),
-            selection_controller: RefCell::new(self.selection_controller.clone()),
-            popover_at: Cell::new(self.popover.as_ref().map(|popover| popover.at)),
-        });
 
         {
             let cleanup_runtime = runtime.clone();
@@ -568,7 +610,7 @@ impl ViewNode for TextField {
                 !environment.get::<DisabledKey>()
             })
         };
-        let editor_slot = ViewSlot::new(self.editor_view(&state, read_only));
+        let editor_slot = ViewSlot::new(self.editor_view(&state, read_only, text));
         let configuration = TextFieldConfiguration {
             field: editor_slot.view(),
             focused,
@@ -701,7 +743,7 @@ impl ViewNode for TextField {
             return false;
         };
 
-        if self.area != old.area {
+        if self.area != old.area || self.is_held() != old.is_held() {
             return false;
         }
 
@@ -724,6 +766,7 @@ impl ViewNode for TextField {
         };
 
         *runtime.environment.borrow_mut() = environment.clone();
+        *runtime.live.borrow_mut() = self.live.clone();
         *runtime.on_submit.borrow_mut() = self.on_submit.clone();
         *runtime.on_key.borrow_mut() = self.on_key.clone();
         runtime
@@ -784,11 +827,21 @@ impl ViewNode for TextField {
             return false;
         }
 
+        // One that holds what is typed goes on with it, and with the text that it is held for.
+        let text = match &runtime.draft {
+            Some(draft) if self.draft.is_none() => {
+                draft.set_value(self.text);
+
+                state.borrow().binding
+            }
+            _ => self.text,
+        };
+
         {
             let mut state = state.borrow_mut();
             let added_selection = state.selection_binding.is_none() && self.selection.is_some();
 
-            state.binding = self.text;
+            state.binding = text;
             state.selection_binding = self.selection;
 
             if added_selection {
@@ -802,7 +855,7 @@ impl ViewNode for TextField {
             state.editor.set_input_filter(self.on_input_filter.clone());
         }
 
-        editor_slot.update(&self.editor_view(&state, runtime.read_only));
+        editor_slot.update(&self.editor_view(&state, runtime.read_only, text));
 
         true
     }
@@ -831,11 +884,33 @@ impl TextField {
             Some(OpenedAt::followed(id, Point::default(), Rc::new(place)));
     }
 
-    fn editor_view(&self, state: &Shared, read_only_state: State<bool>) -> View {
+    /// The text that the editor shows and edits: that of the app, or what is typed for it.
+    fn held_text(&self, runtime: &Rc<FieldRuntime>) -> Binding<String> {
+        let Some(draft) = runtime.draft.as_ref().filter(|_| self.draft.is_none()) else {
+            return self.text;
+        };
+        let (field, held) = (runtime.clone(), draft.clone());
+
+        draft.text(move |typed| {
+            let live = field.live.borrow().clone();
+            let environment = field.environment.borrow().clone();
+
+            if untrack(|| live.get(&environment)) {
+                held.write(typed.to_owned());
+            }
+        })
+    }
+
+    fn editor_view(
+        &self,
+        state: &Shared,
+        read_only_state: State<bool>,
+        text: Binding<String>,
+    ) -> View {
         View::new(Editor {
             state: state.clone(),
             placeholder: self.placeholder.clone(),
-            text: self.text,
+            text,
             selection: self.selection,
             secure: self.secure.clone(),
             read_only: self.read_only.clone(),
@@ -918,12 +993,18 @@ impl ElementKind for FieldElement {
         }
 
         let (state, text) = (self.state.clone(), action.text.clone());
+        let draft = self.runtime.draft.clone();
 
         Some(Box::new(move || {
             let changed = state.borrow_mut().editor.replace_all(&text);
 
             if changed {
                 sync_after_edit(&state, true);
+            }
+
+            // It is set as a whole, and the field need not have focus to lose.
+            if let Some(draft) = draft {
+                draft.apply();
             }
         }))
     }
@@ -2069,6 +2150,11 @@ impl EventHandler for FieldHandler {
         }
         sync_after_edit(&self.state, false);
 
+        // At once, and not in an effect: what is pressed instead can change what the text is about.
+        if let Some(draft) = self.runtime.draft.as_ref().filter(|_| !focused) {
+            draft.apply();
+        }
+
         EventResult::NONE
     }
 
@@ -2111,6 +2197,15 @@ impl EventHandler for FieldHandler {
             return EventResult::consumed();
         }
 
+        let draft = self.runtime.draft.clone();
+
+        if event.kind == KeyKind::Down
+            && event.key == Key::Escape
+            && draft.as_ref().is_some_and(|draft| draft.give_up())
+        {
+            return EventResult::consumed();
+        }
+
         let outcome = {
             let mut state = self.state.borrow_mut();
             let clipboard = state.clipboard.clone();
@@ -2123,6 +2218,10 @@ impl EventHandler for FieldHandler {
         }
 
         if outcome.submit {
+            if let Some(draft) = draft {
+                draft.apply();
+            }
+
             let on_submit = self.runtime.on_submit.borrow().clone();
 
             if let Some(action) = on_submit {
