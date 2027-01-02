@@ -1875,6 +1875,11 @@ impl TextLayout {
         &self.lines
     }
 
+    /// Whether some of the text is not there, and an ellipsis is in its place.
+    pub fn is_truncated(&self) -> bool {
+        self.lines.iter().any(|line| !line.ellipsis.is_empty())
+    }
+
     /// The distance from the top of a line to its baseline (including half-leading when an
     /// explicit line height is set), on a line of the text's own size. What a line that holds
     /// something higher has is in its [`bounds`](Line::bounds).

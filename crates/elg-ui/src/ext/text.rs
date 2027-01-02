@@ -6,7 +6,8 @@ use crate::text::font::{Font, FontKey, Weight};
 use crate::text::typography::{
     FontFeaturesKey, ItalicKey, LineHeight, LineHeightKey, LineLimitKey, LineSpacingKey,
     StrikethroughKey, TextAlignmentKey, TextDecorationOptions, TextShadowKey, TextShadowOptions,
-    TextStrokeKey, TrackingKey, TruncationModeKey, UnderlineKey, text_stroke_prop,
+    TextStrokeKey, TrackingKey, TruncationModeKey, TruncationTooltipKey, UnderlineKey,
+    text_stroke_prop,
 };
 use crate::{
     DynamicTypeScaleKey, FontFeature, ForegroundKey, ForegroundStyleKey, IntoProp, Prop,
@@ -153,6 +154,12 @@ pub trait TextExt<Out = Self>: Sized {
     /// Where an ellipsis is placed when text exceeds its line limit or maximum height.
     fn truncation_mode(self, mode: impl IntoProp<TruncationMode>) -> Out {
         self.add_text(environment_value::<TruncationModeKey>(mode))
+    }
+
+    /// Whether text that was cut with an ellipsis shows all of itself in a tooltip while the pointer rests on it. It
+    /// does unless this says otherwise, and leaves it to the tooltip of a view around it where there is one.
+    fn truncation_tooltip(self, shows: impl IntoProp<bool>) -> Out {
+        self.add_text(environment_value::<TruncationTooltipKey>(shows))
     }
 
     /// Maximum number of lines to show (`0` means no limit).

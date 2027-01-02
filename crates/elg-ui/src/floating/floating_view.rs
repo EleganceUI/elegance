@@ -120,6 +120,96 @@ struct Shared {
 }
 
 impl Shared {
+    fn new(
+        context: &LowerContext,
+        is_presented: Binding<bool>,
+        content: FloatingContent,
+        options: FloatingOptions,
+        kind: FloatingKind,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            presence: RefCell::default(),
+            context: RefCell::new(context.clone()),
+            content: RefCell::new(content),
+            options: RefCell::new(options),
+            is_presented: Cell::new(is_presented),
+            dismissals: State::new(0),
+            swapped: State::new(0),
+            element: Cell::new(None),
+            arranged: Cell::new(false),
+            token: Cell::new(None),
+            layer: RefCell::new(None),
+            panel_content: RefCell::new(None),
+            popup: RefCell::new(None),
+            told: Cell::new(None),
+            opened_at: RefCell::new(None),
+            was_in_sight: Cell::new(false),
+            last_reopen: Cell::new(kind.reopen.map(|state| state.peek())),
+            kind: RefCell::new(kind),
+        })
+    }
+
+    /// Opens and closes the content near the element `id` as the binding says, until the current scope ends.
+    fn follow_binding(self: &Rc<Self>, context: &LowerContext, id: ElementId) {
+        // A popup in a window of its own is told where it is to be near as it moves, once what is
+        // drawn is known. That is also when it can have lost what it is for.
+        let watching = Rc::downgrade(self);
+
+        context.tree().register_after_paint(
+            id,
+            Rc::new(move || {
+                let Some(shared) = watching.upgrade() else {
+                    return;
+                };
+
+                let anchor = shared.anchor_rect();
+
+                if let Some(anchor) = anchor {
+                    shared.follow(anchor);
+                }
+
+                shared.close_out_of_sight(anchor);
+            }),
+        );
+
+        let (following, swapped) = (self.clone(), self.swapped);
+
+        effect(move || {
+            following.dismissals.get();
+            swapped.get();
+
+            let reopen = following.kind.borrow().reopen.map(|state| state.get());
+            let presented = following.is_presented.get().get();
+
+            untrack(|| following.set_presented(presented, reopen));
+        });
+
+        // What is shown goes with a place in the view that moves without the view being drawn again. While nothing is, the
+        // place is not looked at.
+        let moving = Rc::downgrade(self);
+        let tree = context.tree().downgrade();
+
+        effect(move || {
+            swapped.get();
+
+            let place = moving
+                .upgrade()
+                .filter(|shared| shared.is_presented.get().get())
+                .and_then(|shared| shared.place_in_the_options());
+
+            if place.is_some()
+                && let Some(tree) = tree.upgrade()
+            {
+                tree.invalidate_paint(id);
+            }
+        });
+
+        // Ends with the scope above, before the elements go: what it shows goes first.
+        let shared = self.clone();
+
+        on_scope_end(move || shared.end());
+    }
+
     /// The binding changed. Closing is what the binding says; opening waits for the view to have a
     /// place.
     fn set_presented(self: &Rc<Self>, presented: bool, reopen: Option<u32>) {
@@ -602,28 +692,13 @@ impl ViewNode for FloatingNode {
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let dismissals = State::new(0);
-        let swapped = State::new(0_u64);
-        let shared = Rc::new(Shared {
-            presence: RefCell::default(),
-            context: RefCell::new(context.clone()),
-            content: RefCell::new(self.content.clone()),
-            options: RefCell::new(self.options.clone()),
-            kind: RefCell::new(self.kind.clone()),
-            is_presented: Cell::new(self.is_presented),
-            dismissals,
-            swapped,
-            element: Cell::new(None),
-            arranged: Cell::new(false),
-            token: Cell::new(None),
-            layer: RefCell::new(None),
-            panel_content: RefCell::new(None),
-            popup: RefCell::new(None),
-            told: Cell::new(None),
-            opened_at: RefCell::new(None),
-            was_in_sight: Cell::new(false),
-            last_reopen: Cell::new(self.kind.reopen.map(|state| state.peek())),
-        });
+        let shared = Shared::new(
+            context,
+            self.is_presented,
+            self.content.clone(),
+            self.options.clone(),
+            self.kind.clone(),
+        );
         let id = context.tree().insert(FloatingAnchor {
             shared: shared.clone(),
         });
@@ -648,61 +723,7 @@ impl ViewNode for FloatingNode {
             }),
         );
 
-        // A popup in a window of its own is told where it is to be near as it moves, once what is
-        // drawn is known. That is also when it can have lost what it is for.
-        let watching = Rc::downgrade(&shared);
-
-        context.tree().register_after_paint(
-            id,
-            Rc::new(move || {
-                let Some(shared) = watching.upgrade() else {
-                    return;
-                };
-
-                let anchor = shared.anchor_rect();
-
-                if let Some(anchor) = anchor {
-                    shared.follow(anchor);
-                }
-
-                shared.close_out_of_sight(anchor);
-            }),
-        );
-
-        let following = shared.clone();
-
-        effect(move || {
-            dismissals.get();
-            following.swapped.get();
-
-            let reopen = following.kind.borrow().reopen.map(|state| state.get());
-            let presented = following.is_presented.get().get();
-
-            untrack(|| following.set_presented(presented, reopen));
-        });
-
-        // What is shown goes with a place in the view that moves without the view being drawn again. While nothing is, the
-        // place is not looked at.
-        let moving = Rc::downgrade(&shared);
-        let tree = context.tree().downgrade();
-
-        effect(move || {
-            swapped.get();
-
-            let place = moving
-                .upgrade()
-                .filter(|shared| shared.is_presented.get().get())
-                .and_then(|shared| shared.place_in_the_options());
-
-            if place.is_some()
-                && let Some(tree) = tree.upgrade()
-            {
-                tree.invalidate_paint(id);
-            }
-        });
-
-        // Ends with the scope above, before the elements go: what it shows goes first.
-        on_scope_end(move || shared.end());
+        shared.follow_binding(context, id);
 
         id
     }
@@ -808,6 +829,23 @@ pub(crate) fn floating_view(
         options,
         kind,
     })
+}
+
+/// Shows what `content` makes near the element `id`, which is laid out, while the binding says so and until the current
+/// scope ends. The element has nothing else that is done for it after a frame is painted.
+pub(crate) fn float_near(
+    context: &LowerContext,
+    id: ElementId,
+    is_presented: Binding<bool>,
+    content: FloatingContent,
+    options: FloatingOptions,
+    kind: FloatingKind,
+) {
+    let shared = Shared::new(context, is_presented, content, options, kind);
+
+    shared.element.set(Some(id));
+    shared.arranged.set(true);
+    shared.follow_binding(context, id);
 }
 
 /// The modifier that shows `content` floating at a view.

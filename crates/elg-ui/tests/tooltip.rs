@@ -3,11 +3,12 @@
 mod common;
 
 use common::{Clock, Window, square};
+use elg_geometry::Point;
 use elg_reactive::State;
 use elg_render::display::Command;
 use elg_ui::{
-    Button, EventExt, FloatingBoundary, IntoView, LayoutExt, OverlayExt, TooltipOptions, View,
-    window_layer,
+    Button, EventExt, FloatingBoundary, ForEach, IntoView, LayoutExt, OverlayExt, Text, TextExt,
+    TooltipOptions, View, window_layer,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -214,6 +215,8 @@ fn a_press_hides_the_tooltip_of_a_view_that_takes_it() {
     assert_eq!(window.tree.children(window.root).len(), 1);
 }
 
+const LONG: &str = "Volumetric fog density";
+
 /// `view` in the top left corner of a window, after the pointer has rested on it.
 fn rested_on(view: impl IntoView) -> Window {
     let clock = Clock::start();
@@ -223,6 +226,8 @@ fn rested_on(view: impl IntoView) -> Window {
         .child(view);
     let mut window = Window::sized(window_layer(view), 400.0, 300.0);
 
+    // What is cut is known once it is drawn.
+    window.tree.paint(window.root, 1.0);
     window.move_to(10.0, 8.0);
     clock.advance(0.7);
     window.events.tick();
@@ -233,6 +238,67 @@ fn rested_on(view: impl IntoView) -> Window {
 
 fn is_open(window: &Window) -> bool {
     window.tree.children(window.root).len() == 2
+}
+
+/// `LONG` in less room than it needs.
+fn cut() -> View {
+    Text::new(LONG).line_limit(1).frame(60.0, 16.0).into_view()
+}
+
+#[test]
+fn text_that_was_cut_shows_all_of_itself() {
+    let window = rested_on(cut());
+    let same = rested_on(square().frame(60.0, 16.0).tooltip(LONG));
+
+    assert!(is_open(&window));
+
+    let (own, same) = (window.floats_at(), same.floats_at());
+
+    assert!(own.width > 60.0 && own.y >= 16.0);
+    assert!(near(own.width, same.width) && near(own.height, same.height));
+}
+
+#[test]
+fn the_limit_of_the_environment_does_not_cut_the_tooltip_too() {
+    let long = "a word and another ".repeat(8);
+    let limited = Text::new(long).frame(60.0, 16.0).line_limit(1);
+    let window = rested_on(limited);
+
+    // It wraps, in several lines.
+    assert!(window.floats_at().width <= 420.0);
+    assert!(window.floats_at().height > 40.0);
+}
+
+#[test]
+fn text_that_is_all_there_has_no_tooltip() {
+    assert!(!is_open(&rested_on(
+        Text::new(LONG).line_limit(1).frame(300.0, 16.0)
+    )));
+}
+
+#[test]
+fn a_view_can_keep_its_text_from_showing_all_of_itself() {
+    assert!(!is_open(&rested_on(cut().truncation_tooltip(false))));
+}
+
+#[test]
+fn text_that_was_cut_leaves_it_at_the_tooltip_around_it() {
+    let around = |enabled: bool| {
+        cut().tooltip_view(
+            || square().frame(80.0, 40.0).into_view(),
+            move |options| options.enabled(enabled),
+        )
+    };
+    let window = rested_on(around(true));
+
+    assert!(is_open(&window), "one, and not both");
+    assert!(near(window.floats_at().height, 52.0) || near(window.floats_at().height, 50.0));
+
+    // One that does not show is as none.
+    let window = rested_on(around(false));
+
+    assert!(is_open(&window));
+    assert!(window.floats_at().height < 40.0);
 }
 
 #[test]
@@ -246,4 +312,50 @@ fn a_tooltip_without_anything_to_say_does_not_show() {
     layout(&mut window);
 
     assert!(is_open(&window), "the pointer is still there");
+}
+
+#[test]
+fn the_tooltip_of_cut_text_goes_along_with_the_text() {
+    let (says, there) = (State::new(LONG.to_owned()), State::new(vec![1]));
+    let text = move |_: &i32| Text::new(says).line_limit(1).frame(60.0, 16.0);
+    let mut window = rested_on(ForEach::new(there, |id| *id, text));
+    let before = window.floats_at().width;
+
+    says.set(format!("{LONG} and more"));
+    layout(&mut window);
+
+    assert!(window.floats_at().width > before);
+
+    there.set(Vec::new());
+    layout(&mut window);
+
+    assert!(!is_open(&window));
+}
+
+#[test]
+fn a_press_goes_through_cut_text_as_through_any_other() {
+    let pressed = Rc::new(Cell::new(0));
+    let counted = pressed.clone();
+    let mut window = rested_on(cut().on_click(move |_| counted.set(counted.get() + 1)));
+
+    assert!(is_open(&window));
+
+    window.click(10.0, 8.0);
+    layout(&mut window);
+
+    assert_eq!(pressed.get(), 1);
+    assert!(!is_open(&window), "the press hides the tooltip");
+}
+
+#[test]
+fn a_title_that_was_cut_still_moves_the_window() {
+    let window = rested_on(cut().window_drag_area(true));
+    let at = Point::new(10.0, 8.0);
+
+    assert!(is_open(&window));
+    assert!(window.events.drags_window_at(at));
+    assert!(window.events.drag_areas().iter().any(|area| {
+        (area.x..area.x + area.width).contains(&at.x)
+            && (area.y..area.y + area.height).contains(&at.y)
+    }));
 }

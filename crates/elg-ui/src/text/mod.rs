@@ -11,6 +11,7 @@ pub(crate) mod selection;
 pub(crate) mod sources;
 pub(crate) mod text_field;
 pub(crate) mod typography;
+mod whole;
 #[allow(dead_code)]
 pub(crate) mod wipe;
 
@@ -21,11 +22,12 @@ use crate::events::event_element::{DisabledKey, InControlKey, PointerStyleGivenK
 use crate::events::focus::FocusKey;
 use crate::events::target::EventBinding;
 use crate::events::{
-    EventHandler, EventResult, GestureOptions, GestureRecognizer, PointerEvent, PointerKind,
-    PointerStyle, contains,
+    EventHandler, EventResult, GestureOptions, GestureRecognizer, HoverDelay, PointerEvent,
+    PointerKind, PointerStyle, contains,
 };
 use crate::ext::BasicView;
 use crate::ext::EnvironmentExt;
+use crate::floating::tooltip::TOOLTIP_DELAY;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::styles::redacted::{RedactedKey, paint_text_placeholder, redaction_prop};
@@ -39,7 +41,8 @@ use crate::text::typography::{
     StrikethroughKey, TextDecorationOptions, TextShadowOptions, TextStyle, TextStyleOverrides,
     TrackingKey, UnderlineKey, text_stroke_prop,
 };
-use crate::tree::{Change, ElementId, ElementKind};
+use crate::text::whole::WholeText;
+use crate::tree::{Change, DragRegionRole, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::Animated;
 use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
@@ -435,12 +438,23 @@ pub(crate) struct TextData {
     layouts: LayoutCache,
     /// When redacted, the fill used to draw rounded skeleton bars instead of glyphs.
     redacted: Option<ShapeStyle>,
+    /// Whether it was drawn with an ellipsis in the place of some of it.
+    truncated: bool,
+    whole: WholeText,
 }
 
 impl TextData {
     /// What is shown.
     fn shown(&self) -> &str {
         self.flow.as_ref().map_or(&self.content, |flow| &flow.text)
+    }
+
+    /// What it says in words, with the names of the views in it.
+    fn label(&self) -> String {
+        match &self.flow {
+            Some(flow) => flow.label(),
+            None => self.content.clone(),
+        }
     }
 
     /// Whether it is laid out as a [`Flow`].
@@ -675,10 +689,7 @@ impl ElementKind for TextElement {
 
         info.role = crate::accessibility::AccessRole::Label;
         info.covers = true;
-        info.label = match &data.flow {
-            Some(flow) => flow.label(),
-            None => data.content.clone(),
-        };
+        info.label = data.label();
     }
 
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
@@ -757,7 +768,12 @@ impl ElementKind for TextElement {
 
         data.width = frame.width;
 
-        let (Some(fonts), Some(text)) = (&data.fonts, data.laid_out(Some(frame.width))) else {
+        let text = data.laid_out(Some(frame.width));
+
+        data.truncated =
+            data.redacted.is_none() && text.as_ref().is_some_and(|text| text.is_truncated());
+
+        let (Some(fonts), Some(text)) = (&data.fonts, text) else {
             return;
         };
 
@@ -886,11 +902,21 @@ impl ElementKind for TextElement {
     }
 
     fn event_binding(&self) -> Option<EventBinding> {
-        self.data.borrow().selectable.then(|| self.binding.clone())
+        let data = self.data.borrow();
+
+        (data.selectable || data.truncated).then(|| self.binding.clone())
+    }
+
+    fn drag_region_role(&self) -> DragRegionRole {
+        // The pointer rests on text that was cut, and nothing is done with a press on it: a title moves the window.
+        match self.data.borrow().selectable {
+            true => DragRegionRole::Block,
+            false => DragRegionRole::Pass,
+        }
     }
 }
 
-/// The handler of the presses that select in a text.
+/// The handler of the presses that select in a text, and of the pointer that rests on one that was cut.
 struct TextSelector {
     data: Rc<RefCell<TextData>>,
     /// Where a press began that a view in the text has, such as a link.
@@ -1028,12 +1054,42 @@ impl GestureRecognizer for TextSelector {
 
 impl EventHandler for TextSelector {
     fn recognizer(&mut self) -> Option<&mut dyn GestureRecognizer> {
-        Some(self)
+        let selectable = self.data.borrow().selectable;
+
+        selectable.then_some(self as &mut dyn GestureRecognizer)
+    }
+
+    fn hover_delay(&self) -> Option<HoverDelay> {
+        Some(TOOLTIP_DELAY)
+    }
+
+    fn hover(&mut self, inside: bool) -> EventResult {
+        let mut data = self.data.borrow_mut();
+
+        match data.id {
+            Some(id) if inside && data.truncated => {
+                let label = data.label();
+
+                data.whole.show(id, label);
+            }
+            _ => data.whole.hide(),
+        }
+
+        EventResult {
+            redraw: true,
+            ..EventResult::NONE
+        }
+    }
+
+    fn hover_ends_on_press(&self) -> bool {
+        true
     }
 
     fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
         match event.kind {
-            PointerKind::Down if event.button == PointerButton::Left => {
+            PointerKind::Down
+                if event.button == PointerButton::Left && self.data.borrow().selectable =>
+            {
                 // Single-finger drag over selectable text should scroll enclosing scroll views;
                 // double/triple tap selects word/paragraph.
                 if event.source == PointerSource::Touch && event.click_count < 2 {
@@ -1122,6 +1178,8 @@ impl ViewNode for Text {
             slot,
             layouts: LayoutCache::default(),
             redacted: None,
+            truncated: false,
+            whole: WholeText::new(context),
         }));
         let handler: crate::events::target::HandlerRef = Rc::new(RefCell::new(TextSelector {
             data: data.clone(),
@@ -1179,6 +1237,7 @@ impl ViewNode for Text {
                     data.keep_selection(&before, &content);
                 }
 
+                data.whole.changed(&content);
                 data.content = content;
 
                 // Characters cannot morph, so where they go is not glided to.
@@ -1289,7 +1348,9 @@ impl ViewNode for Text {
             context
                 .tree()
                 .with_kind_mut(id, |element: &mut TextElement| {
-                    let data = element.data.borrow();
+                    let mut data = element.data.borrow_mut();
+
+                    data.whole.move_to(context.environment());
 
                     (data.views, data.formatting.clone())
                 })

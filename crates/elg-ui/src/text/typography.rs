@@ -74,6 +74,19 @@ impl EnvironmentKey for TruncationModeKey {
     }
 }
 
+/// Whether text that was cut with an ellipsis shows all of itself in a tooltip while the pointer rests on it.
+pub struct TruncationTooltipKey;
+
+impl EnvironmentKey for TruncationTooltipKey {
+    type Value = bool;
+
+    const NAME: &'static str = "elg.truncation_tooltip";
+
+    fn default_value(_: &EnvironmentValues) -> bool {
+        true
+    }
+}
+
 /// Maximum number of lines shown by text views below (`0` means no limit).
 pub struct LineLimitKey;
 
