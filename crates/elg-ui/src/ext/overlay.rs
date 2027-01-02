@@ -119,7 +119,7 @@ pub trait OverlayExt<Out = Self>: Sized {
     }
 
     /// Shows a text near this view while the pointer rests on it, static or reactive:
-    /// `.tooltip("Settings")`.
+    /// `.tooltip("Settings")`. An empty text shows nothing.
     fn tooltip(self, text: impl IntoProp<String>) -> Out {
         self.tooltip_with(text, |options| options)
     }
@@ -132,6 +132,15 @@ pub trait OverlayExt<Out = Self>: Sized {
         options: impl FnOnce(TooltipOptions) -> TooltipOptions,
     ) -> Out {
         let text: Prop<String> = text.into_prop();
+        let says = text.clone();
+        let options = move |defaults| {
+            let options: TooltipOptions = options(defaults);
+            let enabled = options.enabled.clone();
+
+            options.enabled(Prop::from_environment(move |environment| {
+                enabled.get(environment) && !says.get(environment).is_empty()
+            }))
+        };
 
         self.tooltip_view(move || Text::new(text.clone()), options)
     }

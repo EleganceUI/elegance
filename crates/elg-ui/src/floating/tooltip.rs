@@ -1,11 +1,13 @@
 //! Tooltips: a hint that is shown near a view while the pointer rests on it.
 
 use crate::environment::prop::{IntoProp, Number, Prop};
-use crate::environment::{Environment, EnvironmentValues};
+use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
 use crate::events::event_element::handled;
 use crate::events::{EventHandler, EventResult, HoverDelay};
-use crate::ext::{LayoutExt, TextExt};
-use crate::floating::floating_view::{FloatingKind, StyleMotion, floating_view};
+use crate::ext::{EnvironmentExt, LayoutExt, TextExt};
+use crate::floating::floating_view::{
+    FloatingContent, FloatingKind, StyleMotion, float_near, floating_view,
+};
 use crate::floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
     FloatingOverflow, FloatingPlacement, PopupMotion,
@@ -15,12 +17,34 @@ use crate::text::font::{Font, Weight};
 use crate::tree::ElementId;
 use crate::view::{LowerContext, View, ViewNode};
 use elg_geometry::{EdgeInsets, Point, Rect};
-use elg_reactive::{State, untrack};
+use elg_reactive::{Binding, State, untrack};
 use std::rc::Rc;
+
+/// How long the pointer rests on a view before its tooltip shows, unless the tooltip says otherwise, and how long the
+/// tooltip stays after it left.
+pub(crate) const TOOLTIP_DELAY: HoverDelay = HoverDelay {
+    enter: 0.6,
+    exit: 0.0,
+};
+
+/// Whether a view around this one has a tooltip that shows here, which a text that was cut leaves it at.
+pub(crate) struct TooltipAroundKey;
+
+impl EnvironmentKey for TooltipAroundKey {
+    type Value = bool;
+
+    const NAME: &'static str = "elg.tooltip_around";
+
+    fn default_value(_: &EnvironmentValues) -> bool {
+        false
+    }
+}
 
 /// How a tooltip is shown.
 #[derive(Clone)]
 pub struct TooltipOptions {
+    /// Whether it shows at all, as where there is nothing to say. Without it the view is as one that has no tooltip.
+    pub enabled: Prop<bool>,
     /// Below the view, a little away from it, and above it when there is no room.
     pub placement: FloatingPlacement,
     /// The place in the view that it is near instead of all of it.
@@ -38,6 +62,7 @@ pub struct TooltipOptions {
 impl Default for TooltipOptions {
     fn default() -> Self {
         Self {
+            enabled: Prop::Value(true),
             placement: FloatingPlacement {
                 edge: FloatingEdge::Bottom,
                 spacing: 4.0,
@@ -45,7 +70,7 @@ impl Default for TooltipOptions {
             },
             at: None,
             boundary: FloatingBoundary::default(),
-            delay: 0.6,
+            delay: TOOLTIP_DELAY.enter,
             motion: None,
             style: None,
         }
@@ -168,47 +193,75 @@ pub(crate) struct TooltipNode {
     pub(crate) options: TooltipOptions,
 }
 
-impl TooltipNode {
-    fn build(&self, shown: State<bool>) -> View {
-        let content = self.content.clone();
-        let style_override = self.options.style.clone();
-        let style_motion = match &style_override {
-            Some(style) => StyleMotion::Fixed(style.0.motion()),
-            None => StyleMotion::FromEnvironment(|environment| {
-                environment.get::<TooltipStyleKey>().0.motion()
-            }),
-        };
-        let panel = move |_: &EnvironmentValues| {
-            let style = style_override
-                .clone()
-                .unwrap_or_else(|| untrack(|| Environment::<TooltipStyleKey>::new().get()));
+/// What the panel of a tooltip shows, in the style of `options` or that of the environment, and how it floats.
+fn panel_of(
+    content: Rc<dyn Fn() -> View>,
+    options: &TooltipOptions,
+) -> (FloatingContent, FloatingOptions, FloatingKind) {
+    let style_override = options.style.clone();
+    let style_motion = match &style_override {
+        Some(style) => StyleMotion::Fixed(style.0.motion()),
+        None => StyleMotion::FromEnvironment(|environment| {
+            environment.get::<TooltipStyleKey>().0.motion()
+        }),
+    };
+    let panel = move |_: &EnvironmentValues| {
+        let style = style_override
+            .clone()
+            .unwrap_or_else(|| untrack(|| Environment::<TooltipStyleKey>::new().get()));
 
-            style
-                .0
-                .make_body(TooltipConfiguration { content: content() })
-        };
-        let anchor = floating_view(
-            self.anchor.clone(),
-            shown.binding(),
-            Rc::new(panel),
-            FloatingOptions {
-                placement: self.options.placement,
-                at: self.options.at.clone(),
-                boundary: self.options.boundary,
-                // It closes as the pointer leaves, or its view goes out of sight.
-                dismiss: FloatingDismiss {
-                    outside_click: false,
-                    escape: false,
-                    out_of_sight: true,
-                },
-                motion: self.options.motion.clone(),
-            },
-            FloatingKind {
-                look_only: true,
-                style_motion: Some(style_motion),
-                ..FloatingKind::default()
-            },
+        style
+            .0
+            .make_body(TooltipConfiguration { content: content() })
+    };
+    let floating = FloatingOptions {
+        placement: options.placement,
+        at: options.at.clone(),
+        boundary: options.boundary,
+        // It closes as the pointer leaves, or its view goes out of sight.
+        dismiss: FloatingDismiss {
+            outside_click: false,
+            escape: false,
+            out_of_sight: true,
+        },
+        motion: options.motion.clone(),
+    };
+    let kind = FloatingKind {
+        look_only: true,
+        style_motion: Some(style_motion),
+        ..FloatingKind::default()
+    };
+
+    (Rc::new(panel), floating, kind)
+}
+
+/// Shows what `content` makes in a tooltip near the element `id` while `shown` is true, until the current scope ends.
+/// This is for an element that has no view around it for that.
+pub(crate) fn tooltip_near(
+    context: &LowerContext,
+    id: ElementId,
+    shown: State<bool>,
+    content: Rc<dyn Fn() -> View>,
+) {
+    let (panel, options, kind) = panel_of(content, &TooltipOptions::default());
+
+    float_near(context, id, shown.binding(), panel, options, kind);
+}
+
+impl TooltipNode {
+    fn build(&self, shown: State<bool>, environment: &EnvironmentValues) -> View {
+        let (panel, options, kind) = panel_of(self.content.clone(), &self.options);
+        let (enabled, here) = (self.options.enabled.clone(), environment.clone());
+        let is_presented = Binding::new(
+            move || shown.get() && enabled.get(&here),
+            move |presented| shown.set(presented),
         );
+        let enabled = self.options.enabled.clone();
+        let around = Prop::from_environment(move |environment: &EnvironmentValues| {
+            enabled.get(environment) || environment.get::<TooltipAroundKey>()
+        });
+        let anchor = self.anchor.clone().environment::<TooltipAroundKey>(around);
+        let anchor = floating_view(anchor, is_presented, panel, options, kind);
         let delay = self.options.delay;
 
         handled(anchor, move |_| {
@@ -224,7 +277,7 @@ impl ViewNode for TooltipNode {
 
     fn lower(&self, context: &LowerContext) -> ElementId {
         let shown = State::new(false);
-        let inner = self.build(shown);
+        let inner = self.build(shown, context.environment());
         let id = inner.lower(context);
 
         context.tree().keep_binding(
@@ -262,7 +315,7 @@ impl ViewNode for TooltipNode {
             return false;
         };
 
-        let next = self.build(shared.shown);
+        let next = self.build(shared.shown, context.environment());
         let prev = shared.inner.borrow().clone();
 
         if matches!(
@@ -280,6 +333,14 @@ impl ViewNode for TooltipNode {
 
 #[crate::dot_helpers]
 impl TooltipOptions {
+    /// Whether it shows at all, static or reactive, as where there is nothing to say: without it the view is as one
+    /// that has no tooltip.
+    pub fn enabled(mut self, enabled: impl IntoProp<bool>) -> Self {
+        self.enabled = enabled.into_prop();
+
+        self
+    }
+
     /// Where it goes, as `placement` changes the placement it has.
     pub fn placement(
         mut self,

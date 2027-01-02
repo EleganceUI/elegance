@@ -79,6 +79,7 @@ use eleganceui::prelude::*;
     line_height_multiple,
     tracking,
     truncation_mode,
+    truncation_tooltip,
     line_limit,
     multiline_text_alignment,
     underline,

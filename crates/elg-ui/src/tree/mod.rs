@@ -1095,6 +1095,14 @@ impl TreeRef {
         self.borrow().get(id).is_some()
     }
 
+    /// Whether the element leaves it to what is around it whether a press moves the window.
+    pub(crate) fn passes_window_drag(&self, id: ElementId) -> bool {
+        self.borrow()
+            .get(id)
+            .and_then(|content| content.kind.as_ref())
+            .is_some_and(|kind| kind.drag_region_role() == DragRegionRole::Pass)
+    }
+
     /// Whether the element hides its subtree from layout, focus, and accessibility.
     pub(crate) fn is_hidden(&self, id: ElementId) -> bool {
         self.borrow()

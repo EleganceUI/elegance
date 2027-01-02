@@ -177,6 +177,11 @@ impl Runtime {
         Self::slot_mut(&mut nodes, id).map(f)
     }
 
+    /// Whether the node is still there.
+    pub(crate) fn contains(&self, id: NodeId) -> bool {
+        Self::slot_ref(&self.nodes.borrow(), id).is_some()
+    }
+
     pub(crate) fn new_node(
         &self,
         kind: Kind,

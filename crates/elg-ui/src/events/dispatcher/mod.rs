@@ -246,7 +246,8 @@ impl EventDispatcher {
     /// drag area.
     pub fn drags_window_at(&self, location: Point) -> bool {
         self.path_at(location)
-            .last()
+            .iter()
+            .rfind(|target| !self.tree.passes_window_drag(target.id()))
             .is_some_and(EventTarget::drags_window)
     }
 

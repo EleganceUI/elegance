@@ -310,6 +310,8 @@ struct CanvasElement {
     draw: Rc<dyn Fn(&mut GraphicsContext)>,
     /// What the drawing reads: it draws again when that changes.
     reads: Tracker,
+    /// What it drew last, and where its corner was then.
+    drawn: (Vec<Command>, Point),
 }
 
 impl ElementKind for CanvasElement {
@@ -332,6 +334,19 @@ impl ElementKind for CanvasElement {
             return;
         }
 
+        let corner = Point::new(frame.x, frame.y);
+
+        // The view is leaving, and its state is gone already: it stays as it was.
+        if !self.reads.is_alive() {
+            let (commands, from) = &mut self.drawn;
+
+            translate(commands, corner.x - from.x, corner.y - from.y);
+            *from = corner;
+            list.commands.extend_from_slice(commands);
+
+            return;
+        }
+
         let mut context = GraphicsContext::new(frame, list.scale);
         let draw = self.draw.clone();
         let drew = run_app_code(AppCode::Drawing, || {
@@ -342,8 +357,9 @@ impl ElementKind for CanvasElement {
         if drew {
             let (commands, animating) = context.finish();
 
-            list.commands.extend(commands);
+            list.commands.extend_from_slice(&commands);
             list.animating |= animating;
+            self.drawn = (commands, corner);
         }
     }
 
@@ -381,6 +397,7 @@ impl ViewNode for CanvasNode {
         let id = context.tree().insert(CanvasElement {
             draw: self.draw.clone(),
             reads,
+            drawn: (Vec::new(), Point::default()),
         });
 
         element.set(Some(id));
@@ -425,7 +442,8 @@ impl ViewNode for CanvasNode {
 /// changes, the canvas draws again in the next frame. Coordinates are points from its top left
 /// corner. It takes what is proposed to it, and 10 points where a dimension is left open.
 ///
-/// `draw` runs while the window is being drawn: it must not change views or state of the window.
+/// `draw` runs while the window is being drawn: it must not change views or state of the window. It does not run for a
+/// view that is leaving in an animated change, whose state has ended: the canvas is as it was drawn last until it is gone.
 pub fn canvas(draw: impl Fn(&mut GraphicsContext) + 'static) -> View {
     View::new(CanvasNode {
         draw: Rc::new(draw),
