@@ -17,6 +17,7 @@ use crate::graphics::shapes::Shape;
 use crate::stacks::{HStack, Spacer, VStack};
 use crate::styles::theme::ThemeColor;
 use crate::text::Text;
+use crate::text::draft::Draft;
 use crate::text::font::{Font, Weight};
 use crate::text::text_field::TextField;
 use crate::tree::ElementId;
@@ -484,10 +485,8 @@ fn color_popover_body(picker: ColorPickerConfiguration) -> View {
     } else {
         1.0
     });
-    let hex_text = State::new(format_hex(initial, picker.supports_opacity()));
-    let syncing_hex = State::new(false);
 
-    // Keep HSV + hex synchronized if the external Color binding changes.
+    // Keep HSV synchronized if the external Color binding changes.
     {
         let picker = picker.clone();
         let last_color = Cell::new(initial);
@@ -519,11 +518,6 @@ fn color_popover_body(picker: ColorPickerConfiguration) -> View {
             };
             if (untrack(|| alpha.get()) - next_a).abs() > 1e-3 {
                 alpha.set(next_a);
-            }
-            let formatted = format_hex(c, picker.supports_opacity());
-            if untrack(|| hex_text.get()) != formatted {
-                syncing_hex.set(true);
-                hex_text.set(formatted);
             }
         });
     }
@@ -670,34 +664,25 @@ fn color_popover_body(picker: ColorPickerConfiguration) -> View {
         column = column.child(alpha_bar);
     }
 
-    // Hex text input synced with the color.
-    let picker_hex = picker.clone();
+    // The hex digits of the color. Those that are a color are it at once, and what is typed stays as it is typed.
     let supports_opacity = picker.supports_opacity();
-    let hex_field = TextField::new("#RRGGBB", hex_text)
-        .on_submit(move || {
-            let text = untrack(|| hex_text.get());
-            if let Some(parsed) = parse_hex(&text, supports_opacity, untrack(|| alpha.get())) {
-                picker_hex.set_color(parsed);
-            } else {
-                syncing_hex.set(true);
-                hex_text.set(format_hex(untrack(|| picker_hex.color()), supports_opacity));
-            }
-        })
-        .into_view();
+    let shown = picker.clone();
+    let set_hex = Rc::new(move |text: &str| {
+        if let Some(parsed) = parse_hex(text, supports_opacity, alpha.peek()) {
+            picker.set_color(parsed);
+        }
+    });
+    let hex = Draft::new(Binding::new(
+        move || format_hex(shown.color(), supports_opacity),
+        {
+            let set_hex = set_hex.clone();
 
-    {
-        let picker_live = picker;
-        effect(move || {
-            let text = hex_text.get();
-            if untrack(|| syncing_hex.get()) {
-                syncing_hex.set(false);
-                return;
-            }
-            if let Some(parsed) = parse_hex(&text, supports_opacity, untrack(|| alpha.get())) {
-                picker_live.set_color(parsed);
-            }
-        });
-    }
+            move |text: String| set_hex(&text)
+        },
+    ));
+    let hex_field = TextField::new("#RRGGBB", hex.text(move |typed| set_hex(typed)))
+        .draft(hex)
+        .into_view();
 
     let hex_row = HStack::new()
         .alignment(VerticalAlignment::Center)

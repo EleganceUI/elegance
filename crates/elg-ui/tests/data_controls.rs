@@ -331,6 +331,58 @@ fn color_picker_opens_popover_and_updates_color_from_sv_and_hue_clicks() {
 }
 
 #[test]
+fn the_hex_of_a_color_picker_is_typed_letter_by_letter_and_follows_the_color() {
+    let color = State::new(Color::rgb(0.0, 0.0, 1.0));
+    let mut window = layered(ColorPicker::new("Tint", color).frame(200.0, 28.0));
+    let hex = |window: &Window| {
+        let access = access_of(window, 500.0, 360.0);
+        let field = access
+            .nodes
+            .iter()
+            .find(|node| node.info.role == AccessRole::TextField);
+
+        field
+            .map(|node| (node.info.value.clone(), node.bounds))
+            .unwrap()
+    };
+
+    step(&mut window);
+    click(&mut window, 186.0, 14.0);
+    step(&mut window);
+
+    let (_, place) = hex(&window);
+
+    window.button(
+        PointerKind::Down,
+        place.x + 20.0,
+        place.y + place.height / 2.0,
+        PointerButton::Left,
+        3,
+    );
+    window.button(
+        PointerKind::Up,
+        place.x + 20.0,
+        place.y + place.height / 2.0,
+        PointerButton::Left,
+        3,
+    );
+    step(&mut window);
+
+    // The first three digits are a color of their own, which does not write the rest.
+    for letter in "#FF8000".chars() {
+        type_(&mut window, &letter.to_string());
+    }
+
+    assert_eq!(hex(&window).0, "#FF8000");
+    press(&mut window, Key::Enter);
+    assert_eq!(color.get().g, 128.0 / 255.0);
+
+    color.set(Color::rgb(0.0, 1.0, 0.0));
+    step(&mut window);
+    assert_eq!(hex(&window).0, "#00FF00");
+}
+
+#[test]
 fn color_picker_popover_builds_its_view_safely_outside_a_reactive_scope() {
     use elg_ui::{EnvironmentValues, Mount, PopupHost, PopupHostKey, PopupRequest, TreeRef};
     use std::cell::RefCell;

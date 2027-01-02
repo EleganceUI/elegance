@@ -9,14 +9,15 @@ use elg_animation::set_frame_time;
 use elg_geometry::{Alignment, Point, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Key, Modifiers, PointerButton, primary_modifier, word_modifier};
-use elg_reactive::State;
+use elg_reactive::{Binding, State};
 use elg_render::display::{Clip, Command, GlyphRun, RectCommand, Scroll};
 use elg_ui::{
     AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind, ElementId,
     EnvironmentValues, EventExt, If, IntoView, KeyEvent, KeyKind, LayoutExt, Menu, MenuItem,
-    OverlayExt, PointerKind, PointerStyle, ScrollAxes, ScrollEvent, ScrollView, StyleExt, TextArea,
-    TextField, TextFieldConfiguration, TextFieldStyle, TextInputEvent, TextSelection, ThemeColor,
-    TintKey, VStack, View, ZStack, build_accessibility_tree, perform_access_request, window_layer,
+    NumberInput, OverlayExt, PointerKind, PointerStyle, Rectangle, ScrollAxes, ScrollEvent,
+    ScrollView, ShapeExt, StyleExt, TextArea, TextField, TextFieldConfiguration, TextFieldStyle,
+    TextInputEvent, TextSelection, ThemeColor, TintKey, VStack, View, ZStack,
+    build_accessibility_tree, perform_access_request, window_layer,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -273,6 +274,135 @@ fn typing_writes_the_binding_at_once_and_what_is_written_elsewhere_is_followed()
     let words = glyphs(&clip(&commands(&mut window)));
 
     assert_eq!(words[0].glyphs.len(), 10);
+}
+
+/// The text that the field shows, as a screen reader is told it.
+fn value_of(window: &Window) -> String {
+    access_of(window, 400.0, 300.0)
+        .nodes
+        .iter()
+        .find(|node| node.info.role == AccessRole::TextField)
+        .map(|node| node.info.value.clone())
+        .unwrap()
+}
+
+#[test]
+fn a_field_that_is_not_live_sets_its_binding_once_somebody_is_done_with_it() {
+    let (content, sets, submitted) = (text("lamp"), State::new(0), text(""));
+    // It refuses a text of nothing, and makes the letters small.
+    let binding = Binding::new(
+        move || content.get(),
+        move |new: String| {
+            sets.set(sets.peek() + 1);
+
+            if !new.is_empty() {
+                content.set(new.to_lowercase());
+            }
+        },
+    );
+    let escapes = State::new(0);
+    let field = TextField::new("Name", binding)
+        .live(false)
+        .on_submit(move || submitted.set(content.peek()));
+    let mut window = field_in(VStack::new().child(field).on_key(move |event| {
+        escapes.set(escapes.peek() + i32::from(event.key == Key::Escape));
+
+        false
+    }));
+
+    click_in(&mut window, 12.0, 14.0);
+
+    // It follows its binding with focus too, and has nothing to set then.
+    content.set("sun".to_owned());
+    window.frame();
+    assert_eq!(value_of(&window), "sun");
+    key(&mut window, Key::Enter, none());
+    window.events.focus().focus(None, false, false);
+    assert_eq!((content.peek().as_str(), sets.peek()), ("sun", 0));
+
+    click_in(&mut window, 12.0, 14.0);
+    primary(&mut window, 'A');
+    type_(&mut window, "MOON");
+    content.set("star".to_owned());
+    window.frame();
+    assert_eq!((value_of(&window).as_str(), sets.peek()), ("MOON", 0));
+
+    // Enter sets it first and submits then, and the field shows what became of it.
+    key(&mut window, Key::Enter, none());
+    assert_eq!((submitted.peek().as_str(), sets.peek()), ("moon", 1));
+    assert_eq!(value_of(&window), "moon");
+
+    // Escape gives up, once: there is nothing to give up after that, and it is for what is around the field.
+    type_(&mut window, "!");
+    key(&mut window, Key::Escape, none());
+    assert_eq!((value_of(&window).as_str(), sets.peek()), ("moon", 1));
+    assert_eq!(escapes.peek(), 0);
+    key(&mut window, Key::Escape, none());
+    assert_eq!(escapes.peek(), 1);
+
+    // A letter that is taken back is nothing typed.
+    type_(&mut window, "!");
+    key(&mut window, Key::Backspace, none());
+    content.set("mars".to_owned());
+    window.frame();
+    assert_eq!(value_of(&window), "mars");
+
+    primary(&mut window, 'A');
+    key(&mut window, Key::Backspace, none());
+    window.events.focus().focus(None, false, false);
+    window.frame();
+    assert_eq!((value_of(&window).as_str(), sets.peek()), ("mars", 2));
+}
+
+/// The one that is chosen is what the field is about, as in a list with the details of one of its rows beside it.
+#[test]
+fn what_was_typed_is_set_before_the_press_that_leaves_the_field_is_heard() {
+    let names = State::new(["one".to_owned(), "two".to_owned()]);
+    let numbers = State::new([1.0_f64, 2.0]);
+    let chosen = State::new(0_usize);
+    let name = Binding::new(
+        move || names.get()[chosen.get()].clone(),
+        move |new: String| names.update(|names| names[chosen.peek()] = new),
+    );
+    let number = Binding::new(
+        move || numbers.get()[chosen.get()],
+        move |new: f64| numbers.update(|numbers| numbers[chosen.peek()] = new),
+    );
+    let other = Rectangle
+        .fill(Color::BLACK)
+        .frame(200.0, 28.0)
+        .on_pointer_capture(move |event| {
+            if event.kind == PointerKind::Down {
+                chosen.set(1);
+            }
+
+            false
+        });
+    let mut window = Window::fill(
+        VStack::new()
+            .spacing(0.0)
+            .child(other)
+            .child(TextField::new("Name", name).live(false).frame(200.0, 28.0))
+            .child(NumberInput::new(number).frame(200.0, 28.0)),
+    );
+
+    click_in(&mut window, 12.0, 42.0);
+    primary(&mut window, 'A');
+    type_(&mut window, "first");
+    click_in(&mut window, 12.0, 14.0);
+    assert_eq!(
+        (names.peek(), chosen.peek()),
+        (["first".to_owned(), "two".to_owned()], 1)
+    );
+    assert_eq!(value_of(&window), "two");
+
+    chosen.set(0);
+    window.frame();
+    click_in(&mut window, 12.0, 70.0);
+    primary(&mut window, 'A');
+    type_(&mut window, "7");
+    click_in(&mut window, 12.0, 14.0);
+    assert_eq!((numbers.peek(), chosen.peek()), ([7.0, 2.0], 1));
 }
 
 #[test]
