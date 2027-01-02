@@ -102,6 +102,11 @@ pub fn tracker(mut changed: impl FnMut() + 'static) -> Tracker {
 }
 
 impl Tracker {
+    /// Whether the scope that owns it is still there. Once it has ended, so has what else was made in it.
+    pub fn is_alive(&self) -> bool {
+        with_runtime(|rt| rt.contains(self.id))
+    }
+
     /// Runs `f` and returns what it returns, and depends on what it reads, instead of on what it
     /// read the last time.
     pub fn track<R>(&self, f: impl FnOnce() -> R) -> R {

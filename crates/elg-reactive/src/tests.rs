@@ -690,6 +690,17 @@ fn a_panic_in_what_a_tracker_tracks_goes_on_and_the_tracker_works_after() {
 }
 
 #[test]
+fn a_tracker_is_alive_until_its_scope_ends() {
+    let scope = Scope::new();
+    let tracker = scope.run(|| tracker(|| {}));
+
+    assert!(tracker.is_alive());
+
+    drop(scope);
+    assert!(!tracker.is_alive());
+}
+
+#[test]
 fn a_state_is_copy_so_closures_can_each_take_it() {
     let count = State::new(0);
     let add = move |by: i32| count.update(|value| *value += by);

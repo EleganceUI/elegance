@@ -4,11 +4,14 @@ mod common;
 
 use common::{Window, square};
 use elg_animation::{Animation, Transition, set_frame_time, with_animation};
-use elg_geometry::Size;
+use elg_geometry::{HorizontalAlignment, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::State;
-use elg_render::display::Command;
-use elg_ui::{ForEach, If, LayoutExt, Placement, Rectangle, ShapeExt, VStack, View, ZStack};
+use elg_render::display::{Command, RectCommand};
+use elg_ui::{
+    ColorPicker, ForEach, If, IntoView, LayoutExt, Placement, Rectangle, ShapeExt, Spacer, VStack,
+    View, ZStack, canvas,
+};
 
 fn layout(window: &mut Window) {
     window.frame();
@@ -422,4 +425,87 @@ fn a_view_that_goes_behind_another_is_there_until_that_has_come() {
     assert_eq!(drawn(&window), [(0.0, true)]);
 
     set_frame_time(0.0);
+}
+
+/// The rectangles that are drawn of `view` halfway through leaving, in a window where it was drawn until then: where
+/// it was, and after the view that it is in has gone 30 points down.
+fn drawn_while_leaving(view: impl IntoView) -> [Vec<RectCommand>; 2] {
+    fn rects(commands: Vec<Command>, found: &mut Vec<RectCommand>) {
+        for command in commands {
+            match command {
+                Command::Rect(rect) => found.push(rect),
+                Command::Layer(layer) => rects(layer.children, found),
+                Command::Clip(clip) => rects(clip.children, found),
+                _ => {}
+            }
+        }
+    }
+
+    set_frame_time(100.0);
+
+    let (on, above) = (State::new(true), State::new(0.0));
+    let around = VStack::new()
+        .spacing(0.0)
+        .child(If::new(on, view).otherwise(View::empty()));
+    let mut window = Window::fill(
+        VStack::new()
+            .alignment(HorizontalAlignment::Leading)
+            .spacing(0.0)
+            .child(View::empty().frame(10.0, above))
+            .child(around)
+            .child(Spacer::new()),
+    );
+
+    window.tree.paint(window.root, 1.0);
+    with_animation(Animation::linear(1.0), || on.set(false));
+    layout(&mut window);
+    set_frame_time(100.5);
+
+    let drawn = [0.0, 30.0].map(|height| {
+        above.set(height);
+        layout(&mut window);
+
+        let mut found = Vec::new();
+
+        rects(window.tree.paint(window.root, 1.0).commands, &mut found);
+
+        found
+    });
+
+    set_frame_time(0.0);
+
+    drawn
+}
+
+#[test]
+fn a_canvas_that_is_leaving_is_drawn_as_it_was_last() {
+    let own = View::component(|| {
+        // It ends as the view begins to leave.
+        let width = State::new(12.0);
+
+        canvas(move |context| {
+            context.fill_rect(Rect::new(1.0, 2.0, width.get(), 5.0), Color::BLACK);
+        })
+        .frame(20.0, 20.0)
+    });
+    let drawn = drawn_while_leaving(own).map(|all| all.iter().map(|own| own.rect).collect());
+    let [before, after]: [Vec<Rect>; 2] = drawn;
+
+    assert_eq!(before, [Rect::new(1.0, 2.0, 12.0, 5.0)]);
+    assert_eq!(after, [Rect::new(1.0, 32.0, 12.0, 5.0)]);
+}
+
+#[test]
+fn a_color_picker_can_leave_in_an_animated_change() {
+    let picker = View::component(|| {
+        let color = State::new(Color::rgb(1.0, 0.0, 0.0));
+
+        ColorPicker::unlabeled(color).into_view()
+    });
+
+    assert!(
+        drawn_while_leaving(picker)
+            .iter()
+            .all(|all| !all.is_empty())
+    );
 }
