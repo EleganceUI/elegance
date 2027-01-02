@@ -1,10 +1,11 @@
 //! Real-window smoke test for dynamically opening, focusing, and closing a secondary window
 //! after `App::run()` has started.
 
-use elg_app::{App, Built, FrameRequest, WindowContent, WindowDesc};
+use elg_app::{App, Built, FrameRequest, WindowContent, WindowDesc, WindowHandle};
 use elg_core::ErrorKind;
 use elg_geometry::{CornerRadii, Rect};
 use elg_paint::{Color, ShapeStyle};
+use elg_platform::raw_window_handle::RawWindowHandle;
 use elg_render::display::{Command, RectCommand, Scene};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -81,6 +82,22 @@ impl WindowContent for SolidContent {
     }
 }
 
+/// Whether the window has the handle that the window system of this platform gives.
+fn has_handle_of_the_system(window: &WindowHandle) -> bool {
+    let Some(native) = window.native_handles() else {
+        return false;
+    };
+
+    match native.window {
+        RawWindowHandle::Win32(_) => cfg!(windows),
+        RawWindowHandle::AppKit(_) => cfg!(target_os = "macos"),
+        RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_) | RawWindowHandle::Wayland(_) => {
+            cfg!(target_os = "linux")
+        }
+        _ => false,
+    }
+}
+
 fn run() -> Result<(), String> {
     let app = App::new();
     let app_handle = app.handle();
@@ -97,6 +114,10 @@ fn run() -> Result<(), String> {
             color: Color::new(0.15, 0.2, 0.3, 1.0),
             frames: primary_frames.clone(),
             on_first_frame: Some(Box::new(move |request| {
+                if has_handle_of_the_system(&request.window) {
+                    events_in.borrow_mut().push("primary-has-handle");
+                }
+
                 let primary_window = request.window.clone();
                 let secondary_frames = secondary_frames_in.clone();
                 let events = events_in.clone();
@@ -165,6 +186,7 @@ fn run() -> Result<(), String> {
     let seen = events.borrow().clone();
     if seen
         != vec![
+            "primary-has-handle",
             "primary-presented",
             "secondary-presented",
             "secondary-closed",

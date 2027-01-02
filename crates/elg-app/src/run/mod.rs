@@ -1065,6 +1065,12 @@ impl Run<'_> {
             return;
         }
 
+        // A run that panicked did not say that its windows are gone. Nobody may take what the system called them for
+        // windows that are still there.
+        for window in &self.live {
+            window.state.facts.set_native(None);
+        }
+
         for id in ids {
             platform.destroy_window(id);
         }

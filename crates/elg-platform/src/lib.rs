@@ -34,11 +34,11 @@ pub use api::{
     AccessibilityInfo, Clipboard, ClipboardImage, Cursor, DropEvent, Event, GesturePhase, Handles,
     HistoryBackend, HistoryDirection, HistoryEvent, HistoryListener, HistoryMode,
     HistorySubscription, Host, HostStep, InputEvent, Key, LiveRegion, MAX_CLIPBOARD_IMAGE_BYTES,
-    MemoryHistory, MenuEntry, MenuShortcut, Modifiers, MonitorInfo, NextTurn, Platform,
-    PointerButton, PointerSource, PopupSpec, QuitQuery, RESIZE_MARGIN, ResizeEdge, SystemLoop,
-    SystemMenuRole, TitleBar, ToggleState, Waker, Window, WindowDesc, WindowId, WindowMaterial,
-    app_item_title, apple_keys, normalize_app_url, normalize_base_path, primary_modifier,
-    resize_edge_at, word_modifier,
+    MemoryHistory, MenuEntry, MenuShortcut, Modifiers, MonitorInfo, NativeHandles, NextTurn,
+    Platform, PointerButton, PointerSource, PopupSpec, QuitQuery, RESIZE_MARGIN, ResizeEdge,
+    SystemLoop, SystemMenuRole, TitleBar, ToggleState, Waker, Window, WindowDesc, WindowId,
+    WindowMaterial, app_item_title, apple_keys, normalize_app_url, normalize_base_path,
+    primary_modifier, resize_edge_at, word_modifier,
 };
 pub use elg_geometry::SafeAreaInsets;
 pub use probe::{
@@ -46,6 +46,8 @@ pub use probe::{
     clamp_system_text_scale, emoji_font_candidates, fallback_font_candidates, process_usage,
     request_system_accent_color, system_font_candidates, system_font_file, warn_no_system_font,
 };
+/// The library that the types of [`NativeHandles`] come from, in the version that they are of.
+pub use raw_window_handle;
 pub use system::{
     system_desktop, system_desktop_backend, system_has_display, system_history,
     system_media_backend, system_platform, system_storage_backend,

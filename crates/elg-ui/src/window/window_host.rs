@@ -3,7 +3,7 @@
 
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use elg_geometry::Rect;
-use elg_platform::TitleBar;
+use elg_platform::{NativeHandles, TitleBar};
 use std::rc::Rc;
 
 /// What a window does for the views in it. The app makes it. The reads are tracked reads: a view
@@ -32,6 +32,11 @@ pub trait WindowHost {
     /// Where the top left corner of the window's frame is on the desktop, in the units of the window
     /// system. None where it does not say.
     fn position(&self) -> Option<(i32, i32)> {
+        None
+    }
+
+    /// What the window system calls the window and its display, while the window is there.
+    fn native_handles(&self) -> Option<NativeHandles> {
         None
     }
 
@@ -115,6 +120,13 @@ impl WindowRef {
     /// outside any window.
     pub fn position(&self) -> Option<(i32, i32)> {
         self.0.as_ref().and_then(|host| host.position())
+    }
+
+    /// What the window system itself calls the window and its display, to ask the system for what Elegance has no call
+    /// for. None outside any window and once the window has closed; the window is destroyed only after the cleanups of
+    /// its views have run. A tracked read.
+    pub fn native_handles(&self) -> Option<NativeHandles> {
+        self.0.as_ref().and_then(|host| host.native_handles())
     }
 
     /// True outside any window, so that what dims with the window is not dimmed for no reason.

@@ -52,6 +52,11 @@ impl Run<'_> {
                 .window(id)
                 .and_then(|window| window.position()),
         );
+        state.facts.set_native(
+            self.platform()
+                .window(id)
+                .and_then(|window| window.native_handles()),
+        );
 
         // Each turn asks for them again, but the first frame is drawn before one ends.
         if desc.title_bar == elg_platform::TitleBar::Integrated

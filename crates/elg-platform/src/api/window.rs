@@ -160,6 +160,20 @@ impl Default for WindowDesc {
     }
 }
 
+/// What the window system itself calls a window and its display, for an app to ask the system for what Elegance has no
+/// call for, such as holding the pointer in the window.
+///
+/// They name the window without owning it. Having them is safe, and using them is not: whoever gives one to the system
+/// sees to it that the window is still there, and calls on the thread that the system wants (macOS: the main thread).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NativeHandles {
+    /// The `HWND` on Windows, the `NSView` of the content on macOS, the window of Xlib or XCB or the `wl_surface` on
+    /// Linux, and the canvas on the web, whose `data-raw-handle` is this number.
+    pub window: RawWindowHandle,
+    /// The connection to the window system where there is one: the `Display` of Xlib, that of XCB, or the `wl_display`.
+    pub display: RawDisplayHandle,
+}
+
 /// The handles of a window, which name it to the graphics system without owning it.
 #[derive(Clone)]
 pub struct Handles {
@@ -252,6 +266,15 @@ pub trait Window {
     /// Information about the display this window is currently on, if known.
     fn current_monitor(&self) -> Option<MonitorInfo> {
         None
+    }
+
+    /// What the window system calls the window and its display, where [`handles`](Self::handles) has them.
+    fn native_handles(&self) -> Option<NativeHandles> {
+        let Handles {
+            window, display, ..
+        } = self.handles().ok()?;
+
+        Some(NativeHandles { window, display })
     }
 
     fn set_title(&self, title: &str);

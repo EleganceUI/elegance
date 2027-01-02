@@ -34,5 +34,6 @@ pub use platform::{
     Clipboard, ClipboardImage, MAX_CLIPBOARD_IMAGE_BYTES, Platform, QuitQuery, Waker,
 };
 pub use window::{
-    Cursor, Handles, MonitorInfo, PopupSpec, TitleBar, Window, WindowDesc, WindowId, WindowMaterial,
+    Cursor, Handles, MonitorInfo, NativeHandles, PopupSpec, TitleBar, Window, WindowDesc, WindowId,
+    WindowMaterial,
 };

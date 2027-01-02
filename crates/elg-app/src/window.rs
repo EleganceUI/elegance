@@ -707,6 +707,18 @@ impl WindowHandle {
         self.state.as_ref().and_then(|state| state.facts.position())
     }
 
+    /// What the window system itself calls the window and its display, for an app to ask the system for what Elegance
+    /// has no call for. See [`NativeHandles`](elg_platform::NativeHandles) for what each system has.
+    ///
+    /// None until the window is made, which is after `open_window` returns, and once it has closed, and for a handle to
+    /// no window. Effects and computed values that read it run again at both, so an effect can begin something with the
+    /// window and end it. The window itself is destroyed only after those effects, the callbacks of
+    /// [`on_close`](Self::on_close) and the cleanups of its views have run: whoever kept the handles can still use them
+    /// there, and nowhere later.
+    pub fn native_handles(&self) -> Option<elg_platform::NativeHandles> {
+        self.state.as_ref().and_then(|state| state.facts.native())
+    }
+
     /// Asks for the window to be fullscreen: the whole of the display it is on, without the
     /// decorations of a window and without changing the display's mode. It does not wait, and does
     /// not fail when the platform refuses: [`is_fullscreen`](Self::is_fullscreen) says how it went.

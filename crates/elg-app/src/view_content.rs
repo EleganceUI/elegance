@@ -122,6 +122,10 @@ impl WindowHost for WindowHandle {
         WindowHandle::position(self)
     }
 
+    fn native_handles(&self) -> Option<elg_platform::NativeHandles> {
+        WindowHandle::native_handles(self)
+    }
+
     fn is_active(&self) -> bool {
         WindowHandle::is_active(self)
     }
