@@ -3,6 +3,7 @@
 mod common;
 
 use common::{Clock, Window, square};
+use elg_reactive::State;
 use elg_render::display::Command;
 use elg_ui::{
     Button, EventExt, FloatingBoundary, IntoView, LayoutExt, OverlayExt, TooltipOptions, View,
@@ -211,4 +212,38 @@ fn a_press_hides_the_tooltip_of_a_view_that_takes_it() {
     layout(&mut window);
 
     assert_eq!(window.tree.children(window.root).len(), 1);
+}
+
+/// `view` in the top left corner of a window, after the pointer has rested on it.
+fn rested_on(view: impl IntoView) -> Window {
+    let clock = Clock::start();
+    let view = elg_ui::ZStack::new()
+        .alignment(elg_geometry::Alignment::TOP_LEADING)
+        .child(square().frame(400.0, 300.0))
+        .child(view);
+    let mut window = Window::sized(window_layer(view), 400.0, 300.0);
+
+    window.move_to(10.0, 8.0);
+    clock.advance(0.7);
+    window.events.tick();
+    layout(&mut window);
+
+    window
+}
+
+fn is_open(window: &Window) -> bool {
+    window.tree.children(window.root).len() == 2
+}
+
+#[test]
+fn a_tooltip_without_anything_to_say_does_not_show() {
+    let says = State::new(String::new());
+    let mut window = rested_on(square().frame(60.0, 16.0).tooltip(says));
+
+    assert!(!is_open(&window));
+
+    says.set("A hint".to_owned());
+    layout(&mut window);
+
+    assert!(is_open(&window), "the pointer is still there");
 }

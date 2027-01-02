@@ -192,5 +192,5 @@ Attach `.selection(binding)` (or `.selection_with(binding, |o| ...)`) to a `VSta
 - **`.sheet(shown, content)` / `.sheet_with(..., |o| ...)`:** Window-modal dialog over a dimmed scrim with Escape/scrim dismissal and `o.style(...)`.
 - **How large they are:** a popover and a sheet take `width`, `min_width`, `max_width`, `height`, `min_height` and `max_height` for what they show, as `.frame` does: `.sheet(shown, content, width: 420, max_height: 500)`. The space that the style puts around it comes on top.
 - **`.alert(shown, title, message, actions)` / `.alert_with(..., |o| ...)`:** Confirmation/notice dialog with `AlertAction::new`, `cancel`, and `destructive` roles and `o.style(...)`.
-- **`.tooltip(text)` / `.tooltip_with(..., |o| ...)` / `.tooltip_view(...)`:** Delayed hover hint with `o.style(...)`.
+- **`.tooltip(text)` / `.tooltip_with(..., |o| ...)` / `.tooltip_view(...)`:** Delayed hover hint with `o.style(...)`. It does not show while its text is empty or `o.enabled(...)` is false.
 - On desktop platforms with popup window support, popovers, tooltips, and menus open in lightweight popup windows that can extend beyond the parent window bounds; elsewhere (or inside `.floating_container()`) they render in the in-window floating layer.
